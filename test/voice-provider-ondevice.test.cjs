@@ -106,7 +106,9 @@ test('适配器源码不引网络库：端侧这条链不联网', () => {
   assert.ok(!/fetch\(/.test(source));
 });
 
-test('只读能力条目：能力表里有 ondevice，可调用列表 / 默认项 / 网关都不选它', () => {
+test('端侧离线撤掉后：能力表 / 面板不再列本机离线，网关也不认这个词', () => {
+  // 2026-11-29 需求变更：手机端离线识别整块撤掉，这里从「能力表里有 ondevice 只读行」改成
+  // 「到处都没有它」。适配器模块本身仍留着（上面几条形状断言照跑），只是不再注册进能力表。
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ondevice-'));
   try {
     const store = createVoiceSettingsStore({ file: path.join(dir, 'voice.json') });
@@ -116,35 +118,13 @@ test('只读能力条目：能力表里有 ondevice，可调用列表 / 默认�
       hostProvider: createHostProvider({ available: false }),
     });
 
-    const rows = registry.capabilities();
-    const row = rows.find((item) => item.id === 'ondevice');
-    assert.ok(row, '能力表里缺 ondevice 这一行');
-    assert.equal(row.capabilityOnly, true);
-    assert.equal(row.selectable, false);
-    assert.equal(row.localOnly, true);
-    assert.equal(row.execution, 'on-device');
-    assert.equal(row.requiresKey, false);
-    assert.equal(row.requiresHostConfig, false);
-    assert.equal(row.status, PROVIDER_STATUS.AVAILABLE);
-    // 只读条目排在所有可调用 provider 之后：App 旧版解析在缺 default 时会挑第一个能识别的行。
-    assert.equal(rows.at(-1).id, 'ondevice');
+    assert.ok(!registry.capabilities().some((item) => item.id === 'ondevice'), '能力表里不该再有 ondevice');
     assert.ok(!registry.availableIds().includes('ondevice'));
-    assert.notEqual(registry.defaultId(), 'ondevice');
 
     const gateway = createVoiceGateway({ registry, store, lang: null, lexicon: null, postprocess: null });
-    // 没有可调用的 provider 时 default 是 null，不能把端侧这条当成电脑侧的默认。
-    assert.equal(gateway.capabilities().default, null);
-    assert.throws(
-      () => gateway.resolveProvider('ondevice'),
-      (error) => error.code === VOICE_ERRORS.PROVIDER_UNAVAILABLE && /手机本地/.test(error.message),
-    );
-
-    const panelRow = gateway.panelView().providers.find((item) => item.id === 'ondevice');
-    assert.ok(panelRow, '面板视图里缺 ondevice 这一行');
-    assert.equal(panelRow.capabilityOnly, true);
-    assert.equal(panelRow.selectable, false);
-    assert.equal(panelRow.localOnly, true);
-    assert.deepEqual(panelRow.fields, []);
+    assert.ok(!gateway.capabilities().providers.some((item) => item.id === 'ondevice'), '网关能力表里不该有 ondevice');
+    assert.ok(!gateway.panelView().providers.some((item) => item.id === 'ondevice'), '面板视图里不该有本机离线这一行');
+    assert.throws(() => gateway.resolveProvider('ondevice'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
