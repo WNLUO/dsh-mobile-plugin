@@ -1,4 +1,5 @@
 // 2026-11-28：语音网关骨架的守卫——能力表形状、WAV 校验、错误映射、provider 缺省与降级。
+// 2026-11-28：升级路由显式传 ctx 的断言——流式会话用传入的 ctx，而不是最近 HTTP 记下的。
 'use strict';
 
 /**
@@ -253,7 +254,8 @@ test('capabilities：providers / default / features / lang / limits 五格齐全
     assert.equal(caps.enabled, true);
     assert.ok(Array.isArray(caps.providers) && caps.providers.length >= 2);
     assert.equal(caps.default, 'fake-batch'); // host 不可用，退到第一个可用的
-    assert.deepEqual(Object.keys(caps.features).sort(), ['diarization', 'itn', 'langDetect', 'punctuation']);
+    // streamE2ee 是流式帧逐帧加密的能力声明（见 frames.js），与 provider 无关，恒 true。
+    assert.deepEqual(Object.keys(caps.features).sort(), ['diarization', 'itn', 'langDetect', 'punctuation', 'streamE2ee']);
     assert.equal(caps.features.diarization, false);
     assert.equal(caps.lang.auto, true);
     assert.ok(Array.isArray(caps.lang.available));
@@ -681,4 +683,80 @@ test('路由：空 body / 坏 WAV 的整段请求回 400 且错误码是 voice-i
   assert.equal(res.status, 400);
   assert.equal(res.body.ok, false);
   assert.equal(res.body.error.code, VOICE_ERRORS.INVALID_AUDIO);
+});
+
+// ── 9. 升级路由的 ctx：显式传入优先于「最近一次 HTTP 记下的」────────────
+
+test('语音流用显式传入的 ctx，而不是最近 HTTP 记下的那个', { timeout: 15000 }, async () => {
+  const http = require('node:http');
+  const { WebSocket } = require('ws');
+  const { signLanToken } = require('../lib/shared/dshtoken.js');
+  const runtime = require('../lib/mobile/voice/runtime.js');
+  const { createVoiceStreamService } = require('../lib/mobile/voice/stream.js');
+
+  const home = tempDir('stream-ctx');
+  const previousHome = process.env.DSH_HOME;
+  const instanceId = 'voice-ctx-test';
+  const usedBy = [];
+  /** 假宿主 ctx：`ctx.get('speechToText')` 回一个能整段识别的服务，识别时记下是谁被用了。 */
+  const fakeHostCtx = (label) => ({
+    get: (name) => (name === 'speechToText'
+      ? { async transcribe() { usedBy.push(label); return { text: `${label} 识别结果` }; } }
+      : null),
+  });
+  const httpCtx = fakeHostCtx('http');
+  const upgradeCtx = fakeHostCtx('upgrade');
+
+  let server = null;
+  let ws = null;
+  runtime.resetForTests();
+  process.env.DSH_HOME = home;
+  try {
+    fs.writeFileSync(path.join(home, 'relay.json'), JSON.stringify({ instanceId, lanSecret: 'voice-ctx-secret' }));
+    const token = signLanToken('voice-ctx-secret', instanceId, 3600);
+
+    // App 开麦前一定会先调 capabilities：这次 HTTP 请求让运行时记下 httpCtx（兜底路径有值）。
+    const res = fakeRes();
+    await routes.handleCapabilities(httpCtx, fakeReq({ method: 'GET', url: '/api/mobile/v1/voice/capabilities' }), res);
+    assert.equal(res.status, 200);
+    assert.equal(runtime.hasContext(), true, '兜底 ctx 没记下来，这条断言就失去了区分对象');
+
+    // 升级路由按装配层的新做法显式交 ctx：这里应只认 upgradeCtx。
+    const service = createVoiceStreamService({ log: () => {} });
+    server = http.createServer();
+    server.on('upgrade', (req, socket, head) => service.handleUpgrade(req, socket, head, upgradeCtx));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    ws = new WebSocket(`ws://127.0.0.1:${port}/api/mobile/v1/voice/stream`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+
+    const final = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('等 final 帧超时')), 5000);
+      ws.on('message', (raw, binary) => {
+        if (binary) return;
+        const frame = JSON.parse(raw.toString());
+        if (frame.t === protocol.SERVER_FRAMES.FINAL) {
+          clearTimeout(timer);
+          resolve(frame);
+        }
+      });
+    });
+    ws.send(JSON.stringify({ t: protocol.CLIENT_FRAMES.START, id: 'ctx-1' }));
+    ws.send(Buffer.alloc(protocol.FRAME_BYTES));
+    ws.send(JSON.stringify({ t: protocol.CLIENT_FRAMES.STOP, id: 'ctx-1' }));
+    const frame = await final;
+
+    assert.equal(frame.provider, 'host');
+    // 后处理会补标点，按「是谁的识别结果」断言，不钉标点。
+    assert.match(frame.text, /^upgrade 识别结果/);
+    assert.deepEqual(usedBy, ['upgrade'], '流式会话问了最近 HTTP 记下的宿主，而不是显式传入的那个 ctx');
+  } finally {
+    try { ws?.close(); } catch { /* 已断 */ }
+    if (server) await new Promise((resolve) => server.close(resolve));
+    process.env.DSH_HOME = previousHome;
+    runtime.resetForTests();
+    cleanup(home);
+  }
 });
