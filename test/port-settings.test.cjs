@@ -10,11 +10,17 @@ function read(...parts) {
   return fs.readFileSync(path.join(__dirname, '..', ...parts), 'utf8');
 }
 
-test('顶栏有文字按钮开端口设置弹窗，位置在 header 里', () => {
+test('端口设置入口是连接卡端口行的图标按钮，不在顶栏', () => {
+  const card = read('React', 'src', 'components', 'ConnectionCard.tsx');
+  assert.match(card, /onOpenPortSettings/, '连接卡收一个打开端口设置的回调');
+  assert.match(card, /SettingsIcon/, '端口行放一颗图标按钮');
+  assert.match(card, /aria-label=\{t\('panel\.pairing\.portSettingsTitle'\)\}/, '图标有无障碍名称');
+  assert.match(card, /<InfoRow label=\{t\('panel\.pairing\.port'\)\}[\s\S]*?onOpenPortSettings[\s\S]*?<\/InfoRow>/,
+    '按钮就在局域网端口那一行');
   const consoleSrc = read('React', 'src', 'Console.tsx');
-  assert.match(consoleSrc, /<header[\s\S]*?portSettingsTitle[\s\S]*?<\/header>/, '顶栏里要画那颗文字按钮');
-  assert.match(consoleSrc, /onClick=\{\(\) => setPortOpen\(true\)\}/, '按钮动作是打开端口弹窗');
-  assert.match(consoleSrc, /import \{ Button \}/, '文字按钮用的是 Button 组件');
+  assert.match(consoleSrc, /onOpenPortSettings=\{\(\) => setPortOpen\(true\)\}/, 'Console 把回调接到端口弹窗');
+  // 顶栏那颗文字按钮已经撤掉，别两处各留一个入口。
+  assert.ok(!/<header[\s\S]*?portSettingsTitle[\s\S]*?<\/header>/.test(consoleSrc), '顶栏不再有端口按钮');
 });
 
 test('端口弹窗含局域网口与备用入口口两栏，一次保存三项', () => {

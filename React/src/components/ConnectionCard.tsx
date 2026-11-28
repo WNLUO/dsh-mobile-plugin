@@ -1,3 +1,4 @@
+// 2026-11-29：局域网端口那行恢复一颗图标按钮，开端口设置弹窗（文字按钮挪到顶栏后改这里）。
 // 2026-11-28：宿主状态里的错误文案不再原样显示，外文界面收成通用失败。
 // 2026-11-26 用户要求：撤掉局域网端口那行的编辑按钮；端口只读展示，逻辑与冲突修复入口不动。
 // 复用现有状态行和按钮展示 FRP 运行、恢复与主动停用入口。
@@ -28,6 +29,8 @@ type Props = {
   /** 2026-11-23 从配对卡挪来：端口与版本，都是只读展示。 */
   port: number
   portAdjusted?: boolean
+  /** 端口那行的小图标按钮：打开端口设置弹窗。 */
+  onOpenPortSettings: () => void
   version: string
   versionIssues: Issue[]
   busy: string
@@ -49,6 +52,26 @@ function tailcatTextKey(tailcat: TailcatStatus): string {
   if (tailcat.error) return 'panel.tailcat.error'
   if (tailcat.ready) return 'panel.tailcat.ready'
   return 'panel.tailcat.starting'
+}
+
+/** 齿轮：打开端口设置。描边路径，跟这页其它小图标同一套画法。 */
+function SettingsIcon() {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      className="size-4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6h.09A1.7 1.7 0 0 0 10 3.05V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z" />
+    </svg>
+  )
 }
 
 /**
@@ -173,6 +196,16 @@ export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, 
                 <span className="ml-2 font-sans text-xs text-foreground-muted">{t('panel.pairing.portFallback')}</span>
               ) : null}
             </span>
+            <Button
+              variant="ghost"
+              size="icon-md"
+              aria-label={t('panel.pairing.portSettingsTitle')}
+              title={t('panel.pairing.portSettingsTitle')}
+              disabled={Boolean(busy)}
+              onClick={onOpenPortSettings}
+            >
+              <SettingsIcon />
+            </Button>
           </span>
         </InfoRow>
         <InfoRow
