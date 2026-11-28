@@ -1,4 +1,5 @@
 // 2026-11-29：端口设置入口挪到连接卡局域网端口那行的图标按钮，顶栏文字按钮撤掉。
+// 2026-11-29：顶栏语音入口接入 Button 组件。
 // 2026-11-29：控制台顶栏加「端口设置」文字按钮，开同一个端口弹窗（含备用入口口）。
 // 2026-11-27：服务商面板未接入时给「登录」按钮，Console 把进服务商页的回调传给网络配置区。
 // 2026-11-27：服务商面板断开/重置后回调重读 status，连接卡那行不再等下一轮轮询。
@@ -31,6 +32,7 @@
 // 2026-11-20 用户要求：顶栏不再写设备名，只留状态点与版本徽标。
 import { Alert, AlertDescription, AlertIcon, AlertTitle } from '@appica/ui-react/alert'
 import { Badge } from '@appica/ui-react/badge'
+import { Button } from '@appica/ui-react/button'
 import { Card } from '@appica/ui-react/card'
 import { Spinner } from '@appica/ui-react/spinner'
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@appica/ui-react/dialog'

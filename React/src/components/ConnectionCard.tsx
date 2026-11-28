@@ -1,4 +1,5 @@
 // 2026-11-29：局域网端口那行恢复一颗图标按钮，开端口设置弹窗（文字按钮挪到顶栏后改这里）。
+// 2026-11-29：端口设置图标按钮接入 onOpenPortSettings 回调。
 // 2026-11-28：宿主状态里的错误文案不再原样显示，外文界面收成通用失败。
 // 2026-11-26 用户要求：撤掉局域网端口那行的编辑按钮；端口只读展示，逻辑与冲突修复入口不动。
 // 复用现有状态行和按钮展示 FRP 运行、恢复与主动停用入口。
@@ -144,7 +145,7 @@ function cloudflareTone(cf: CloudflareStatus | null): Tone {
  * 按钮顶下去，而左边的「配对与二维码」里本来就有同一个值 —— 两处摆同一个东西只是多一处
  * 会看错的地方。
  */
-export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, version, versionIssues, onStopFrp, onManageTailcat, onManageP2P, onManageCloudflare, restartError }: Props) {
+export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, onOpenPortSettings, version, versionIssues, onStopFrp, onManageTailcat, onManageP2P, onManageCloudflare, restartError }: Props) {
   const tunnel = status.tunnel
   const tailcat = status.tailcat ?? null
   const p2p = status.p2p ?? null
