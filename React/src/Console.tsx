@@ -55,6 +55,7 @@ import { PortConflictDialog, portConflictReason } from './components/PortConflic
 import { RelayConfigDialog } from './components/RelayConfigDialog.tsx'
 import { TailcatDialog } from './components/TailcatDialog.tsx'
 import { UpdateCard } from './components/UpdateCard.tsx'
+import { VoicePanel } from './components/VoicePanel.tsx'
 import {
   apiGet,
   apiPost,
@@ -557,6 +558,11 @@ export function Console() {
           `break-inside-avoid` 保证一张卡不会被劈到两列里。
         */}
         <div className="columns-1 gap-3 md:columns-2 xl:columns-3 [&>*]:mb-3 [&>*]:break-inside-avoid">
+          {/* 语音输入：provider 列表、默认项、各家 Key、限额用量。整页自包含（自己拉
+              `/api/relay/voice/config`），所以放进这张瀑布卡里就行，不占首页顶栏。 */}
+          <div>
+            <VoicePanel />
+          </div>
         </div>
       </div>
 
