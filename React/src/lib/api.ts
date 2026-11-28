@@ -680,6 +680,11 @@ export type ConfigPatch = {
   lanEnabled?: boolean
   lanPort?: number
   lanPortFixed?: boolean
+  /**
+   * 备用回环入口端口：0 = 让内核分配，非 0 = 1024–65535 的固定值。
+   * 局域网口被占 / 回环被抢时线路落到这里；被占会自动换号。手机配置口不开放这一格。
+   */
+  tunnelIngressPort?: number
   name?: string
   pairingPolicy?: PairingPolicy
   /**

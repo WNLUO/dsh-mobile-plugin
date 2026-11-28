@@ -1,3 +1,4 @@
+// 2026-11-29：控制台顶栏加「端口设置」文字按钮，开同一个端口弹窗（含备用入口口）。
 // 2026-11-27：服务商面板未接入时给「登录」按钮，Console 把进服务商页的回调传给网络配置区。
 // 2026-11-27：服务商面板断开/重置后回调重读 status，连接卡那行不再等下一轮轮询。
 // 2026-11-27：服务商线路标题右边加中国/国际标签，首页传「详细配置」回调给网络配置区。
@@ -29,6 +30,7 @@
 // 2026-11-20 用户要求：顶栏不再写设备名，只留状态点与版本徽标。
 import { Alert, AlertDescription, AlertIcon, AlertTitle } from '@appica/ui-react/alert'
 import { Badge } from '@appica/ui-react/badge'
+import { Button } from '@appica/ui-react/button'
 import { Card } from '@appica/ui-react/card'
 import { Spinner } from '@appica/ui-react/spinner'
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@appica/ui-react/dialog'
@@ -366,9 +368,9 @@ export function Console() {
   const saveControlReport = (enabled: boolean) =>
     postConfig({ controlReportEnabled: enabled }, 'panel.shell.configSaved')
 
-  const saveLanPort = (port: number, lanPortFixed: boolean) =>
+  const saveLanPort = (port: number, lanPortFixed: boolean, ingressPort: number) =>
     act('lan', async () => {
-      setStatus(await apiPost<StatusView>('/api/relay/config', { lanPort: port, lanPortFixed }))
+      setStatus(await apiPost<StatusView>('/api/relay/config', { lanPort: port, lanPortFixed, tunnelIngressPort: ingressPort }))
       setPortOpen(false)
       await loadPairing()
       notify('soft', t('panel.shell.lanSaved'))
@@ -442,6 +444,10 @@ export function Console() {
           </span>
         ) : null}
         <div className="flex flex-wrap items-center gap-1">
+          {/* 2026-11-29 用户要求：顶栏放一颗文字按钮，开同一个端口设置弹窗（位置先摆这里，之后再定）。 */}
+          <Button variant="ghost" size="sm" disabled={busy !== ''} onClick={() => setPortOpen(true)}>
+            {t('panel.pairing.portSettingsTitle')}
+          </Button>
           {/* 2026-11-17：原先这里有「报错调试」与「重新连接」两颗——调试页整体删掉；
               2026-11-20 用户要求：公告按钮与它的弹窗一并删掉。 */}
           {/* 2026-11-17 用户要求：语言与日夜排在顶栏最右，成整齐一排。语言是「这一页怎么显示」；
@@ -602,10 +608,11 @@ export function Console() {
         open={portOpen}
         onOpenChange={setPortOpen}
         port={pairing?.lanPort ?? status.lan.requestedPort ?? status.lan.port}
+        ingressPort={status.lan.ingressPort ?? 0}
         busy={busy}
         fixed={status.lanPortFixed === true}
         forwarding={status.lanPortLockReason === 'forwarding'}
-        onSave={(port, fixed) => void saveLanPort(port, fixed)}
+        onSave={(port, fixed, ingressPort) => void saveLanPort(port, fixed, ingressPort)}
       />
 
       <PortConflictDialog
