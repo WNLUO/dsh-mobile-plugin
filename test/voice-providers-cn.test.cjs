@@ -95,12 +95,16 @@ function clientFrame(buf) {
   };
 }
 
+let serverFrameSeq = 1;
 function serverFrame(obj, flags = 0) {
   const payload = Buffer.from(JSON.stringify(obj), 'utf8');
   const header = Buffer.from([0x11, 0x90 | flags, 0x10, 0x00]);
+  // 服务端帧比客户端多一个 4 字节 sequence（见 volc 适配器里 parseServerFrame 的说明）。
+  const seq = Buffer.alloc(4);
+  seq.writeUInt32BE(serverFrameSeq++, 0);
   const size = Buffer.alloc(4);
   size.writeUInt32BE(payload.length, 0);
-  return Buffer.concat([header, size, payload]);
+  return Buffer.concat([header, seq, size, payload]);
 }
 
 function serverErrorFrame(code, message) {
