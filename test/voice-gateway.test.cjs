@@ -760,3 +760,25 @@ test('语音流用显式传入的 ctx，而不是最近 HTTP 记下的那个', {
     cleanup(home);
   }
 });
+
+test('自动学到的词库（热词 + 听错→改对）会并进 provider 的 hints', async () => {
+  let seen = null;
+  const provider = batchProvider({
+    async transcribe({ hints }) { seen = hints; return { text: '你好' }; },
+  });
+  const fakeStore = {
+    snapshot: () => ({ hotwords: ['火山引擎'], corrections: [{ heard: '火山', corrected: '火山引擎' }] }),
+  };
+  const { gateway, dir } = setup({ providers: [provider], gatewayOptions: { lexiconStore: fakeStore } });
+  try {
+    await gateway.transcribe({ audio: wavOf(0.5), providerId: 'fake-batch', lang: 'zh' });
+    assert.ok(Array.isArray(seen.hotwords) && seen.hotwords.includes('火山引擎'), '热词进 hints');
+    assert.deepEqual(
+      (seen.corrections || []).find((pair) => pair.heard === '火山'),
+      { heard: '火山', corrected: '火山引擎' },
+      '听错→改对映射进 hints',
+    );
+  } finally {
+    cleanup(dir);
+  }
+});
