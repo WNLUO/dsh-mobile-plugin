@@ -1,3 +1,4 @@
+// 2026-11-28：需求变更——「去订阅」改跳 ZeroNews 用户中心，不再去官网定价页。
 // 2026-11-28：错误提示按错误码/原文取词，外文界面不再显示宿主给的中文。
 // 2026-11-27：未接入时给「登录」按钮，点进 zeronews 配置页走一键接入；已接入仍是停止/重置。
 // 2026-11-27：服务商线路专属面板——按标签展示 zeronews 账号概览或 Cloudflare 状态。
@@ -6,7 +7,7 @@
  *
  * 中国面板从上到下四段：① 服务商 + 套餐 + 连接状态；② 当前公网地址（单独一行，可复制）；
  * ③ 四个关键指标（带宽 / 设备 / 在线 / 并发，不带「使用情况」标题，里面并不全是用量）；
- * ④ 三档套餐对照（当前档高亮，每档可点进官方定价页直接订阅）。操作按钮放在同一张卡里：
+ * ④ 三档套餐对照（当前档高亮，非当前档可点进用户中心订阅）。操作按钮放在同一张卡里：
  * 未接入时给「登录」按钮进配置页走一键接入，已接入后是「停止连接」与「重置本机设置」两颗
  * （重置是破坏性动作、带二次确认）；不再单列「打开控制台」——想看用量 / 升级都在套餐入口里完成。
  *
@@ -31,7 +32,7 @@ import type { NetworkProvider } from '../lib/network-region.ts'
 import { CloudflarePanel } from './CloudflarePanel.tsx'
 import { CloudflareIcon, ZeroNewsIcon } from './ProviderIcons.tsx'
 
-const ZN_PRICING_URL = 'https://zeronews.cc/pricing'
+const ZN_SUBSCRIBE_URL = 'https://user.zeronews.cc/user_center'
 const ZN_ACCOUNT_CACHE_KEY = 'dsh-mobile-plugin:zeronews-account'
 
 /**
@@ -145,7 +146,7 @@ function TierFacts({ facts }: { facts: TierFact[] }) {
   )
 }
 
-/** 三档套餐对照：当前档排最前并用边框高亮、按钮显示「正在使用」；其余档按钮直达官方定价页订阅。 */
+/** 三档套餐对照：当前档排最前并用边框高亮、按钮显示「正在使用」；其余档按钮直达用户中心订阅。 */
 function PlanCompare({ current }: { current: PlanTier | null }) {
   const ordered = current ? [current, ...ZN_TIERS.filter((tier) => tier !== current)] : ZN_TIERS
   return (
@@ -177,7 +178,7 @@ function PlanCompare({ current }: { current: PlanTier | null }) {
                   </span>
                 ) : (
                   <a
-                    href={ZN_PRICING_URL}
+                    href={ZN_SUBSCRIBE_URL}
                     target="_blank"
                     rel="noreferrer"
                     className="shrink-0 rounded-full border border-border-muted bg-background px-2.5 py-0.5 text-xs text-foreground-strong transition-colors hover:bg-background-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"

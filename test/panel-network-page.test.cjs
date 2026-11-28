@@ -1,3 +1,4 @@
+// 2026-11-28 需求变更：「去订阅」改跳 ZeroNews 用户中心，不再去官网定价页；旧断言随之收窄。
 // 2026-11-28 需求变更：网络配置首页改两张大入口卡，点进去展开对应区域、顶部可返回。
 // 2026-11-27 用户反馈第七轮：公网地址/带宽/设备三项同一行，每项标题左值右。
 // 2026-11-27 用户反馈第六轮：当前档按钮改「正在使用」，付费档识别回顾（套餐名精确匹配）。
@@ -220,7 +221,8 @@ test('套餐权益三档精确匹配：带宽/设备/在线/并发四格，认�
   assert.ok(!panels.includes('tunnels.slice'), '隧道那格改成带宽限制，不再列隧道域名');
   assert.ok(panels.includes("t('panel.providerRegion.devices')"), '套餐卡的设备名额保留');
   assert.match(panels, /function PlanCompare/, '有三档套餐对照组件');
-  assert.match(panels, /ZN_PRICING_URL/, '对照区指向官方定价页可直接订阅');
+  assert.match(panels, /const ZN_SUBSCRIBE_URL = 'https:\/\/user\.zeronews\.cc\/user_center'/, '订阅入口指向用户中心');
+  assert.ok(!panels.includes('ZN_PRICING_URL'), '不再拿官网定价页当订阅入口');
   assert.match(panels, /const ordered = current \? \[current/, '当前档排最前');
   assert.match(panels, /active \? 'border-primary bg-primary-subtle'/, '当前档靠边框高亮，不再用标签');
   assert.ok(!panels.includes('currentPlan'), '不再有「当前套餐」标签');
@@ -242,7 +244,7 @@ test('套餐权益三档精确匹配：带宽/设备/在线/并发四格，认�
   // 2026-11-27 第六轮：当前档按钮改「正在使用」且不是链接；付费档靠套餐名精确匹配，不套免费档。
   assert.match(panels, /active \? \(\s*\n\s*<span/, '当前档渲染静态标签');
   assert.match(panels, /t\('panel\.providerRegion\.planInUse'\)/, '当前档文案「正在使用」');
-  assert.match(panels, /<a\s*\n\s*href=\{ZN_PRICING_URL\}/, '其余档仍是订阅链接');
+  assert.match(panels, /<a\s*\n\s*href=\{ZN_SUBSCRIBE_URL\}/, '其余档仍是订阅链接');
   assert.ok(panels.includes('ZN_TIERS.filter((tier) => tier !== current)'), '当前档排最前、其余照列');
   assert.ok(!panels.includes('planDetails') && !panels.includes('planSubscribe'), '旧的两个按钮文案去掉');
   assert.match(panels, /rounded-full border border-border-muted/, '按钮胶囊样式');
