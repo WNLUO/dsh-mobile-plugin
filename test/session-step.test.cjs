@@ -1,3 +1,4 @@
+// 2026-11-29：守住历史思考位置与直播同号隔离，并核对思考单步收尾状态。
 'use strict';
 
 // 过程清单与「按需取详情」两侧的形状守卫：
@@ -117,6 +118,26 @@ test('详情：思考回全文，清单里只有首行', async () => {
   assert.equal(parsed.body.step.text, THINK_TEXT);
 });
 
+test('详情：历史思考带 seq 时不取新轮同序号的直播正文', async () => {
+  const ctx = fakeCtx(conversation());
+  noteLiveEvent(ctx, 's1', ev('turn/start', { turn: 2 }, 8));
+  noteLiveEvent(ctx, 's1', ev('assistant/chunk', { turn: 2, step: 1, chunk: { type: 'reasoning-delta', index: 0, text: '新轮仍在思考' } }, 9));
+  const parsed = await call(ctx, { sessionId: 's1', kind: 'think', seq: '2', index: '0' });
+  assert.equal(parsed.status, 200);
+  assert.equal(parsed.body.step.text, THINK_TEXT);
+  assert.equal(parsed.body.step.state, 'ok');
+  assert.equal(parsed.body.step.live, undefined);
+});
+
+test('详情：历史思考位置不存在时不取别条历史或当前直播', async () => {
+  const ctx = fakeCtx(conversation());
+  noteLiveEvent(ctx, 's1', ev('turn/start', { turn: 2 }, 8));
+  noteLiveEvent(ctx, 's1', ev('assistant/chunk', { turn: 2, step: 1, chunk: { type: 'reasoning-delta', index: 0, text: '新轮仍在思考' } }, 9));
+  const parsed = await call(ctx, { sessionId: 's1', kind: 'think', seq: '8', index: '0' });
+  assert.equal(parsed.status, 404);
+  assert.equal(parsed.body.error.code, 'step-not-found');
+});
+
 test('详情：工具回参数与输出', async () => {
   const parsed = await call(fakeCtx(conversation()), { sessionId: 's1', kind: 'tool', callId: 'call_1', seq: '2', resultSeq: '3' });
   assert.equal(parsed.status, 200);
@@ -184,6 +205,32 @@ test('详情端点优先用直播副本：宿主那一头一次都不用问', as
   assert.equal(parsed.status, 200);
   assert.equal(parsed.body.step.argsRaw, '{"file_path":"/tmp/b.md"}');
   assert.equal(parsed.body.step.live, true);
+});
+
+test('详情：无 seq 的直播思考按增量更新，单步结束不必等整轮结束', async () => {
+  const ctx = fakeCtx([]);
+  ctx.apiProxy.sessions.history = async () => { throw new Error('直播思考不该去问宿主'); };
+  const sessionId = 's-think-live';
+  noteLiveEvent(ctx, sessionId, ev('turn/start', { turn: 1 }, 1));
+  noteLiveEvent(ctx, sessionId, ev('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 0, text: '先看' } }, 2));
+  const running = await call(ctx, { sessionId, kind: 'think', index: '0' });
+  assert.equal(running.status, 200);
+  assert.equal(running.body.step.text, '先看');
+  assert.equal(running.body.step.live, true);
+  assert.equal(running.body.step.state, 'running');
+
+  noteLiveEvent(ctx, sessionId, ev('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 0, text: '目录' } }, 3));
+  const changed = await call(ctx, { sessionId, kind: 'think', index: '0' });
+  assert.equal(changed.body.step.text, '先看目录');
+
+  noteLiveEvent(ctx, sessionId, ev('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'block-end', index: 0 } }, 4));
+  noteLiveEvent(ctx, sessionId, ev('assistant/chunk', { turn: 1, step: 2, chunk: { type: 'reasoning-delta', index: 0, text: '下一步' } }, 5));
+  const settled = await call(ctx, { sessionId, kind: 'think', index: '0' });
+  const next = await call(ctx, { sessionId, kind: 'think', index: '1' });
+  assert.equal(settled.body.step.text, '先看目录');
+  assert.equal(settled.body.step.state, 'ok');
+  assert.equal(next.body.step.text, '下一步');
+  assert.equal(next.body.step.state, 'running');
 });
 
 // ── 签名块（模型推理里的 `<signature>…</signature>`）─────────────────────────
