@@ -1,4 +1,5 @@
 // 2026-11-28：插件面板「语音」页——provider 列表 / 默认项 / 填 key / 限额与用量。
+// 2026-11-28：只读能力条目（端侧）标「仅手机本地」，不给设默认 / 配置入口。
 /**
  * 「语音」页。这一页只做电脑侧配置：手机不出现任何厂商选项（契约 §5）。
  *
@@ -134,6 +135,7 @@ export function VoicePanel() {
                   : provider.status === 'unconfigured' ? copy.unconfigured
                     : copy.unavailable}
               </Badge>
+              {provider.localOnly === true ? <Badge variant="secondary" size="sm">{copy.localOnly}</Badge> : null}
               {provider.id === view?.default ? <Badge variant="secondary" size="sm">{copy.defaultTag}</Badge> : null}
               <span className="text-xs text-foreground-muted">
                 {provider.batch && provider.streaming ? `${copy.batch} + ${copy.streaming}`
@@ -151,6 +153,10 @@ export function VoicePanel() {
 
             {provider.id === 'host' && provider.status === 'available' ? (
               <p className="text-xs text-foreground-muted">{copy.hostHint}</p>
+            ) : null}
+
+            {provider.localOnly === true ? (
+              <p className="text-xs text-foreground-muted">{copy.localOnlyHint}</p>
             ) : null}
 
             {fields.length > 0 ? (
@@ -178,7 +184,7 @@ export function VoicePanel() {
             ) : null}
 
             <div className="flex flex-wrap items-center gap-2">
-              {provider.id !== view?.default ? (
+              {provider.capabilityOnly !== true && provider.id !== view?.default ? (
                 <Button
                   variant="ghost"
                   disabled={savingKey !== null || provider.status === 'unavailable'}
@@ -187,7 +193,7 @@ export function VoicePanel() {
                   {copy.setDefault}
                 </Button>
               ) : null}
-              {fields.length > 0 ? (
+              {fields.length > 0 && provider.capabilityOnly !== true ? (
                 <Button
                   variant="primary"
                   disabled={savingKey !== null}

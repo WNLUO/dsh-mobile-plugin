@@ -1,4 +1,5 @@
 // 2026-11-28：语音面板的取数层（本机 `/api/relay/voice/config`），与 api.ts 同一套超时 / 报错口径。
+// 2026-11-28：面板行加只读能力条目字段（端侧「仅手机本地」），不参与默认项与配置。
 /**
  * 插件面板「语音」页的数据层。
  *
@@ -39,6 +40,13 @@ export type VoiceProvider = {
   maxBytes: number
   status: VoiceProviderStatus
   fields: VoiceField[]
+  /** 只读能力条目（如端侧 ondevice）：只在面板里显示，不能设为默认、没有可填配置。 */
+  capabilityOnly?: boolean
+  selectable?: boolean
+  localOnly?: boolean
+  execution?: string
+  requiresKey?: boolean
+  requiresHostConfig?: boolean
 }
 
 export type VoiceLimits = {

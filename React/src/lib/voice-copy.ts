@@ -1,4 +1,5 @@
 // 2026-11-28：语音面板的文案表（字典文件由别的对话维护，这一页先用自有词表，见文件头）。
+// 2026-11-28：只读能力条目（端侧）的「仅手机本地」徽标与说明。
 /**
  * 「语音」页的文案。
  *
@@ -30,6 +31,8 @@ type Copy = {
   saveFailed: string
   noProviders: string
   hostHint: string
+  localOnly: string
+  localOnlyHint: string
   limits: string
   singleMax: string
   dailyUsage: string
@@ -62,6 +65,8 @@ const ZH: Copy = {
   saveFailed: '保存失败：{message}',
   noProviders: '没有可用的语音服务，先在下面把某一家配置好。',
   hostHint: '宿主已装语音识别，零配置可用（登录 DeepSeek 或本地 SenseVoice）。',
+  localOnly: '仅手机本地',
+  localOnlyHint: '识别在手机上执行，音频不出手机；不需要密钥，也不需要在电脑上配置。',
   limits: '限额与用量',
   singleMax: '单次上限 {seconds} 秒 / {bytes}',
   dailyUsage: '今日 {usedSeconds}/{limitSeconds} 秒 · {usedRequests}/{limitRequests} 次',
@@ -95,6 +100,8 @@ const ZH_HANT: Copy = {
   saveFailed: '儲存失敗：{message}',
   noProviders: '沒有可用的語音服務，先在下面把某一家設定好。',
   hostHint: '宿主已裝語音辨識，零設定可用（登入 DeepSeek 或本地 SenseVoice）。',
+  localOnly: '僅手機本地',
+  localOnlyHint: '辨識在手機上執行，音訊不出手機；不需要金鑰，也不需要在電腦上設定。',
   limits: '限額與用量',
   singleMax: '單次上限 {seconds} 秒 / {bytes}',
   dailyUsage: '今日 {usedSeconds}/{limitSeconds} 秒 · {usedRequests}/{limitRequests} 次',
@@ -127,6 +134,8 @@ const EN: Copy = {
   saveFailed: 'Save failed: {message}',
   noProviders: 'No speech service is available yet. Configure one below.',
   hostHint: 'The host has speech recognition installed; no configuration needed (DeepSeek login or local SenseVoice).',
+  localOnly: 'On-device only',
+  localOnlyHint: 'Recognition runs on the phone and audio never leaves it; no API key or computer-side setup needed.',
   limits: 'Limits and usage',
   singleMax: 'Per request: {seconds} s / {bytes}',
   dailyUsage: 'Today {usedSeconds}/{limitSeconds} s · {usedRequests}/{limitRequests} requests',
@@ -160,6 +169,8 @@ const JA: Copy = {
   saveFailed: '保存に失敗しました：{message}',
   noProviders: '利用できる音声サービスがありません。下で設定してください。',
   hostHint: 'ホストに音声認識が入っています。設定不要で利用できます（DeepSeek ログインまたはローカル SenseVoice）。',
+  localOnly: 'スマホ内のみ',
+  localOnlyHint: '認識はスマホ側で行い、音声はスマホの外に出ません。API キーもパソコン側の設定も不要です。',
   limits: '上限と使用量',
   singleMax: '1 回あたり {seconds} 秒 / {bytes}',
   dailyUsage: '本日 {usedSeconds}/{limitSeconds} 秒 · {usedRequests}/{limitRequests} 回',
@@ -193,6 +204,8 @@ const KO: Copy = {
   saveFailed: '저장 실패: {message}',
   noProviders: '사용할 수 있는 음성 서비스가 없습니다. 아래에서 설정하세요.',
   hostHint: '호스트에 음성 인식이 설치되어 있어 설정 없이 사용할 수 있습니다(DeepSeek 로그인 또는 로컬 SenseVoice).',
+  localOnly: '휴대폰 내에서만',
+  localOnlyHint: '인식은 휴대폰에서 실행되며 오디오는 휴대폰 밖으로 나가지 않습니다. API 키나 컴퓨터 쪽 설정이 필요 없습니다.',
   limits: '한도 및 사용량',
   singleMax: '1회 {seconds}초 / {bytes}',
   dailyUsage: '오늘 {usedSeconds}/{limitSeconds}초 · {usedRequests}/{limitRequests}회',
