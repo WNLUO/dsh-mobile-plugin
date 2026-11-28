@@ -57,7 +57,7 @@ import { PortConflictDialog, portConflictReason } from './components/PortConflic
 import { RelayConfigDialog } from './components/RelayConfigDialog.tsx'
 import { TailcatDialog } from './components/TailcatDialog.tsx'
 import { UpdateCard } from './components/UpdateCard.tsx'
-import { VoicePanel } from './components/VoicePanel.tsx'
+import { VoicePage } from './components/VoicePage.tsx'
 import {
   apiGet,
   apiPost,
@@ -455,6 +455,10 @@ export function Console() {
               2026-11-26 用户要求：原先这排的重启 / 检查更新 / 收件箱三颗撤掉，功能逻辑不动。 */}
           <LanguageMenu />
           <ConsoleThemeToggle />
+          {/* 2026-11-29 用户要求：语音输入单独一页，从顶栏这颗文字按钮进，不再挤在首页卡片里。 */}
+          <Button variant="ghost" size="sm" disabled={busy !== ''} onClick={() => showPage('voice')}>
+            {t('panel.voice.entry')}
+          </Button>
           {/* 内嵌窗的窗口操作（浏览器打开 / 关闭）画在页面里，动作交回外壳执行。 */}
           <PanelWindowActions />
         </div>
@@ -564,13 +568,14 @@ export function Console() {
           `break-inside-avoid` 保证一张卡不会被劈到两列里。
         */}
         <div className="columns-1 gap-3 md:columns-2 xl:columns-3 [&>*]:mb-3 [&>*]:break-inside-avoid">
-          {/* 语音输入：provider 列表、默认项、各家 Key、限额用量。整页自包含（自己拉
-              `/api/relay/voice/config`），所以放进这张瀑布卡里就行，不占首页顶栏。 */}
-          <div>
-            <VoicePanel />
-          </div>
+          {/* 语音输入已经搬到顶栏那颗文字按钮指向的独立页（见 <VoicePage />），首页这里不再放。 */}
         </div>
       </div>
+
+      <VoicePage
+        open={page === 'voice'}
+        onOpenChange={(next) => (next ? showPage('voice') : backToHome())}
+      />
 
       <ChinaLinesPage
         open={page === 'cn'}

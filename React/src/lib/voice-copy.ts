@@ -13,7 +13,11 @@ import type { PanelLanguage } from './i18n/core.ts'
 
 type Copy = {
   title: string
+  /** 返回上一页那颗按钮的字。 */
+  back: string
   subtitle: string
+  /** 非必填字段标签后面那句括注。 */
+  optional: string
   enable: string
   enableHint: string
   providers: string
@@ -47,6 +51,8 @@ type Copy = {
 
 const ZH: Copy = {
   title: '语音输入',
+  back: '返回',
+  optional: '可选',
   subtitle: '识别在电脑上做：手机只采集与上屏，音频只中转不落盘。',
   enable: '启用语音输入',
   enableHint: '关掉后手机上的语音按钮不会出现，识别接口直接拒绝。',
@@ -82,6 +88,8 @@ const ZH: Copy = {
 const ZH_HANT: Copy = {
   ...ZH,
   title: '語音輸入',
+  back: '返回',
+  optional: '可選',
   subtitle: '辨識在電腦上做：手機只採集與上屏，音訊只中轉不落盤。',
   enable: '啟用語音輸入',
   enableHint: '關掉後手機上的語音按鈕不會出現，辨識介面直接拒絕。',
@@ -116,6 +124,8 @@ const ZH_HANT: Copy = {
 
 const EN: Copy = {
   title: 'Voice input',
+  back: 'Back',
+  optional: 'optional',
   subtitle: 'Recognition runs on the computer: the phone only records and shows text, and audio is relayed, never stored.',
   enable: 'Enable voice input',
   enableHint: 'When off, the phone shows no voice button and the recognition endpoints refuse requests.',
@@ -151,6 +161,8 @@ const EN: Copy = {
 const JA: Copy = {
   ...EN,
   title: '音声入力',
+  back: '戻る',
+  optional: '任意',
   subtitle: '認識はパソコン側で行います。スマホは録音と表示だけを担当し、音声は転送のみで保存しません。',
   enable: '音声入力を有効にする',
   enableHint: 'オフにするとスマホに音声ボタンが表示されず、認識 API も拒否します。',
@@ -186,6 +198,8 @@ const JA: Copy = {
 const KO: Copy = {
   ...EN,
   title: '음성 입력',
+  back: '뒤로',
+  optional: '선택 사항',
   subtitle: '인식은 컴퓨터에서 합니다. 휴대폰은 녹음과 표시만 하고, 오디오는 중계만 하며 저장하지 않습니다.',
   enable: '음성 입력 사용',
   enableHint: '끄면 휴대폰에 음성 버튼이 나타나지 않고 인식 API도 거부합니다.',
@@ -221,6 +235,8 @@ const KO: Copy = {
 const DE: Copy = {
   ...EN,
   title: 'Spracheingabe',
+  back: 'Zurück',
+  optional: 'optional',
   subtitle: 'Die Erkennung läuft auf dem Computer: das Telefon nimmt nur auf und zeigt Text, Audio wird nur weitergeleitet und nie gespeichert.',
   enable: 'Spracheingabe aktivieren',
   enableHint: 'Wenn aus, zeigt das Telefon keine Sprachtaste und die Erkennungs-API lehnt Anfragen ab.',
@@ -254,6 +270,8 @@ const DE: Copy = {
 const ES: Copy = {
   ...EN,
   title: 'Entrada de voz',
+  back: 'Volver',
+  optional: 'opcional',
   subtitle: 'El reconocimiento se hace en el ordenador: el teléfono solo graba y muestra texto, el audio solo se transmite y nunca se guarda.',
   enable: 'Activar entrada de voz',
   enableHint: 'Si está desactivado, el teléfono no muestra el botón de voz y la API de reconocimiento rechaza las peticiones.',
@@ -287,6 +305,8 @@ const ES: Copy = {
 const FR: Copy = {
   ...EN,
   title: 'Saisie vocale',
+  back: 'Retour',
+  optional: 'facultatif',
   subtitle: "La reconnaissance se fait sur l'ordinateur : le téléphone ne fait qu'enregistrer et afficher, l'audio est seulement relayé, jamais stocké.",
   enable: 'Activer la saisie vocale',
   enableHint: 'Désactivée, le téléphone n’affiche pas le bouton vocal et l’API de reconnaissance refuse les requêtes.',
@@ -320,6 +340,8 @@ const FR: Copy = {
 const PT: Copy = {
   ...EN,
   title: 'Entrada de voz',
+  back: 'Voltar',
+  optional: 'opcional',
   subtitle: 'O reconhecimento é feito no computador: o telefone só grava e mostra texto, o áudio apenas é retransmitido e nunca é guardado.',
   enable: 'Ativar entrada de voz',
   enableHint: 'Quando desativado, o telefone não mostra o botão de voz e a API de reconhecimento recusa pedidos.',
@@ -353,6 +375,8 @@ const PT: Copy = {
 const RU: Copy = {
   ...EN,
   title: 'Голосовой ввод',
+  back: 'Назад',
+  optional: 'необязательно',
   subtitle: 'Распознавание выполняется на компьютере: телефон только записывает и показывает текст, аудио лишь передаётся и никогда не сохраняется.',
   enable: 'Включить голосовой ввод',
   enableHint: 'Если выключено, на телефоне нет кнопки голоса, а API распознавания отклоняет запросы.',
@@ -386,6 +410,8 @@ const RU: Copy = {
 const TR: Copy = {
   ...EN,
   title: 'Sesli giriş',
+  back: 'Geri',
+  optional: 'isteğe bağlı',
   subtitle: 'Tanıma bilgisayarda yapılır: telefon yalnızca kaydeder ve metni gösterir, ses yalnızca aktarılır, asla saklanmaz.',
   enable: 'Sesli girişi etkinleştir',
   enableHint: 'Kapalıyken telefonda ses düğmesi görünmez ve tanıma API’si istekleri reddeder.',

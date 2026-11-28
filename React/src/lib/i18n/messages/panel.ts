@@ -482,6 +482,7 @@ export const PAIRING: PanelMessages = {
     'panel.pairing.refreshQr': '刷新二维码',
     'panel.pairing.qrRefreshed': '二维码已刷新',
     'panel.pairing.openConfig': '网络配置',
+    'panel.voice.entry': '语音输入',
     'panel.pairing.checkNetwork': '检查网络',
   },
   'zh-Hant': {
@@ -518,6 +519,7 @@ export const PAIRING: PanelMessages = {
     'panel.pairing.refreshQr': '刷新 QR 碼',
     'panel.pairing.qrRefreshed': 'QR 碼已刷新',
     'panel.pairing.openConfig': '網路設定',
+    'panel.voice.entry': '語音輸入',
     'panel.pairing.checkNetwork': '檢查網路',
   },
   en: {
@@ -554,6 +556,7 @@ export const PAIRING: PanelMessages = {
     'panel.pairing.refreshQr': 'Refresh QR',
     'panel.pairing.qrRefreshed': 'QR code refreshed',
     'panel.pairing.openConfig': 'Network settings',
+    'panel.voice.entry': 'Voice input',
     'panel.pairing.checkNetwork': 'Check network',
   },
   ja: {
@@ -590,6 +593,7 @@ export const PAIRING: PanelMessages = {
     'panel.pairing.refreshQr': 'QR コードを更新',
     'panel.pairing.qrRefreshed': 'QR コードを更新しました',
     'panel.pairing.openConfig': 'ネットワーク設定',
+    'panel.voice.entry': '音声入力',
     'panel.pairing.checkNetwork': 'ネットワークを確認',
   },
   ko: {
@@ -626,6 +630,7 @@ export const PAIRING: PanelMessages = {
     'panel.pairing.refreshQr': 'QR 코드 새로 고침',
     'panel.pairing.qrRefreshed': 'QR 코드를 새로 고쳤습니다',
     'panel.pairing.openConfig': '네트워크 설정',
+    'panel.voice.entry': '음성 입력',
     'panel.pairing.checkNetwork': '네트워크 확인',
   },
   de: {
@@ -662,6 +667,7 @@ export const PAIRING: PanelMessages = {
     'panel.pairing.refreshQr': 'QR-Code erneuern',
     'panel.pairing.qrRefreshed': 'QR-Code erneuert',
     'panel.pairing.openConfig': 'Netzwerkeinstellungen',
+    'panel.voice.entry': 'Spracheingabe',
     'panel.pairing.checkNetwork': 'Netzwerk prüfen',
   },
   es: {
@@ -698,6 +704,7 @@ export const PAIRING: PanelMessages = {
     'panel.pairing.refreshQr': 'Renovar código QR',
     'panel.pairing.qrRefreshed': 'Código QR renovado',
     'panel.pairing.openConfig': 'Ajustes de red',
+    'panel.voice.entry': 'Entrada de voz',
     'panel.pairing.checkNetwork': 'Comprobar la red',
   },
   fr: {
@@ -734,6 +741,7 @@ export const PAIRING: PanelMessages = {
     'panel.pairing.refreshQr': 'Actualiser le code QR',
     'panel.pairing.qrRefreshed': 'Code QR actualisé',
     'panel.pairing.openConfig': 'Réglages réseau',
+    'panel.voice.entry': 'Saisie vocale',
     'panel.pairing.checkNetwork': 'Vérifier le réseau',
   },
   pt: {
@@ -770,6 +778,7 @@ export const PAIRING: PanelMessages = {
     'panel.pairing.refreshQr': 'Atualizar código QR',
     'panel.pairing.qrRefreshed': 'Código QR atualizado',
     'panel.pairing.openConfig': 'Configurações de rede',
+    'panel.voice.entry': 'Entrada de voz',
     'panel.pairing.checkNetwork': 'Verificar a rede',
   },
   ru: {
@@ -806,6 +815,7 @@ export const PAIRING: PanelMessages = {
     'panel.pairing.refreshQr': 'Обновить QR-код',
     'panel.pairing.qrRefreshed': 'QR-код обновлён',
     'panel.pairing.openConfig': 'Настройки сети',
+    'panel.voice.entry': 'Голосовой ввод',
     'panel.pairing.checkNetwork': 'Проверить сеть',
   },
   tr: {
@@ -839,6 +849,7 @@ export const PAIRING: PanelMessages = {
     'panel.pairing.refreshQr': 'QR kodunu yenile',
     'panel.pairing.qrRefreshed': 'QR kodu yenilendi',
     'panel.pairing.openConfig': 'Ağ ayarları',
+    'panel.voice.entry': 'Sesli giriş',
     'panel.pairing.checkNetwork': 'Ağı kontrol et',
   },
 }

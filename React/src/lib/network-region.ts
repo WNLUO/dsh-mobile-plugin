@@ -33,8 +33,13 @@ export function defaultRegionOf(language: string, timeZone?: string): NetworkReg
 /** 地区下的服务商。国内现在只有 ZeroNews，国际目前只有 Cloudflare。 */
 export type NetworkProvider = 'zeronews' | 'cloudflare'
 
-/** 面板当前停在哪一页。 */
-export type NetworkPage = 'home' | NetworkRegion | ProviderPage
+/**
+ * 面板当前停在哪一页。
+ *
+ * `voice` 是「语音输入」这一页：它不属于网络配置那一组（`isNetworkPage` 只用于网络那几页的
+ * 判断，这一页自己按不在这条线上处理），但一样靠地址栏 hash 记住，刷新与前进后退都留在原页。
+ */
+export type NetworkPage = 'home' | NetworkRegion | ProviderPage | 'voice'
 
 /** 服务商页的页面标识（地区/服务商）。写得实一点，别让类型放开到「国内 + Cloudflare」这种不存在的组合。 */
 export type ProviderPage = 'cn/zeronews' | 'global/cloudflare'
@@ -51,6 +56,7 @@ const PAGE_PATHS: Record<Exclude<NetworkPage, 'home'>, string> = {
   global: 'network/global',
   'cn/zeronews': 'network/cn/zeronews',
   'global/cloudflare': 'network/global/cloudflare',
+  voice: 'voice',
 }
 
 const PATH_PAGES = new Map(Object.entries(PAGE_PATHS).map(([page, path]) => [path, page as NetworkPage]))
@@ -69,7 +75,7 @@ export function hashOfPage(page: NetworkPage): string {
 
 /** 这一页是不是网络配置那一组（主配置页、地区页、服务商页都算）。 */
 export function isNetworkPage(page: NetworkPage): boolean {
-  return page !== 'home'
+  return page !== 'home' && page !== 'voice'
 }
 
 /** 服务商页 → 它所属的地区页（「返回」回这一层，不是直接回主配置页）。 */
