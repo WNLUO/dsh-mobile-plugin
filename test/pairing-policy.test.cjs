@@ -1,8 +1,11 @@
+// 2026-11-30：需求变为不接老配对——六位码入口不再受理，断言按新口径收紧。
 'use strict'
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const { EventEmitter } = require('node:events')
 const { evaluate, normalize, hostPlatform, DEFAULT_POLICY } = require('../lib/relay/pairing-policy.js')
+const { createPairHandler, resetPairLocks } = require('../lib/mobile/pairing.js')
 
 test("'code' approves once the transport has already verified the pairing code", () => {
   const decision = evaluate('code', { name: 'iPhone', ip: '203.0.113.7' })
@@ -69,4 +72,53 @@ test('the host platform is a bare platform identifier the phone can switch on', 
   const decision = evaluate('code', { name: 'iPhone', platform: 'ios' })
   assert.equal(decision.device, 'iPhone')
   assert.notEqual(platform, 'ios')
+})
+
+function fakeRes() {
+  return {
+    status: 0,
+    body: null,
+    headers: {},
+    setHeader(k, v) { this.headers[k] = v },
+    writeHead(status) { this.status = status },
+    end(raw) { try { this.body = JSON.parse(String(raw)) } catch { this.body = raw } },
+  }
+}
+
+function fakeReq(payload) {
+  const req = new EventEmitter()
+  req.headers = {}
+  req.socket = { remoteAddress: '10.0.0.1' }
+  req.setEncoding = () => {}
+  process.nextTick(() => {
+    req.emit('data', JSON.stringify(payload))
+    req.emit('end')
+  })
+  return req
+}
+
+// 需求变为不接老配对：无 proto 的六位码入口会新产生明文会话，关掉；带 proto 的旧图仍按
+// 「已过期、重扫当前二维码」收口。两条路都不签发凭据。
+test('六位码入口不再受理，只让重扫当前二维码，不签发', async () => {
+  const state = { instanceId: 'policy-pair', pairingCode: '123456', lanSecret: 'x'.repeat(64), pairingPolicy: 'code' }
+  let issued = 0
+  const handler = createPairHandler({
+    state,
+    core: {},
+    credentials: { issue: () => { issued += 1; return { deviceId: 'd', credential: 'c', expiresAt: 1 } } },
+    pairingApproval: { evaluate, hostPlatform },
+    log: () => {},
+  })
+  for (const [body, code] of [
+    [{ code: '123456', device: { deviceId: 'old-phone' } }, 'pairing-code-retired'],
+    [{ code: '123456', proto: 1, device: { deviceId: 'stale-qr' } }, 'legacy-pairing-retired'],
+  ]) {
+    resetPairLocks()
+    const res = fakeRes()
+    await handler(fakeReq(body), res)
+    assert.equal(res.status, 400)
+    assert.equal(res.body.code, code)
+    assert.match(String(res.body.error), /重新扫/)
+  }
+  assert.equal(issued, 0, '拒绝的形状不许签发任何凭据')
 })

@@ -1,3 +1,4 @@
+// 2026-11-30：需求变为不接老权限缺省——有记录缺权限位不再当全权，断言按新口径收紧。
 'use strict';
 // 电脑专用加密协议不借手机权限表授予完整网页能力。
 
@@ -7,8 +8,8 @@
  * 这一组钉的是「只收紧不放开」的四条底线：
  *  1. 权限位集合 / 档位 / 依赖闭包的定义（lib/mobile/permissions.js 是唯一真源）；
  *  2. 移动路由**全部**被分类（漏一条就会 fail-closed 或开洞）；
- *  3. guarded 真的按位拦截：缺位回 403 permission-denied，老记录（无 permissions）/ BASE 放行，
- *     未分类路由 fail-closed；
+ *  3. guarded 真的按位拦截：缺位回 403 permission-denied，无记录（升级前 HMAC）/ BASE 放行，
+ *     有记录却缺权限位按「没给」处理，未分类路由 fail-closed；
  *  4. 凭据库：签发能带 permissions、listDevices 能显示、setDevicePermissions 改全部活记录，
  *     以及手机自助降档只能收窄、不能提权。
  *
@@ -51,13 +52,14 @@ test('依赖闭包：写依赖读、输入依赖看，缺依赖能报出来', ()
   assert.deepEqual(P.missingDependencies(['view']), []);
 });
 
-test('hasPermission：缺字段=全权，空数组=什么都不给，老记录/无记录放行', () => {
+// 需求变为不接老权限缺省：库里有记录的凭据启动时已补成显式权限，缺位不再隐式全权。
+test('hasPermission：缺字段/ null 不再全权，空数组=什么都不给，无记录仍放行', () => {
   assert.equal(P.hasPermission({ permissions: ['view'] }, 'view'), true);
   assert.equal(P.hasPermission({ permissions: ['view'] }, 'files.write'), false);
-  assert.equal(P.hasPermission({}, 'files.write'), true, '缺 permissions = 全权');
-  assert.equal(P.hasPermission({ permissions: null }, 'files.write'), true, 'null = 全权');
+  assert.equal(P.hasPermission({}, 'files.write'), false, '需求变为不接老权限缺省：缺 permissions 按没给');
+  assert.equal(P.hasPermission({ permissions: null }, 'files.write'), false, 'null 同样按没给');
   assert.equal(P.hasPermission({ permissions: [] }, 'view'), false, '空数组 = 明确什么都不给');
-  assert.equal(P.hasPermission(null, 'files.write'), true, '无记录（升级前 HMAC）= 全权');
+  assert.equal(P.hasPermission(null, 'files.write'), true, '无记录（升级前 HMAC）仍是验签兜底，放全权');
   assert.equal(P.hasPermission({ permissions: [] }, null), true, 'BASE 路由不需要权限位');
 });
 
@@ -182,17 +184,20 @@ test('守卫：有该位就放行到 handler', async () => {
   assert.equal(res.body.ok, true);
 });
 
-test('守卫：老记录（无 permissions）与空数组的差别', async () => {
+test('守卫：老记录缺权限位不再全权，空数组仍是什么都不给', async () => {
   let reached = 0;
   const handler = async (_c, _q, res) => { reached += 1; res.writeHead(200); res.end('{"ok":true}'); };
-  // 缺字段 = 全权 → 放行
-  await makeGuard({})(handler)({ headers: {}, method: 'POST', url: '/api/mobile/v1/file/create' }, fakeRes());
-  assert.equal(reached, 1);
+  // 需求变为不接老权限缺省：有记录却没 permissions，按没给处理 → 403。
+  const legacy = fakeRes();
+  await makeGuard({})(handler)({ headers: {}, method: 'POST', url: '/api/mobile/v1/file/create' }, legacy);
+  assert.equal(legacy.status, 403);
+  assert.equal(legacy.body.error.code, 'permission-denied');
+  assert.equal(reached, 0);
   // 空数组 = 什么都不给 → 403
   const res = fakeRes();
   await makeGuard({ permissions: [] })(handler)({ headers: {}, method: 'POST', url: '/api/mobile/v1/file/create' }, res);
   assert.equal(res.status, 403);
-  assert.equal(reached, 1);
+  assert.equal(reached, 0);
 });
 
 test('守卫：BASE 路由即使空数组也放行（收窄不能变砖）', async () => {

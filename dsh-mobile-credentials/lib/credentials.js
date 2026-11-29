@@ -1,3 +1,4 @@
+// 2026-11-30：需求变为不接老权限缺省——缺权限位的老记录加载时补成显式全权并落盘。
 // 2026-11-29：不再记录局域网发现能力。
 'use strict';
 // 安装包身份（包名 / 构建号 / 渠道）随设备记录存下，AI 反馈提交要从这里取（2026-11-18）。
@@ -49,6 +50,12 @@ const PRUNE_GRACE_MS = 30 * 24 * 3600 * 1000;
 const HISTORY_RETENTION_MS = PRUNE_GRACE_MS;
 /** 剩余有效期超过这个比例就不续期：滑动续期只在过掉一半之后发生。 */
 const RENEW_BELOW_RATIO = 0.5;
+/** 补齐老凭据缺位用的显式全权。凭据库两代布局都可能被单独拷走，不能反向 require 插件的
+ *  权限表；这一份与 `lib/mobile/permissions.js` 的 ALL_PERMISSIONS 逐字对齐。 */
+const FULL_PERMISSIONS = Object.freeze([
+  'view', 'files.read', 'input', 'dispatch', 'approve', 'operate',
+  'files.write', 'transfer', 'manage', 'config',
+]);
 /** 设备元信息的落盘截断长度。名字 64 够放「某某的 iPhone 15 Pro Max」；其余是系统版本、 */
 /** App 版本这类短标识，来源是手机自填，长度不可信。 */
 const NAME_MAX = 64;
@@ -102,13 +109,18 @@ function readFromDisk() {
   } catch {
     records = [];
   }
-  // 权限档位已移除：所有设备一律全权。老记录若还带 `permissions` 子集，读到就抹掉
-  //（缺 `permissions` = 全权，与权限判定口径一致），下一次写盘即成全权。
+  // 需求变为不接老权限缺省：库里有记录却缺权限位，加载时补成显式全权（隐式全权变显式，
+  // 权限不变）；已有显式权限的记录原样保留。补完写回盘上，运行时不再靠「缺位即全权」兜底。
+  let backfilled = false;
   for (const record of records) {
-    if (Object.prototype.hasOwnProperty.call(record, 'permissions')) delete record.permissions;
+    if (!Array.isArray(record.permissions)) {
+      record.permissions = FULL_PERMISSIONS.slice();
+      backfilled = true;
+    }
   }
   stamp = statOf();
   rebuildIndex();
+  if (backfilled && !readOnly) save();
 }
 
 /** 第一次用到时读一次盘。之后是否重读由 `refresh()` 按文件指纹决定。 */

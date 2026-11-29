@@ -1,3 +1,4 @@
+// 2026-11-30：需求变为不接老权限缺省——老记录缺位补成显式，已有显式权限原样保留。
 'use strict';
 // 电脑网页授权必须落盘且可撤销；普通手机凭据不能被默认提升为电脑授权。
 const test = require('node:test');
@@ -17,8 +18,8 @@ test('电脑网页能力独立落盘，权限调整会收回它，手机签发�
   });
   credentials.resetForTest();
   assert.equal(credentials.find(desktop.credential, 'A').remoteWeb, true);
-  // 权限档位已移除：记录不再带 `permissions`（缺省即全权），老记录读到也会被抹掉。
-  assert.equal(credentials.find(desktop.credential, 'A').permissions, undefined);
+  // 需求变为不接老权限缺省：加载时不再 delete 显式权限，缺位的才补成显式全权。
+  assert.deepEqual(credentials.find(desktop.credential, 'A').permissions, [], '显式权限原样保留');
   assert.deepEqual(credentials.listDevices('A').map(row => row.deviceId), ['phone']);
   assert.equal(credentials.activeDigests('A').length, 1, '电脑网页凭据不授予手机镜像读取');
   assert.deepEqual(credentials.listRemoteComputers('A').map(row => row.deviceId), ['B']);

@@ -1,3 +1,4 @@
+// 2026-11-30：需求变为不接老配对——六位码入口关掉，配对断言改走带票据的密文形状。
 'use strict'
 
 /**
@@ -7,7 +8,7 @@
  * 路由比对无法证明的三件事：
  *   1. 未出示凭据的请求一律拿一个不带身份信息的 JSON 404，**不给任何网页、也不给产品身份**
  *      —— 浏览器导航也一样，手机端只有 App 一条路；出示了凭据才回可识别的原因；
- *   2. `deny` 策略下「配对码错误」与「码对但被桌面端拒绝」返回完全一样的响应，配对码不可
+ *   2. `deny` 策略下「解不开票据」与「票据对但被桌面端拒绝」返回完全一样的响应，授权结果不可
  *      被逐位探测；
  *   3. 三条 App 侧鉴权路径（Bearer 宿主令牌 / dsh_lan cookie / dshc_ 设备凭据）都能打通到
  *      宿主，且设备凭据被吊销后立即失效。
@@ -39,6 +40,15 @@ const SECRET = 'lan-e2e-secret-0123456789'
 const LAN_PORT = Number(process.env.LAN_E2E_PORT || 18731)
 /** 手机同 Wi-Fi 直连时发给代理的 Host：与缺陷工单里的局域网地址同一形态。 */
 const PHONE_LAN_HOST = `192.168.31.143:${LAN_PORT}`
+
+/** 组一份协议 v2 的加密配对请求（模拟手机扫到带票据的二维码）。 */
+function sealedPairBody(device, deviceKey = Buffer.alloc(32, 7).toString('base64url')) {
+  const pairKey = e2ee.derivePairKey(Buffer.from(TICKET, 'base64url'), INSTANCE)
+  const sealed = e2ee.seal(pairKey, Buffer.from(JSON.stringify({
+    deviceKey, keyId: '0011223344556677', device,
+  }), 'utf8'), e2ee.pairAad(INSTANCE))
+  return { instanceId: INSTANCE, sealed: sealed.toString('base64') }
+}
 
 /** 假宿主：记录每个请求看到的 URL、Authorization 与 Host，用于验证代理透传与令牌替换。 */
 function startUpstream() {
@@ -174,30 +184,32 @@ const leaksIdentity = (res) => /dsh|token|授权|配对|插件|移动/i.test(res
     assert.equal(badCredential.status, 401, '出示了无效凭据仍必须是 401')
     assert.equal(JSON.parse(badCredential.body).error?.code, 'unauthorized', '原因要能认出来')
 
-    // 3. 配对码位数不符 → 400
+    // 3. 需求变为不接老配对：无 sealed 的六位码入口直接拒，回 400 并让重扫当前二维码。
     const malformed = await call(LAN_PORT, {
       method: 'POST', path: '/__lan_pair',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code: '12' }),
     })
     assert.equal(malformed.status, 400)
+    assert.equal(JSON.parse(malformed.body).code, 'pairing-code-retired')
+    assert.match(JSON.parse(malformed.body).error, /重新扫/)
 
-    // 4. 错误配对码 → 401
-    const wrongCode = await call(LAN_PORT, {
+    // 4. 解不开的票据 → 401（与「桌面端拒绝」同形，不给探测空间）
+    const badTicket = await call(LAN_PORT, {
       method: 'POST', path: '/__lan_pair',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code: '000000' }),
+      body: JSON.stringify({ instanceId: INSTANCE, sealed: 'not-a-sealed-payload' }),
     })
-    assert.equal(wrongCode.status, 401)
+    assert.equal(badTicket.status, 401)
 
-    // 5. 配对码正确但桌面端拒绝 → 与「配对码错误」完全相同的响应（不可探测）
+    // 5. 票据解得开但桌面端拒绝 → 与「解不开票据」完全相同的响应（不可探测）
     const denied = await call(LAN_PORT, {
       method: 'POST', path: '/__lan_pair',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code: CODE, device: { name: '测试手机', platform: 'ios' } }),
+      body: JSON.stringify(sealedPairBody({ name: '测试手机', platform: 'ios' })),
     })
-    assert.equal(denied.status, 401, 'deny 策略下正确配对码也应 401')
-    assert.equal(denied.body, wrongCode.body, '两种失败必须无法通过响应区分')
+    assert.equal(denied.status, 401, 'deny 策略下票据再对也应 401')
+    assert.equal(denied.body, badTicket.body, '两种失败必须无法通过响应区分')
     assert.deepEqual(
       Object.keys(denied.headers).filter((k) => k === 'set-cookie'),
       [],
@@ -254,10 +266,15 @@ const leaksIdentity = (res) => /dsh|token|授权|配对|插件|移动/i.test(res
     const paired = await call(LAN_PORT, {
       method: 'POST', path: '/__lan_pair',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code: CODE, device: { name: '测试手机', platform: 'ios', osVersion: '17.4' } }),
+      body: JSON.stringify(sealedPairBody(
+        { name: '测试手机', platform: 'ios', osVersion: '17.4' },
+        Buffer.alloc(32, 11).toString('base64url'),
+      )),
     })
     assert.equal(paired.status, 200)
-    const grant = JSON.parse(paired.body)
+    const grant = JSON.parse(
+      e2ee.open(pairKey, Buffer.from(JSON.parse(paired.body).sealed, 'base64'), e2ee.pairAad(INSTANCE)).toString('utf8'),
+    )
     assert.equal(grant.ok, true)
     assert.equal(grant.instanceId, INSTANCE)
     // §3.2 的 T1 口径：token / cookie / deviceCredential 是**同一枚**每设备凭据，
@@ -265,16 +282,13 @@ const leaksIdentity = (res) => /dsh|token|授权|配对|插件|移动/i.test(res
     // 服务端按整串哈希查库，不解析它。
     assert.equal(grant.token, grant.deviceCredential, 'token 与 deviceCredential 必须是同一枚')
     assert.equal(grant.cookie, `dsh_lan=${grant.deviceCredential}`, 'cookie 也是同一枚')
-    assert.ok(
-      String(paired.headers['set-cookie'] && paired.headers['set-cookie'][0] || '').startsWith('dsh_lan='),
-      '明文老路照旧用 Set-Cookie 下发',
-    )
+    assert.equal(paired.headers['set-cookie'], undefined, '密文回包不该再下发明文 Set-Cookie')
     assert.equal(grant.token.split('.')[0], INSTANCE, '第一段是实例号（老 App 靠它补路由键）')
     assert.equal(grant.token.split('.').length, 3, '保留三段形状')
     assert.ok(grant.credentialExpiresAt > Date.now(), '到期时间来自记录')
     assert.ok(grant.deviceId, '应返回 deviceId')
-    assert.equal(approvedDevices[0]?.name, '测试手机', '设备元数据应送达宿主授权回调')
-    assert.equal(approvedDevices[0]?.platform, 'ios')
+    assert.ok(approvedDevices.some((d) => d.name === '测试手机'), '设备元数据应送达宿主授权回调')
+    assert.ok(approvedDevices.some((d) => d.platform === 'ios'))
 
     // 7. App 主路径：Bearer 宿主令牌 + cookie（authHeaders 同时带两者，与中转态一致）
     const appHeaders = {

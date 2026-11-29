@@ -1,3 +1,4 @@
+// 2026-11-30：需求变为不接外部组件老形状，助手事件缺 peerKey 丢弃、密钥不齐抛错。
 // 身份重启、空状态与单 peer 收尾的真实 IPC 守卫。
 'use strict';
 
@@ -90,17 +91,27 @@ test('一台电脑接多台手机之后，事件里的 peerKey 要能穿过来�
   assert.equal(state.peerKey, 'phone-a');
 });
 
-test('peerKey 是**可选**的：老助手两种事件都不带，照旧要能穿过来', async () => {
-  // 助手是可选依赖、版本也会落后。为了多台而把 `peerKey` 做成必填，等于把老助手整条
-  // IPC 当场变成哑的；所以这两种形状都得认。
+test('需求变为不接外部组件老形状：不带 peerKey 的 p2p 事件要丢弃，不再猜落点', async () => {
+  // 老助手的事件没有 peerKey，早先退回「最近会合那台 / 匿名槽」。现在缺标识就丢，
+  // 插件不会把老助手的状态路由到哪台手机。
   const ready = await firstEvent({ event: 'p2pReady', url: 'http://x', candidates: [] }, 'p2pReady');
-  assert.ok(ready, '不带 peerKey 的老形状也要穿过来');
-  assert.equal(ready.peerKey, undefined);
+  assert.equal(ready, undefined, '缺 peerKey 的 p2pReady 必须丢掉');
 
   const state = await firstEvent({
     event: 'p2pStatus', running: true, url: 'http://x', path: 'waiting', active: false, detail: '', candidates: [],
   }, 'p2pStatus');
-  assert.ok(state, '不带 peerKey 的老形状也要穿过来');
+  assert.equal(state, undefined, '缺 peerKey 的 p2pStatus 必须丢掉');
+
+  const stopped = await firstEvent({ event: 'p2pStopped' }, 'p2pStopped');
+  assert.equal(stopped, undefined, '缺 peerKey 的 p2pStopped 必须丢掉');
+});
+
+test('需求变为不接外部组件老形状：密码学桥缺私钥 / 公钥必须抛错，不写空实现', async () => {
+  const host = createTailcatHost({ localPort: 12345, resolve: () => 'helper' });
+  assert.throws(() => host.startP2P({ privateKey: `privkey:${'a'.repeat(64)}` }), /公钥或私钥缺失/);
+  assert.throws(() => host.startP2P({ peerKey: 'phone-a' }), /公钥或私钥缺失/);
+  assert.throws(() => host.stopP2P(), /缺少对端公钥/);
+  await host.close();
 });
 
 test('给这两个事件开的口子不能变成「什么都收」（别的键照旧算脏数据）', async () => {
@@ -127,7 +138,7 @@ function processFixture() {
   return proc;
 }
 
-test('重启使用存储当前身份和名单，单peer停止带公钥且空状态能穿过', async t => {
+test('重启使用存储当前身份和名单，单peer停止带公钥，老空状态被丢弃', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const children = [];
   const events = [];
@@ -147,9 +158,10 @@ test('重启使用存储当前身份和名单，单peer停止带公钥且空状�
   host.stopP2P('phone-b');
   assert.deepEqual(children[1].commands.at(-1), { command: 'p2pStop', p2pPeerKey: 'phone-b' });
   children[1].reply({ event: 'p2pStopped', peerKey: 'phone-b' });
+  // 需求变为不接外部组件老形状：老助手只回 running:false 的空状态不再补齐，整条丢。
   children[1].reply({ event: 'p2pStatus', running: false });
   assert.ok(events.some(event => event.event === 'p2pStopped' && event.peerKey === 'phone-b'));
-  assert.deepEqual(events.at(-1), { event: 'p2pStatus', running: false, url: '', path: 'unknown', active: false, detail: '', candidates: [] });
+  assert.equal(events.some(event => event.event === 'p2pStatus'), false, '缺 peerKey 的 p2pStatus 不穿过来');
   await host.close();
 });
 

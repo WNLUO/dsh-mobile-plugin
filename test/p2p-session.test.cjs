@@ -1,3 +1,4 @@
+// 2026-11-30：需求变为不接外部组件老形状，助手事件缺 peerKey 一律丢弃，断言同步改。
 // 装配缺少端口时结束等待并报告实际不可用原因。
 // 需求已确认：P2P 入口始终独立于局域网监听。
 'use strict';
@@ -80,8 +81,8 @@ test('拉起隧道：按手机报上来的公钥与候选发命令', async () =>
     phonePublicKey: 'phone-public-key',
     candidates: ['203.0.113.1:5000'], localCandidates: ['10.0.0.2:5000'],
   });
-  // 助手回一句「起来了」。
-  session._event({ event: 'p2pReady', url: 'http://10.99.0.1:48950' });
+  // 助手回一句「起来了」（新版事件带手机公钥，缺了进程层就丢）。
+  session._event({ event: 'p2pReady', peerKey: 'phone-public-key', url: 'http://10.99.0.1:48950' });
   const reply = await pending;
 
   assert.equal(reply.ok, true);
@@ -188,39 +189,32 @@ test('一对多：事件按 peerKey 落到各自那一格，互不覆盖', async
   assert.equal(roster.get('phone-b').url, 'http://b');
 });
 
-test('老助手的事件里没有 peerKey：退回最近那个对端，不许崩', async () => {
-  // 助手是可选依赖、也可能是旧版本。新插件配上老助手必须照常能用 —— 老助手一条进程
-  // 只有一条隧道，事件里不带公钥，所以只能按「最近会合的那台」落。
+test('需求变为不接外部组件老形状：缺 peerKey 的事件丢弃，不退回最近会合那台', async () => {
   const { session, saved } = makeSession({ [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub' });
   const pending = session.open({ phonePublicKey: 'phone-a', candidates: [] });
+  // 老助手形状：事件不带公钥。新要求是直接丢，不猜最近那台、也不落匿名槽。
   session._event({ event: 'p2pReady', url: 'http://x', candidates: [] });
-  const reply = await pending;
-  assert.equal(reply.ok, true, '不带 peerKey 的 p2pReady 必须照样能唤醒会合');
-  assert.equal(reply.url, 'http://x');
-
+  let settled = false;
+  pending.then(() => { settled = true; });
+  await Promise.resolve();
+  assert.equal(settled, false, '缺 peerKey 的 p2pReady 不能唤醒会合');
   session._event({ event: 'p2pStatus', running: true, url: 'http://x', path: 'direct', active: true, detail: '' });
-  const status = session.status();
-  assert.equal(status.path, 'direct', '不带 peerKey 的状态要落到最近会合那台上');
-  assert.equal(status.peers.length, 1);
-  assert.equal(status.peers[0].peerKey, 'phone-a');
+  assert.equal(session.status().ready, false, '缺 peerKey 的状态不能落到最近会合那台');
+  assert.equal(session.status().peers.some((item) => !item.peerKey), false, '不落匿名槽');
+  // 带公钥的同一条事件才被认领。
+  session._event({ event: 'p2pReady', peerKey: 'phone-a', url: 'http://x', candidates: [] });
+  assert.equal((await pending).url, 'http://x');
   assert.equal(saved[STATE.peerKey], 'phone-a');
 });
 
-test('老助手报收尾（没有 peerKey）是「全停了」；新助手只收掉那一台', async () => {
+test('需求变为不接外部组件老形状：缺 peerKey 的收尾不再按「全停了」清掉所有台', () => {
   const { session } = makeSession({ [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub' });
   session._event({ event: 'p2pReady', peerKey: 'phone-a', url: 'http://a', candidates: [] });
   session._event({ event: 'p2pReady', peerKey: 'phone-b', url: 'http://b', candidates: [] });
-
-  // 新助手：停一台不动别的。
+  session._event({ event: 'p2pStopped' }); // 老助手「全停了」形状：丢。
+  assert.deepEqual(session.status().peers.map((item) => item.peerKey), ['phone-b', 'phone-a'], '缺标识的收尾不能清掉任何一台');
   session._event({ event: 'p2pStopped', peerKey: 'phone-a' });
-  let status = session.status();
-  assert.deepEqual(status.peers.map((item) => item.peerKey), ['phone-b'], '只收掉报上来的那台');
-
-  // 老助手：一条进程一条隧道，回的就是全停。
-  session._event({ event: 'p2pStopped' });
-  status = session.status();
-  assert.equal(status.ready, false);
-  assert.deepEqual(status.peers, [], '不带 peerKey 的收尾按「全停了」处理');
+  assert.deepEqual(session.status().peers.map((item) => item.peerKey), ['phone-b'], '带公钥只收掉那一台');
 });
 
 test('被复用判据挡下的那一台不许改盘上的对端公钥（落盘在复用判定之后）', async () => {
@@ -270,7 +264,7 @@ test('同一台手机、候选一模一样再来一次不重开（别每分钟�
     candidates: ['203.0.113.1:5000', '203.0.113.2:5001'],
     localCandidates: ['10.0.0.2:5000'],
   });
-  session._event({ event: 'p2pReady', url: 'http://10.99.0.1:48950' });
+  session._event({ event: 'p2pReady', peerKey: 'phone-a', url: 'http://10.99.0.1:48950' });
   await first;
 
   const again = await session.open({
@@ -294,11 +288,11 @@ test('候选真的变了要重开（只听不打起来的隧道拿不到新候�
     [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub',
   });
   const first = session.open({ phonePublicKey: 'phone-a', candidates: [] });
-  session._event({ event: 'p2pReady', url: 'http://10.99.0.1:48950' });
+  session._event({ event: 'p2pReady', peerKey: 'phone-a', url: 'http://10.99.0.1:48950' });
   await first;
 
   const second = session.open({ phonePublicKey: 'phone-a', candidates: ['203.0.113.9:6000'] });
-  session._event({ event: 'p2pReady', url: 'http://10.99.0.1:48951', candidates: [] });
+  session._event({ event: 'p2pReady', peerKey: 'phone-a', url: 'http://10.99.0.1:48951', candidates: [] });
   await second;
 
   const starts = host.written.filter((item) => item.command === 'p2pStart');
@@ -310,7 +304,7 @@ test('状态如实反映「通没通」：打不通时 active 必须是假', asy
   const { session } = makeSession({
     [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub',
   });
-  session._event({ event: 'p2pStatus', running: true, url: 'http://x', path: 'failed', active: false, detail: '{"error":"nat-blocked"}' });
+  session._event({ event: 'p2pStatus', peerKey: 'phone-a', running: true, url: 'http://x', path: 'failed', active: false, detail: '{"error":"nat-blocked"}' });
   const status = session.status();
   assert.equal(status.ready, true);
   assert.equal(status.path, 'failed');
@@ -321,7 +315,7 @@ test('打通了 active 才是真', async () => {
   const { session } = makeSession({
     [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub',
   });
-  session._event({ event: 'p2pStatus', running: true, url: 'http://x', path: 'direct', active: true, detail: '' });
+  session._event({ event: 'p2pStatus', peerKey: 'phone-a', running: true, url: 'http://x', path: 'direct', active: true, detail: '' });
   const status = session.status();
   assert.equal(status.path, 'direct');
   assert.equal(status.active, true);
@@ -339,7 +333,7 @@ test('停掉之后状态回到「没在跑」', async () => {
   const { session } = makeSession({
     [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub',
   });
-  session._event({ event: 'p2pStatus', running: true, url: 'http://x', path: 'direct', active: true, detail: '' });
+  session._event({ event: 'p2pStatus', peerKey: 'phone-a', running: true, url: 'http://x', path: 'direct', active: true, detail: '' });
   await session.stop();
   const status = session.status();
   assert.equal(status.ready, false);
@@ -503,7 +497,7 @@ test('会合：手机的公钥要一层层交到会话，并落盘（电脑拿�
     [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub',
   });
   const pending = session.open({ phonePublicKey: phoneKey, candidates: ['198.51.100.7:51820'] });
-  session._event({ event: 'p2pReady', url: 'http://x', candidates: [] });
+  session._event({ event: 'p2pReady', peerKey: phoneKey, url: 'http://x', candidates: [] });
   await pending;
   assert.equal(saved[STATE.peerKey], phoneKey, '手机公钥必须落盘，进程重启后还得接着用');
   assert.equal(host.written.find((item) => item.command === 'p2pStart').peerKey, phoneKey);
@@ -529,14 +523,14 @@ test('会合：公钥形状不对一律不收（空白 / 太短 / 太长）', as
 test('会合与轮询各等对应操作回执，互不覆盖等待位', async () => {
   // PLUG-17/22：ready 只确认启动，status 只确认查询，不能用同一事件越过操作边界。
   const { session } = makeSession({ [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub' });
-  const pending = session.open({ candidates: [] });
+  const pending = session.open({ phonePublicKey: 'a', candidates: [] });
   let polled = false;
   const polling = session.refresh().then(value => { polled = true; return value; });
-  session._event({ event: 'p2pReady', url: 'http://127.0.0.1:1', candidates: ['1.2.3.4:5'] });
+  session._event({ event: 'p2pReady', peerKey: 'a', url: 'http://127.0.0.1:1', candidates: ['1.2.3.4:5'] });
   assert.equal((await pending).ok, true);
   await Promise.resolve();
   assert.equal(polled, false);
-  session._event({ event: 'p2pStatus', running: true, url: 'http://127.0.0.1:1', path: 'punching', candidates: [] });
+  session._event({ event: 'p2pStatus', peerKey: 'a', running: true, url: 'http://127.0.0.1:1', path: 'punching', candidates: [] });
   assert.equal((await polling).ok, true);
   await session.stop();
 });
@@ -555,8 +549,8 @@ test('起过一次之后 started 要变真（面板据此说「正在打洞」�
   const { session } = makeSession({
     [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub',
   });
-  const pending = session.open({ candidates: [] });
-  session._event({ event: 'p2pReady', url: 'http://x', candidates: [] });
+  const pending = session.open({ phonePublicKey: 'a', candidates: [] });
+  session._event({ event: 'p2pReady', peerKey: 'a', url: 'http://x', candidates: [] });
   await pending;
   assert.equal(session.status().started, true);
 });
@@ -573,7 +567,7 @@ test('会话：进程重启后能从盘上读回对端公钥（否则配不出�
     [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub', [STATE.peerKey]: 'phoneKeyFromDisk',
   });
   const pending = session.open({ candidates: ['198.51.100.7:51820'] });
-  session._event({ event: 'p2pReady', url: 'http://x', candidates: [] });
+  session._event({ event: 'p2pReady', peerKey: 'phoneKeyFromDisk', url: 'http://x', candidates: [] });
   await pending;
   assert.equal(host.written.find((item) => item.command === 'p2pStart').peerKey, 'phoneKeyFromDisk');
 });
@@ -744,14 +738,15 @@ test('总开关：显式开启才拉起助手并落盘，关掉停进程且状�
 });
 
 
-test('空状态清除全部旧peer，轮询合并等待且单peer停止不结束其他会合', async () => {
+test('需求变为不接外部组件老形状：空状态只清报上来的那台，轮询合并等待且单peer停止不结束其他会合', async () => {
   const { session, host } = makeSession({ [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub' });
   session.start();
   session._event({ event: 'p2pReady', peerKey: 'a', url: 'http://a', candidates: [] });
   const first = session.refresh(); const second = session.refresh();
   assert.equal(first, second);
   assert.equal(host.written.filter(row => row.command === 'p2pStatus').length, 1);
-  session._event({ event: 'p2pStatus', running: false });
+  // 需求变为不接外部组件老形状：老助手那条「不带 peerKey 的全停」已被丢弃，新版空状态带公钥。
+  session._event({ event: 'p2pStatus', peerKey: 'a', running: false });
   await first;
   assert.deepEqual(session.status().peers, []);
   const a = session.stopPeer('a');
@@ -765,7 +760,7 @@ test('空状态清除全部旧peer，轮询合并等待且单peer停止不结束
   await b; await session.stop();
 });
 
-test('旧空状态晚于新open登记时只结束查询，保留在飞候选并等ready', async () => {
+test('需求变为不接外部组件老形状：带公钥的旧空状态只结束查询，保留在飞候选并等ready', async () => {
   const { session, host } = makeSession({ [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub' });
   session.start();
   session._event({ event: 'p2pReady', peerKey: 'old', url: 'http://old', candidates: [] });
@@ -773,7 +768,7 @@ test('旧空状态晚于新open登记时只结束查询，保留在飞候选并�
   const request = { phonePublicKey: 'a', candidates: ['203.0.113.4:5000'], localCandidates: ['10.0.0.2:5000'] };
   let opened = false;
   const opening = session.open(request).then(reply => { opened = true; return reply; });
-  session._event({ event: 'p2pStatus', running: false });
+  session._event({ event: 'p2pStatus', peerKey: 'old', running: false });
   assert.equal((await polling).running, false);
   await Promise.resolve();
   assert.equal(opened, false);
@@ -792,14 +787,15 @@ test('旧空状态晚于新open登记时只结束查询，保留在飞候选并�
   await session.stop();
 });
 
-test('普通状态不能确认stop，停止只等对应peer的stopped', async () => {
+test('需求变为不接外部组件老形状：普通状态不能确认stop，停止只等对应peer的stopped', async () => {
   const { session } = makeSession({ [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub' });
   session.start();
   session._event({ event: 'p2pReady', peerKey: 'a', url: 'http://a', candidates: [] });
   let stopped = false;
   const stopping = session.stopPeer('a').then(reply => { stopped = true; return reply; });
   session._event({ event: 'p2pStatus', peerKey: 'a', running: true, url: 'http://a', path: 'direct', active: true });
-  session._event({ event: 'p2pStatus', running: false });
+  // 需求变为不接外部组件老形状：空状态必须带 peerKey，且别台的空状态不结束这台停止。
+  session._event({ event: 'p2pStatus', peerKey: 'b', running: false });
   session._event({ event: 'p2pStopped', peerKey: 'b' });
   await Promise.resolve();
   assert.equal(stopped, false);
@@ -861,14 +857,14 @@ test('超时启动迟到ready不能完成下一候选，停止边界后才发下
   await session.stop();
 });
 
-test('启动与停止都超时后，助手空状态触发重试边界，再次会合可自愈', async t => {
+test('需求变为不接外部组件老形状：启动与停止都超时后，带公钥的空状态触发重试边界，再次会合可自愈', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { session, host } = makeSession({ [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub' });
   const first = session.open({ phonePublicKey: 'a', candidates: [] });
   t.mock.timers.tick(10000);
   assert.equal(await first, null);
   t.mock.timers.tick(10000);
-  session._event({ event: 'p2pStatus', running: false });
+  session._event({ event: 'p2pStatus', peerKey: 'a', running: false });
   assert.equal(host.written.filter(row => row.command === 'p2pStop' && row.peerKey === 'a').length, 2);
   const retried = session.open({ phonePublicKey: 'a', candidates: ['203.0.113.9:5000'] });
   let completed = false; retried.then(() => { completed = true; });

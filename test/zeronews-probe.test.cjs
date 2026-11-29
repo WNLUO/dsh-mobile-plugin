@@ -1,3 +1,4 @@
+// 2026-11-30：需求变为不接外部组件老形状，断言改为拒绝老响应并提示升级。
 // ZeroNews 本地 API 读取：只认 active 的 HTTPS 隧道，读不到如实说，绝不建隧道/碰账号。
 'use strict';
 
@@ -54,25 +55,27 @@ test('extractEndpoints 认官方 data.items 形状', () => {
   assert.deepEqual(extractEndpoints(payload), ['https://a.takin.cc']);
 });
 
-test('extractEndpoints 认裸数组与 endpoints 字段，并去重', () => {
-  assert.deepEqual(
-    extractEndpoints([
-      { type: 'HTTPS', status: 'active', domain: 'a.takin.cc' },
-      { type: 'HTTPS', status: 'active', domain: 'a.takin.cc/' },
-    ]),
-    ['https://a.takin.cc'],
-  );
-  assert.deepEqual(
-    extractEndpoints({ endpoints: [{ status: 'active', public_url: 'https://d.takin.cc' }] }),
-    ['https://d.takin.cc'],
-  );
+test('需求变为不接外部组件老形状：裸数组与 endpoints / public_url 老字段一律拒绝', () => {
+  assert.throws(() => extractEndpoints([
+    { type: 'HTTPS', status: 'active', domain: 'a.takin.cc' },
+  ]), /升级客户端/);
+  assert.throws(() => extractEndpoints({ endpoints: [{ status: 'active', public_url: 'https://d.takin.cc' }] }), /升级客户端/);
+  assert.throws(() => extractEndpoints({ code: 200, data: { items: [{ type: 'HTTPS', status: 'active', public_url: 'https://d.takin.cc' }] } }), /升级客户端/);
 });
 
-test('extractEndpoints 对空/异常输入回空清单，不抛', () => {
-  assert.deepEqual(extractEndpoints(null), []);
-  assert.deepEqual(extractEndpoints({}), []);
-  assert.deepEqual(extractEndpoints({ data: { items: 'not-array' } }), []);
-  assert.deepEqual(extractEndpoints({ data: { items: [null, 3, 'x'] } }), []);
+test('需求变为不接外部组件老形状：形状不对就报错，不再回空清单', () => {
+  assert.throws(() => extractEndpoints(null), /升级客户端/);
+  assert.throws(() => extractEndpoints({}), /升级客户端/);
+  assert.throws(() => extractEndpoints({ data: { items: 'not-array' } }), /升级客户端/);
+  assert.deepEqual(extractEndpoints({ code: 200, data: { items: [null, 3, 'x'] } }), [], '新版形状里的非对象条目照旧跳过');
+});
+
+test('readZeroNewsEndpoints 读到老格式：available=true 但报错提示升级，不当空隧道清单', async () => {
+  const res = await readZeroNewsEndpoints({ fetchImpl: fetchJson({ endpoints: [{ status: 'active', domain: 'a.takin.cc' }] }) });
+  assert.equal(res.ok, false);
+  assert.equal(res.available, true);
+  assert.deepEqual(res.urls, []);
+  assert.match(res.error, /升级客户端/);
 });
 
 test('readZeroNewsEndpoints 从默认地址读，返回可用地址', async () => {

@@ -1,8 +1,9 @@
+// 2026-11-30：需求变为不接外部组件老形状，status 假体只报 connected，老 running 字段单独测拒绝。
 // 2026-11-29：CLI 统一追加 --workdir，假体断言同步钉住这个参数（普通用户不再落到 /etc/zeronews）。
 // 2026-11-29：本地判活守卫：attach 的客户端静默退出靠本机 healthz 发现，不跑官方 CLI。
 // 2026-11-27：复用本机客户端前比对身份，另一个身份占位就报错，不冒充已连接。
 // 2026-11-26：体检要探隧道落点端口，没监听就判失效；只看 CLI 的 running 会把死线路当可用。
-// 2026-11-25：新版 CLI 只报 connected 不报 running，体检仍要认出客户端活着。
+// 2026-11-25：新版 CLI 只报 connected 不报 running；老 running 形状改按「提示升级」拒绝。
 // 2026-11-25：端口失配给错误打上 reason，接线层据此清掉状态里的旧地址。
 // 2026-11-25：体检守卫——守护进程死了打回 error 并自愈；CLI 读不到时别抖线路。
 // 2026-11-25：端口失配守卫：旧端口隧道不复用、字段缺失仍复用。
@@ -23,7 +24,7 @@ const {
 /** 运行中客户端与当前配置共用的身份：status --json 的 client_id / cloud_server_addr（account.cjs 同名字段）。 */
 const OWN_IDENTITY = { clientId: 'cid-own', node: 'zns1012.fzv2.zeronews.cc:7000' };
 const runningStatus = (extra = {}) => JSON.stringify({
-  login: true, running: true,
+  login: true, connected: true,
   client_id: OWN_IDENTITY.clientId, cloud_server_addr: OWN_IDENTITY.node,
   ...extra,
 });
@@ -582,7 +583,7 @@ test('另一个身份的客户端占了本机端口：不 attach、明确报错�
 
 test('运行中客户端身份读不出来：明确报错，不静默 attach', async () => {
   const runImpl = async (bin, args) => {
-    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, running: true }), stderr: '' };
+    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: true }), stderr: '' };
     return { code: 0, stdout: '', stderr: '' };
   };
   const runner = createZeroNewsRunner({
@@ -634,7 +635,7 @@ test('连上后守护进程死了：体检把 connected 打回 error 并回调�
   let daemonAlive = true;
   const exits = [];
   const runImpl = async (bin, args) => {
-    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, running: daemonAlive, client_id: OWN_IDENTITY.clientId, cloud_server_addr: OWN_IDENTITY.node }), stderr: '' };
+    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: daemonAlive, client_id: OWN_IDENTITY.clientId, cloud_server_addr: OWN_IDENTITY.node }), stderr: '' };
     return { code: 0, stdout: '', stderr: '' };
   };
   const fetchImpl = async (url) => {
@@ -696,9 +697,9 @@ test('新版 CLI 只报 connected 不报 running：体检不误判掉线、不�
   };
   const runner = createZeroNewsRunner({
     ensure: async () => ({ ok: true, path: '/x' }), portOf: () => 49906, fetchImpl,
-    // 厂商 4.1.0 的 status --json 报的是 connected:true，没有 running 字段。
+    // 新版 status --json 报的是 connected:true，没有 running 字段。
     runImpl: async (bin, args) => {
-      if (args[0] === 'status') return { code: 0, stdout: runningStatus({ running: undefined, connected: true }), stderr: '' };
+      if (args[0] === 'status') return { code: 0, stdout: runningStatus(), stderr: '' };
       return { code: 0, stdout: '', stderr: '' };
     },
     spawnImpl: (b, args) => { spawnCalls.push(args[0]); return { on() {}, unref() {}, kill() {} }; },
@@ -712,6 +713,25 @@ test('新版 CLI 只报 connected 不报 running：体检不误判掉线、不�
   await runner.checkAlive();
   assert.equal(runner.status().phase, 'connected', 'connected 就是活着，别十几秒抖成掉线');
   assert.equal(exits.length, 0, '不该安排自愈重连');
+});
+
+test('需求变为不接外部组件老形状：status 只报老 running 字段就报错提示升级，不一笔带过', async () => {
+  const spawnCalls = [];
+  const runner = createZeroNewsRunner({
+    ensure: async () => ({ ok: true, path: '/x' }), portOf: () => 49906,
+    fetchImpl: async () => ({ ok: false }),
+    runImpl: async (bin, args) => {
+      if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, running: true }), stderr: '' };
+      return { code: 0, stdout: '', stderr: '' };
+    },
+    spawnImpl: (b, args) => { spawnCalls.push(args[0]); return { on() {}, unref() {} }; },
+    sleepImpl: () => Promise.resolve(),
+  });
+  const s = await runner.start();
+  assert.equal(s.phase, 'error');
+  assert.match(s.error, /老版 status|升级客户端/, '要讲清是老字段形状、让升级客户端');
+  assert.equal(s.retryable, false, '老工具形状不会自己变，别无限重试');
+  assert.ok(!spawnCalls.includes('start'), '认不出的工具不接着起客户端');
 });
 
 test('已有隧道时把它的端口报出来，接线层据此原地复用', async () => {

@@ -1,3 +1,4 @@
+// 2026-11-30：需求变为不接外部组件老形状，老客户端流量输出改断言为提示升级。
 // 2026-11-28：补 `show traffic` 的流量用量（4.1.1 起才有，读不出就不显示）。
 // ZeroNews 只读账号快照：定位 / status / show 四张清单归一，用注入假体走完整条分支。
 'use strict';
@@ -182,7 +183,7 @@ test('已登录：带上本计费周期的流量用量，超了就标出来', as
   assert.equal(snap.resourcesLoaded, true);
 });
 
-test('老客户端没有 show traffic：只打帮助文本，流量那格留空且不算读失败', async () => {
+test('需求变为不接外部组件老形状：老客户端没有 show traffic 就报升级，不当「没有这一格」', async () => {
   const reader = createZeroNewsAccountReader({
     locate: async () => ({ ok: true, path: '/bin/zeronews' }),
     run: fakeRun({
@@ -195,8 +196,9 @@ test('老客户端没有 show traffic：只打帮助文本，流量那格留空�
     }),
   });
   const snap = await reader.read();
-  assert.equal(snap.traffic, null, '读不出就不显示这一行');
-  assert.equal(snap.resourcesLoaded, true, '少这一格别把「清单读失败」的提示带出来');
+  assert.equal(snap.traffic, null, '老形状读不出内容');
+  assert.match(snap.error, /升级.*4\.1\.1|4\.1\.1.*升级/, '要明确提示升级客户端');
+  assert.equal(snap.resourcesLoaded, true, '三张清单照常读到，别把整页带崩');
 });
 
 test('账号快照的每条 CLI 都带可写的 --workdir（可执行文件所在目录）', async () => {

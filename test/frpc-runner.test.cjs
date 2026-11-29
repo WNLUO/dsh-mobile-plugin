@@ -1,3 +1,4 @@
+// 2026-11-30：需求变为不接外部组件老形状，老 INI / 下划线字段改断言为拒绝并提示换格式。
 // FRP 真实端口等待与运行跟随、JSON 配置、有限重试及主动停止取消回归。
 'use strict';
 
@@ -125,13 +126,13 @@ test('获取二进制期间端口变化或停止，只能启动最新仍有效�
   await runner.clear();
 });
 
-test('alignLocalPort 只改 localPort，不动 localIP', () => {
+test('需求变为不接外部组件老形状：下划线老字段拒绝并提示换成新格式', () => {
   const out = alignLocalPort(CONFIG, 49906);
   assert.match(out, /localPort = 49906/);
   assert.match(out, /localIP = "127\.0\.0\.1"/);
   assert.match(out, /serverPort = 8000/, 'serverPort 不该被改');
-  // 下划线写法也认
-  assert.equal(alignLocalPort('local_port = 22', 6000), 'local_port = 6000');
+  assert.throws(() => alignLocalPort('local_port = 22', 6000), /老格式|新格式/);
+  assert.throws(() => alignLocalPort(JSON.stringify({ proxies: [{ local_port: 22 }] }), 6000), /老格式|新格式/);
 });
 
 test('保存配置时把 localPort 对齐到当前实际端口，并记启用', () => {
@@ -343,6 +344,8 @@ test('INI 不落运行配置和启用标记，JSON 保持格式、端口对齐�
     spawnImpl: (_bin, args) => { calls.push(args); return fakeChild(); },
   });
   assert.throws(() => runner.saveConfig('[common]\nserver_addr = example.com\n[ssh]\nlocal_port = 22'), /INI.*TOML.*JSON/);
+  // 需求变为不接外部组件老形状：只有下划线老字段也按老格式拒绝，提示换新格式。
+  assert.throws(() => runner.saveConfig('serverAddr = "example.com"\n[[proxies]]\nlocal_port = 22'), /老格式|TOML|JSON/);
   assert.equal(runner.shouldAutoStart(), false);
   const file = runner.saveConfig(JSON.stringify({ serverAddr: 'example.com', proxies: [{ type: 'tcp', localPort: 22 }] }));
   assert.match(file, /frpc\.json$/);
