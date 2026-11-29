@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.140",
+  "version": "0.5.141",
   "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
@@ -117,22 +117,22 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.140",
+    "version": "0.5.141",
     "kinds": [
       "fix"
     ],
     "notes": {
-      "zh-Hans": "- ZeroNews 线路不再每 15 秒查一次状态，改为打开 ZeroNews 面板页时查一次；断线后自动重连照常。",
-      "zh-Hant": "- ZeroNews 線路不再每 15 秒查一次狀態，改為開啟 ZeroNews 面板頁時查一次；斷線後自動重連照常。",
-      "en": "- ZeroNews no longer checks its connection every 15 seconds; it checks once when you open the ZeroNews panel page. Automatic reconnection still works.",
-      "ja": "- ZeroNews 回線は 15 秒ごとの接続確認をやめ、ZeroNews パネルを開いたときに一度だけ確認するようになりました。切断後の自動再接続は従来どおりです。",
-      "ko": "- ZeroNews 회선이 15초마다 연결 상태를 확인하지 않고, ZeroNews 패널을 열 때 한 번만 확인합니다. 끊긴 뒤 자동 재연결은 그대로입니다.",
-      "de": "- Die ZeroNews-Verbindung wird nicht mehr alle 15 Sekunden geprüft, sondern einmal beim Öffnen der ZeroNews-Seite. Die automatische Wiederverbindung bleibt unverändert.",
-      "es": "- ZeroNews ya no comprueba la conexión cada 15 segundos; lo hace una sola vez al abrir la página de ZeroNews. La reconexión automática sigue funcionando.",
-      "fr": "- ZeroNews ne vérifie plus la connexion toutes les 15 secondes : elle la vérifie une seule fois à l'ouverture de la page ZeroNews. La reconnexion automatique fonctionne toujours.",
-      "pt": "- O ZeroNews não verifica a conexão a cada 15 segundos; agora verifica uma vez ao abrir a página do ZeroNews. A reconexão automática continua funcionando.",
-      "ru": "- ZeroNews больше не проверяет соединение каждые 15 секунд: проверка выполняется один раз при открытии страницы ZeroNews. Автоматическое восстановление соединения работает как прежде.",
-      "tr": "- ZeroNews artık bağlantıyı her 15 saniyede bir kontrol etmiyor; ZeroNews paneli açıldığında bir kez kontrol ediyor. Otomatik yeniden bağlanma olduğu gibi çalışıyor."
+      "zh-Hans": "- 修复 ZeroNews 线路在插件重载或自动更新后，本机客户端悄悄退出却没人发现、面板仍显示已连接、手机拨不通的问题。现在改为只在本机做轻量体检，客户端掉了会自动重连；不会反复打扰 ZeroNews 官方服务，也不改端口、不删云端隧道。",
+      "zh-Hant": "- 修正 ZeroNews 線路在外掛重載或自動更新後，本機用戶端悄悄結束卻無人發現、面板仍顯示已連線、手機連不上的問題。現在只在本機做輕量體檢，用戶端掉了會自動重連；不會反覆打擾 ZeroNews 官方服務，也不改連線埠、不刪雲端隧道。",
+      "en": "- Fixed an issue where, after a plugin reload or automatic update, the local ZeroNews client could exit silently while the panel still showed it as connected and phones could not reach it. A lightweight local health check now detects the drop and reconnects automatically, without repeatedly querying ZeroNews, changing ports, or deleting cloud tunnels.",
+      "ja": "- プラグインの再読み込みや自動更新後、ZeroNews のローカルクライアントが静かに終了しても検知されず、パネルは接続済みのまま端末から接続できない問題を修正しました。軽量なローカル診断で切断を検知して自動再接続します。ZeroNews 側への頻繁な照会、ポート変更、クラウドトンネルの削除は行いません。",
+      "ko": "- 플러그인 재로드나 자동 업데이트 후 ZeroNews 로컬 클라이언트가 조용히 종료돼도 감지하지 못해 패널은 연결된状态和 유지되며 휴대폰이 연결되지 않던 문제를 수정했습니다. 이제 가벼운 로컬 상태 확인으로 끊김을 감지해 자동 재연결합니다. ZeroNews 서버를 자주 조회하거나 포트를 바꾸거나 클라우드 터널을 삭제하지 않습니다.",
+      "de": "- Behoben: Nach einem Plugin-Reload oder einer automatischen Aktualisierung konnte der lokale ZeroNews-Client leise beendet werden, ohne dass es bemerkt wurde. Das Panel zeigte weiter „verbunden“, während das Telefon keine Verbindung bekam. Eine leichte lokale Prüfung erkennt den Ausfall jetzt und stellt die Verbindung automatisch wieder her – ohne wiederholte Abfragen bei ZeroNews, ohne Portänderung und ohne Löschen von Cloud-Tunneln.",
+      "es": "- Se corrigió un problema en el que, tras recargar o actualizar automáticamente el complemento, el cliente local de ZeroNews salía silenciosamente sin que se detectara: el panel seguía mostrando «conectado» y el teléfono no podía acceder. Ahora una comprobación local ligera detecta la caída y reconecta automáticamente, sin consultar repetidamente a ZeroNews, cambiar puertos ni borrar túneles en la nube.",
+      "fr": "- Correction d'un problème où, après un rechargement ou une mise à jour automatique du plugin, le client local ZeroNews quittait silencieusement sans être détecté : le panneau affichait toujours « connecté » alors que le téléphone ne pouvait plus accéder. Une légère vérification locale détecte désormais la coupure et relance la connexion automatiquement, sans interroger ZeroNews en boucle, sans changer de port et sans supprimer les tunnels cloud.",
+      "pt": "- Corrigido um problema em que, após recarregar ou atualizar automaticamente o plugin, o cliente local do ZeroNews saía silenciosamente sem ser detectado: o painel continuava mostrando «conectado» e o telemóvel não conseguia ligar. Agora uma verificação local leve detecta a queda e reconecta automaticamente, sem consultar o ZeroNews repetidamente, sem alterar portas e sem apagar túneis na nuvem.",
+      "ru": "- Исправлена проблема, когда после перезагрузки или автообновления плагина локальный клиент ZeroNews тихо завершался, а приложение продолжало показывать «подключено» и телефон не мог подключиться. Теперь легкая локальная проверка обнаруживает обрыв и автоматически восстанавливает соединение — без частых запросов к ZeroNews, смены портов и удаления облачных туннелей.",
+      "tr": "- Eklentinin yeniden yüklenmesi veya otomatik güncellemeden sonra yerel ZeroNews istemcisinin sessizce kapanıp fark edilmemesi, panelin bağlı görünmesine karşın telefonun bağlanamaması sorunu düzeltildi. Artık hafif bir yerel kontrol kopmayı algılayıp otomatik yeniden bağlanıyor; ZeroNews'a sürekli sorgu gönderilmiyor, port değiştirilmiyor ve bulut tünelleri silinmiyor."
     }
   }
 }
