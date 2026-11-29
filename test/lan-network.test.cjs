@@ -654,3 +654,19 @@ test('容器标记探测返回布尔，读不到标记时按不在容器处理',
   // 只钉「函数存在且返回布尔」，不钉具体值 —— 测试机可能在也可能不在容器里。
   assert.equal(typeof isContainerRuntime(), 'boolean')
 })
+
+test('退休的 IPv6 地址不进候选，写法归一后同样挡住', () => {
+  // PPPoE 重拨换前缀后旧地址先 deprecated 再消失：它仍挂在网卡上、也是全球单播，
+  // 但收不到外面的连接。这里注入退休名单，验证候选生成把它踢掉、只留还在用的那条。
+  const host = v6ifaces({ en0: ['240e::1', '240e::999'] })
+  const retired = ['240e::999']
+  const urls = ipv6Urls(18787, host, { retired })
+  assert.deepEqual(urls, ['http://[240e::1]:18787'])
+  // 压缩写法不同也算同一个地址（与去重同一套 ipv6Number 口径）。
+  const expanded = ['240E:0:0:0:0:0:0:998']
+  assert.deepEqual(ipv6Urls(18787, v6ifaces({ en0: ['240e::998', '240e::2'] }), { retired: expanded }), [
+    'http://[240e::2]:18787',
+  ])
+  // 退休名单读不到（空）时退回老行为：两条都照常上报，不让候选生成断链。
+  assert.equal(ipv6Urls(18787, host, { retired: [] }).length, 2)
+})
