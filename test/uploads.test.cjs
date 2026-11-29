@@ -263,6 +263,64 @@ test('chunk 顺序与幂等：跳号 409、重传同一片回当前进度、内�
   }
 });
 
+test('插件重启后收口仍能回放：磁盘回执顶上清空的内存表，不重复落地', async (t) => {
+  const inbox = tempInbox();
+  const api = await serve(inbox);
+  const handlers = freshUploads();
+  let uploadId;
+  let first;
+  let restarted;
+  try {
+    const begin = await api.post('/upload/begin', { name: '重启回放.txt' });
+    uploadId = begin.body.uploadId;
+    await api.post('/upload/chunk', { uploadId, index: 0, data: Buffer.from('只传一次').toString('base64') });
+    first = await api.post('/upload/finish', { uploadId });
+    assert.equal(first.status, 200);
+    assert.equal(fs.readFileSync(first.body.path, 'utf8'), '只传一次');
+    await api.close();
+    // 全新 module 实例 = 插件重启：内存表是空的，只有落盘的回执还在。
+    restarted = await serve(inbox, { handlers });
+    const replay = await restarted.post('/upload/finish', { uploadId });
+    assert.equal(replay.status, 200, '重启后必须回放第一次的结果，不能 404 让手机从头重开');
+    assert.equal(replay.body.path, first.body.path);
+    assert.equal(replay.body.bytes, first.body.bytes);
+    assert.equal(fs.readdirSync(path.dirname(first.body.path)).filter((name) => name.startsWith('重启回放')).length, 1,
+      '收件目录里只许有一份，不能落出「重启回放-1.txt」');
+  } finally {
+    await restarted?.close().catch(() => {});
+    await api.close().catch(() => {});
+    fs.rmSync(inbox, { recursive: true, force: true });
+    delete process.env.DSH_MOBILE_INBOX;
+  }
+});
+
+test('变异：收口不写磁盘回执时，重启回放守卫必须失败', async (t) => {
+  const inbox = tempInbox();
+  const mutant = changedUploads(
+    "await fsp.writeFile(finishedReceiptPath(uploadId), JSON.stringify(record), 'utf8');",
+    "throw new Error('no receipt');",
+  );
+  const api = await serve(inbox, { handlers: mutant });
+  const fresh = freshUploads();
+  let uploadId;
+  let restarted;
+  try {
+    const begin = await api.post('/upload/begin', { name: '变异.txt' });
+    uploadId = begin.body.uploadId;
+    await api.post('/upload/chunk', { uploadId, index: 0, data: Buffer.from('x').toString('base64') });
+    const first = await api.post('/upload/finish', { uploadId });
+    assert.equal(first.status, 200, '内存回放仍在，首发照常成功');
+    await api.close();
+    restarted = await serve(inbox, { handlers: fresh });
+    assert.equal((await restarted.post('/upload/finish', { uploadId })).status, 404);
+  } finally {
+    await restarted?.close().catch(() => {});
+    await api.close().catch(() => {});
+    fs.rmSync(inbox, { recursive: true, force: true });
+    delete process.env.DSH_MOBILE_INBOX;
+  }
+});
+
 test('收口回放只对已落盘的 uploadId 生效：从没见过的 id 与放弃过的上传仍然 404', async () => {
   const inbox = tempInbox();
   const api = await serve(inbox);
@@ -396,8 +454,9 @@ test('destPath：落进指定目录，收件箱一个字节都不落', async (t)
     assert.equal(finish.body.name, '会议记录.txt');
     assert.equal(finish.body.bytes, Buffer.byteLength('第一段\n'));
     assert.equal(fs.readFileSync(finish.body.path, 'utf8'), '第一段\n');
-    // 收件箱那边只剩 .staging，没有按日期分的目录。
-    assert.deepEqual(fs.readdirSync(inbox), ['.staging']);
+    // 收件箱那边只有 .staging 和 .receipts（完成回执必须落盘才能扛住插件重启后重收口），
+    // 没有按日期分的目录。需求变了：回放凭据不再只活内存，所以这里从「只剩 .staging」改判。
+    assert.deepEqual(fs.readdirSync(inbox), ['.receipts', '.staging']);
     assert.deepEqual(fs.readdirSync(path.join(inbox, '.staging')), []);
   } finally {
     await api.close();
@@ -737,8 +796,18 @@ function changedUploads(from, to) {
   const source = fs.readFileSync(filename, 'utf8');
   const changed = source.replace(from, to);
   assert.notEqual(changed, source, '变异必须真的替换到实现');
+  return loadUploadsSource(changed, filename);
+}
+
+/** 用不改动的源码加载一份**全新** module 实例：内存表是空的，模拟插件刚重启。 */
+function freshUploads() {
+  const filename = require.resolve('../lib/mobile/uploads.js');
+  return loadUploadsSource(fs.readFileSync(filename, 'utf8'), filename);
+}
+
+function loadUploadsSource(source, filename) {
   const module = { exports: {} };
-  vm.runInNewContext(changed, {
+  vm.runInNewContext(source, {
     module, exports: module.exports, require: createRequire(filename), Buffer, process, setTimeout, clearTimeout,
   }, { filename });
   return module.exports;
