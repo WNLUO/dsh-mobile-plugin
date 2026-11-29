@@ -1,0 +1,275 @@
+// Cloudflare 命名隧道核心守卫：两种凭证模式、凭据隔离、API 路径约束、runner 不泄 token。
+// 不真起进程、不联网：fetch/spawn/二进制都注入假体。
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+
+const api = require('../lib/cloudflared-named/api.cjs');
+const provision = require('../lib/cloudflared-named/provision.cjs');
+const { createNamedRunner } = require('../lib/cloudflared-named/runner.cjs');
+const { mountNamedCloudflare } = require('../lib/cloudflared-named/wiring.cjs');
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'cf-named-'));
+}
+
+// ── hostname 与 URL ────────────────────────────────────────────────────────────
+test('域名校验：合法 FQDN 过，裸 IP / 短名 / 带路径 / 非 ASCII 拒', () => {
+  assert.equal(provision.validateHostname('tunnel.example.com'), true);
+  assert.equal(provision.validateHostname('Tunnel.Example.com.'), true);
+  assert.equal(provision.validateHostname('1.2.3.4'), false);
+  assert.equal(provision.validateHostname('localhost'), false);
+  assert.equal(provision.validateHostname('tunnel.example.com/path'), false);
+  assert.equal(provision.validateHostname('域名.example.com'), false);
+});
+
+test('公网地址由域名拼出，去 scheme / 尾点 / 尾斜杠并转小写', () => {
+  assert.equal(provision.urlOf('Tunnel.Example.com.'), 'https://tunnel.example.com');
+  assert.equal(provision.urlOf('https://t.example.com/'), 'https://t.example.com');
+  assert.equal(provision.urlOf(''), '');
+});
+
+test('端口只认 1024–65535 的整数', () => {
+  assert.equal(provision.normalizeLocalPort(51887), 51887);
+  assert.throws(() => provision.normalizeLocalPort(80), (e) => e.code === 'CF_PORT_INVALID');
+  assert.throws(() => provision.normalizeLocalPort(70000), (e) => e.code === 'CF_PORT_INVALID');
+  assert.throws(() => provision.normalizeLocalPort('abc'), (e) => e.code === 'CF_PORT_INVALID');
+});
+
+// ── 模式 A：粘隧道 token ──────────────────────────────────────────────────────
+test('模式 A：粘 token 就建好配置，不调用任何 Cloudflare API', () => {
+  let called = false;
+  const fakeFetch = () => { called = true; throw new Error('不该调 API'); };
+  const r = provision.provisionWithToken({
+    tunnelToken: 'eyJhbGciOi', hostname: 'Tunnel.Example.com.', localPort: 51887,
+  }, { fetchImpl: fakeFetch });
+  assert.equal(called, false);
+  assert.equal(r.mode, 'token');
+  assert.equal(r.url, 'https://tunnel.example.com');
+  assert.equal(r.localPort, 51887);
+  assert.equal(r.tunnelToken, 'eyJhbGciOi');
+});
+
+test('模式 A：缺 token / 域名不合法都拒', () => {
+  assert.throws(() => provision.provisionWithToken({ hostname: 't.example.com', localPort: 51887 }),
+    (e) => e.code === 'CF_TUNNEL_TOKEN_MISSING');
+  assert.throws(() => provision.provisionWithToken({ tunnelToken: 'x', hostname: 'bad', localPort: 51887 }),
+    (e) => e.code === 'CF_HOST_INVALID');
+});
+
+// ── 模式 B：API Token 代建 ────────────────────────────────────────────────────
+function fakeFetchForApi({ dns = [], createOk = true } = {}) {
+  const calls = [];
+  const tunnelId = '11111111-2222-3333-4444-555555555555';
+  const fetchImpl = async (url, opts) => {
+    calls.push({ url, method: opts.method, body: opts.body ? JSON.parse(opts.body) : null, headers: opts.headers });
+    if (url.includes('/dns_records?')) {
+      return okJson({ result: dns });
+    }
+    if (url.endsWith('/cfd_tunnel') && opts.method === 'POST') {
+      if (!createOk) return errJson(403, 'insufficient permissions');
+      return okJson({ result: { id: tunnelId, token: 'eyJhbGciOi' } });
+    }
+    if (url.includes('/configurations') && opts.method === 'PUT') return okJson({ result: {} });
+    if (url.endsWith('/dns_records') && opts.method === 'POST') return okJson({ result: { id: 'dns-1' } });
+    if (url.includes('/cfd_tunnel') && opts.method === 'DELETE') return okJson({ result: {} });
+    return errJson(404, 'unexpected');
+  };
+  return { fetchImpl, calls, tunnelId };
+}
+function okJson(obj) {
+  return { ok: true, status: 200, json: async () => ({ success: true, result: obj.result }) };
+}
+function errJson(status, message) {
+  return { ok: false, status, json: async () => ({ success: false, errors: [{ code: 10000, message }] }) };
+}
+
+test('模式 B：完整四步（查 DNS → 建隧道 → 写 ingress → 写 CNAME），步骤与顺序正确', async () => {
+  const f = fakeFetchForApi();
+  const r = await provision.provisionWithApi({
+    apiToken: 'tok', accountId: 'acct', zoneId: 'zone', hostname: 'T.Example.com', localPort: 51887,
+  }, { fetchImpl: f.fetchImpl });
+  assert.equal(r.mode, 'api');
+  assert.equal(r.url, 'https://t.example.com');
+  assert.equal(r.tunnelToken, 'eyJhbGciOi');
+  const paths = f.calls.map(c => c.url.replace(api.CF_API, ''));
+  assert.equal(paths.length, 4);
+  assert.match(paths[0], /^\/zones\/zone\/dns_records\?/);
+  assert.equal(paths[1], '/accounts/acct/cfd_tunnel');
+  assert.match(paths[2], /^\/accounts\/acct\/cfd_tunnel\/.*\/configurations$/);
+  assert.equal(paths[3], '/zones/zone/dns_records');
+  // ingress 必须有 hostname → 本地端口的 service 和末尾 catch-all
+  const ingress = f.calls[2].body.config.ingress;
+  assert.equal(ingress[0].hostname, 't.example.com');
+  assert.equal(ingress[0].service, 'http://127.0.0.1:51887');
+  assert.equal(ingress[ingress.length - 1].service, 'http_status:404');
+  // CNAME 指向 cfargotunnel.com
+  assert.equal(f.calls[3].body.type, 'CNAME');
+  assert.match(f.calls[3].body.content, /\.cfargotunnel\.com$/);
+});
+
+test('模式 B：域名已有指向别处的记录时拒绝，不建隧道不写 DNS', async () => {
+  const f = fakeFetchForApi({ dns: [{ name: 't.example.com', type: 'CNAME', content: 'example.com' }] });
+  await assert.rejects(
+    provision.provisionWithApi({ apiToken: 'tok', accountId: 'acct', zoneId: 'zone', hostname: 't.example.com', localPort: 51887 }, { fetchImpl: f.fetchImpl }),
+    (e) => e.code === 'CF_DNS_CONFLICT',
+  );
+  assert.equal(f.calls.length, 1); // 只查了一次 DNS，没往下建
+});
+
+test('模式 B：API 调用只打固定官方路径，token 只在 authorization 头、不进 URL/body', async () => {
+  const f = fakeFetchForApi();
+  await provision.provisionWithApi({ apiToken: 'tok-secret', accountId: 'acct', zoneId: 'zone', hostname: 't.example.com', localPort: 51887 }, { fetchImpl: f.fetchImpl });
+  for (const c of f.calls) {
+    assert.ok(c.url.startsWith(`${api.CF_API}/`), `路径必须是官方域名固定子路径: ${c.url}`);
+    assert.equal(c.headers.authorization, 'Bearer tok-secret');
+    assert.ok(!c.url.includes('tok-secret'));
+    assert.ok(!JSON.stringify(c.body || {}).includes('tok-secret'));
+  }
+});
+
+test('模式 B：缺任一字段都拒，不发出请求', async () => {
+  let called = false;
+  const fakeFetch = () => { called = true; throw new Error('不该发'); };
+  const base = { apiToken: 'tok', accountId: 'acct', zoneId: 'zone', hostname: 't.example.com', localPort: 51887 };
+  for (const drop of ['apiToken', 'accountId', 'zoneId', 'hostname', 'localPort']) {
+    const input = { ...base };
+    delete input[drop];
+    await assert.rejects(provision.provisionWithApi(input, { fetchImpl: fakeFetch }));
+  }
+  assert.equal(called, false);
+});
+
+test('鉴权失败映射成 CF_AUTH_FAILED，超时映射成 CF_TIMEOUT', async () => {
+  const forbidden = { ok: false, status: 403, json: async () => ({ success: false, errors: [{ code: 9109, message: 'forbidden' }] }) };
+  await assert.rejects(
+    api.cfRequest('tok', '/accounts/x/cfd_tunnel', { method: 'GET', fetchImpl: async () => forbidden }),
+    (e) => e.code === 'CF_AUTH_FAILED',
+  );
+  await assert.rejects(
+    api.cfRequest('tok', '/accounts/x/cfd_tunnel', { method: 'GET', fetchImpl: async () => { const e = new Error(); e.name = 'AbortError'; throw e; } }),
+    (e) => e.code === 'CF_TIMEOUT',
+  );
+});
+
+test('api 拒绝对外传进来的完整 URL / 相对路径（只接固定子路径）', async () => {
+  await assert.rejects(api.cfRequest('tok', 'https://evil.example.com/x'), (e) => e.code === 'BAD_REQUEST');
+  await assert.rejects(api.cfRequest('tok', 'accounts/x'), (e) => e.code === 'BAD_REQUEST');
+});
+
+// ── 凭据落盘：对外只读 vs 本机机密 ────────────────────────────────────────────
+test('对外标识不含任何 token，本机凭据 0600 落盘', () => {
+  const root = tempDir();
+  const meta = provision.writeMeta({
+    mode: 'api', hostname: 't.example.com', url: 'https://t.example.com', localPort: 51887, tunnelId: 'tid',
+  }, root);
+  provision.writeCredentials({ apiToken: 'secret-api', tunnelToken: 'secret-tunnel', accountId: 'acct', zoneId: 'zone', tunnelId: 'tid' }, root);
+  assert.equal(JSON.stringify(meta).includes('secret'), false);
+  assert.equal(JSON.stringify(provision.readMeta(root)).includes('secret'), false);
+  const creds = provision.readCredentials(root);
+  assert.equal(creds.apiToken, 'secret-api');
+  const stat = fs.statSync(provision.namedPaths(root).creds);
+  assert.equal(stat.mode & 0o777, 0o600);
+  provision.clearAll(root);
+  assert.equal(provision.readMeta(root), null);
+  fs.rmSync(root, { recursive: true });
+});
+
+// ── runner：不泄 token、地址来自域名不是日志 ──────────────────────────────────
+function fakeChild() {
+  const handlers = {};
+  const stream = () => {
+    const h = {};
+    return {
+      on(ev, cb) { h[ev] = cb; },
+      emit(ev, ...args) { if (h[ev]) h[ev](...args); },
+      setEncoding() {},
+    };
+  };
+  return {
+    pid: 4242, stdout: stream(), stderr: stream(),
+    kill() { return true; },
+    on(ev, cb) { handlers[ev] = cb; },
+    emit(ev, ...args) { if (handlers[ev]) handlers[ev](...args); },
+  };
+}
+
+test('runner：命名隧道不传 --url，token 在 --token 参数，日志里的 token 被抹掉', async () => {
+  const spawns = [];
+  const children = [];
+  const runner = createNamedRunner({
+    tokenOf: () => 'SUPER_SECRET_TOKEN',
+    hostnameOf: () => 't.example.com',
+    portOf: () => 51887,
+    ensureBin: async () => '/bin/cloudflared',
+    spawnImpl: (bin, args) => {
+      spawns.push({ bin, args });
+      const child = fakeChild();
+      children.push(child);
+      return child;
+    },
+    ipVersionPolicy: () => 'auto',
+  });
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  assert.equal(spawns.length, 1);
+  assert.deepEqual(spawns[0].args.slice(0, 4), ['tunnel', 'run', '--token', 'SUPER_SECRET_TOKEN']);
+  assert.ok(!spawns[0].args.some(a => a === '--url' || a.startsWith('--url=')));
+  // cloudflared 万一把 token 原样打进日志，对外 error 里不能出现它
+  children[0].stderr.emit('data', 'ERR something SUPER_SECRET_TOKEN leaked\n');
+  const st = runner.status();
+  assert.ok(!JSON.stringify(st).includes('SUPER_SECRET_TOKEN'));
+  assert.equal(st.localPort, 51887);
+  runner.dispose();
+});
+
+test('runner：只有 Registered tunnel connection 才报对外地址，地址来自域名不是 banner', async () => {
+  let address = '';
+  const children = [];
+  const runner = createNamedRunner({
+    tokenOf: () => 'tok', hostnameOf: () => 't.example.com', portOf: () => 51887,
+    ensureBin: async () => '/bin/cloudflared',
+    spawnImpl: () => { const c = fakeChild(); children.push(c); return c; },
+    onAddress: (url) => { address = url; },
+  });
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  // 假 banner 是 quick tunnel 那种随机域名——命名隧道不该从它取地址
+  children[0].stdout.emit('data', 'https://random.trycloudflare.com\n');
+  assert.equal(address, '');
+  children[0].stdout.emit('data', 'Registered tunnel connection connIndex=0\n');
+  assert.equal(address, 'https://t.example.com');
+  runner.dispose();
+});
+
+// ── wiring：状态对外只有标识、configure 两种模式都接线 ────────────────────────
+test('wiring：状态对外只报 hostname/id/url，不含任何 token', () => {
+  const root = tempDir();
+  const state = {};
+  const updates = [];
+  const settings = { update: async (patch) => { updates.push(patch); Object.assign(state, patch); return patch; } };
+  const mounted = [];
+  const named = mountNamedCloudflare({
+    mount: (key) => mounted.push(key),
+    warn: () => {},
+    state,
+    settings,
+    portOf: () => 51887,
+    ctx: {},
+    name: 'test',
+    root,
+  });
+  // 用 provision 直接落一份凭据（configure 会真起进程，这里只验证 status 的对外投影）
+  provision.writeMeta({ mode: 'token', hostname: 't.example.com', url: 'https://t.example.com', localPort: 51887, tunnelId: 'tid' }, root);
+  provision.writeCredentials({ tunnelToken: 'secret' }, root);
+  const st = named.status();
+  assert.equal(st.hostname, 't.example.com');
+  assert.equal(st.configured, true);
+  assert.equal(JSON.stringify(st).includes('secret'), false);
+  named.stop();
+  fs.rmSync(root, { recursive: true });
+});

@@ -12,6 +12,7 @@ import { Card } from '@appica/ui-react/card'
 
 import type { StatusView } from '../lib/api.ts'
 import { t } from '../lib/i18n/index.ts'
+import { CloudflareNamedSection } from './CloudflareNamedSection.tsx'
 import { CloudflarePanel } from './CloudflarePanel.tsx'
 
 type Props = {
@@ -38,6 +39,13 @@ export function CloudflarePage({ open, onOpenChange, status, onChanged }: Props)
       <Card frame="solid">
         <div className="flex flex-col gap-3 p-4">
           <CloudflarePanel status={status} onChanged={onChanged} />
+        </div>
+      </Card>
+
+      {/* 命名隧道（用户自己账号）：只用域名 + 本机端口 + 自己的 token，地址固定、在后台可管。 */}
+      <Card frame="solid">
+        <div className="flex flex-col gap-3 p-4">
+          <CloudflareNamedSection status={status} cloudflareNamed={status.cloudflareNamed ?? null} onChanged={onChanged} />
         </div>
       </Card>
     </>

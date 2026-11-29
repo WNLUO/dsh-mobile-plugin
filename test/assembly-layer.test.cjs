@@ -98,7 +98,10 @@ test('装配层回到一个可读的行数区间（兜底判据）', () => {
   // portOf 改接与注释）。判据住在 `relay/ingress-guard.cjs`、兜底启停住在 `cloudflared/wiring.cjs`，
   // 装配层没有搬回实现，上限只随接线声明抬高。
   // 2026-11-26 -3：公用中转三连从配置写入点撤掉，上限按实际行数收口。
-  assert.ok(lines <= 532, `lib/impl.js 回到 ${lines} 代码行了；超过 532 说明实现又被搬回装配层`);
+  // 2026-11-29 +5：Cloudflare 命名隧道（用户自己账号）的挂载（一个 require 与注释、
+  // 一次 mountCloudflareNamed、syncNetwork 一行、两个依赖表转交）；实现全在 lib/cloudflared-named/
+  // 的 wiring / runner / provision / api，装配层没有搬回实现，上限随接线声明抬到 537。
+  assert.ok(lines <= 537, `lib/impl.js 回到 ${lines} 代码行了；超过 537 说明实现又被搬回装配层`);
 });
 
 test('sidecar 生命周期与镜像推送的实现没有回到装配层', () => {

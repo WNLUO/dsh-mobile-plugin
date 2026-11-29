@@ -320,6 +320,8 @@ export type StatusView = {
   frp?: FrpStatus | null
   /** Cloudflare 兜底隧道：cloudflared 装没装、跑没跑（见 lib/cloudflared/runner.cjs）；老宿主没有这一格，按 null 处理。 */
   cloudflare?: CloudflareStatus | null
+  /** Cloudflare 命名隧道（用户自己账号）：老宿主没有这一格，按 null 处理。 */
+  cloudflareNamed?: CloudflareNamedStatus | null
   /** ZeroNews 线路：本地客户端装没装、登没登录、隧道通没通；老宿主没有这一格，按 null 处理。 */
   zeroNews?: ZeroNewsStatus | null
   lan: {
@@ -995,6 +997,57 @@ export function cloudflareStop(): Promise<CloudflareActionReply> {
   return apiPost('/api/cloudflare/stop')
 }
 
+/** Cloudflare 命名隧道（用户自己账号）的状态：对外只有标识，不含任何 token。 */
+export type CloudflareNamedStatus = {
+  available: boolean
+  running: boolean
+  pid: number | null
+  url: string
+  error: string
+  startedAt: number
+  starting: boolean
+  retrying: boolean
+  configured: boolean
+  mode: string
+  hostname: string
+  tunnelId: string
+  localPort: number
+}
+
+/** 命名隧道的回复：成功摊状态，失败给 { code, message }。 */
+export type CloudflareNamedReply = {
+  ok: boolean
+  error?: { code: string; message: string }
+} & Partial<CloudflareNamedStatus>
+
+/** 配置并连接命名隧道；两种模式共用这个入口，字段按 mode 填。 */
+export function cloudflareNamedConfigure(input: {
+  mode: 'api' | 'token'
+  hostname: string
+  localPort: number
+  apiToken?: string
+  accountId?: string
+  zoneId?: string
+  tunnelToken?: string
+}): Promise<CloudflareNamedReply> {
+  return apiPost('/api/cloudflare/named/configure', input)
+}
+
+/** 重连已配置的命名隧道（凭据在本机 0600 文件，无需再贴 token）。 */
+export function cloudflareNamedStart(): Promise<CloudflareNamedReply> {
+  return apiPost('/api/cloudflare/named/start')
+}
+
+/** 断开：停进程、清对外地址，保留凭据供下次一键重连。 */
+export function cloudflareNamedDisconnect(): Promise<CloudflareNamedReply> {
+  return apiPost('/api/cloudflare/named/disconnect')
+}
+
+/** 删除：会同时移除云端隧道与 DNS，body.confirm 必须为 true（面板先二次确认）。 */
+export function cloudflareNamedRemove(): Promise<CloudflareNamedReply> {
+  return apiPost('/api/cloudflare/named/remove', { confirm: true })
+}
+
 /**
  * 宿主只写中文，面板按错误码、再按中文原文认出常见错误。
  * 认不出的：中文界面照旧给原文（细节有用），外文界面收成一句通用失败，不让界面夹中文。
@@ -1009,11 +1062,28 @@ const ERROR_MESSAGES: Record<string, string> = {
   '\u8fd9\u53f0\u5bbf\u4e3b\u6ca1\u6709\u63a5\u5165 ZeroNews \u7ebf\u8def\u80fd\u529b': 'panel.error.zeronewsUnavailable',
   '\u5f53\u524d\u540e\u53f0\u670d\u52a1\u4e0d\u652f\u6301\u4e3b\u52a8\u91cd\u8fde': 'panel.error.reconnectUnavailable',
   '\u914d\u5bf9\u72b6\u6001\u5df2\u66f4\u65b0\uff0c\u8bf7\u91cd\u65b0\u83b7\u53d6\u4e8c\u7ef4\u7801': 'panel.error.pairingStale',
+  '\u8fd9\u53f0\u5bbf\u4e3b\u6ca1\u6709\u63a5\u5165 Cloudflare \u547d\u540d\u96a7\u9053\u80fd\u529b': 'panel.error.cloudflareUnavailable',
 }
 const ERROR_CODES: Record<string, string> = {
   'frp-unavailable': 'panel.error.frpUnavailable',
   'frp-ini-unsupported': 'panel.error.frpIniUnsupported',
   'cloudflare-unavailable': 'panel.error.cloudflareUnavailable',
+  'cloudflare-named-unavailable': 'panel.error.cloudflareUnavailable',
+  // 命名隧道的错误码在中文界面照旧显示原文细节；外文界面没有专属译文时收成通用失败，
+  // 不让界面冒中文或原始键名（专属多语言键待 errors.ts 解锁后补）。
+  'cf_token_missing': 'panel.error.unknown',
+  'cf_account_missing': 'panel.error.unknown',
+  'cf_zone_missing': 'panel.error.unknown',
+  'cf_tunnel_token_missing': 'panel.error.unknown',
+  'cf_host_invalid': 'panel.error.unknown',
+  'cf_port_invalid': 'panel.error.unknown',
+  'cf_dns_conflict': 'panel.error.unknown',
+  'cf_auth_failed': 'panel.error.unknown',
+  'cf_timeout': 'panel.error.unknown',
+  'cf_unreachable': 'panel.error.unknown',
+  'cf_rate_limit': 'panel.error.unknown',
+  'cf_not_configured': 'panel.error.unknown',
+  'cf_creds_missing': 'panel.error.unknown',
   'zeronews-unavailable': 'panel.error.zeronewsUnavailable',
   'update_unavailable': 'panel.error.updateUnavailable',
   'ota_unavailable': 'panel.error.otaUnavailable',
