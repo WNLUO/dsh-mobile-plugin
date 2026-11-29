@@ -1,3 +1,4 @@
+// 本次改动：slash 命令夹具由 text 改为 content 数组；对应老插件不再受支持，入参形状随需求收紧。
 'use strict';
 
 /**
@@ -106,7 +107,7 @@ test('slash command reaches commands/execute with the descriptor-exact args', as
   const { ctx, calls } = makeCtx();
   const res = response();
 
-  await handleSend(ctx, request({ sessionId: 's-1', text: '/permission danger-full-access' }), res);
+  await handleSend(ctx, request({ sessionId: 's-1', content: [{ type: 'text', text: '/permission danger-full-access' }] }), res);
 
   // 假网关里的 assertExactArguments 才是本测试真正的断言点：少一个键就抛。
   assert.equal(res.status, 200, `期望 200，实际 ${res.status}：${JSON.stringify(res.body)}`);
@@ -125,7 +126,7 @@ test('args carry submittedAttachments and never the old images key', async () =>
   const { ctx, calls } = makeCtx();
   const res = response();
 
-  await handleSend(ctx, request({ sessionId: 's-1', text: '/plan off' }), res);
+  await handleSend(ctx, request({ sessionId: 's-1', content: [{ type: 'text', text: '/plan off' }] }), res);
 
   assert.equal(res.status, 200);
   const args = calls[0].args;
@@ -151,7 +152,7 @@ test('a host arguments-invalid keeps its literal message so the phone can show i
   };
   const res = response();
 
-  await handleSend(ctx, request({ sessionId: 's-1', text: '/permission workspace-write' }), res);
+  await handleSend(ctx, request({ sessionId: 's-1', content: [{ type: 'text', text: '/permission workspace-write' }] }), res);
 
   assert.equal(res.status, 400);
   assert.equal(res.body.ok, false);
@@ -164,7 +165,7 @@ test('an unknown command still falls back to a plain prompt', async () => {
   const { ctx, calls } = makeCtx({ unknown: true });
   const res = response();
 
-  await handleSend(ctx, request({ sessionId: 's-1', text: '/not-a-command' }), res);
+  await handleSend(ctx, request({ sessionId: 's-1', content: [{ type: 'text', text: '/not-a-command' }] }), res);
 
   assert.equal(calls.length, 1, '仍然要问一次命令注册表');
   assert.equal(res.status, 200);
@@ -175,7 +176,7 @@ test('a missing gateway still falls back to a plain prompt', async () => {
   const { ctx, calls } = makeCtx({ gateway: false });
   const res = response();
 
-  await handleSend(ctx, request({ sessionId: 's-1', text: '/permission workspace-write' }), res);
+  await handleSend(ctx, request({ sessionId: 's-1', content: [{ type: 'text', text: '/permission workspace-write' }] }), res);
 
   assert.equal(calls.length, 0, '网关未组合时不该有 invoke');
   assert.equal(res.status, 200);

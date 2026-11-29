@@ -1,3 +1,4 @@
+// 本次改动：写入夹具由 camelCase 时间字段改为 snake_case；对应老插件不再受支持，入参形状随需求收紧。
 'use strict';
 
 /**
@@ -102,7 +103,7 @@ test('create：timing 收成宿主 wire 形状、默认落到当前会话，返�
       sessionId: 'session-a',
       title: '每小时看构建',
       prompt: '看构建',
-      timing: { kind: 'every', everySeconds: 3600 },
+      timing: { kind: 'every', every_seconds: 3600 },
     });
     assert.equal(res.status, 200);
     assert.equal(res.body.ok, true);
@@ -179,7 +180,7 @@ test('update：patch 归一化后转发，expectedUpdatedAt 原样带上做 CAS'
       expectedUpdatedAt: '2026-11-08T01:00:00.000Z',
       patch: {
         title: '新标题',
-        timing: { kind: 'cron', cron: { expression: '0 9 * * *', timeZone: 'UTC' } },
+        timing: { kind: 'cron', cron: { expression: '0 9 * * *', time_zone: 'UTC' } },
         active: true,
       },
     });

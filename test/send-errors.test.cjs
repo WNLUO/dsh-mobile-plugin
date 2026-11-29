@@ -1,3 +1,4 @@
+// 本次改动：发送夹具由 text 改为 content 数组；对应老插件不再受支持，入参形状随需求收紧。
 /** 发送保留模型错误与默认隔离，旧宿主缺少切换接口不阻断普通消息。 */
 'use strict';
 
@@ -36,7 +37,7 @@ function ctxWithPrompt(prompt) {
   return { apiProxy: { sessions: { prompt } } };
 }
 
-const payload = { sessionId: 's-1', text: 'hello', clientMessageId: 'cm-1' };
+const payload = { sessionId: 's-1', content: [{ type: 'text', text: 'hello' }], clientMessageId: 'cm-1' };
 
 test('normalizes no-model prompt failures to a stable actionable error', () => {
   assert.deepEqual(promptErrorObject(new Error('No model is configured')), MODEL_UNAVAILABLE_ERROR);
@@ -248,7 +249,7 @@ async function sendOnLegacyHost(send, options) {
   })(ctx.get);
   ctx.apiProxy.sessions.selectModel = () => { throw Error('must not use legacy default-saving selector'); };
   const res = response();
-  await send(ctx, request({ sessionId: 's-1', text: 'hi', modelSelection: { provider: 'p', model: 'B' } }), res);
+  await send(ctx, request({ sessionId: 's-1', content: [{ type: 'text', text: 'hi' }], modelSelection: { provider: 'p', model: 'B' } }), res);
   return { res, events };
 }
 
@@ -266,7 +267,7 @@ test('模型服务未就绪或会话恢复失败仍阻止发送', async () => {
   for (const code of ['host-unavailable', 'session/agent-busy']) {
     const { ctx, events } = ctxWithModel(async () => { throw Error('must not prompt'); }, { resolveError: { code, message: 'try later' } });
     const res = response();
-    await handleSend(ctx, request({ sessionId: 's-1', text: 'hi', modelSelection: { provider: 'p', model: 'B' } }), res);
+    await handleSend(ctx, request({ sessionId: 's-1', content: [{ type: 'text', text: 'hi' }], modelSelection: { provider: 'p', model: 'B' } }), res);
     assert.equal(res.status, 400);
     assert.equal(res.body.error.code, code);
     assert.ok(!events.some(([type]) => type === 'prompt'));
