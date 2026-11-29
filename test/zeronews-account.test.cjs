@@ -78,10 +78,14 @@ const TUNNELS = JSON.stringify({
 
 const DOMAINS = JSON.stringify({ total: 0, page: 1, size: 20, items: [] });
 
+// 2026-11-29：CLI 统一追加 --workdir，假体按「不含 workdir」的命令键匹配，并单独钉住该参数。
 /** 造一个按命令返回预设 stdout 的假 run。 */
-function fakeRun(map) {
+function fakeRun(map, seen) {
   return async (bin, args) => {
-    const key = args.join(' ');
+    // 所有命令都带 `--workdir <目录>`；键只取真正的子命令部分。
+    const cut = args.indexOf('--workdir');
+    const key = (cut >= 0 ? args.slice(0, cut) : args).join(' ');
+    if (seen) seen.push([...args]);
     const out = map[key];
     if (out === undefined) return { code: 1, stdout: '', stderr: 'unexpected' };
     if (out === null) return { code: 1, stdout: '', stderr: 'failed' };
@@ -193,6 +197,28 @@ test('老客户端没有 show traffic：只打帮助文本，流量那格留空�
   const snap = await reader.read();
   assert.equal(snap.traffic, null, '读不出就不显示这一行');
   assert.equal(snap.resourcesLoaded, true, '少这一格别把「清单读失败」的提示带出来');
+});
+
+test('账号快照的每条 CLI 都带可写的 --workdir（可执行文件所在目录）', async () => {
+  const seen = [];
+  const reader = createZeroNewsAccountReader({
+    locate: async () => ({ ok: true, path: '/home/u990/.dsh/zeronews-run/zeronews' }),
+    run: fakeRun({
+      'status --json': STATUS_LOGGED_IN,
+      'show devices --json': DEVICES,
+      'show tunnels --json': TUNNELS,
+      'show domains --json': DOMAINS,
+      'show traffic --json': JSON.stringify({ '总流量': '1 GiB', '已使用流量': '0.2 GiB' }),
+    }, seen),
+  });
+  await reader.read();
+  assert.equal(seen.length, 5, 'status + 四张清单');
+  for (const args of seen) {
+    const at = args.indexOf('--workdir');
+    assert.ok(at > 0, `${args.join(' ')} 要带 --workdir`);
+    assert.equal(args[at + 1], '/home/u990/.dsh/zeronews-run', '目录是可执行文件所在的用户可写目录，不是 /etc/zeronews');
+    assert.notEqual(args[at + 1], '/etc/zeronews');
+  }
 });
 
 test('流量归一：单位换算、缺少字段、超出判定', () => {

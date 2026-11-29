@@ -1,3 +1,4 @@
+// 2026-11-29：CLI 统一追加 --workdir，提权脚本与 pkexec 参数一并钉住，reset 才清得对用户的配置。
 // 2026-11-24：需求变了——彻底清理不再提示用户开终端，macOS 改走系统授权框跑 reset，
 // 因此这里相应改断言：钉住「必须走 osascript + with administrator privileges」、取消单独报、留缓存。
 // ZeroNews 彻底清理：reset 失败必须留住缓存二进制供手动重试，成功才删。
@@ -68,6 +69,7 @@ test('提权脚本内容是定位到的客户端 + reset，跑完删掉临时脚
   };
   await runElevatedReset(SYSTEM_BIN, { run, platform: 'darwin' });
   assert.ok(scriptText.includes(`'${SYSTEM_BIN}' reset`), '脚本里是单引号包住的客户端路径 + reset');
+  assert.ok(scriptText.includes(`reset --workdir '${path.dirname(SYSTEM_BIN)}'`), '脚本里 reset 带可执行文件所在目录作 --workdir');
   assert.equal(fs.existsSync(scriptPath), false, '临时脚本跑完即删');
 });
 
@@ -99,6 +101,7 @@ test('Windows：走 UAC 提权，不经 osascript', async () => {
   const script = h.commands[0][1].join(' ');
   assert.match(script, /-Verb RunAs/, '必须走 UAC 提权，不能绕过');
   assert.match(script, /'reset'/, '跑的是官方 reset');
+  assert.ok(script.includes(`'--workdir','${path.dirname(SYSTEM_BIN)}'`), 'reset 带可执行文件所在目录作 --workdir');
   assert.equal(h.commands.some((c) => c[0] === 'osascript'), false, 'Windows 不用 macOS 的授权框');
 });
 
@@ -115,7 +118,7 @@ test('Linux：走 pkexec 弹 polkit 授权框，路径作独立参数不经 shel
   const result = await purgeZeroNews(h.options);
   assert.equal(result.ok, true);
   assert.equal(h.commands[0][0], 'pkexec', '经 pkexec 弹授权框');
-  assert.deepEqual(h.commands[0][1], [SYSTEM_BIN, 'reset'], '路径单独作参数，免 shell 注入');
+  assert.deepEqual(h.commands[0][1], [SYSTEM_BIN, 'reset', '--workdir', path.dirname(SYSTEM_BIN)], '路径单独作参数，免 shell 注入；带可写 workdir');
   assert.equal(h.commands.some((c) => c[0] === 'osascript'), false, 'Linux 不用 macOS 的授权框');
 });
 

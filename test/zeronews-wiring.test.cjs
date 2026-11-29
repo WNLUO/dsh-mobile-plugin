@@ -1,3 +1,4 @@
+// 2026-11-29：登录 CLI 显式带可写 --workdir 的守卫；clientLabel / NO_TTY / 链接提取照旧。
 // 2026-11-29：重载窗口静默退出要靠本地判活定时器发现（不打开面板、不跑官方 CLI）的守卫。
 // 2026-11-29：判活改由面板读账号快照触发，去掉 15 秒定时体检的用例。
 // 2026-11-28：退让时端口跟判据走，入口判据翻转就重连，让官方 set-local 原地改老隧道落点。
@@ -826,7 +827,7 @@ test('退让到专属入口：重连时用 set-local 把老隧道原地拨到新
   assert.equal(after.phase, 'connected', '改完端口继续连着');
   assert.equal(after.url, 'https://new.example.com', '域名不变');
   assert.equal(after.tunnelLocalPort, 49697, '隧道落点跟到新入口');
-  assert.ok(env.cmds.some((c) => /^tunnel tid-1 set-local 127\.0\.0\.1 49697 --json$/.test(c)), '真的原地改端口');
+  assert.ok(env.cmds.some((c) => /^tunnel tid-1 set-local 127\.0\.0\.1 49697 --json --workdir \S+$/.test(c)), '真的原地改端口，带可写 workdir');
   assert.ok(!env.cmds.some((c) => c.startsWith('add ')), '不新建隧道，不占免费档额度');
   assert.ok(!env.writes.some((w) => w.patch.zeroNewsUrl === ''), '不把域名当失效清掉');
 
@@ -1059,4 +1060,47 @@ test('变异证明：本地判活定时器只问本机 healthz，断开要撤掉
   const stripped = source.replace("if (result && result.phase === 'connected') { retryMs = retryBaseMs; startLocalProbe(); }", "if (result && result.phase === 'connected') { retryMs = retryBaseMs; }");
   assert.match(source, /phase === 'connected'\) \{ retryMs = retryBaseMs; startLocalProbe\(\); \}/, '连上后要挂本地判活定时器');
   assert.doesNotMatch(stripped, /phase === 'connected'\) \{ retryMs = retryBaseMs; startLocalProbe\(\); \}/, '抹掉挂定时器那行守卫必须转红');
+});
+
+test('登录 CLI 显式带可写 --workdir，clientLabel / NO_TTY / 确认链接提取照旧', { timeout: 1000 }, async () => {
+  const BIN = '/home/u990/.dsh/zeronews-run/zeronews';
+  const spawns = [];
+  const opened = [];
+  const ctx = { effect: () => () => {} };
+  const facade = mountZeroNews({
+    mount: (_name, run) => run(),
+    settings: { update: async () => {} },
+    getState: () => ({}),
+    control: {}, warn: () => {}, ctx, name: 'test-login-workdir', portOf: () => 18787,
+    runnerFactory: () => ({ start: async () => ({ phase: 'off' }), stop: () => ({ phase: 'off' }), status: () => ({ phase: 'off' }) }),
+    ensure: async () => ({ ok: true, path: BIN, source: 'cache' }),
+    loginClient: 'my-client',
+    spawnImpl: (bin, args, opts) => {
+      spawns.push({ bin, args, opts });
+      const handlers = {};
+      setImmediate(() => { if (handlers.data) handlers.data('https://verify.zeronews.cc/abc\n'); });
+      return {
+        stdout: { on: (ev, fn) => { if (ev === 'data') handlers.data = fn; } },
+        stderr: { on: () => {} }, on: () => {}, kill() {},
+      };
+    },
+    openUrl: async (url) => { opened.push(url); return true; },
+  });
+  const result = await facade.prepare();
+  assert.equal(result.ok, true);
+  assert.equal(result.url, 'https://verify.zeronews.cc/abc', '链接提取照旧');
+  assert.equal(spawns.length, 1);
+  assert.equal(spawns[0].bin, BIN);
+  assert.deepEqual(spawns[0].args, ['login', '--workdir', path.dirname(BIN), '--client', 'my-client'], 'login 带用户可写的 workdir，clientLabel 照旧');
+  assert.notEqual(spawns[0].args[2], '/etc/zeronews');
+  assert.equal(spawns[0].opts.env.NO_TTY, '1', 'NO_TTY 照旧');
+  assert.equal(spawns[0].opts.cwd, path.dirname(BIN), 'cwd 照旧');
+  assert.deepEqual(opened, [AGENT_INVITE_URL, 'https://verify.zeronews.cc/abc'], '先邀请链接再确认页照旧');
+});
+
+test('变异证明：login 漏掉 --workdir 时守卫转红', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'wiring.cjs'), 'utf8');
+  assert.match(source, /const args = withWorkDir\(\['login'\], binary\);/, 'login 必须经 withWorkDir 追加参数');
+  const mutated = source.replace("const args = withWorkDir(['login'], binary);", "const args = ['login'];");
+  assert.doesNotMatch(mutated, /withWorkDir\(\['login'\]/, '抹掉 workdir 后守卫必须转红');
 });

@@ -1,3 +1,4 @@
+// 2026-11-29：CLI 统一追加 --workdir，假体断言同步钉住这个参数（普通用户不再落到 /etc/zeronews）。
 // 2026-11-29：本地判活守卫：attach 的客户端静默退出靠本机 healthz 发现，不跑官方 CLI。
 // 2026-11-27：复用本机客户端前比对身份，另一个身份占位就报错，不冒充已连接。
 // 2026-11-26：体检要探隧道落点端口，没监听就判失效；只看 CLI 的 running 会把死线路当可用。
@@ -184,7 +185,7 @@ test('给了 AuthToken：先写客户端配置，不再拉浏览器', async () =
   const { runner, calls } = harness({ loggedAfter: 0 });
   const s = await runner.start({ token: 'demo-auth-token-123' });
   assert.equal(s.phase, 'connected');
-  assert(calls.some((c) => c.cli === 'authtoken demo-auth-token-123'), '按官方 CLI 的 authtoken 子命令写入');
+  assert(calls.some((c) => c.cli.startsWith('authtoken demo-auth-token-123 --workdir ')), '按官方 CLI 的 authtoken 子命令写入，带可写 workdir');
   assert(!calls.some((c) => c.spawn === 'login'), '有 token 就不该再弹浏览器登录');
 });
 
@@ -433,14 +434,14 @@ test('旧隧道指向旧端口：用官方 set-local 原地改到当前端口，
   const { runner, calls } = tunnelHarness({
     localPort: 18787, tunnelId: 'tid-1',
     setLocal: async (args) => {
-      assert.deepEqual(args, ['tunnel', 'tid-1', 'set-local', '127.0.0.1', '28787', '--json'], '命令按官方推荐形状：隧道 ID 在前');
+      assert.deepEqual(args, ['tunnel', 'tid-1', 'set-local', '127.0.0.1', '28787', '--json', '--workdir', '/'], '命令按官方推荐形状：隧道 ID 在前，并带可执行文件所在目录作 workdir');
       return { code: 0, stdout: '{"ok":true,"tunnel_id":"tid-1","local_ip":"127.0.0.1","local_port":28787}', stderr: '' };
     },
   });
   const s = await runner.start();
   assert.equal(s.phase, 'connected', '改好端口就直接复用这条隧道，不再报错');
   assert.equal(s.url, 'https://old.example.com', '域名不变，还是原来那条隧道');
-  assert.ok(calls.includes('tunnel tid-1 set-local 127.0.0.1 28787 --json'), '要真的去改端口');
+  assert.ok(calls.includes('tunnel tid-1 set-local 127.0.0.1 28787 --json --workdir /'), '要真的去改端口');
   assert.ok(!calls.some((c) => c.startsWith('add ')), '改端口不是新建隧道（免费档只有一条额度）');
 });
 
@@ -853,4 +854,48 @@ test('变异证明：本地判活只问本机 healthz、不跑 CLI，落地仍�
   assert.match(local, /api\('\/healthz'\)/, '本地判活走本机 healthz');
   assert.doesNotMatch(local, /cliStatus/, '本地判活不能跑官方 CLI');
   assert.match(local, /applyLiveness\(gen\)/, '端口探活 / 自愈回调仍走既有判活落地');
+});
+
+test('整条链的每条 CLI 都带可写的 --workdir（可执行文件所在目录）', async () => {
+  const BIN = '/home/u990/.dsh/zeronews-run/zeronews';
+  const cli = [];
+  const spawned = [];
+  const fetchImpl = async (url) => {
+    const key = url.replace(/^https?:\/\/[^/]+/, '');
+    if (key === '/healthz') return { ok: true, json: async () => ({}) };
+    if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [] } }) };
+    return { ok: false };
+  };
+  const runner = createZeroNewsRunner({
+    ensure: async () => ({ ok: true, path: BIN }), portOf: () => 49906,
+    fetchImpl,
+    runImpl: async (_bin, args) => {
+      cli.push([...args]);
+      if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+      if (args[0] === 'add') return { code: 0, stdout: JSON.stringify({ public_url: 'https://new.example.com' }), stderr: '' };
+      return { code: 0, stdout: '', stderr: '' };
+    },
+    spawnImpl: (_bin, args) => { spawned.push([...args]); return { on() {}, unref() {}, kill() {} }; },
+    sleepImpl: () => Promise.resolve(),
+  });
+  const s = await runner.start({ token: 't' });
+  assert.equal(s.phase, 'connected');
+  const seen = [...cli, ...spawned];
+  assert.ok(cli.some((a) => a[0] === 'status') && cli.some((a) => a[0] === 'authtoken') && cli.some((a) => a[0] === 'add'), 'status / authtoken / add 都跑到');
+  assert.ok(spawned.some((a) => a[0] === 'start'), 'start 跑到');
+  for (const args of seen) {
+    const at = args.indexOf('--workdir');
+    assert.ok(at > 0, `${args.join(' ')} 要带 --workdir`);
+    assert.equal(args[at + 1], path.dirname(BIN), '指向可执行文件所在的用户可写目录');
+    assert.notEqual(args[at + 1], '/etc/zeronews', '不能落到客户端默认目录');
+  }
+});
+
+test('变异证明：runner 任一 CLI 调用漏掉 --workdir 时守卫转红', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'runner.cjs'), 'utf8');
+  assert.equal((source.match(/withWorkDir\(/g) || []).length, 6, 'run/status/tunnel/add/authtoken/start 六个调用点全部经 withWorkDir');
+  assert.doesNotMatch(source, /runImpl\(binary, \['status', '--json'\]/, 'status 不能裸传参数');
+  assert.doesNotMatch(source, /spawnImpl\(binary, \['start'\]/, 'start 不能裸传参数');
+  const mutated = source.replace(/withWorkDir\(/g, '_noWorkDir(');
+  assert.doesNotMatch(mutated, /withWorkDir\(\['status', '--json'\], binary\)/, '抹掉 workdir 后守卫必须转红');
 });
