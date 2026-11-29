@@ -80,7 +80,9 @@ test('没启用 / 没地址 / 没跑过插件：三种现场分开说，且不�
 
   // 启用状态下只有手填直连、没有任何自己的线路时：码里不塞内置地址，CLI 如实报「没地址」。
   // 新机没自己的线路时蜂窝首次配对失败属于预期，别退回旧的兜底断言。
-  const withDirect = tempHome({ ...ENABLED_STATE, relayUrl: '', relayUrls: [], manualLanUrl: 'home.example.com:8443', lanEnabled: false });
+  // lanPort=0 让这个现场不产出 IPv6 候选 —— 否则真机自带的公网 IPv6 会被当成一条线路，
+  // 「没地址」的现场就不成立了（IPv6 从 2026-11-29 起算可用配对地址）。
+  const withDirect = tempHome({ ...ENABLED_STATE, relayUrl: '', relayUrls: [], manualLanUrl: 'home.example.com:8443', lanEnabled: false, lanPort: 0 });
   const second = runCli(withDirect);
   assert.equal(second.status, 1);
   assert.match(second.stderr, /没有可用的中转、直连或服务商线路地址/);

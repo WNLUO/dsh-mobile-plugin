@@ -29,6 +29,30 @@ test('ZeroNews 与接入方线路都进远程候选，tcp 目标补成 URL', () 
   assert(custom.every((row) => row.url.startsWith('http')), '远程侧只收可解析的 http(s) 地址');
 });
 
+test('节点小宝 / FRP 也进远程候选，与手机走同一份清单', () => {
+  const list = routes({
+    jdxbUrl: 'jdxb.example:9001',
+    frpUrl: 'https://frp.example.com',
+    customRoutes: [{ url: 'https://mine.example.com', name: 'M', transport: 'http' }],
+  });
+  const custom = list.filter((row) => row.channel === 'custom');
+  assert.deepEqual(custom.map((row) => row.url), [
+    'http://jdxb.example:9001',
+    'https://frp.example.com',
+    'https://mine.example.com',
+  ]);
+});
+
+test('Cloudflare 作为独立通道进远程候选，命名隧道优先于快速隧道', () => {
+  const fast = routes({ cloudflareUrl: 'https://try.example.com' });
+  assert.deepEqual(fast.filter((row) => row.channel === 'cloudflare').map((row) => row.url), ['https://try.example.com']);
+  const named = routes({
+    cloudflareUrl: 'https://try.example.com',
+    cloudflareNamedUrl: 'https://fixed.example.com',
+  });
+  assert.deepEqual(named.filter((row) => row.channel === 'cloudflare').map((row) => row.url), ['https://fixed.example.com']);
+});
+
 test('坏地址与重复地址被挡掉', () => {
   const list = routes({
     zeroNewsUrl: 'https://dup.takin.cc',

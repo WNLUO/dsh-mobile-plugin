@@ -139,10 +139,11 @@ test('服务商地址同时是手填直连（同址被 routes 跳过）也不塞
   assert.equal(payload.relayUrl, '', '已配 http 服务商线路，不塞内置地址');
 });
 
-test('pairingHasAddress：裸载荷真的什么都没有时为假（判据本身没放宽）', () => {
-  // 空配置的码里没有地址、判为假；这里再手工喂几种裸载荷，继续钉住判据：只有 IPv6 / 全空 /
-  // null 都不算可用地址。IPv6 候选只是配对后的数据通道，不当配对地址。
-  assert.equal(pairingHasAddress({ lanUrls: [], relayUrl: '', ipv6Candidates: ['http://[240e::1]:18787'] }), false);
+test('pairingHasAddress：裸载荷真的什么都没有时为假；公网 IPv6 单独算一条', () => {
+  // 2026-11-29 需求变化：宿主侧拒公网 IPv6 配对的限制已删，二维码与心跳一直把 IPv6 当可用
+  // 线路报给手机、App 也认它配对，唯独出码判据还拦着会让「只有 IPv6 的电脑」出不了码。
+  // 于是从「IPv6 不算」改成「算」；全空 / null 依旧为假。
+  assert.equal(pairingHasAddress({ lanUrls: [], relayUrl: '', ipv6Candidates: ['http://[240e::1]:18787'] }), true);
   assert.equal(pairingHasAddress({ lanUrls: [], relayUrl: '' }), false);
   assert.equal(pairingHasAddress(null), false);
 });

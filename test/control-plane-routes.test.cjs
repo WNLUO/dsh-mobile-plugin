@@ -253,7 +253,7 @@ function controlRoutes({ state = {}, settingsCalls = [], notifyCalls = [], crede
     zeroNews,
     p2p,
     sidecarToken: 'test',
-    lanPortInUse: () => 18787,
+    lanPortInUse: () => (Number.isInteger(state.lanPort) ? state.lanPort : 18787),
     getLanPortAdjusted: () => false,
     resolveLanPort: async () => 18787,
     // 二维码载荷走真模块：这条测试要钉的是「路由怎么读请求、有没有把预览写进配置」，
@@ -474,7 +474,9 @@ test('行为：只配一家服务商线路时能出码，一条都没有时如�
   assert.match(res.body.svg, /<svg/, '只接服务商也要真正生成二维码');
 
   // 一条线路都没有的机器：码里不再塞内置地址，判定如实拒绝；判据没放宽，是码里真没地址。
-  const none = controlRoutes({ state: { ...state, zeroNewsUrl: '' } });
+  // lanPort=0 让这个现场不产出 IPv6 候选 —— 否则真机自带的公网 IPv6 会被当成一条线路
+  // （IPv6 从 2026-11-29 起算可用配对地址），「空配置」就不成立了。
+  const none = controlRoutes({ state: { ...state, zeroNewsUrl: '', lanPort: 0 } });
   const bare = {};
   await none.get('/api/relay/pairing')({ method: 'GET', url: '/api/relay/pairing' }, bare);
   assert.equal(bare.status, 409, '空配置不再靠内置兜底出码');
