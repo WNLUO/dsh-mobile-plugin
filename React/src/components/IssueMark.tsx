@@ -1,3 +1,4 @@
+// 2026-11-29：移除未使用的 apiMessageText 导入。
 // 2026-11-29：面板状态提示没有真人现场内容，不再提供发送入口，只保留查看与复制。
 // 2026-11-28：反馈失败提示不再夹宿主给的中文原文。
 // 用途：异常提示入口；状态全文就地可复制，不带真人补充的自报不进反馈队列。
@@ -15,7 +16,7 @@ import { CopyButton } from '@appica/ui-react/copy-button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@appica/ui-react/dialog'
 import { useState } from 'react'
 
-import { ApiError, apiGet, apiMessageText, apiPost } from '../lib/api.ts'
+import { ApiError, apiGet, apiPost } from '../lib/api.ts'
 import { t } from '../lib/i18n/index.ts'
 import { useNotify } from '../lib/notify.ts'
 import { InfoMark } from './InfoMark.tsx'
