@@ -101,7 +101,11 @@ test('装配层回到一个可读的行数区间（兜底判据）', () => {
   // 2026-11-29 +5：Cloudflare 命名隧道（用户自己账号）的挂载（一个 require 与注释、
   // 一次 mountCloudflareNamed、syncNetwork 一行、两个依赖表转交）；实现全在 lib/cloudflared-named/
   // 的 wiring / runner / provision / api，装配层没有搬回实现，上限随接线声明抬到 537。
-  assert.ok(lines <= 537, `lib/impl.js 回到 ${lines} 代码行了；超过 537 说明实现又被搬回装配层`);
+  // 2026-11-29 +20：回环判据落盘与开机自动体检的接线（两个 require、applier 持有者、
+  // 一次 createLoopbackAutoWiring、控制面两条依赖、onLan 一行、起停两行，以及重报分支多行化）；
+  // 形状/新鲜度在 relay/ingress-verdict-store.cjs、探测时机在 relay/loopback-auto.cjs、接线在
+  // relay/loopback-auto-wiring.cjs，装配层没有搬回实现，上限随接线声明抬到 557。
+  assert.ok(lines <= 557, `lib/impl.js 回到 ${lines} 代码行了；超过 557 说明实现又被搬回装配层`);
 });
 
 test('sidecar 生命周期与镜像推送的实现没有回到装配层', () => {

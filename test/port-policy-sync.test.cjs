@@ -90,6 +90,17 @@ test('新装默认端口在三处口径一致，且不是老默认 18787', () =>
   assertFreshDefault(require('../lib/relay/core.js'), require('../lib/relay/config-store.js'), require('../lib/mobile/relay-control.js'));
 });
 
+test('回环判据是运行时字段：有默认值，但不进手机配置投影与补丁口', () => {
+  const core = require('../lib/relay/core.js');
+  const { configOf } = require('../lib/relay/config-store.js');
+  const { configView, configPatch } = require('../lib/mobile/relay-control.js');
+  assert.deepEqual(core.defaultState().loopbackVerdict, { state: '', reason: '', at: 0 });
+  assert.equal(Object.hasOwn(configOf(core.defaultState()), 'loopbackVerdict'), false);
+  assert.equal(Object.hasOwn(configView(core.defaultState()), 'loopbackVerdict'), false);
+  const forced = configPatch({ loopbackVerdict: { state: 'blocked' } }).patch;
+  assert.ok(!forced || !Object.hasOwn(forced, 'loopbackVerdict'), '手机配置口不接受这一格');
+});
+
 test('变异：任一处默认值改回 18787，同一条断言必须转红', () => {
   const realCore = require('../lib/relay/core.js');
   const realStore = require('../lib/relay/config-store.js');
