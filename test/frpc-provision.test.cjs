@@ -389,3 +389,26 @@ for (const phase of ['headers', 'body']) {
     assert.equal(fs.readFileSync(r.path, 'utf8'), 'AFTER-TIMEOUT');
   });
 }
+
+test('本机到点掐断报「没下完」，不再把 AbortError 当成连不上', async () => {
+  const root = tempDir();
+  const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: 'a'.repeat(64) };
+  let aborted = false;
+  const r = await ensureFrpc({
+    platformId: 'linux-x64', env: noPath, cacheRoot: root, asset,
+    baseUrl: 'https://example.invalid/v', timeoutMs: 60,
+    fetchImpl: async (_url, { signal }) => ({
+      ok: true,
+      arrayBuffer: () => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          aborted = true;
+          reject(new Error('This operation was aborted'));
+        }, { once: true });
+      }),
+    }),
+  });
+  assert.equal(aborted, true, '确实走到了本机 abort');
+  assert.equal(r.ok, false);
+  assert.match(r.message, /没下完（本机时限，不是连不上）/);
+  assert.doesNotMatch(r.message, /This operation was aborted/);
+});

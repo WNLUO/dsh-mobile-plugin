@@ -286,3 +286,31 @@ test('官方不通时自动换镜像：后源成功就落盘，且确实按序�
   assert.match(tried[0], /github\.com/);
   assert.equal(tried[1], `${MIRROR_BASE_URLS[0]}/cloudflared-linux-amd64`);
 });
+
+test('本机到点掐断报「没下完」，不再把 AbortError 当成连不上', async () => {
+  const root = tempDir();
+  const asset = { file: 'x.tgz', archive: 'tar.gz', bin: 'cloudflared', sha256: 'a'.repeat(64) };
+  let aborted = false;
+  await assert.rejects(
+    () => ensureCloudflared({
+      platformId: 'linux-x64', env: noPath, cacheRoot: root, asset,
+      baseUrl: 'https://example.invalid/v', timeoutMs: 60,
+      fetchImpl: async (_url, { signal }) => ({
+        ok: true,
+        arrayBuffer: () => new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            aborted = true;
+            reject(new Error('This operation was aborted'));
+          }, { once: true });
+        }),
+      }),
+    }),
+    (error) => {
+      assert.equal(aborted, true, '确实走到了本机 abort');
+      assert.equal(error.code, 'download-failed');
+      assert.match(error.message, /没下完（本机时限，不是连不上）/);
+      assert.doesNotMatch(error.message, /This operation was aborted/);
+      return true;
+    },
+  );
+});
