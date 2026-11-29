@@ -1,3 +1,4 @@
+// 2026-11-29：本地判活守卫：attach 的客户端静默退出靠本机 healthz 发现，不跑官方 CLI。
 // 2026-11-27：复用本机客户端前比对身份，另一个身份占位就报错，不冒充已连接。
 // 2026-11-26：体检要探隧道落点端口，没监听就判失效；只看 CLI 的 running 会把死线路当可用。
 // 2026-11-25：新版 CLI 只报 connected 不报 running，体检仍要认出客户端活着。
@@ -795,4 +796,61 @@ test('变异证明：体检探的是落点端口，失效打 port-dead 且不自
   assert.match(source, /await probePort\(port\)/, '体检必须探隧道端口，不能只看 CLI 的 running');
   assert.match(source, /errorReason = 'port-dead'/, '失效要打可识别的 reason');
   assert.match(source, /retryable = false/, '失效不安排自动重建');
+});
+
+test('本地判活：attach 的客户端静默退出，只靠本机 healthz 就发现并回调自愈，不跑官方 CLI', async () => {
+  let healthOk = true;
+  const cliCalls = [];
+  const spawnCalls = [];
+  const exits = [];
+  const runImpl = async (_bin, args) => {
+    cliCalls.push(args.join(' '));
+    if (args[0] === 'status') return { code: 0, stdout: runningStatus(), stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const fetchImpl = async (url) => {
+    const key = url.replace(/^https?:\/\/[^/]+/, '');
+    if (key === '/healthz') return healthOk ? { ok: true, json: async () => ({}) } : { ok: false };
+    if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [{ type: 'HTTPS', domain: 'x.example.com', status: 'active' }] } }) };
+    return { ok: false };
+  };
+  const runner = createZeroNewsRunner({
+    ensure: async () => ({ ok: true, path: '/x' }), portOf: () => 49906, fetchImpl, runImpl,
+    identityOf: () => OWN_IDENTITY,
+    spawnImpl: (b, args) => { spawnCalls.push(args[0]); return { on() {}, unref() {}, kill() {} }; },
+    sleepImpl: () => Promise.resolve(),
+    onUnexpectedExit: (message) => exits.push(message),
+  });
+  const before = await runner.start();
+  assert.equal(before.phase, 'connected');
+  assert.ok(!spawnCalls.includes('start'), 'attach 场景没有本次 spawn 的子进程，拿不到 exit 事件');
+  const cliBefore = cliCalls.length;
+  healthOk = false; // 重载窗口里守护进程静默退出
+  await runner.checkLocalAlive();
+  assert.equal(runner.status().phase, 'error', '没打开面板也要发现掉线，不能卡在假连接');
+  assert.equal(runner.status().running, false);
+  assert.equal(exits.length, 1, '要交接线层安排自愈重连');
+  assert.equal(cliCalls.length, cliBefore, '本地判活不跑官方 CLI，不给官方后台加查询');
+});
+
+test('本地判活：healthz 还在但落点端口死了，只判失效不回调重连', async () => {
+  const { runner, exits, probed } = aliveHarness({ listen: false });
+  assert.equal((await runner.start()).phase, 'connected');
+  await runner.checkLocalAlive();
+  const after = runner.status();
+  assert.equal(after.phase, 'error');
+  assert.equal(after.errorReason, 'port-dead');
+  assert.equal(after.retryable, false, '确定性失效不无限重试');
+  assert.deepEqual(probed, [18787], '本地判活也走既有落点探活');
+  assert.equal(exits.length, 0, '端口失效不回调自愈，免得反复起客户端');
+});
+
+test('变异证明：本地判活只问本机 healthz、不跑 CLI，落地仍共用既有判活逻辑', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'runner.cjs'), 'utf8');
+  const from = source.indexOf('async function checkLocalAlive()');
+  const to = source.indexOf('\n  function stop()', from);
+  const local = source.slice(from, to);
+  assert.match(local, /api\('\/healthz'\)/, '本地判活走本机 healthz');
+  assert.doesNotMatch(local, /cliStatus/, '本地判活不能跑官方 CLI');
+  assert.match(local, /applyLiveness\(gen\)/, '端口探活 / 自愈回调仍走既有判活落地');
 });
