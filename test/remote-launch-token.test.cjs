@@ -4,6 +4,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+// 配对会经 ensureHistoryKey 落盘；不隔离就把假地址写进真机 relay.json，下一次热重载读到它隧道就断了。
+process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-remote-launch-token-'));
 const { mountRemoteComputers } = require('../lib/remote/runtime.cjs');
 const { pairComputer, openRemoteStream } = require('../lib/remote/transport.cjs');
 

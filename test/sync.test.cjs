@@ -5,10 +5,10 @@
  *
  * 钉四件事：
  *  1. 领券 → 用 `ticketId` 走正常配对能拿到凭据；同一张券第二次用必须失败（一次性）。
- *  2. 收件箱按 cid 去重、按 `since` 读、TTL 过期读不到；读坏盘时 write 绝不覆盖。
- *  3. 一次写超过 16 条整条请求被拒；inbox 那条按 method 分派，其它方法 405。
+ *  2. 换机回执按 cid 去重、按 `since` 读、TTL 过期读不到；读坏盘时 write 绝不覆盖。
+ *  3. 一次写超过 16 条整条请求被拒；ack 那条按 method 分派，其它方法 405。
  *  4. 路由表里真的注册了三条端点、配对 handler 拿到同一份券表。
- *  5. 新凭据读收件箱时跳过配对前的旧记录（旧 App 删除同步的临时桥）。
+ *  5. 路由表只有 /sync/ack，没有老的 /sync/inbox（老 App 的删除广播到不了宿主）。
  *
  * 运行：node --test test/sync.test.cjs
  */
@@ -233,61 +233,50 @@ test('收件箱读到坏文件：read 当空表，write 绝不覆盖', () => {
   assert.equal(fs.readFileSync(file, 'utf8'), '{ not json', '盘上原有内容必须原样保留');
 });
 
-test('收件箱 handler：POST 写 → GET 读；超 16 条整条 400；其它方法 405', async () => {
+test('换机回执 handler：POST 写 → GET 读；超 16 条整条 400；其它方法 405', async () => {
   const store = createSyncInboxStore({ file: tmpFile('handler.json') });
   const syncH = makeSync({ ticketStore: createTransferTickets(), inboxStore: store });
 
   const wres = fakeRes();
-  await syncH.handleInbox(null, fakeReq({ records: [{ cid: 'c1', blob: 'AAA' }, { cid: 'c2', blob: 'BBB' }] }), wres);
+  await syncH.handleAck(null, fakeReq({ records: [{ cid: 'c1', blob: 'AAA' }, { cid: 'c2', blob: 'BBB' }] }), wres);
   assert.equal(wres.status, 200);
   assert.deepEqual(wres.body.accepted, ['c1', 'c2']);
 
   const gres = fakeRes();
-  await syncH.handleInbox(null, fakeReq(undefined, { method: 'GET', url: '/api/mobile/v1/sync/inbox?since=0' }), gres);
+  await syncH.handleAck(null, fakeReq(undefined, { method: 'GET', url: '/api/mobile/v1/sync/ack?since=0' }), gres);
   assert.equal(gres.status, 200);
   assert.equal(gres.body.records.length, 2);
   assert.deepEqual(gres.body.records.map((r) => r.cid).sort(), ['c1', 'c2']);
 
   const tooMany = fakeRes();
   const many = Array.from({ length: 17 }, (_, i) => ({ cid: `x${i}`, blob: 'A' }));
-  await syncH.handleInbox(null, fakeReq({ records: many }), tooMany);
+  await syncH.handleAck(null, fakeReq({ records: many }), tooMany);
   assert.equal(tooMany.status, 400, '单次超过 16 条应当整条拒绝');
 
   const bad = fakeRes();
-  await syncH.handleInbox(null, fakeReq(undefined, { method: 'PUT' }), bad);
+  await syncH.handleAck(null, fakeReq(undefined, { method: 'PUT' }), bad);
   assert.equal(bad.status, 405);
 });
 
-test('收件箱读取：新凭据跳过配对前的记录，老凭据照常读', async () => {
-  const file = tmpFile('bridge.json');
-  const beforeStore = createSyncInboxStore({ file, now: () => 1_000_000 });
-  const beforeSync = makeSync({ ticketStore: createTransferTickets(), inboxStore: beforeStore });
-  const writtenBefore = fakeRes();
-  await beforeSync.handleInbox(null, fakeReq({ records: [{ cid: 'before', blob: 'AAA' }] }), writtenBefore);
-  assert.equal(writtenBefore.status, 200);
+test('读取不再按凭据签发时刻过滤：老 App 的临时桥已随收件箱一起退场', async () => {
+  const file = tmpFile('no-bridge.json');
+  const store = createSyncInboxStore({ file, now: () => 2_000_000 });
+  const syncH = makeSync({ ticketStore: createTransferTickets(), inboxStore: store });
+  const written = fakeRes();
+  await syncH.handleAck(null, fakeReq({ records: [{ cid: 'old', blob: 'AAA' }] }), written);
+  assert.equal(written.status, 200);
 
-  const afterStore = createSyncInboxStore({ file, now: () => 2_000_000 });
-  const afterSync = makeSync({ ticketStore: createTransferTickets(), inboxStore: afterStore });
-  const writtenAfter = fakeRes();
-  await afterSync.handleInbox(null, fakeReq({ records: [{ cid: 'after', blob: 'BBB' }] }), writtenAfter);
-  assert.equal(writtenAfter.status, 200);
-
-  const fresh = fakeReq(undefined, { method: 'GET', url: '/api/mobile/v1/sync/inbox?since=0' });
-  fresh.__dshRecord = { createdAt: 1_500_000 };
+  const fresh = fakeReq(undefined, { method: 'GET', url: '/api/mobile/v1/sync/ack?since=0' });
+  fresh.__dshRecord = { createdAt: 3_000_000 };
   const freshRes = fakeRes();
-  await afterSync.handleInbox(null, fresh, freshRes);
-  assert.deepEqual(freshRes.body.records.map((record) => record.cid), ['after'], '刚配上的手机不该读到配对前的删除记录');
-
-  const older = fakeReq(undefined, { method: 'GET', url: '/api/mobile/v1/sync/inbox?since=0' });
-  older.__dshRecord = { createdAt: 500_000 };
-  const olderRes = fakeRes();
-  await afterSync.handleInbox(null, older, olderRes);
-  assert.deepEqual(olderRes.body.records.map((record) => record.cid), ['before', 'after'], '老凭据仍读全部记录');
+  await syncH.handleAck(null, fresh, freshRes);
+  assert.deepEqual(freshRes.body.records.map((record) => record.cid), ['old'], '回执只按 since 过滤，不再看凭据签发时刻');
 });
 
 test('路由表注册了同步端点，且配对 handler 拿到同一份券表', () => {
   const table = readRouteTable();
   assert.match(table, /route\('\/api\/mobile\/v1\/sync\/tickets'/, '缺少 /sync/tickets');
-  assert.match(table, /route\('\/api\/mobile\/v1\/sync\/inbox'/, '缺少 /sync/inbox');
+  assert.match(table, /route\('\/api\/mobile\/v1\/sync\/ack'/, '缺少 /sync/ack');
+  assert.doesNotMatch(table, /route\('\/api\/mobile\/v1\/sync\/inbox'/, '旧的 /sync/inbox 不该还在');
   assert.match(table, /transferTickets/, 'createPairHandler 必须拿到券表');
 });

@@ -19,19 +19,17 @@ import {
   errorText,
   replyErrorText,
   type CloudflareNamedStatus,
-  type StatusView,
 } from '../lib/api.ts'
 import { t } from '../lib/i18n/index.ts'
 
 type Props = {
-  status: StatusView
   cloudflareNamed: CloudflareNamedStatus | null
   onChanged: () => void
 }
 
 type Busy = '' | 'configure' | 'start' | 'disconnect' | 'remove'
 
-export function CloudflareNamedSection({ status, cloudflareNamed, onChanged }: Props) {
+export function CloudflareNamedSection({ cloudflareNamed, onChanged }: Props) {
   const [busy, setBusy] = useState<Busy>('')
   const [note, setNote] = useState('')
   const [mode, setMode] = useState<'token' | 'api'>('token')

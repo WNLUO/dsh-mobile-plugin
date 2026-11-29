@@ -56,6 +56,7 @@
     <button id="pick">挑一份文件</button>
     <button id="save">存一段文本</button>
     <button id="remember">记住点了几次</button>
+    <button id="dock">更新对话页状态条</button>
   </div>
   <p id="err"></p>
 
@@ -227,6 +228,32 @@
       .catch(function (error) {
         errEl.textContent = '存不了：' + (error && error.code ? error.code : error);
       });
+  });
+
+  /**
+   * 对话页常驻状态条（文档 2.03）：只发一条 `kind: 'dock'` 消息，App 按数据画原生条。
+   * 不用等回执；推空段就撤掉。这条走 `card.write`（装完就有）。
+   */
+  var dockBtn = document.getElementById('dock');
+  var dockCount = 0;
+  if (dockBtn && (ctx.capabilities || []).indexOf('card.write') < 0) dockBtn.remove();
+  else if (dockBtn) dockBtn.addEventListener('click', function () {
+    errEl.textContent = '';
+    dockCount += 1;
+    try {
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        kind: 'dock',
+        content: {
+          revision: dockCount,
+          segments: [
+            { text: '示例扩展：已点 ' + dockCount + ' 次', tone: 'info' },
+            { text: '这条来自扩展页推的数据', tone: 'neutral' }
+          ]
+        }
+      }));
+    } catch (error) {
+      errEl.textContent = String(error && error.message ? error.message : error);
+    }
   });
 
   load();

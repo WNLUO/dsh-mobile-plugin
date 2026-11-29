@@ -45,7 +45,7 @@ export function CloudflarePage({ open, onOpenChange, status, onChanged }: Props)
       {/* 命名隧道（用户自己账号）：只用域名 + 本机端口 + 自己的 token，地址固定、在后台可管。 */}
       <Card frame="solid">
         <div className="flex flex-col gap-3 p-4">
-          <CloudflareNamedSection status={status} cloudflareNamed={status.cloudflareNamed ?? null} onChanged={onChanged} />
+          <CloudflareNamedSection cloudflareNamed={status.cloudflareNamed ?? null} onChanged={onChanged} />
         </div>
       </Card>
     </>

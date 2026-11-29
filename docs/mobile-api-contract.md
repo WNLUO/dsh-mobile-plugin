@@ -371,7 +371,7 @@ hex 还是 base64），先修到全绿再联调。
 - `/api/mobile/v1/device-credential/revoke` — 手机自解绑。
 - `/api/mobile/v1/device-credential/upgrade` — 旧会话升级为 T1。
 - `/api/mobile/v1/sync/tickets` — 申领一次性同步券。
-- `/api/mobile/v1/sync/inbox` — 密文收件箱读写。
+- `/api/mobile/v1/sync/ack` — 换机回执的密文读写（老 `sync/inbox` 已撤）。
 
 **会话**
 

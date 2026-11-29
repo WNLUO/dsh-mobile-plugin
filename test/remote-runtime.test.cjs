@@ -8,6 +8,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { PassThrough } = require('node:stream');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-remote-runtime-'));
+// 配对会经 ensureHistoryKey 落盘；不隔离就把假地址写进真机 relay.json，下一次热重载读到它隧道就断了。
+process.env.DSH_HOME = dir;
 process.env.DEVICE_CREDENTIALS_FILE = path.join(dir, 'credentials.json');
 process.env.DSH_MOBILE_REMOTE_STORE = path.join(dir, 'remote-computers.json');
 const credentials = require('../dsh-mobile-credentials/lib/credentials.js');
