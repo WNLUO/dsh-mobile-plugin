@@ -1,3 +1,4 @@
+// 2026-11-30：凭据记录新增 lastInteractionAt（按设备的最后一次真实操作），写盘沿用 touch 的节流。
 // 2026-11-30：需求变为不接老权限缺省——缺权限位的老记录加载时补成显式全权并落盘。
 // 2026-11-29：不再记录局域网发现能力。
 'use strict';
@@ -77,6 +78,13 @@ let lastTouchFlushAt = 0;
 
 function digest(value) { return crypto.createHash('sha256').update(String(value)).digest('hex'); }
 
+/** 最后一次真实操作的收窄：只有有限正数才算数，缺项与坏值都是 0（不知道）。 */
+function interactionAtOf(record) {
+  const raw = record && record.lastInteractionAt;
+  const value = typeof raw === 'number' ? raw : 0;
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
 /** 恒时比较两份摘要。两边都是 64 字符 hex，长度一致，能用 timingSafeEqual。 */
 function hashEquals(a, b) {
   const left = Buffer.from(String(a), 'utf8');
@@ -111,16 +119,21 @@ function readFromDisk() {
   }
   // 需求变为不接老权限缺省：库里有记录却缺权限位，加载时补成显式全权（隐式全权变显式，
   // 权限不变）；已有显式权限的记录原样保留。补完写回盘上，运行时不再靠「缺位即全权」兜底。
-  let backfilled = false;
+  let changed = false;
   for (const record of records) {
     if (!Array.isArray(record.permissions)) {
       record.permissions = FULL_PERMISSIONS.slice();
-      backfilled = true;
+      changed = true;
+    }
+    // 最后一次真实操作：老记录没有这一格、或坏值，一律当「不知道」（0）。
+    if (interactionAtOf(record) !== record.lastInteractionAt) {
+      record.lastInteractionAt = interactionAtOf(record);
+      changed = true;
     }
   }
   stamp = statOf();
   rebuildIndex();
-  if (backfilled && !readOnly) save();
+  if (changed && !readOnly) save();
 }
 
 /** 第一次用到时读一次盘。之后是否重读由 `refresh()` 按文件指纹决定。 */
@@ -238,6 +251,7 @@ function issue(instanceId, device, hostToken, ttlMs = DEFAULT_TTL_MS, extra = {}
     hash: digest(credential),
     hostToken: typeof hostToken === 'string' ? hostToken : '',
     createdAt: now,
+    lastInteractionAt: 0,
     ...(expiresAt !== null ? { expiresAt } : {}),
     format: 't1',
     ...deviceMeta(device),
@@ -388,6 +402,46 @@ function touch(record, info = {}) {
   lastTouchFlushAt = now;
   save();
   return true;
+}
+
+/**
+ * 记一次「这台设备真的做过一件事」（发消息 / 回答 / 审批 / 建会话 / 打开文件之一）。
+ *
+ * 与 `touch` 的区别是**什么时候记**：`touch` 在每次带凭据的请求上都叫，这里只由那五类动作
+ * 真正成功后叫，所以面板拿到的不是「手机在轮询」而是「人在用」。写法沿用 `touch` 的口径：
+ * 内存里立即更新（控制面 3 秒轮询要读当下值），落盘走同一条一分钟节流。只读副本只动内存，
+ * 下一次重载就没了 —— 旁路本来也不该写盘。
+ */
+function noteInteraction(record) {
+  load();
+  if (!record || typeof record !== 'object' || !isLive(record)) return false;
+  record.lastInteractionAt = Date.now();
+  if (readOnly) return true;
+  const now = record.lastInteractionAt;
+  if (now - lastTouchFlushAt < TOUCH_FLUSH_MS) return true;
+  lastTouchFlushAt = now;
+  save();
+  return true;
+}
+
+/**
+ * 按 deviceId 的「最后一次真实操作」：同一台手机有多条绑定时取最新那条。
+ *
+ * 只数本实例还活着的手机凭据；电脑网页授权（`kind:'computer'`）不算手机操作。没记过的设备
+ * 也留一行 0，外部工具据此区分「这台设备没做过」与「没有这台设备」。电脑重启后读不到就是 0。
+ */
+function interactionsOf(instanceId) {
+  refresh();
+  const now = Date.now();
+  const out = Object.create(null);
+  for (const record of records) {
+    if (record.instanceId !== instanceId || record.kind === 'computer' || !isLive(record, now)) continue;
+    const key = String(record.deviceId || '');
+    if (!key) continue;
+    const at = interactionAtOf(record);
+    if (!Object.prototype.hasOwnProperty.call(out, key) || at > out[key]) out[key] = at;
+  }
+  return { ...out };
 }
 
 /**
@@ -806,6 +860,8 @@ module.exports = {
   findByKeyId,
   lookupRemoteByKeyId,
   touch,
+  noteInteraction,
+  interactionsOf,
   renew,
   refresh,
   setReadOnly,

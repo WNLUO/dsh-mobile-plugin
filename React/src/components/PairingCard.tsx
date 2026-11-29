@@ -1,3 +1,4 @@
+// 2026-11-30：放大弹窗左侧加五类勾选，只换当前这张预览码；每次打开回到全选，全不选只提示不取码。
 // 2026-11-27：取码失败时把宿主给的真实原因露出来，不再只显示一句笼统提示。
 // 扫码绑定成功后收起二维码弹窗，收起那一刻不让二维码闪成空白或旧码；放大弹窗左侧放大码、右侧同框摆已绑定设备列表（含解绑与清空历史）。
 /**
@@ -28,7 +29,15 @@ import { Spinner } from '@appica/ui-react/spinner'
 import { Switch } from '@appica/ui-react/switch'
 import * as React from 'react'
 
-import type { PairingInfo, PairingPolicy, StatusView } from '../lib/api.ts'
+import {
+  apiGet,
+  PAIRING_QR_KEYS,
+  pairingQrUrl,
+  type PairingInfo,
+  type PairingPolicy,
+  type PairingQrKey,
+  type StatusView,
+} from '../lib/api.ts'
 import { usePairingCompletion } from '../lib/usePairingCompletion.ts'
 import { AutoUpdateSection } from './AutoUpdateSection.tsx'
 import { DevicesCard } from './DevicesCard.tsx'
@@ -88,9 +97,18 @@ function QrGlyph() {
   )
 }
 
+/** 五类勾选的文案键：与 PAIRING_QR_KEYS 一一对应，顺序就是弹窗左侧那列的顺序。 */
+const QR_INCLUDE_LABELS: Record<PairingQrKey, string> = {
+  relay: 'panel.pairing.qrIncludeRelay',
+  lan: 'panel.pairing.qrIncludeLan',
+  direct: 'panel.pairing.qrIncludeDirect',
+  ipv6: 'panel.pairing.qrIncludeIpv6',
+  tcp: 'panel.pairing.qrIncludeTcp',
+}
+
 export function PairingCard({
   status,
-  pairing,
+  pairing: parentPairing,
   busy,
   error,
   onRetryPairing,
@@ -110,6 +128,15 @@ export function PairingCard({
   // 揭开状态另算 —— 关掉弹窗回到卡片里的样子，不改变「默认遮着」那条。
   const [qrZoom, setQrZoom] = React.useState(false)
   /**
+   * 放大弹窗左侧那列勾选：只决定这一张预览码带什么，不写配置、不作废票据。
+   * 上层那张 `parentPairing` 原样留着；勾过之后用单独取回的那张画图，关窗即丢。
+   */
+  const [qrInclude, setQrInclude] = React.useState<PairingQrKey[]>([...PAIRING_QR_KEYS])
+  const [zoomPairing, setZoomPairing] = React.useState<PairingInfo | null>(null)
+  const [qrLoading, setQrLoading] = React.useState(false)
+  const fetchSeq = React.useRef(0)
+  const pairing = zoomPairing ?? parentPairing
+  /**
    * 配对成功那一刻宿主同时换码、写绑定成功时间。面板这边的表现原本是三步：
    * status 里的新码一上来，`qrCurrent` 先变 false —— 弹窗里的二维码被清空；Console 重取
    * 新码回来又把它画出来；`usePairingCompletion` 的 effect 最后才关窗。用户看到的就是
@@ -119,7 +146,30 @@ export function PairingCard({
   const [zoomBaseline, setZoomBaseline] = React.useState<number | undefined>(status.lastPairingAt)
   const openQrZoom = () => {
     setZoomBaseline(status.lastPairingAt)
+    // 勾选不记住：每次打开都回到全选，图也就用上层那张（全选的码逐字一致）。
+    setQrInclude([...PAIRING_QR_KEYS])
+    setZoomPairing(null)
     setQrZoom(true)
+  }
+  const toggleQrInclude = (key: PairingQrKey) => {
+    const next = qrInclude.includes(key)
+      ? qrInclude.filter((item) => item !== key)
+      : PAIRING_QR_KEYS.filter((item) => item === key || qrInclude.includes(item))
+    setQrInclude(next)
+    // 全不选只提示，不取码：宿主那边也会判成「没有可用地址」。
+    if (next.length === 0) return
+    // 连点几下时只认最后一拍的回包，别让先发后到的那张盖掉当前勾选。
+    const seq = ++fetchSeq.current
+    setQrLoading(true)
+    apiGet<PairingInfo>(pairingQrUrl(next))
+      .then((info) => { if (seq === fetchSeq.current) setZoomPairing(info) })
+      .catch(() => {
+        // 取码失败就退回全选那张：图与勾选要对得上，不能让扫到的码带着刚去掉的地址。
+        if (seq !== fetchSeq.current) return
+        setZoomPairing(null)
+        setQrInclude([...PAIRING_QR_KEYS])
+      })
+      .finally(() => { if (seq === fetchSeq.current) setQrLoading(false) })
   }
   usePairingCompletion(status.lastPairingAt, () => setQrZoom(false))
   const pairingDone = (status.lastPairingAt ?? 0) > (zoomBaseline ?? 0)
@@ -225,13 +275,38 @@ export function PairingCard({
                 窄屏收成上下两段。列表复用设备卡本身（同一份数据、同一套解绑 / 清空历史），
                 没有设备时它自己不渲染，这里就只剩居中的码。 */}
             <div className="flex flex-col gap-4 sm:flex-row sm:items-stretch">
-              <div className="flex flex-1 items-center justify-center overflow-auto rounded-md bg-white p-2 sm:p-4">
-                {pairing?.svg && qrCurrent ? (
-                  <div
-                    className="aspect-square h-[min(64vh,560px)] w-auto max-w-full [&_svg]:h-full [&_svg]:w-full"
-                    dangerouslySetInnerHTML={{ __html: pairing.svg }}
-                  />
-                ) : null}
+              {/* 左边一列勾选只管当前这张预览码；窄屏收在码上方，宽屏并排，右边设备列表照旧。 */}
+              <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-stretch">
+                <fieldset className="flex shrink-0 flex-col gap-2 rounded-md border border-border-muted p-3 sm:w-[13rem]">
+                  <legend className="flex items-center gap-1 px-1 text-xs text-foreground-muted">
+                    {t('panel.pairing.qrIncludeTitle')}
+                    {qrLoading ? <span aria-hidden="true">…</span> : null}
+                  </legend>
+                  {PAIRING_QR_KEYS.map((key) => (
+                    <label key={key} className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                      <input
+                        type="checkbox"
+                        className="size-4 shrink-0 accent-primary"
+                        checked={qrInclude.includes(key)}
+                        onChange={() => toggleQrInclude(key)}
+                      />
+                      <span>{t(QR_INCLUDE_LABELS[key])}</span>
+                    </label>
+                  ))}
+                  {qrInclude.length === 0 ? (
+                    <p className="text-xs text-error">{t('panel.pairing.qrIncludeNone')}</p>
+                  ) : null}
+                </fieldset>
+                <div className="flex flex-1 items-center justify-center overflow-auto rounded-md bg-white p-2 sm:p-4">
+                  {qrInclude.length === 0 ? (
+                    <p className="text-center text-sm text-foreground-muted">{t('panel.pairing.qrIncludeNone')}</p>
+                  ) : pairing?.svg && qrCurrent ? (
+                    <div
+                      className="aspect-square h-[min(64vh,560px)] w-auto max-w-full [&_svg]:h-full [&_svg]:w-full"
+                      dangerouslySetInnerHTML={{ __html: pairing.svg }}
+                    />
+                  ) : null}
+                </div>
               </div>
               <DevicesCard busy={busy} bare />
             </div>
@@ -240,7 +315,7 @@ export function PairingCard({
             <Button variant="outline" onClick={() => setQrZoom(false)}>
               {t('panel.common.close')}
             </Button>
-            <Button variant="primary" disabled={idle} onClick={onRefreshQr}>
+            <Button variant="primary" disabled={idle} onClick={() => { setZoomPairing(null); onRefreshQr() }}>
               {t('panel.pairing.refreshQr')}
             </Button>
           </DialogFooter>

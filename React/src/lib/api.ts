@@ -1,3 +1,4 @@
+// 2026-11-30：二维码勾选预览的五类 token 与 URL 收在这里，放大弹窗与宿主 ?include= 同一套词。
 // 2026-11-28：报错按错误码/中文原文取词，外文界面不再冒宿主给的中文。
 // 2026-11-28：状态契约与配置补丁补 `ipVersionPolicy`（出站协议族：auto / ipv4-first / ipv4-only）。
 // 2026-11-25：状态契约补回环入口端口、绕开标记、冲突形态与兜底原因码（老宿主缺格按缺省）。
@@ -481,6 +482,20 @@ export type PairingInfo = {
   /** 这次取码有没有顺带开出一条隧道段；老宿主没有这个字段。 */
   tailcat?: PairingTailcat | null
   svg: string
+}
+
+/**
+ * 放大弹窗左侧五类勾选的 token，顺序就是界面上的顺序。宿主按同一组词解析 `?include=`；
+ * 全选时不带参数，宿主生成的码与没有这个功能时逐字一致。
+ */
+export const PAIRING_QR_KEYS = ['relay', 'lan', 'direct', 'ipv6', 'tcp'] as const
+export type PairingQrKey = (typeof PAIRING_QR_KEYS)[number]
+
+/** 勾选集合 → 取码 URL。空集合由调用方挡住，不发请求；全选不带参数。 */
+export function pairingQrUrl(keys: readonly PairingQrKey[]): string {
+  return keys.length === PAIRING_QR_KEYS.length
+    ? '/api/relay/pairing'
+    : `/api/relay/pairing?include=${keys.join(',')}`
 }
 
 /**
