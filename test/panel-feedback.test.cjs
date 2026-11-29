@@ -143,9 +143,10 @@ test('面板不再有「我的反馈」历史入口与弹窗（2026-11-21 用户
   assert.doesNotMatch(source('Onboarding.tsx'), /FeedbackButton|rememberFeedbackThread/, '引导页不该再有反馈历史入口');
   assert.doesNotMatch(source('components/IssueMark.tsx'), /FeedbackButton|rememberFeedbackThread/, '报错卡片不该再连反馈历史');
   assert.doesNotMatch(source('lib/i18n/index.ts'), /FEEDBACK/, '字典不该再登记反馈历史文案');
-  // 就地提交反馈（回执 + 复制编号）仍在，别被这条一起删掉。
-  assert.match(source('components/IssueMark.tsx'), /panel\.feedback\.receipt/);
-  assert.match(source('Onboarding.tsx'), /panel\.feedback\.receipt/);
+  // 需求变更（2026-11-29）：IssueMark 的一行状态自报没有真人现场内容，不再就地提交，
+  // 只留查看与复制；回执编号随发送入口一起去掉。引导页自检上报仍由真人点发，继续保留回执。
+  assert.doesNotMatch(source('components/IssueMark.tsx'), /panel\.feedback\.receipt/, '状态自报不再有回执');
+  assert.match(source('Onboarding.tsx'), /panel\.feedback\.receipt/, '引导页自检上报仍有回执');
 });
 
 test('面板反馈走同源本机接口，不在浏览器里直连分发平台（跨域假失败）', () => {

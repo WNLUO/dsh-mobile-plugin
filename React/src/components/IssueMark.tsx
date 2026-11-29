@@ -1,12 +1,14 @@
+// 2026-11-29：面板状态提示没有真人现场内容，不再提供发送入口，只保留查看与复制。
 // 2026-11-28：反馈失败提示不再夹宿主给的中文原文。
-// 用途：异常提示入口；把这条已脱敏摘要直接提交到公开反馈接口，并把线程 key 就地回显。
+// 用途：异常提示入口；状态全文就地可复制，不带真人补充的自报不进反馈队列。
 /**
  * 异常提示入口：标签右边一颗红色感叹号，点开看全文，还能一键复制发给别人。
  *
  * 面板正文里不铺长篇报错——那会把卡片撑高、把别的行挤歪。所有「出了问题」的状态都收成
  * 这一个小入口：没问题时它不渲染，有问题时才出现在该行标签的右侧（跟着标题左对齐）。
- * 文案全走字典，详情原文一字不改地可复制；同一扇窗里还能把标题与详情作为已脱敏摘要
- * 直接提交给分发平台，不必先有 AI 工具、也不必配一台手机。
+ * 文案全走字典，详情原文一字不改地可复制；不做就地提交——面板里的一行状态读数没有
+ * 真人写下的现象，提交过去排查侧也拿不到信息，反而白占一条工单。真要反馈走 App 反馈页
+ * 或 AI 代发工具，那里能写清楚遇到了什么。
  */
 import { Button } from '@appica/ui-react/button'
 import { CopyButton } from '@appica/ui-react/copy-button'
@@ -110,33 +112,7 @@ export type Issue = {
 
 export function IssueMark({ issue }: { issue: Issue }) {
   const [open, setOpen] = useState(false)
-  const [sending, setSending] = useState(false)
-  const [threadKey, setThreadKey] = useState('')
-  const [feedbackFor, setFeedbackFor] = useState('')
-  const summary = `${issue.title}\n${issue.detail}`
-  const [sendError, setSendError] = useState('')
   const notify = useNotify()
-
-  async function send() {
-    if (sending) return
-    setSending(true)
-    setFeedbackFor(summary)
-    setThreadKey('')
-    setSendError('')
-    try {
-      const result = await submitDirectFeedback({
-        summary: `${issue.title}\n${issue.detail}`,
-        detail: [`${issue.title}\n${issue.detail}`,
-          ...Object.entries(issue.facts || {}).map(([key, value]) => `${key}=${value}`)].join('\n'),
-        context: { ...issue.facts, title: issue.title, detail: issue.detail },
-      })
-      setThreadKey(result.threadKey)
-    } catch (error) {
-      setSendError(t('panel.feedback.failed', { error: apiMessageText(error instanceof Error ? error.message : String(error)) }))
-    } finally {
-      setSending(false)
-    }
-  }
 
   return (
     <>
@@ -156,35 +132,8 @@ export function IssueMark({ issue }: { issue: Issue }) {
           </DialogHeader>
           <DialogBody>
             <p className="whitespace-pre-wrap break-all text-sm leading-6 text-foreground-muted">{issue.detail}</p>
-            <p className="mt-2 text-xs leading-5 text-foreground-muted">{t('panel.feedback.consent')}</p>
-            {feedbackFor === summary && sendError ? <p className="mt-2 text-sm text-error">{sendError}</p> : null}
-            {feedbackFor === summary && threadKey ? (
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <p className="text-xs leading-5 text-foreground-muted">
-                  {t('panel.feedback.receipt', { key: threadKey })}
-                </p>
-                <CopyButton
-                  value={threadKey}
-                  label={t('panel.feedback.copyKey')}
-                  copiedLabel={t('panel.feedback.keyCopied')}
-                  size="sm"
-                  variant="outline"
-                  onCopyError={() => notify('error', t('panel.feedback.keyCopyFailed'))}
-                >
-                  {t('panel.feedback.copyKey')}
-                </CopyButton>
-              </div>
-            ) : null}
           </DialogBody>
           <DialogFooter className="flex justify-end gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={sending}
-              onClick={() => void send()}
-            >
-              {sending ? t('panel.feedback.sending') : t('panel.feedback.sendThis')}
-            </Button>
             <CopyButton
               value={issue.detail}
               label={t('panel.common.copy')}

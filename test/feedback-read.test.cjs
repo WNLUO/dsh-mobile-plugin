@@ -7,8 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
-const { readFeedback } = require('../lib/mobile/feedback.js');
-const { handlePanelFeedback } = require('../lib/mobile/feedback.js');
+const { readFeedback, handlePanelFeedback, isPanelStatusOnly } = require('../lib/mobile/feedback.js');
 
 async function withFetch(fake, fn) {
   const original = globalThis.fetch;
@@ -119,9 +118,12 @@ test('面板反馈同源转发：Node 侧发 multipart，字段与插件自报�
     calls.push({ url, init });
     return response({ data: { thread_key: 'panel-key' } });
   };
+  // 需求变更（2026-11-29）：面板纯状态自报没有真人现场内容，不再上报，只留真人补充过的。
+  // 所以这里改用一句真人写的补充说明，字段逐字一致的断言照旧钉在「有真人内容」的场景上。
+  const humanNote = '我在外网用，镜像一直没推上去';
   const deps = {
     readJson: async () => ({
-      summary: '会话镜像\n隧道未连接，镜像未推送',
+      summary: `会话镜像\n隧道未连接，镜像未推送\n${humanNote}`,
       detail: '会话镜像\n隧道未连接，镜像未推送\ntunnel_state=off',
       context: { tunnel_state: 'off', title: '会话镜像', detail: '隧道未连接，镜像未推送' },
       version: '0.5.127', deviceId: 'install-1', submissionId: 'sub-1',
@@ -140,7 +142,7 @@ test('面板反馈同源转发：Node 侧发 multipart，字段与插件自报�
   assert.equal(calls[0].init.method, 'POST');
   const form = calls[0].init.body;
   const fields = Object.fromEntries([...form.entries()].map(([k, v]) => [k, String(v)]));
-  assert.equal(fields.content, '会话镜像\n隧道未连接，镜像未推送');
+  assert.equal(fields.content, `会话镜像\n隧道未连接，镜像未推送\n${humanNote}`);
   assert.equal(fields.source, 'plugin');
   assert.equal(fields.product_slug, 'dsh-mobile');
   assert.equal(fields.component_id, 'dsh-mobile-plugin');
@@ -152,6 +154,29 @@ test('面板反馈同源转发：Node 侧发 multipart，字段与插件自报�
   assert.equal(context.tunnel_state, 'off');
   assert.ok(!('submit_kind' in context), '必须保持插件自报形态，不能变成 AI 代发技术报告');
   assert.ok(form.get('files'), '诊断文本要作为附件发出');
+});
+
+test('面板纯状态自报被拦：没有真人补充就不进反馈队列', async () => {
+  const status = { summary: '会话镜像\n隧道未连接，镜像未推送', detail: 'tunnel_state=off',
+    context: { tunnel_state: 'off', title: '会话镜像', detail: '隧道未连接，镜像未推送' } };
+  assert.equal(isPanelStatusOnly(status), true);
+  assert.equal(isPanelStatusOnly({ ...status, summary: `${status.summary}\n我外网用一直没推上去` }), false);
+  // 不是 title/detail 形态的自报（如 Onboarding 自检）不误伤。
+  assert.equal(isPanelStatusOnly({ summary: '自检失败', detail: 'x', context: { title: '自检', verdict: 'fail' } }), false);
+
+  const calls = [];
+  const fake = async (url, init) => { calls.push({ url, init }); return response({ data: { thread_key: 'panel-key' } }); };
+  const deps = {
+    readJson: async () => ({ ...status, version: '0.5.127' }),
+    sendJson: (res, statusCode, body) => { res.status = statusCode; res.body = body; },
+  };
+  await withFetch(fake, async () => {
+    const res = {};
+    await handlePanelFeedback({ ...deps, req: { method: 'POST' }, res });
+    assert.equal(res.status, 400);
+    assert.match(res.body.error.message, /没有真人补充/);
+  });
+  assert.equal(calls.length, 0, '纯状态自报一个请求都不发到平台');
 });
 
 test('面板反馈转发失败：平台错误与超时原样回给面板，不伪装成功', async () => {
