@@ -1,5 +1,5 @@
 // 验证容灾配置完整保留，而移动端只获得当前注册线路。
-// 公用中转正式退役：空配置不再补内置地址、废弃地址改为读盘/落盘直接清理，以下旧断言不再成立。
+// 公用中转正式退役：空配置不再补内置地址；退役清单随后整体撤掉，早年内置域名按普通自建地址保留。
 // 2026-11-21：TCP 目标同时进 lanUrls，让现网 App 扫码配对时能拨它。
 'use strict';
 
@@ -136,8 +136,10 @@ test('默认状态里两格俱在（新装的机器不必先写一次才有这�
   assert.equal('publicRelayDisabled' in state, false, '退役后状态里不再有停用标志');
 });
 
-test('废弃的内置中转地址：读盘与落盘都直接清掉，自建地址原样保留', () => {
-  const stale = [
+test('早年内置的中转域名现在按普通自建地址保留，读盘落盘都不动', () => {
+  // 2026-11-29：公用中转退役清单已清完，不再按域名删用户配置。
+  // 这些域名有人拿来搭自建中转，命中旧清单会被静默抹掉，故守卫反过来钉住「原样保留」。
+  const onceBuiltin = [
     'https://ai-hub-de-1.wnluo.com',
     'https://ai-hub-jd-1.wnluo.com',
     'https://dsh.iouf.cn',
@@ -147,24 +149,23 @@ test('废弃的内置中转地址：读盘与落盘都直接清掉，自建地�
   const empty = roundTripState({ enabled: true, relayUrl: '', relayUrls: [] });
   assert.equal(empty.relayUrl, '');
   assert.deepEqual(empty.relayUrls, []);
-
-  for (const url of stale) {
+  for (const url of onceBuiltin) {
     const loaded = roundTripState({ enabled: true, relayUrl: url, relayUrls: [url] });
-    assert.equal(loaded.relayUrl, '', `${url} 读盘即清掉`);
-    assert.deepEqual(loaded.relayUrls, []);
+    assert.equal(loaded.relayUrl, url, `${url} 读盘原样保留`);
+    assert.deepEqual(loaded.relayUrls, [url]);
   }
   const mixed = roundTripState({ enabled: true, relayUrl: A, relayUrls: [A, 'https://dsh.iouf.cn', B] });
-  assert.deepEqual(mixed.relayUrls, [A, B], '只剔废弃项，自己配的地址原样保留');
+  assert.deepEqual(mixed.relayUrls, [A, 'https://dsh.iouf.cn', B], '混在自建列表里也不掉');
   assert.equal(mixed.relayUrl, A, '首项恒等于 relayUrl');
 
-  // 保存路径同样无条件清理：写进去的废弃地址不会落到盘上。
+  // 落盘同样不删：写进去的地址照原样存下来。
   const state = { ...core.defaultState(), enabled: true, relayUrl: 'https://dsh.yfyidc.cn', relayUrls: ['https://dsh.yfyidc.cn', B] };
   core.saveState(state);
-  assert.deepEqual(state.relayUrls, [B]);
-  assert.equal(state.relayUrl, B);
+  assert.deepEqual(state.relayUrls, ['https://dsh.yfyidc.cn', B]);
+  assert.equal(state.relayUrl, 'https://dsh.yfyidc.cn');
   const reloaded = core.loadState();
-  assert.deepEqual(reloaded.relayUrls, [B], '落盘那份也不含废弃地址');
-  assert.equal(reloaded.relayUrl, B);
+  assert.deepEqual(reloaded.relayUrls, ['https://dsh.yfyidc.cn', B], '落盘那份也照原样');
+  assert.equal(reloaded.relayUrl, 'https://dsh.yfyidc.cn');
 });
 
 // ── 设置命名空间与配置写入 ──────────────────────────────────────────────────
