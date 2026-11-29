@@ -1,3 +1,4 @@
+// 2026-11-29：换代检查改由面板读账号快照那一拍驱动，不再靠 15 秒体检定时器。
 // 2026-11-28：客户端换代守卫：新版预热、验版本、空档切换、起不来换回旧版。
 // ZeroNews 客户端换代：下载 / 校验 / 原子换 / 回滚 / 断点收尾，用注入假体走完整条分支。
 'use strict';
@@ -162,9 +163,9 @@ function upgradeHarness({ connections, secondStart }) {
     name: 'test',
     portOf: () => 18787,
     retryBaseMs: 5,
-    healthCheckMs: 5,
     runnerFactory: () => runner,
     ensure: async () => ({ ok: true, path: '/fake/zeronews' }),
+    accountFactory: () => ({ read: async () => ({ ok: true, login: true, client: { connected: true } }) }),
     updaterFactory: () => updater,
     activeMuxConnections: () => connections,
   });
@@ -172,11 +173,15 @@ function upgradeHarness({ connections, secondStart }) {
 }
 
 const ticks = (ms = 80) => new Promise((resolve) => setTimeout(resolve, ms));
+/** 换代不再有定时体检，靠进面板读账号快照那一拍推进；account 里是 fire-and-forget，后补一拍等它落地。 */
+const probe = async (env) => { await env.facade.account(); await ticks(); };
+const accountProbe = async (facade) => { await facade.account(); await ticks(); };
 
 test('有手机连着就不换客户端：等下一拍空档', async (t) => {
   const env = upgradeHarness({ connections: 1, secondStart: 'connected' });
   t.after(env.cleanup);
-  await ticks();
+  await probe(env);
+  await probe(env);
   assert.equal(env.events.includes('apply'), false, '有人在用的时候绝不能断线换版本');
   assert.equal(env.events.includes('shutdown'), false);
 });
@@ -184,7 +189,8 @@ test('有手机连着就不换客户端：等下一拍空档', async (t) => {
 test('没人连着就换上去：停旧版、换文件、新版连上后删旧版', async (t) => {
   const env = upgradeHarness({ connections: 0, secondStart: 'connected' });
   t.after(env.cleanup);
-  await ticks();
+  await probe(env);
+  await probe(env);
   assert.ok(env.events.includes('shutdown'), '先让旧客户端自己退出');
   assert.ok(env.events.includes('apply'), '再动盘换文件');
   assert.ok(env.events.includes('cleanup'), '新版连上了才删旧版');
@@ -194,11 +200,12 @@ test('没人连着就换上去：停旧版、换文件、新版连上后删旧�
 test('新版本起不来：换回旧版再起，不让用户停在「升级后没线路」', async (t) => {
   const env = upgradeHarness({ connections: 0, secondStart: 'error' });
   t.after(env.cleanup);
-  await ticks();
+  await probe(env);
+  await probe(env);
   assert.ok(env.events.includes('apply'));
   assert.ok(env.events.includes('rollback'), '新版连不上必须回滚');
   assert.equal(env.events.includes('cleanup'), false, '没连上就别删旧版');
-  await ticks();
+  await probe(env);
   assert.equal(env.events.filter((e) => e === 'apply').length, 1, '同一版起不来就不要再拿它反复折腾');
 });
 
@@ -272,21 +279,23 @@ test('客户端装在只读位置：新版装到插件目录、配置搬过去�
     binaryPath: () => systemBinary,
   };
   let cleanupFn = null;
-  mountZeroNews({
+  const facade = mountZeroNews({
     mount: (_name, run) => run(),
     settings: { update: async () => {} },
     getState: () => ({ zeroNewsEnabled: true, zeroNewsUrl: 'https://old.example.com', zeroNewsClientId: 'cid-1' }),
     control: {}, warn: () => {},
     ctx: { effect: (fn) => { cleanupFn = fn(); return () => {}; } },
-    name: 'test', portOf: () => 18787, retryBaseMs: 5, healthCheckMs: 5,
+    name: 'test', portOf: () => 18787, retryBaseMs: 5,
     runnerFactory: () => runner,
     ensure: async () => ({ ok: true, path: systemBinary }),
+    accountFactory: () => ({ read: async () => ({ ok: true, login: true, client: { connected: true } }) }),
     updaterFactory: () => updater,
     activeMuxConnections: () => 0,
     root,
   });
   t.after(() => { if (cleanupFn) cleanupFn(); });
-  await ticks(120);
+  await accountProbe(facade);
+  await accountProbe(facade);
 
   const own = path.join(root, 'zeronews');
   const marker = path.join(root, '.active-binary');

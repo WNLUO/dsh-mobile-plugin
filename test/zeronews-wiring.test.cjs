@@ -1,3 +1,4 @@
+// 2026-11-29：判活改由面板读账号快照触发，去掉 15 秒定时体检的用例。
 // 2026-11-28：退让时端口跟判据走，入口判据翻转就重连，让官方 set-local 原地改老隧道落点。
 // 2026-11-27：连上后落盘零讯客户端身份，复用前交给 runner 比对；错配不认已连接。
 // 2026-11-27：外部把隧道重建到新端口后第一次 connect 就该成功，真实失配仍按旧/当前标注。
@@ -36,7 +37,7 @@ function mountWith(runner, overrides = {}) {
     ensure: async () => ({ ok: true, path: '/x' }),
     purgeLocal: overrides.purgeLocal,
     ...(overrides.onRouteStale ? { onRouteStale: overrides.onRouteStale } : {}),
-    ...(overrides.healthCheckMs ? { healthCheckMs: overrides.healthCheckMs } : {}),
+    ...(overrides.accountFactory ? { accountFactory: overrides.accountFactory } : {}),
   });
   return { facade, updates, cleanup: () => cleanup && cleanup() };
 }
@@ -357,7 +358,8 @@ test('客户端意外退出回调会触发自愈重连', async () => {
   cleanup && cleanup();
 });
 
-test('连上后定时体检发现客户端没了：自动安排重连', async () => {
+test('面板读账号快照时判活发现客户端没了：自动安排重连，且没有 15 秒定时器', async () => {
+  // 需求变更（2026-11-29）：官方后台嫌 15 秒一次查询太密，改成只在进 ZeroNews 页读快照时查一次。
   let checks = 0;
   let onExit = null;
   let starts = 0;
@@ -366,18 +368,27 @@ test('连上后定时体检发现客户端没了：自动安排重连', async ()
     start: async () => { starts += 1; return { phase: 'connected', url: 'https://ok.example.com', running: true }; },
     stop: () => { phase = 'off'; return { phase: 'off' }; },
     status: () => ({ phase, running: phase === 'connected' }),
-    checkAlive: async () => {
+    checkAlive: async (st) => {
       checks += 1;
+      assert.equal(st && st.running, false, '账号快照说守护进程没了，要交给判活');
       if (checks === 1) { phase = 'error'; onExit && onExit(); }
       return { phase };
     },
   };
-  const env = mountWith(runner, { healthCheckMs: 5,
-    runnerFactory: (options) => { onExit = options.onUnexpectedExit; return runner; } });
+  const env = mountWith(runner, {
+    runnerFactory: (options) => { onExit = options.onUnexpectedExit; return runner; },
+    accountFactory: () => ({ read: async () => ({ ok: true, login: true, client: { connected: false } }) }),
+  });
+  await env.facade.account();
   await tick(80);
-  assert.ok(checks >= 1, '连着的时候要定时体检客户端还在不在');
+  assert.equal(checks, 1, '读一次快照只判一次活，没有定时器反复查');
   assert.ok(starts >= 2, '体检发现客户端没了要自动重连，不能卡在旧状态上');
   env.cleanup();
+
+  // 变异证明：把快照里的 connected 交给 checkAlive、且不再有 15 秒定时体检，缺一不可。
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'wiring.cjs'), 'utf8');
+  assert.match(source, /checkAlive\(\{ running \}\)/, '判活要复用账号快照带来的状态');
+  assert.doesNotMatch(source, /15_000|startHealth|healthTimer/, '不能再有 15 秒定时体检');
 });
 
 test('显式断开后不再自动重连', async () => {
@@ -615,7 +626,8 @@ test('落点端口：还没有隧道时用判据给的首选值', () => {
   env.cleanup();
 });
 
-test('体检判定落点端口失效：清旧地址、通知兜底重判，不自动重连', async () => {
+test('面板读快照判活发现落点端口失效：清旧地址、通知兜底重判，不自动重连', async () => {
+  // 需求变更（2026-11-29）：判活改由进 ZeroNews 页读快照触发，不再每 15 秒查一次。
   const writes = [];
   let staleNotifications = 0;
   let starts = 0;
@@ -645,13 +657,14 @@ test('体检判定落点端口失效：清旧地址、通知兜底重判，不�
     ctx,
     name: 'test-port-dead',
     portOf: () => 52831,
-    healthCheckMs: 5,
+    accountFactory: () => ({ read: async () => ({ ok: true, login: true, client: { connected: true } }) }),
     retryBaseMs: 5,
     runnerFactory: () => runner,
     ensure: async () => ({ ok: true, path: '/x' }),
     onRouteStale: () => { staleNotifications += 1; },
   });
   assert.equal(typeof facade.start, 'function');
+  await facade.account();
   await tick(80);
   assert.equal(state.zeroNewsUrl, '', '失效地址要清掉，才不会被 hasOtherRoute 算作可用线路');
   assert.ok(
@@ -674,7 +687,8 @@ test('装配层：落点失效通知接到 Cloudflare 兜底重新判定', () =>
   assert.ok(source.includes('onRouteStale: () => cloudflare?.reconcile?.()'), '清掉失效地址后要让兜底重新判定顶上');
 });
 
-test('运行中才点连接：连上后体检挂上，客户端静默退出能自愈重连', async () => {
+test('运行中才点连接：进面板读快照仍能判活，客户端静默退出会自愈重连', async () => {
+  // 需求变更（2026-11-29）：判活不再挂定时器，改由面板读快照那一次触发。
   const state = { zeroNewsEnabled: false, zeroNewsUrl: '' };
   let checks = 0;
   let starts = 0;
@@ -699,21 +713,23 @@ test('运行中才点连接：连上后体检挂上，客户端静默退出能�
     ctx: { effect: (fn) => { cleanup = fn(); return () => {}; } },
     name: 'test-late-connect',
     portOf: () => 18787,
-    healthCheckMs: 5,
+    accountFactory: () => ({ read: async () => ({ ok: true, login: true, client: { connected: false } }) }),
     retryBaseMs: 5,
     runnerFactory: (options) => { onExit = options.onUnexpectedExit; return runner; },
     ensure: async () => ({ ok: true, path: '/x' }),
   });
-  assert.equal(checks, 0, '还没连过时不体检');
+  assert.equal(checks, 0, '还没读快照时不体检');
   assert.equal((await facade.start()).phase, 'connected');
+  await facade.account();
   await tick(80);
-  assert.ok(checks >= 1, '运行中才点连接，连上后也要开始体检');
+  assert.equal(checks, 1, '读一次快照判一次活，不挂定时器');
   assert.ok(starts >= 2, '体检发现客户端没了要自动重连，别卡在假连接上');
   if (cleanup) cleanup();
 
-  // 变异证明：连上后必须补挂体检，少了这一句守卫就该红。
+  // 变异证明：判活要挂在账号快照这条路，且不能再补挂定时体检。
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'wiring.cjs'), 'utf8');
-  assert.match(source, /retryMs = retryBaseMs; startHealth\(\)/, '连接成功后要把体检定时器挂上');
+  assert.match(source, /checkAlive\(\{ running \}\)/, '判活要挂在账号快照这条路上');
+  assert.doesNotMatch(source, /startHealth|healthTimer/, '不能再补挂体检定时器');
 });
 
 /**

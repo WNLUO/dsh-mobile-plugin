@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.139",
+  "version": "0.5.140",
   "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
@@ -117,22 +117,22 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.139",
+    "version": "0.5.140",
     "kinds": [
-      "feature"
+      "fix"
     ],
     "notes": {
-      "zh-Hans": "- 手机上可以说话了：在设置里打开「语音输入」，输入栏会出现麦克风；按住说话或点一下开始、再点一下结束，说的字直接进输入框。\n- 识别在电脑上做：默认用官方语音，登录过 DeepSeek 就能用，不用任何配置；也可以在电脑侧面板里换别家、填一次 key，手机上什么都不用配。\n- 中文、英文都能说，中英混说也行；语言自动判断，不用自己选。",
-      "zh-Hant": "- 手機上可以說話了：在設定裡打開「語音輸入」，輸入列會出現麥克風；按住說話或點一下開始、再點一下結束，說的字直接進輸入框。\n- 辨識在電腦上做：預設用官方語音，登入過 DeepSeek 就能用，不用任何設定；也可以在電腦側面板裡換別家、填一次 key，手機上什麼都不用配。\n- 中文、英文都能說，中英混說也行；語言自動判斷，不用自己選。",
-      "en": "- You can now talk to the app: turn on Voice input in Settings and a microphone appears in the composer. Press and hold, or tap to start and tap to stop, and your words go straight into the draft.\n- Recognition runs on your computer: the official speech service works as soon as you are signed in to DeepSeek, with nothing to configure. You can also switch to another provider in the desktop panel and enter its key once; nothing changes on the phone.\n- Chinese and English both work, including mixed sentences, and the language is detected automatically.",
-      "ja": "- スマホで話せるようになりました。設定で「音声入力」をオンにすると入力欄にマイクが出ます。押して話すか、タップで開始・終了すると、話した内容がそのまま下書きに入ります。\n- 認識はパソコン側で行います。公式の音声サービスは DeepSeek にログインしていれば設定なしで使えます。パネルで別の提供元に切り替え、キーを一度入力する使い方もでき、スマホ側の設定は不要です。\n- 中国語も英語も、混ざった文も認識できます。言語は自動で判定されます。",
-      "ko": "- 이제 휴대폰으로 말할 수 있습니다. 설정에서 「음성 입력」을 켜면 입력창에 마이크가 나타납니다. 길게 눌러 말하거나 한 번 눌러 시작하고 다시 눌러 끝내면 말한 내용이 바로 초안에 들어갑니다.\n- 인식은 컴퓨터에서 합니다. 공식 음성 서비스는 DeepSeek에 로그인되어 있으면 설정 없이 바로 쓸 수 있고, 패널에서 다른 업체로 바꾸고 키를 한 번 입력해도 됩니다. 휴대폰에서는 아무것도 설정하지 않습니다.\n- 중국어와 영어, 섞인 문장도 인식하며 언어는 자동으로 판별합니다.",
-      "de": "- Jetzt können Sie mit dem Telefon sprechen: „Spracheingabe“ in den Einstellungen einschalten, dann erscheint ein Mikrofon im Eingabefeld. Gedrückt halten oder antippen zum Starten und Beenden – das Gesagte landet direkt im Entwurf.\n- Die Erkennung läuft auf dem Computer: der offizielle Dienst funktioniert ohne Einrichtung, sobald Sie bei DeepSeek angemeldet sind. Im Panel können Sie auch einen anderen Anbieter wählen und einmalig dessen Schlüssel eintragen; auf dem Telefon bleibt alles unverändert.\n- Chinesisch und Englisch funktionieren, auch gemischt; die Sprache wird automatisch erkannt.",
-      "es": "- Ya puedes hablar con la app: activa «Entrada de voz» en Ajustes y aparecerá un micrófono en el campo de escritura. Mantén pulsado, o toca para empezar y terminar, y lo que dices pasa directo al borrador.\n- El reconocimiento se hace en el ordenador: el servicio oficial funciona sin configurar nada si has iniciado sesión en DeepSeek. También puedes elegir otro proveedor en el panel y escribir su clave una vez; en el teléfono no cambia nada.\n- Funciona en chino e inglés, incluso mezclados, y el idioma se detecta automáticamente.",
-      "fr": "- Vous pouvez maintenant parler à l’application : activez « Saisie vocale » dans les réglages et un micro apparaît dans la zone de saisie. Maintenez appuyé, ou touchez pour commencer et terminer : vos mots vont directement dans le brouillon.\n- La reconnaissance se fait sur l’ordinateur : le service officiel fonctionne sans configuration dès que vous êtes connecté à DeepSeek. Vous pouvez aussi choisir un autre fournisseur dans le panneau et saisir sa clé une fois ; rien ne change sur le téléphone.\n- Le chinois et l’anglais fonctionnent, y compris mélangés, et la langue est détectée automatiquement.",
-      "pt": "- Agora dá para falar com o app: ative «Entrada de voz» nos Ajustes e um microfone aparece no campo de escrita. Segure pressionado, ou toque para começar e terminar, e o que você diz vai direto para o rascunho.\n- O reconhecimento acontece no computador: o serviço oficial funciona sem configuração se você tiver entrado no DeepSeek. Também é possível escolher outro provedor no painel e informar a chave uma vez; no celular nada muda.\n- Funciona em chinês e inglês, inclusive misturados, e o idioma é detectado automaticamente.",
-      "ru": "- Теперь можно говорить с приложением: включите «Голосовой ввод» в настройках, и в поле ввода появится микрофон. Удерживайте или коснитесь для начала и окончания — сказанное сразу попадает в черновик.\n- Распознавание идёт на компьютере: официальный сервис работает без настройки, если вы вошли в DeepSeek. В панели можно выбрать другого провайдера и один раз ввести его ключ; на телефоне ничего менять не нужно.\n- Поддерживаются китайский и английский, в том числе вперемешку; язык определяется автоматически.",
-      "tr": "- Artık telefonla konuşabilirsiniz: Ayarlar’dan «Sesli giriş»i açın, yazı alanında mikrofon görünür. Basılı tutun ya da başlatmak ve bitirmek için dokunun; söyledikleriniz doğrudan taslağa eklenir.\n- Tanıma bilgisayarda yapılır: resmi servis, DeepSeek’te oturum açtıysanız hiçbir ayar gerekmeden çalışır. Panelden başka bir sağlayıcı seçip anahtarını bir kez girebilirsiniz; telefonda hiçbir şey değişmez.\n- Çince ve İngilizce, karışık cümleler dahil çalışır; dil otomatik algılanır."
+      "zh-Hans": "- ZeroNews 线路不再每 15 秒查一次状态，改为打开 ZeroNews 面板页时查一次；断线后自动重连照常。",
+      "zh-Hant": "- ZeroNews 線路不再每 15 秒查一次狀態，改為開啟 ZeroNews 面板頁時查一次；斷線後自動重連照常。",
+      "en": "- ZeroNews no longer checks its connection every 15 seconds; it checks once when you open the ZeroNews panel page. Automatic reconnection still works.",
+      "ja": "- ZeroNews 回線は 15 秒ごとの接続確認をやめ、ZeroNews パネルを開いたときに一度だけ確認するようになりました。切断後の自動再接続は従来どおりです。",
+      "ko": "- ZeroNews 회선이 15초마다 연결 상태를 확인하지 않고, ZeroNews 패널을 열 때 한 번만 확인합니다. 끊긴 뒤 자동 재연결은 그대로입니다.",
+      "de": "- Die ZeroNews-Verbindung wird nicht mehr alle 15 Sekunden geprüft, sondern einmal beim Öffnen der ZeroNews-Seite. Die automatische Wiederverbindung bleibt unverändert.",
+      "es": "- ZeroNews ya no comprueba la conexión cada 15 segundos; lo hace una sola vez al abrir la página de ZeroNews. La reconexión automática sigue funcionando.",
+      "fr": "- ZeroNews ne vérifie plus la connexion toutes les 15 secondes : elle la vérifie une seule fois à l'ouverture de la page ZeroNews. La reconnexion automatique fonctionne toujours.",
+      "pt": "- O ZeroNews não verifica a conexão a cada 15 segundos; agora verifica uma vez ao abrir a página do ZeroNews. A reconexão automática continua funcionando.",
+      "ru": "- ZeroNews больше не проверяет соединение каждые 15 секунд: проверка выполняется один раз при открытии страницы ZeroNews. Автоматическое восстановление соединения работает как прежде.",
+      "tr": "- ZeroNews artık bağlantıyı her 15 saniyede bir kontrol etmiyor; ZeroNews paneli açıldığında bir kez kontrol ediyor. Otomatik yeniden bağlanma olduğu gibi çalışıyor."
     }
   }
 }
