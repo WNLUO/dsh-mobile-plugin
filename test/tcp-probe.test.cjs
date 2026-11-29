@@ -8,7 +8,7 @@ const http = require('node:http')
 const net = require('node:net')
 const path = require('node:path')
 const test = require('node:test')
-const { probeTcpHealth } = require('../lib/routes/control-plane.js')
+const { probeTcpHealth, probeLoopbackVerdict } = require('../lib/routes/control-plane.js')
 const { loopbackVerdictOf } = require('../lib/relay/connection-check.js')
 
 const HEALTH = { ok: true, service: 'dsh-mobile-plugin', instanceId: 'abc123', apiVersion: '1' }
@@ -88,6 +88,31 @@ test('回环 health：异 service 报被抢，插件形状才算通', async (t) 
   assert.equal(loopbackVerdictOf(await probeTcpHealth('127.0.0.1', wrongPort, 2000)).state, 'blocked')
   assert.deepEqual(loopbackVerdictOf(await probeTcpHealth('127.0.0.1', rightPort, 2000)), { state: 'ok', reason: '' })
 })
+
+test('回环自动体检：超时只是没证据，收到别人的 403/异服务才算被抢', async (t) => {
+  // 接受连接但从不回 health：模拟负载抖动下的一次超时，不能被判成被抢。
+  const silent = net.createServer((socket) => { socket.on('data', () => {}); });
+  await new Promise((resolve) => silent.listen(0, '127.0.0.1', resolve));
+  const silentPort = silent.address().port;
+  t.after(async () => {
+    for (const socket of silent._connectionsList || []) socket.destroy();
+    await new Promise((resolve) => silent.close(resolve));
+  });
+  assert.deepEqual(await probeLoopbackVerdict(silentPort, 300),
+    { state: 'unknown', reason: '回环 health 没回应，无法判断端口是否被抢占' });
+
+  const wrong = await startServer(t, (_req, res) => {
+    res.writeHead(403, { 'content-type': 'text/plain' });
+    res.end('403 Request not allowed');
+  });
+  assert.equal((await probeLoopbackVerdict(wrong, 2000)).state, 'blocked', '403 页面是被抢');
+
+  const right = await startServer(t, (_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(HEALTH));
+  });
+  assert.deepEqual(await probeLoopbackVerdict(right, 2000), { state: 'ok', reason: '' });
+});
 
 test('接线：自检用 control-plane 的裸 TCP 探针打回环 health', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'routes', 'control-plane.js'), 'utf8')

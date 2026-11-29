@@ -1225,12 +1225,22 @@ test('轻量回环实测只拨本机 health，并写回同一份入口账', () =
   const source = fs.readFileSync(CONTROL_PLANE, 'utf8');
   const handler = registrations(source).find((r) => r.path === '/api/relay/loopback');
   assert.ok(handler, '轻量回环路由还在');
-  assert.match(handler.handler, /probeTcpHealth\('127\.0\.0\.1', port, LOOPBACK_PROBE_TIMEOUT_MS\)/, '只拨本机 health');
-  assert.match(handler.handler, /loopbackVerdictOf\(/, '与自检用同一份回环判据');
+  // 2026-11-29：面板手动探针与自动体检都改用 probeLoopbackVerdict —— 一次超时只是没证据，
+  // 不能像旧写法那样经 loopbackVerdictOf(null) 变成 blocked 触发落点重连。
+  assert.match(handler.handler, /await probeLoopbackVerdict\(port\)/, '轻量回环只拨本机 health');
+  assert.doesNotMatch(handler.handler, /loopbackVerdictOf\(/, '不再把 null 直接判成被抢');
   assert.match(handler.handler, /applyLoopbackVerdict\(verdict\)/, '结论要记进入口账，状态与面板才同步');
   assert.doesNotMatch(handler.handler, /connectionCheck\.run\(/, '不跑防火墙那套重探测');
   const mutatedSource = source.replace('/api/relay/loopback', '/api/relay/loopback-mutant');
   assert.ok(!registrations(mutatedSource).some((r) => r.path === '/api/relay/loopback'), '抹掉路由后这条守卫必须转红');
+});
+
+test('变异：面板回环探针退回 loopbackVerdictOf(null) 写法就转红', () => {
+  const source = fs.readFileSync(CONTROL_PLANE, 'utf8');
+  assert.match(source, /async function probeLoopbackVerdict\(port/, '判别探针还在');
+  assert.match(source, /if \(!result\.answered\) return \{ state: 'unknown'/, '没回应先当没证据');
+  const mutated = source.replace('if (!result.answered) return { state: \'unknown\', reason: \'回环 health 没回应，无法判断端口是否被抢占\' };', '');
+  assert.doesNotMatch(mutated, /if \(!result\.answered\) return \{ state: 'unknown'/, '抹掉没回应分支后守卫必须转红');
 });
 
 test('控制面不再把「局域网能绑」当成公网落点可用', () => {
