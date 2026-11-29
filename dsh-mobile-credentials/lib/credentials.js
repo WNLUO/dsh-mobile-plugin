@@ -1,6 +1,7 @@
+// 2026-11-29：不再记录局域网发现能力。
 'use strict';
 // 安装包身份（包名 / 构建号 / 渠道）随设备记录存下，AI 反馈提交要从这里取（2026-11-18）。
-// 有效设备记录保留本地重新发现能力，未知设备禁止自动换入口。
+// 有效设备记录供设备清单与鉴权使用。
 // 电脑网页授权独立于手机权限；调整设备权限会同步收回该授权。
 
 /**
@@ -175,7 +176,6 @@ function deviceMeta(device) {
   if (buildNumber) meta.buildNumber = buildNumber;
   const channel = truncate(device?.channel, FIELD_MAX);
   if (channel) meta.channel = channel;
-  if (device?.lanDiscovery === 1 || device?.lanDiscovery === 0) meta.lanDiscovery = device.lanDiscovery;
   return meta;
 }
 
@@ -496,7 +496,7 @@ function listActive() {
   const now = Date.now();
   return records
     .filter((record) => isLive(record, now))
-    .map(({ instanceId, deviceId, createdAt, expiresAt, lanDiscovery, kind }) => ({ instanceId, deviceId, createdAt, ...(expiresAt ? { expiresAt } : {}), ...(lanDiscovery !== undefined ? { lanDiscovery } : {}), ...(kind ? { kind } : {}) }));
+    .map(({ instanceId, deviceId, createdAt, expiresAt, kind }) => ({ instanceId, deviceId, createdAt, ...(expiresAt ? { expiresAt } : {}), ...(kind ? { kind } : {}) }));
 }
 
 /**

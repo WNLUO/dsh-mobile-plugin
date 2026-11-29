@@ -1,21 +1,20 @@
+// 2026-11-29：换号不再看发现能力；补固定端口与变异断言。
 // 原端口优先与配置失效无副作用保持为绑定契约。
-// 没有活设备时占用可换号；有旧手机或能力未知的设备仍保护旧地址。
+// 端口被占用即换一个可用端口；只有用户自己勾了固定端口才保留原端口。
 'use strict';
 // 需求已确认：原端口优先，已监听且完成发现发布后才能保存新入口。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const net = require('node:net');
 const { canListen, freePort } = require('../lib/relay/port-allocator.cjs');
-const { canChangeLanPort, createLanPortPolicy } = require('../lib/relay/lan-port-policy.cjs');
+const { createLanPortPolicy } = require('../lib/relay/lan-port-policy.cjs');
 const { bindLanEndpoint } = require('../lib/relay/lan-discovery.cjs');
 
-const store = rows => ({ listActive: () => rows });
-const compatible = store([{ instanceId: 'i', lanDiscovery: 1 }]);
 const busy = () => Object.assign(new Error('occupied'), { code: 'EADDRINUSE' });
-function fixture(error = busy(), ready = true, credentials = compatible) {
+function fixture(error = busy(), ready = true) {
   const attempts = []; const stopped = []; const published = [];
   return { attempts, stopped, published, args: {
-    requestedPort: 18787, retryDelays: [], instanceId: 'i', store: credentials,
+    requestedPort: 18787, retryDelays: [],
     discovery: { publish: async port => { published.push(port); return ready; }, stop: () => {} },
     createProxy(port) { attempts.push(port); return {
       start: async () => { if (port === 18787) throw error; },
@@ -33,15 +32,6 @@ test('自检仍区分空闲和占用，探测不改配置', async () => {
   finally { await new Promise(resolve => held.close(resolve)); }
 });
 
-// 用户确认改规格：没有活设备时换号不伤任何已配对手机，允许；旧设备与能力未知仍挡。
-test('没有设备可换端口；旧设备、能力未知都不换；其他实例和电脑凭据不挡', () => {
-  assert.equal(canChangeLanPort(store([]), 'i'), true);
-  for (const rows of [[{ instanceId: 'i' }], [{ instanceId: 'i', lanDiscovery: 0 }],
-    [{ instanceId: 'i', lanDiscovery: 1 }, { instanceId: 'i' }]]) assert.equal(canChangeLanPort(store(rows), 'i'), false);
-  assert.equal(canChangeLanPort(store([{ instanceId: 'i', lanDiscovery: 1 }, { instanceId: 'x' },
-    { instanceId: 'i', kind: 'computer' }]), 'i'), true);
-});
-
 test('原端口可用时只监听原端口；发现失效也保留现有入口', async () => {
   const f = fixture();
   f.args.createProxy = port => ({ start: async () => { f.attempts.push(port); }, stop: async () => {}, port: () => port });
@@ -50,24 +40,14 @@ test('原端口可用时只监听原端口；发现失效也保留现有入口',
   assert.deepEqual(f.attempts, [18787]);
 });
 
-test('只有真实占用且全部支持发现时才绑定新入口，再发布实绑端口', async () => {
+test('端口真被占用就换号并发布实绑端口，不再看有没有已配对设备', async () => {
   const f = fixture();
   assert.equal((await bindLanEndpoint(f.args)).port, 23456);
   assert.deepEqual(f.attempts, [18787, 0]);
   assert.deepEqual(f.published, [23456]);
 });
 
-test('没有已配对设备且端口真被占用时换号并发布实绑端口', async () => {
-  const f = fixture(busy(), true, store([]));
-  assert.equal((await bindLanEndpoint(f.args)).port, 23456);
-  assert.deepEqual(f.attempts, [18787, 0]);
-  assert.deepEqual(f.published, [23456]);
-});
-
-test('旧手机占用时不换号，权限错误不换号，新入口发布失败就关闭', async () => {
-  const old = fixture(busy(), true, store([{ instanceId: 'i' }]));
-  await assert.rejects(bindLanEndpoint(old.args), /未自动换端口/);
-  assert.deepEqual(old.attempts, [18787]);
+test('权限错误原样抛出；新入口发布失败就关闭', async () => {
   const permission = fixture(Object.assign(new Error('denied'), { code: 'EACCES' }));
   await assert.rejects(bindLanEndpoint(permission.args), /denied/);
   assert.deepEqual(permission.attempts, [18787]);
@@ -76,53 +56,23 @@ test('旧手机占用时不换号，权限错误不换号，新入口发布失�
   assert.deepEqual(noDiscovery.stopped, [18787, 0]);
 });
 
-test('有效凭据的发现能力可落盘、刷新和撤销，撤销后无活设备可换号', () => {
-  const fs = require('node:fs'); const path = require('node:path'); const os = require('node:os');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-lan-cap-test-'));
-  const before = process.env.DEVICE_CREDENTIALS_FILE;
-  process.env.DEVICE_CREDENTIALS_FILE = path.join(dir, 'credentials.json');
-  const credentials = require('../dsh-mobile-credentials/lib/credentials.js');
-  try {
-    const issued = credentials.issue('i', { deviceId: 'phone' });
-    assert.equal(canChangeLanPort(credentials, 'i'), false);
-    const record = credentials.lookup(issued.credential, 'i');
-    credentials.touch(record, { meta: { lanDiscovery: 1 } });
-    assert.equal(canChangeLanPort(credentials, 'i'), true);
-    assert.equal(JSON.parse(fs.readFileSync(process.env.DEVICE_CREDENTIALS_FILE, 'utf8'))[0].lanDiscovery, 1);
-    credentials.touch(record, { meta: { lanDiscovery: 0 } });
-    assert.equal(canChangeLanPort(credentials, 'i'), false);
-    credentials.revoke(issued.credential, 'i');
-    // 用户确认改规格：撤销后没有活设备，换号不伤任何手机，因此允许。
-    assert.equal(canChangeLanPort(credentials, 'i'), true);
-  } finally {
-    credentials.resetForTest();
-    if (before === undefined) delete process.env.DEVICE_CREDENTIALS_FILE; else process.env.DEVICE_CREDENTIALS_FILE = before;
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+test('只有显式勾了固定端口，占用时才保留原端口', async () => {
+  const f = fixture(busy(), true);
+  f.args.lockReason = 'fixed';
+  await assert.rejects(bindLanEndpoint(f.args), /已开启固定端口/);
+  assert.deepEqual(f.attempts, [18787]);
 });
 
-test('变异：删除旧手机保护时，同一条占用断言必须失败', async () => {
+test('变异：把占用也当成锁时，换号断言必须失败', async () => {
   const fs = require('node:fs'); const path = require('node:path'); const Module = require('node:module');
   const file = path.join(__dirname, '../lib/relay/lan-discovery.cjs');
-  const source = fs.readFileSync(file, 'utf8').replace('if (!canChangeLanPort(store, instanceId))', 'if (false && !canChangeLanPort(store, instanceId))');
+  const source = fs.readFileSync(file, 'utf8').replace('if (lockReason) throw new Error', 'if (true) throw new Error');
   const mutated = { exports: {} };
   new Function('require', 'module', 'exports', source)(Module.createRequire(file), mutated, mutated.exports);
-  const f = fixture(busy(), true, store([{ instanceId: 'i' }]));
-  const protectsOldPhone = bind => assert.rejects(bind(f.args), /未自动换端口/);
-  await protectsOldPhone(bindLanEndpoint);
-  await assert.rejects(protectsOldPhone(mutated.exports.bindLanEndpoint), { code: 'ERR_ASSERTION' });
-});
-
-test('变异：没有设备时也挡住换号，同一条换号断言必须失败', async () => {
-  const fs = require('node:fs'); const path = require('node:path'); const Module = require('node:module');
-  const file = path.join(__dirname, '../lib/relay/lan-discovery.cjs');
-  const source = fs.readFileSync(file, 'utf8').replace('if (!canChangeLanPort(store, instanceId))', 'if (store.listActive().length === 0 || !canChangeLanPort(store, instanceId))');
-  const mutated = { exports: {} };
-  new Function('require', 'module', 'exports', source)(Module.createRequire(file), mutated, mutated.exports);
-  const original = fixture(busy(), true, store([]));
+  const original = fixture();
   assert.equal((await bindLanEndpoint(original.args)).port, 23456);
-  const blocked = fixture(busy(), true, store([]));
-  await assert.rejects(mutated.exports.bindLanEndpoint(blocked.args), /未自动换端口/);
+  const blocked = fixture();
+  await assert.rejects(mutated.exports.bindLanEndpoint(blocked.args), /已开启固定端口/);
 });
 
 test('失效配置不能留下监听或新地址', async () => {

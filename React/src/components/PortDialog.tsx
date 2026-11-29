@@ -8,7 +8,7 @@
  *
  * 地址不在这扇窗里：候选、手填直连、IPv6 全归「网络配置」，两处各改一半迟早对不上。
  *
- * 端口默认沿用；只有已配对手机均支持发现且入口发布成功时才允许占用后换号。
+ * 端口默认沿用；被占用时会自动换一个可用端口（勾了「固定端口」才保留原端口并提示）。
  * 这里只校验输入范围，实际绑定与占用判断由宿主统一处理。
  */
 import { Button } from '@appica/ui-react/button'
@@ -36,14 +36,13 @@ type Props = {
   ingressPort: number
   busy: string
   fixed: boolean
-  forwarding: boolean
   onSave: (port: number, fixed: boolean, ingressPort: number) => void
 }
 
 const PORT_MIN = 1024
 const PORT_MAX = 65535
 
-export function PortDialog({ open, onOpenChange, port, ingressPort, busy, fixed, forwarding, onSave }: Props) {
+export function PortDialog({ open, onOpenChange, port, ingressPort, busy, fixed, onSave }: Props) {
   const [portText, setPortText] = useState(String(port))
   const [ingressText, setIngressText] = useState(String(ingressPort))
   const [fixedPort, setFixedPort] = useState(fixed)
@@ -67,13 +66,7 @@ export function PortDialog({ open, onOpenChange, port, ingressPort, busy, fixed,
   const ingressValid = ingressRaw !== '' && Number.isInteger(ingressValue)
     && (ingressValue === 0 || (ingressValue >= PORT_MIN && ingressValue <= PORT_MAX))
 
-  /**
-   * 配了穿透 / 固定地址时局域网端口会被宿主锁定为原端口（`lanPortLockReason === 'forwarding'`）。
-   * 这时让输入框不可改、保存按不可用，和下面那句「会自动保留原端口」保持一致 —— 不给一个
-   * 改了也不生效的输入框。备用入口口不受这个锁影响，仍可单独改。
-   */
-  const portLocked = forwarding
-  const canSave = valid && ingressValid && busy === '' && !portLocked
+  const canSave = valid && ingressValid && busy === ''
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -88,17 +81,17 @@ export function PortDialog({ open, onOpenChange, port, ingressPort, busy, fixed,
             <Input
               inputProps={{ id: 'relay-lan-port', inputMode: 'numeric' }}
               value={portText}
-              disabled={portLocked || busy !== ''}
+              disabled={busy !== ''}
               onChange={(event) => setPortText(event.target.value)}
             />
           </Field>
           <p className="text-xs text-foreground-muted">{t('panel.pairing.portHint')}</p>
           <Field>
             <FieldLabel htmlFor="relay-port-fixed">{t('panel.pairing.portFixed')}</FieldLabel>
-            <Switch id="relay-port-fixed" size="md" checked={fixedPort} disabled={busy !== '' || portLocked}
+            <Switch id="relay-port-fixed" size="md" checked={fixedPort} disabled={busy !== ''}
               onCheckedChange={setFixedPort} aria-label={t('panel.pairing.portFixed')} />
           </Field>
-          <p className="text-xs text-foreground-muted">{t(forwarding ? 'panel.pairing.portForwarding' : 'panel.pairing.portFixedHint')}</p>
+          <p className="text-xs text-foreground-muted">{t('panel.pairing.portFixedHint')}</p>
           <Field>
             <FieldLabel htmlFor="relay-ingress-port">{t('panel.pairing.ingressPort')}</FieldLabel>
             <Input

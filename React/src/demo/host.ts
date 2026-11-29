@@ -1,5 +1,6 @@
+// 2026-11-29：演示状态同步为只有固定端口才锁。
 // 2026-11-27：国内服务商只留 ZeroNews，节点小宝的演示假接口随配置页收掉。
-// 演示宿主保留固定端口设置与穿透自动锁定状态。
+// 演示宿主保留固定端口设置。
 /**
  * 演示宿主的版本坐标由统一发版脚本更新。
  * 演示宿主版本与正式发布的插件包保持同步。
@@ -260,7 +261,7 @@ function statusView(): StatusView {
     pairingPolicy: state.pairingPolicy,
     controlReportEnabled: state.controlReportEnabled,
     lanPortFixed: state.lanPortFixed,
-    lanPortLockReason: state.lanPortFixed ? 'fixed' : state.manualLanUrl || state.manualIpv6Url ? 'forwarding' : '',
+    lanPortLockReason: state.lanPortFixed ? 'fixed' : '',
     os: 'macOS',
     platform: DEMO_PLATFORM,
     osVersion: DEMO_OS_VERSION,

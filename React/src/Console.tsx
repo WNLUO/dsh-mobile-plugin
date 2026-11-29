@@ -615,7 +615,6 @@ export function Console() {
         ingressPort={status.lan.ingressPort ?? 0}
         busy={busy}
         fixed={status.lanPortFixed === true}
-        forwarding={status.lanPortLockReason === 'forwarding'}
         onSave={(port, fixed, ingressPort) => void saveLanPort(port, fixed, ingressPort)}
       />
 

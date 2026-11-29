@@ -1,3 +1,4 @@
+// 2026-11-29：只有显式固定端口才锁；穿透与手填地址不再锁。
 // 固定入口、原端口短暂重试与自动换号接线的行为及变异验证。
 'use strict';
 const test = require('node:test');
@@ -12,8 +13,7 @@ function fixture(lockReason = '') {
   const attempts = []; const waited = []; const published = [];
   let failures = Infinity;
   return { attempts, waited, published, fail: count => { failures = count; }, args: {
-    requestedPort: 18787, lockReason, instanceId: 'host',
-    store: { listActive: () => [{ instanceId: 'host', lanDiscovery: 1 }] },
+    requestedPort: 18787, lockReason,
     wait: async delay => { waited.push(delay); },
     discovery: { publish: async port => { published.push(port); return true; }, stop: async () => {} },
     createProxy(port) { attempts.push(port); return {
@@ -23,11 +23,10 @@ function fixture(lockReason = '') {
   } };
 }
 
-test('显式固定、穿透配置和手填固定地址自动锁定，普通中转不锁', () => {
+test('只有显式勾了固定端口才锁；穿透、手填地址与普通中转都不锁', () => {
   assert.equal(lanPortLockReason({ lanPortFixed: true }), 'fixed');
-  assert.equal(lanPortLockReason({}, true), 'forwarding');
   for (const key of ['manualLanUrl', 'manualIpv6Url', 'manualTcpUrl']) {
-    assert.equal(lanPortLockReason({ [key]: 'fixed.example:18787' }), 'forwarding');
+    assert.equal(lanPortLockReason({ [key]: 'fixed.example:18787' }), '');
   }
   assert.equal(lanPortLockReason({ relayUrl: 'https://relay.example' }), '');
 });
@@ -41,7 +40,7 @@ test('固定开关与手机端口配置共用严格校验且默认不锁定', ()
   assert.equal(configPatch({ lanPortFixed: 'true' }).ok, false);
 });
 
-test('临时占用先重试同端口；仍占用且可发现时才随机换号', async () => {
+test('临时占用先重试同端口；仍占用就随机换号', async () => {
   const transient = fixture(); transient.fail(1);
   assert.equal((await bindLanEndpoint(transient.args)).port, 18787);
   assert.deepEqual(transient.attempts, [18787, 18787]);
@@ -54,14 +53,12 @@ test('临时占用先重试同端口；仍占用且可发现时才随机换号',
 });
 
 async function assertFixed(bind) {
-  for (const reason of ['fixed', 'forwarding']) {
-    const f = fixture(reason);
-    await assert.rejects(bind(f.args), /未自动换端口/);
-    assert.deepEqual(f.attempts, [18787, 18787, 18787]);
-    assert.deepEqual(f.published, []);
-  }
+  const f = fixture('fixed');
+  await assert.rejects(bind(f.args), /已开启固定端口/);
+  assert.deepEqual(f.attempts, [18787, 18787, 18787]);
+  assert.deepEqual(f.published, []);
 }
-test('固定入口即使全部手机支持发现也不自动漂移', async () => { await assertFixed(bindLanEndpoint); });
+test('显式固定端口时占用也不自动漂移', async () => { await assertFixed(bindLanEndpoint); });
 
 test('变异：去掉固定入口保护会被同一断言拒绝', async () => {
   const file = path.join(__dirname, '../lib/relay/lan-discovery.cjs');
@@ -124,6 +121,10 @@ test('固定开关进配置但不重建健康监听，实际监听状态驱动�
   // 变异：把落盘那一格抹掉，同一条守卫必须转红。
   assert.equal(ingressWrite.test(impl.replace('tunnelIngressPort: ingress', 'tunnelIngressPort: 0')), false);
   assert.match(impl, /syncNetwork = \(\) => \{[\s\S]*?control\.sync\(\)[\s\S]*?frpRunner\.syncLocalPort\?\.\(\)[\s\S]*?cloudflare\.syncLocalPort\?\.\(\)/);
+  assert.match(impl, /zeroNews\.reconcile\?\.\(\)/);
+  // 端口真换了才叫 ZeroNews 重判；10 秒健康轮询每拍都走 syncNetwork，不能每拍跑一遍 CLI。
+  assert.match(impl, /lastNetworkPort = lanPortInUse\(\)/);
+  assert.match(impl, /port !== lastNetworkPort/);
   assert.match(impl, /lanPortLockReason: portLock\(\)/);
   assert.match(worker, /lockReason: config\.lanPortLockReason/);
   const signature = worker.slice(worker.indexOf('function lanSignature'), worker.indexOf('function monitorSignature'));
