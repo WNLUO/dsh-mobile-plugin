@@ -1,0 +1,39 @@
+{
+  "name": "dsh-remote-engine",
+  "version": "0.1.0",
+  "description": "远程电脑的客户端协议引擎：配对、加密传输、选路、本机入口与绑定仓库，供启动器侧车独立消费",
+  "license": "MIT",
+  "type": "commonjs",
+  "main": "index.cjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WNLUO/dsh-mobile-plugin.git",
+    "directory": "packages/remote-engine"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "files": [
+    "index.cjs",
+    "*.cjs",
+    "shared/*.cjs",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.cjs"
+  },
+  "keywords": [
+    "dsh",
+    "remote-computer",
+    "client-protocol",
+    "e2ee",
+    "sidecar"
+  ],
+  "dependencies": {
+    "ws": "8.23.0"
+  }
+}
