@@ -10,9 +10,9 @@
  *
  *   1. 同一个实例上 IPv4（`127.0.0.1`）与 IPv6（`::1`）两边都通，且走到同一条 handler；
  *   2. 首选端口被占而退到内核端口时，IPv6 那条跟着**实绑**端口走，不守着那个没人监听的号；
- *   3. 配对接口收口：来源是原生全球单播 IPv6 时按「配对码错误」回（JSON、非 2xx，
- *      不暴露接口存在性、也不惊动桌面端授权），而 IPv4 来源照旧走完整个配对流程 ——
- *      公网 IPv4 直连配对是现有受支持用法（二维码里带 IPv4 候选），不能被一起拦掉。
+ *   3. 配对接口对两种来源一视同仁：公网 IPv6 来源与公网 IPv4 来源都走完整个配对流程
+ *      （2026-11-29 起；此前 IPv6 来源被按「配对码错误」拒，理由是限流按来源计，而限流
+ *      十月底已换成不看来源的全局令牌桶，理由不成立，只有 IPv6 的电脑却被挡在配对之外）。
  */
 
 const assert = require('node:assert/strict')
@@ -201,7 +201,7 @@ test('指定端口被占时明确失败，释放旧监听后可以重试同一�
   }
 })
 
-test('/__lan_pair：原生全球 IPv6 来源被拒，IPv4 来源照旧配对', async (t) => {
+test('/__lan_pair：公网 IPv6 与公网 IPv4 来源都能配对', async (t) => {
   if (!(await hasIpv6Loopback())) {
     t.skip('本机没有 IPv6 环回')
     return
@@ -225,24 +225,23 @@ test('/__lan_pair：原生全球 IPv6 来源被拒，IPv4 来源照旧配对', a
     assert.equal(wrongCode.status, 401)
     assert.deepEqual(JSON.parse(wrongCode.body), PAIR_DENIED)
 
-    // 原生全球 IPv6 来源：**配对码是对的**也一样拒 —— 拒的是来源，不是码。
-    // 用它当源地址连接 `::1`：服务端 `remoteAddress` 就是这条公网地址。
-    let banned = null
+    // 原生全球 IPv6 来源：配对码对就走完整个流程。用它当源地址连接 `::1`：
+    // 服务端 `remoteAddress` 就是这条公网地址。
+    let v6 = null
     let source = null
     for (const candidate of sources) {
       try {
-        banned = await pair(port, { host: '::1', family: 6, localAddress: candidate })
+        v6 = await pair(port, { host: '::1', family: 6, localAddress: candidate })
         source = candidate
         break
       } catch { /* 临时地址可能刚被轮换掉，换一条再试 */ }
     }
-    assert.ok(banned, '本机的全球 IPv6 地址一条都拨不通，这条用例没测到东西')
-    assert.equal(banned.status, 401, `来源 ${source} 的配对必须被拒`)
-    assert.deepEqual(JSON.parse(banned.body), PAIR_DENIED, '必须与「配对码错误」同形，不暴露接口存在性')
-    assert.equal(banned.headers['set-cookie'], undefined, '被拒时不得下发 cookie')
-    assert.equal(approved.length, 0, '被拒的来源根本不该走到桌面端授权')
+    assert.ok(v6, '本机的全球 IPv6 地址一条都拨不通，这条用例没测到东西')
+    assert.equal(v6.status, 200, `来源 ${source} 的配对应当成功`)
+    assert.equal(JSON.parse(v6.body).ok, true)
+    assert.equal(approved.length, 1, '公网 IPv6 来源要走到桌面端授权')
 
-    // IPv4 来源不受影响：同一个实例、同一个配对码，照旧走完整个配对流程。
+    // IPv4 来源照旧：同一个实例、同一个配对码，走完整个配对流程。
     const granted = await pair(port)
     assert.equal(granted.status, 200, 'IPv4 来源的公网配对是现有受支持用法，不能被一起拦掉')
     const grant = JSON.parse(granted.body)
@@ -259,7 +258,7 @@ test('/__lan_pair：原生全球 IPv6 来源被拒，IPv4 来源照旧配对', a
     if (grant.ipv6Candidates !== undefined) {
       assert.ok(Array.isArray(grant.ipv6Candidates), 'IPv6 候选若给出必须是数组')
     }
-    assert.equal(approved.length, 1, 'IPv4 来源应照旧送达桌面端授权')
+    assert.equal(approved.length, 2, 'IPv6 与 IPv4 两边都应送达桌面端授权')
   } finally {
     proxy.stop()
     await new Promise((resolve) => upstream.server.close(resolve))
