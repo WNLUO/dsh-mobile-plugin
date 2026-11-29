@@ -1,3 +1,4 @@
+// 2026-11-29：假体可注入总控订阅凭据，验证它只进配对密文、不进明文邀请串。
 // 远程电脑测试的真实网络假体：凭据可独立吊销，TCP只监听回环。
 'use strict';
 
@@ -57,6 +58,7 @@ async function fixture(options = {}) {
     getUpstreamPort: async () => tcp.address().port, getWebPort: () => 34567,
     getLaunchToken: () => 'private-launch-token',
     getConnectionInfo: () => ({ routes: [route], p2p: { publicKey: 'public' } }),
+    getDirectoryCredentials: () => options.directoryCredentials || null,
     onControl: async (record, request) => { controls.push({ deviceId: record.deviceId, request }); return { routes: [route] }; },
     ...options,
   });
