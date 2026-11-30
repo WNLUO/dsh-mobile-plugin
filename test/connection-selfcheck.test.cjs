@@ -12,6 +12,8 @@
  *  3. **Windows 的规则按网络类别生效**：只放行「专用」的老规则遇到被判成「公用」的
  *     新 WiFi 就不再生效 —— 这就是「出去一趟就连不上」的真身，这条顺序不许挪。
  *  4. **缓存只管省进程**：同一份结果给面板弹窗与后台巡检共用，「重新自检」能强制穿过去。
+ *  5. **Windows 中文路径不乱码**：脚本把 stdout 编码钉成无 BOM UTF-8，ASCII 之外的安装路径
+ *     也判得准；静态断言钉住编码设置，中文路径回归守住「放行 / 显式 Block」两种结论。
  */
 
 const assert = require('node:assert/strict');
@@ -323,6 +325,24 @@ test('Windows：查询本身失败就是查不到，不许当成「一条放行�
   assert.match(WINDOWS_SCRIPT, /\$ErrorActionPreference = "Stop"/);
   // 出站规则跟「手机连进来」无关，混进来会把「没有入站放行」看成「有规则」。
   assert.match(WINDOWS_SCRIPT, /\.Direction\)" -ne "Inbound"/);
+});
+
+test('Windows：脚本开头把 stdout 钉成无 BOM UTF-8，中文路径不乱码', () => {
+  // PS 5.1 在中文系统上按 GBK 写 stdout，Node 按 UTF-8 解码得到 U+FFFD，规则路径与
+  // process.execPath 对不上、被误报成「防火墙挡住」。编码设置必须留着，且在任何输出之前。
+  assert.match(WINDOWS_SCRIPT, /\[Console\]::OutputEncoding = \[System\.Text\.UTF8Encoding\]::new\(\$false\)/);
+});
+
+test('Windows：中文安装路径放行/显式 Block 都判得对', () => {
+  const appPath = 'D:\\工具\\deepseek\\DeepSeek Harness.exe';
+  const report = (action) => parseWindowsReport(JSON.stringify({
+    profiles: [{ name: 'Public', enabled: true }],
+    apps: [{ program: appPath, action, enabled: true, profile: 'Any' }],
+    activeProfiles: ['Public'],
+  }));
+  assert.equal(report('Allow').apps[0].program, appPath, '中文路径原样带回来，不变成 U+FFFD');
+  assert.equal(decideWindowsAllows({ ...report('Allow'), appPath }), true);
+  assert.equal(decideWindowsAllows({ ...report('Block'), appPath }), false, '显式 Block 优先，中文路径也一样');
 });
 
 test('Windows：查到了过滤器却关联不上规则，判「查不到」而不是「被挡」', () => {
