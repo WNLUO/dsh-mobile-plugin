@@ -1,3 +1,4 @@
+// 2026-11-30：国际（Cloudflare）面板补「我的账号」入口，点进命名隧道配置页（此前首页无入口可达）。
 // 2026-11-28：需求变更——「去订阅」改跳 ZeroNews 用户中心，不再去官网定价页。
 // 2026-11-28：错误提示按错误码/原文取词，外文界面不再显示宿主给的中文。
 // 2026-11-27：未接入时给「登录」按钮，点进 zeronews 配置页走一键接入；已接入仍是停止/重置。
@@ -345,7 +346,10 @@ function ChinaProviderPanel({ status, onChanged, onOpenProvider }: {
   )
 }
 
-function GlobalProviderPanel({ status }: { status: StatusView }) {
+function GlobalProviderPanel({ status, onOpenProvider }: {
+  status: StatusView
+  onOpenProvider?: (provider: NetworkProvider) => void
+}) {
   return (
     <Card frame="solid">
       <div className="flex flex-col gap-3 p-4">
@@ -355,6 +359,12 @@ function GlobalProviderPanel({ status }: { status: StatusView }) {
           subtitle={<span className="text-xs text-foreground-muted">{t('panel.providerRegion.globalHint')}</span>}
         />
         <CloudflarePanel status={status} />
+        {/* 匿名开关只占这一格；自己账号（命名隧道）在 Cloudflare 独立配置页，这里给入口过去。 */}
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-muted pt-3">
+          <Button variant="ghost" size="sm" disabled={!onOpenProvider} onClick={() => onOpenProvider?.('cloudflare')}>
+            {t('panel.providerRegion.myAccount')}
+          </Button>
+        </div>
       </div>
     </Card>
   )
@@ -369,5 +379,5 @@ export function ProviderRegionPanel({ region, status, onChanged, onOpenProvider 
 }) {
   return region === 'cn'
     ? <ChinaProviderPanel status={status} onChanged={onChanged} onOpenProvider={onOpenProvider} />
-    : <GlobalProviderPanel status={status} />
+    : <GlobalProviderPanel status={status} onOpenProvider={onOpenProvider} />
 }

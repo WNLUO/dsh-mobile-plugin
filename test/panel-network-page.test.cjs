@@ -302,6 +302,18 @@ test('ZeroNews 等浏览器确认不再无限转圈：显地址、可重开/重�
   }
 });
 
+test('国际（Cloudflare）面板给「我的账号」入口，回调进命名隧道配置页', () => {
+  // 2026-11-30 用户反馈：面板里找不到用自己账号做隧道的入口——命名隧道配置页做在 CloudflarePage，
+  // 但国际面板只有匿名开关、没有过去的路。这里钉住入口，防止下次改版又把它收掉。
+  const panels = read('React', 'src', 'components', 'ProviderRegionPanel.tsx');
+  const globalPart = panels.slice(panels.indexOf('function GlobalProviderPanel'));
+  assert.match(globalPart, /t\('panel\.providerRegion\.myAccount'\)/, '国际面板有「我的账号」入口');
+  assert.match(globalPart, /onOpenProvider\?\.\('cloudflare'\)/, '点它进 Cloudflare 命名隧道配置页');
+  assert.match(globalPart, /disabled=\{!onOpenProvider\}/, '回调没接上时按钮禁用');
+  const dict = read('React', 'src', 'lib', 'i18n', 'messages', 'provider-region.ts');
+  assert.equal((dict.match(/'panel\.providerRegion\.myAccount':/g) || []).length, 11, '入口文案十一门齐全');
+});
+
 test('未接入时面板给「登录」按钮，回调经四层传到 zeronews 配置页', () => {
   // 2026-11-27 用户反馈：服务商线路面板没登录入口，已装好却没接 zeronews 的用户找不到地方登录。
   // 修法：未接入时给「登录」按钮，点它进已有的 zeronews 配置页走一键接入；已接入仍只留停止 / 重置。
