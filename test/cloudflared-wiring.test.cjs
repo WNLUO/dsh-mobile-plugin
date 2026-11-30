@@ -1,3 +1,4 @@
+// 2026-11-30：换代后助手 ready 但没落点不能算别的线路，兜底必须补起（反馈 1916:5190 问题1）。
 // 2026-11-28：回环遮蔽判定落地后，已跑起来的兜底隧道要重指到专属入口（issue #45）。
 // 2026-11-26：零讯旧地址被清掉后重新判定，兜底要顶上（此前那条死地址占了「有线路」名额）。
 // Cloudflare 兜底隧道接线：地址只在真连上边缘后写回，停用 / 卸载 / 重启前先把过期地址撤掉。
@@ -15,7 +16,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { mountCloudflare } = require('../lib/cloudflared/wiring.cjs');
+const { mountCloudflare, tailcatRouteReady, p2pRouteReady } = require('../lib/cloudflared/wiring.cjs');
 const { createCloudflaredRunner } = require('../lib/cloudflared/runner.cjs');
 
 const LIVE = 'https://brave-lamp-trycloudflare.trycloudflare.com';
@@ -298,4 +299,58 @@ test('回环遮蔽判定落地后，已跑起来的兜底隧道重指到专属�
   // 再次判定（端口没变）不该重复重起：syncLocalPort 幂等由 runner 保证，这里确认 reconcile 每次都去纠偏。
   await api.reconcile();
   assert.equal(synced.length, 2, '每次判定都做一次落点比对，重不重起交给 runner 幂等判断');
+});
+
+/** 真实 status() 的形状：助手就绪但没连手机（tailcat 允许 ready 事件带空 address）。 */
+const TAILCAT_IDLE = {
+  available: true, enabled: true, running: true, ready: true,
+  address: '', paired: 0, error: '', targetPort: 48941,
+};
+const P2P_IDLE = {
+  available: true, enabled: true, ready: true, started: true,
+  url: '', path: 'unknown', active: false, detail: '', candidates: [], peers: [], error: '',
+};
+
+test('别的线路判据：助手就绪但没拿到落点不算线路，真有地址才算', () => {
+  assert.equal(tailcatRouteReady(TAILCAT_IDLE), false, 'ready 但 address 空：助手在跑，手机拨不进来');
+  assert.equal(tailcatRouteReady({ ...TAILCAT_IDLE, paired: 2 }), false, '登记过手机也不是此刻连着的线路');
+  assert.equal(tailcatRouteReady({ ...TAILCAT_IDLE, address: 'tc-abcdefg' }), true, '真有落点仍算别的线路');
+  assert.equal(tailcatRouteReady({ ...TAILCAT_IDLE, ready: false, address: 'tc-abcdefg' }), false, '助手没就绪，旧地址不算');
+  assert.equal(tailcatRouteReady(null), false);
+
+  assert.equal(p2pRouteReady(P2P_IDLE), false, 'ready 但 url 空：隧道还没和手机会合');
+  assert.equal(p2pRouteReady({ ...P2P_IDLE, active: true }), true, '真在转发仍算别的线路');
+  assert.equal(p2pRouteReady({ ...P2P_IDLE, url: 'http://10.99.0.1:48950' }), true, '拿到隧道地址仍算别的线路');
+  assert.equal(p2pRouteReady({ ...P2P_IDLE, url: 'http://10.99.0.1:48950', ready: false }), false);
+  assert.equal(p2pRouteReady(null), false);
+});
+
+test('换代重判：tailcat 退化态要补起兜底，真有地址时不起第二条', async () => {
+  const reconcileAfterSwap = (tailcatStatus) => {
+    const state = { cloudflareUrl: '', manualLanUrl: '', manualTcpUrl: '', manualIpv6Url: '', manualIpv4Url: '' };
+    const runner = fakeRunner();
+    const starts = [];
+    runner.start = async () => { starts.push(1); return runner.status(); };
+    // 装配层把 hasOtherRoute 交给兜底；这里按真实 tailcat.status() 形状喂同一份判据。
+    const { api } = mountGated(runner, state, {
+      signals: () => ({ needsBypass: false }),
+      route: () => tailcatRouteReady(tailcatStatus),
+    });
+    return { api, starts };
+  };
+
+  const idle = reconcileAfterSwap(TAILCAT_IDLE);
+  await idle.api.reconcile(true);
+  assert.equal(idle.starts.length, 1, '旧代 runner 被清理后，助手就绪但没手机的退化态必须补起兜底');
+
+  const live = reconcileAfterSwap({ ...TAILCAT_IDLE, address: 'tc-abcdefg', paired: 1 });
+  await live.api.reconcile(true);
+  assert.equal(live.starts.length, 0, 'tailcat 真有地址仍是别的线路，不重复起兜底');
+});
+
+test('装配层接的是收窄后的判据，不再按 ready 裸判', () => {
+  const impl = fs.readFileSync(path.join(__dirname, '..', 'lib', 'impl.js'), 'utf8');
+  assert.match(impl, /tailcatRouteReady\(tailcat\?\.status\?\.\(\)\)/);
+  assert.match(impl, /p2pRouteReady\(p2p\?\.status\?\.\(\)\)/);
+  assert.doesNotMatch(impl, /tailcat\?\.status\?\.\(\)\?\.ready === true/);
 });
