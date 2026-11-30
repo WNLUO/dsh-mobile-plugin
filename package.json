@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.148",
+  "version": "0.5.149",
   "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
@@ -117,22 +117,23 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.148",
+    "version": "0.5.149",
     "kinds": [
+      "feature",
       "fix"
     ],
     "notes": {
-      "zh-Hans": "- 修复端口被别的程序占用、对方回了健康应答却一直不关连接时，插件误判端口可用、手机约每半小时掉线一次的问题；现在能正确识别并自动换到备用端口。",
-      "zh-Hant": "- 修正通訊埠被其他程式占用、對方回了健康應答卻一直不關連線時，外掛誤判連線埠可用、手機約每半小時斷線一次的問題；現在能正確辨識並自動切換到備用連線埠。",
-      "en": "- Fixed an issue where, if another program took the plugin's port and sent a health reply but kept the connection open, the plugin mistook the port as free and the phone went offline about every half hour. It now detects this correctly and switches to a spare port.",
-      "ja": "- プラグインの通信ポートが別のプログラムに占有され、相手がヘルス応答を返したまま接続を閉じない場合、プラグインがポートを空いていると誤判定し、スマートフォンが約30分ごとにオフラインになる問題を修正しました。正しく検出し、予備ポートへ自動的に切り替えます。",
-      "ko": "다른 프로그램이 플러그인 통신 포트를 점유했지만 헬스 응답을 보낸 뒤 연결을 닫지 않을 때, 플러그인이 포트가 비어 있다고 오판해 휴대폰이 약 30분마다 오프라인되던 문제를 수정했습니다. 이제 이를 올바르게 감지하고 예비 포트로 자동 전환합니다.",
-      "de": "Behoben: Wenn ein anderes Programm den Port des Plugins belegt, eine Health-Antwort sendet, die Verbindung aber offen hält, hielt das Plugin den Port für frei und das Telefon ging etwa alle halbe Stunde offline. Es erkennt dies jetzt korrekt und wechselt automatisch auf einen Ersatzport.",
-      "es": "Se corrigió un problema en el que, si otro programa ocupaba el puerto del plugin y enviaba una respuesta de estado sin cerrar la conexión, el plugin creía que el puerto estaba libre y el teléfono se desconectaba cada media hora. Ahora lo detecta correctamente y cambia a un puerto alternativo.",
-      "fr": "Correction d'un problème où, lorsqu'un autre programme occupait le port du plugin et envoyait une réponse de santé sans fermer la connexion, le plugin considérait le port comme libre et le téléphone passait hors ligne environ toutes les demi-heures. Il détecte désormais correctement ce cas et bascule automatiquement sur un port de secours.",
-      "pt": "Corrigido um problema em que, quando outro programa ocupava a porta do plugin e enviava uma resposta de saúde sem fechar a conexão, o plugin achava que a porta estava livre e o telefone ficava offline cerca de meia em meia hora. Agora ele detecta corretamente e muda automaticamente para uma porta reserva.",
-      "ru": "Исправлена проблема, когда другая программа занимала порт плагина, отправляла ответ о работоспособности, но не закрывала соединение: плагин считал порт свободным, и телефон терял связь примерно каждые полчаса. Теперь это определяется правильно, и плагин автоматически переключается на резервный порт.",
-      "tr": "Başka bir program eklentinin portunu kapladığında ve bir sağlık yanıtı gönderip bağlantıyı kapatmadığında, eklentinin portu boş sanıp telefonun yaklaşık yarım saatte bir çevrimdışı kalmasına yol açan sorun düzeltildi. Artık bunu doğru tespit ediyor ve otomatik olarak yedek porta geçiyor."
+      "zh-Hans": "- 语音识别：修正讯飞 RTASR 的秒级时间戳、二进制帧和结果解析，转写更准确。\n- Cloudflare 隧道：现在报出本轮连接已经连了多久，手机据此判断连接是否超时。\n- 设备事件流新增「线路现场变化」事件，线路一变就即时推给手机，状态更及时。\n- 扩展市场新增「邻座 NextSeat」：可从手机管理已配对电脑上的分享房间，发文件、提示词和本地插件包。",
+      "zh-Hant": "- 語音辨識：修正訊飛 RTASR 的秒級時間戳、二進位訊框與結果解析，轉寫更準確。\n- Cloudflare 隧道：現在回報本輪連線已連多久，手機據此判斷連線是否逾時。\n- 裝置事件流新增「線路現場變化」事件，線路一變就即時推給手機，狀態更即時。\n- 擴充市場新增「鄰座 NextSeat」：可從手機管理已配對電腦上的分享房間，傳檔案、提示詞和本機外掛套件。",
+      "en": "- Speech recognition: fixed iFlytek RTASR second-level timestamps, binary frames and result parsing for more accurate transcription.\n- Cloudflare tunnel: now reports how long the current connection has been up, so the phone can judge connection timeouts.\n- Added a route-state-change event to the device event stream, so route changes are pushed to the phone immediately.\n- Extension market: added NextSeat, which lets you manage sharing rooms on a paired computer from your phone and send files, prompts and local plugin packages.",
+      "ja": "- 音声認識：iFlytek RTASR の秒単位タイムスタンプ、バイナリフレームと結果解析を修正し、文字起こしの精度を向上しました。\n- Cloudflare トンネル：現在の接続がどれくらい続いているかを報告するようになり、スマートフォンが接続タイムアウトを判定できます。\n- デバイスイベントストリームに「回線状態の変化」イベントを追加し、回線の変化を即座にスマートフォンへプッシュします。\n- 拡張マーケットに「NextSeat（隣座）」を追加：ペアリング済みのコンピューターにある共有ルームをスマートフォンから管理し、ファイル・プロンプト・ローカルプラグインのパッケージを送信できます。",
+      "ko": "- 음성 인식: iFlytek RTASR의 초 단위 타임스탬프, 바이너리 프레임 및 결과 파싱을 수정해 전사 정확도를 높였습니다.\n- Cloudflare 터널: 현재 연결이 얼마나 지속됐는지 보고하여, 휴대폰이 연결 시간 초과를 판단할 수 있습니다.\n- 기기 이벤트 스트림에 '회선 상태 변화' 이벤트를 추가해 회선이 바뀌면 즉시 휴대폰으로 푸시합니다.\n- 확장 마켓에 'NextSeat(이웃자리)'를 추가했습니다: 페어링된 컴퓨터의 공유 방을 휴대폰에서 관리하고 파일, 프롬프트, 로컬 플러그인 패키지를 보낼 수 있습니다.",
+      "de": "- Spracherkennung: Sekunden-Zeitstempel, Binärframes und Ergebnis-Parsing von iFlytek RTASR korrigiert, für genauere Transkripte.\n- Cloudflare-Tunnel: meldet jetzt, wie lange die aktuelle Verbindung besteht, damit das Smartphone Verbindungs-Timeouts erkennen kann.\n- Neues Ereignis „Route-Status geändert“ im Geräte-Event-Stream: Routenänderungen werden sofort an das Smartphone gesendet.\n- Erweiterungsmarkt: NextSeat hinzugefügt — verwalte Freigabe-Räume auf dem gekoppelten Computer vom Smartphone aus und sende Dateien, Prompts und lokale Plugin-Pakete.",
+      "es": "- Reconocimiento de voz: corregidos las marcas de tiempo por segundo, los fotogramas binarios y el análisis de resultados de iFlytek RTASR, para transcripciones más precisas.\n- Túnel de Cloudflare: ahora informa cuánto dura la conexión actual, para que el teléfono detecte tiempos de espera agotados.\n- Nuevo evento de «cambio de estado de ruta» en el flujo de eventos del dispositivo: los cambios de ruta se envían al teléfono al instante.\n- Mercado de extensiones: añadido NextSeat, que permite gestionar salas de compartición en el ordenador emparejado desde el teléfono y enviar archivos, prompts y paquetes de plugins locales.",
+      "fr": "- Reconnaissance vocale : correction des horodatages à la seconde, des trames binaires et de l'analyse des résultats d'iFlytek RTASR, pour une transcription plus précise.\n- Tunnel Cloudflare : indique désormais depuis combien de temps la connexion actuelle est établie, afin que le téléphone détecte les dépassements de délai.\n- Nouvel événement « changement d'état de route » dans le flux d'événements de l'appareil : les changements de route sont poussés immédiatement vers le téléphone.\n- Marché des extensions : ajout de NextSeat, qui permet de gérer les salles de partage sur l'ordinateur apparié depuis le téléphone et d'envoyer fichiers, prompts et paquets de plugins locaux.",
+      "pt": "- Reconhecimento de voz: corrigidos os carimbos de data/hora por segundo, os quadros binários e a análise de resultados do iFlytek RTASR, para transcrições mais precisas.\n- Túnel Cloudflare: agora informa há quanto tempo a ligação atual está ativa, para que o telemóvel detete tempos limite de ligação.\n- Novo evento de «alteração de estado de rota» no fluxo de eventos do dispositivo: as alterações de rota são enviadas imediatamente para o telemóvel.\n- Mercado de extensões: adicionado o NextSeat, que permite gerir salas de partilha no computador emparelhado a partir do telemóvel e enviar ficheiros, prompts e pacotes de plugins locais.",
+      "ru": "- Распознавание речи: исправлены посекундные метки времени, бинарные кадры и разбор результатов iFlytek RTASR — транскрипция стала точнее.\n- Туннель Cloudflare: теперь сообщает, как долго длится текущее соединение, чтобы телефон мог определить тайм-аут.\n- В поток событий устройства добавлено событие «изменение состояния маршрута»: изменения маршрута немедленно передаются на телефон.\n- Магазин расширений: добавлен NextSeat, который позволяет управлять комнатами обмена на сопряжённом компьютере с телефона и отправлять файлы, промпты и локальные пакеты плагинов.",
+      "tr": "- Ses tanıma: daha doğru transkripsiyon için iFlytek RTASR'ın saniye zaman damgaları, ikili çerçeveleri ve sonuç ayrıştırması düzeltildi.\n- Cloudflare tüneli: telefonun bağlantı zaman aşımını belirleyebilmesi için mevcut bağlantının ne kadar sürdüğünü artık bildiriyor.\n- Cihaz olay akışına 'rota durumu değişikliği' olayı eklendi: rota değişiklikleri telefona anında iletiliyor.\n- Eklenti pazarına NextSeat eklendi: eşleştirilmiş bilgisayardaki paylaşım odalarını telefondan yönetin; dosya, istem ve yerel eklenti paketleri gönderin."
     }
   }
 }
