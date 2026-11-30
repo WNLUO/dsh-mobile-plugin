@@ -110,8 +110,10 @@ speechmatics DSH_VOICE_SPEECHMATICS_API_KEY
 - 开的是「实时语音转写 RTASR」，**不是**语音听写 WebAPI；应用里拿 **AppID + APIKey**，同一套要同时填。
 - 计费按转写时长 + 路数；控制台可领新用户免费时长（常见最多一路 50 小时、一年有效，以控制台为准）。
 - 实现上的坑：签名 `signa = Base64(HmacSHA1(apiKey, MD5(appid + ts)))`，参数全放 URL query；
-  音频是 base64 后塞进 JSON 帧；结束标记是 `{"data":"{\"end\":true}"}`（data 里再套一层 JSON 字符串）；
-  `lang` 只认 `cn` / `en`，`auto` 落回中文；结果按句子数组给，`st.type=1` 才是定稿。
+  `ts` 是从 1970-01-01 起的秒数（10 位，不是毫秒）；音频是每 40 ms 一包的二进制 PCM 裸流帧，
+  结束标记是直接发一条内容为 `{"end": true}` 的二进制帧（不套 JSON、不塞 base64）；
+  `lang` 只认 `cn` / `en`，`auto` 落回中文；结果 `data` 是 JSON 字符串，解析后按
+  `cn.st.rt[].ws[].cw[].w` 逐句取字，`st.type=0` 是定稿、`1` 是中间结果。
 - 真跑最可能挂的：拿「语音听写」的 appid/apiKey 来连 RTASR，握手多半 401；应用没开通 RTASR 服务。
 
 ### 腾讯云（tencent）

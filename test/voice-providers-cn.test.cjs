@@ -283,29 +283,30 @@ test('火山：abort 信号以 cancelled 错误收尾', async (t) => {
   assert.equal(result.errors[0].cancelled, true);
 });
 
-test('讯飞：signa 签名、lang、base64 音频帧与结果解析', async (t) => {
-  const captured = { url: null, query: null, audios: [], ended: false };
+// 讯飞 RTASR 标准版结果：data 是 JSON 字符串，cn.st.rt[].ws[].cw[].w，st.type 0 定稿 / 1 中间。
+function xfResultData(type, words) {
+  return JSON.stringify({
+    cn: { st: { type, rt: [{ ws: words.map((w) => ({ cw: [{ w }] })) }] } },
+  });
+}
+
+test('讯飞：秒级 ts 签名、二进制音频/结束帧、cn.st.rt 结果与 type 语义', async (t) => {
+  const captured = { query: null, frames: [] };
   const server = await startWs((ws, req) => {
-    captured.url = req.url;
     captured.query = Object.fromEntries(new URL(req.url, 'ws://127.0.0.1').searchParams);
-    ws.on('message', (raw) => {
-      const msg = JSON.parse(raw.toString('utf8'));
-      if (msg.data === JSON.stringify({ end: true })) {
-        captured.ended = true;
-        ws.send(JSON.stringify({
-          action: 'result',
-          code: '0',
-          data: JSON.stringify({ st: { type: '1' }, ws: [{ cw: [{ w: '讯飞' }] }] }),
-        }));
-        ws.close();
-        return;
-      }
-      captured.audios.push(Buffer.from(msg.data, 'base64'));
+    ws.on('message', (raw, isBinary) => {
+      const buf = Buffer.from(raw);
+      captured.frames.push({ raw: buf, isBinary });
+      let msg = null;
+      try { msg = JSON.parse(buf.toString('utf8')); } catch {}
+      // 结束包按内容判定，帧类型对不对由下面的断言校验。
+      const isEnd = Boolean(msg && (msg.end === true || msg.data === JSON.stringify({ end: true })));
       ws.send(JSON.stringify({
         action: 'result',
         code: '0',
-        data: JSON.stringify({ st: { type: '0' }, ws: [{ cw: [{ w: '讯' }] }, { cw: [{ w: '飞' }] }] }),
+        data: isEnd ? xfResultData('0', ['讯', '飞']) : xfResultData('1', ['讯']),
       }));
+      if (isEnd) ws.close();
     });
   });
   t.after(() => server.close());
@@ -325,19 +326,27 @@ test('讯飞：signa 签名、lang、base64 音频帧与结果解析', async (t)
   session.cancel();
 
   assert.equal(result.errors.length, 0);
-  assert.ok(result.partials.some((text) => text.startsWith('讯')));
+  assert.deepEqual(result.partials, ['讯', '讯飞']);
   assert.equal(result.finals[0].text, '讯飞');
   assert.equal(result.finals[0].extra.lang, 'zh');
 
-  // 签名按 Base64(HmacSHA1(MD5(appid+ts), apiKey)) 复算校验。
+  // ts 是从 1970 起的秒数（10 位），不是毫秒；签名按 Base64(HmacSHA1(MD5(appid+ts), apiKey)) 复算校验。
+  assert.match(captured.query.ts, /^\d{10}$/);
+  assert.ok(Math.abs(Number(captured.query.ts) - Date.now() / 1000) < 60);
   const md5Hex = crypto.createHash('md5').update(`${XF_APP_ID}${captured.query.ts}`).digest('hex');
   const expected = crypto.createHmac('sha1', XF_KEY).update(md5Hex, 'utf8').digest('base64');
   assert.equal(captured.query.signa, expected);
   assert.equal(captured.query.appid, XF_APP_ID);
   assert.equal(captured.query.lang, 'cn');
   assert.equal(captured.query.hotwd, '声纹');
-  assert.equal(captured.ended, true);
-  assert.deepEqual(captured.audios[0], chunk);
+
+  // 音频与结束标记都走二进制帧：音频是裸 PCM，结束是 {"end": true}，不再 base64 套 JSON。
+  assert.equal(captured.frames.length, 2);
+  const [audioFrame, endFrame] = captured.frames;
+  assert.equal(audioFrame.isBinary, true);
+  assert.deepEqual(audioFrame.raw, chunk);
+  assert.equal(endFrame.isBinary, true);
+  assert.deepEqual(JSON.parse(endFrame.raw.toString('utf8')), { end: true });
 });
 
 test('讯飞：服务端 error action 映射与取消', async (t) => {
