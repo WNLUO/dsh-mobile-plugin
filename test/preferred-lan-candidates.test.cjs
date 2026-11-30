@@ -31,10 +31,28 @@ const { createPairHandler, resetPairLocks } = require(path.join(ROOT, 'lib/mobil
 const { registerMobileRoutes } = require(path.join(ROOT, 'lib/routes/mobile-api.js'));
 const core = require(path.join(ROOT, 'lib/relay/core.js'));
 const pairingApproval = require(path.join(ROOT, 'lib/relay/pairing-policy.js'));
+const e2ee = require(path.join(ROOT, 'lib/shared/e2ee.js'));
 
 const PREFERRED = '172.16.183.129';
 const OTHER = '10.222.222.1';
 const PORT = 18787;
+/** 需求变为不接老配对：宿主 /pair 也只认带票据的密文，配对回包按密文解开。 */
+const TICKET = require('node:crypto').randomBytes(32).toString('base64url');
+
+function pairKeyOf(instanceId) {
+  return e2ee.derivePairKey(Buffer.from(TICKET, 'base64url'), instanceId);
+}
+function sealedPairBody(instanceId, device) {
+  const sealed = e2ee.seal(pairKeyOf(instanceId), Buffer.from(JSON.stringify({
+    deviceKey: require('node:crypto').randomBytes(32).toString('base64url'),
+    keyId: require('node:crypto').randomBytes(8).toString('hex'),
+    device,
+  }), 'utf8'), e2ee.pairAad(instanceId));
+  return { instanceId, sealed: sealed.toString('base64') };
+}
+function openedPair(body, instanceId) {
+  return JSON.parse(e2ee.open(pairKeyOf(instanceId), Buffer.from(body.sealed, 'base64'), e2ee.pairAad(instanceId)).toString('utf8'));
+}
 const ADVERTISED = [
   { url: `http://${OTHER}:${PORT}`, address: OTHER, interface: 'en0', family: 'IPv4' },
   { url: `http://${PREFERRED}:${PORT}`, address: PREFERRED, interface: 'eth0', family: 'IPv4' },
@@ -117,7 +135,7 @@ test('配对回包 directCandidates 的首位同样是 preferred 那条', async 
   resetPairLocks();
   const handler = createPairHandler({
     state: {
-      instanceId: 'pref-pair', pairingCode: '123456', lanSecret: 'x'.repeat(64),
+      instanceId: 'pref-pair', pairingCode: '123456', pairingTicket: TICKET, lanSecret: 'x'.repeat(64),
       pairingPolicy: 'code', lanEnabled: true, lanPort: PORT,
     },
     core,
@@ -129,9 +147,9 @@ test('配对回包 directCandidates 的首位同样是 preferred 那条', async 
     log: () => {},
   });
   const res = fakeRes();
-  await handler(fakeReq({ code: '123456', device: { deviceId: 'dev-1' } }), res);
+  await handler(fakeReq(sealedPairBody('pref-pair', { deviceId: 'dev-1' })), res);
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body.lanUrls, [
+  assert.deepEqual(openedPair(res.body, 'pref-pair').lanUrls, [
     `http://${PREFERRED}:${PORT}`,
     `http://${OTHER}:${PORT}`,
   ]);

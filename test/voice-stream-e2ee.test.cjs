@@ -262,9 +262,12 @@ test('端到端：真 WS 服务 + App 侧封装，一条加密流跑通 ready / 
     const instanceId = 'voice-e2ee-ws';
     fs.writeFileSync(path.join(home, 'relay.json'), JSON.stringify({ instanceId, lanSecret: 'voice-e2ee-secret' }));
     // 一条带设备密钥的凭据：`req.__dshRecord.deviceKey` 就是流加密的密钥来源。
+    // 需求变为不接老权限缺省：凭据记录显式带全权，缺位不再当全权。
+    const { permissionsForTier } = require(path.join(root, 'dsh-mobile-plugin', 'lib', 'mobile', 'permissions.js'));
     const issued = credentialsEntry().issue(instanceId, { deviceId: 'dev-e2ee' }, '', 3600 * 1000, {
       deviceKey: DEVICE_KEY,
       keyId: '0011223344556677',
+      permissions: permissionsForTier('full'),
     });
     const ctx = {
       get: (name) => (name === 'speechToText' ? { async transcribe() { return { text: '整段识别结果' }; } } : null),

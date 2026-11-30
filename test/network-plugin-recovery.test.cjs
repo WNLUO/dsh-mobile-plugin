@@ -86,7 +86,8 @@ function assertMuxView(createAuthorizer) {
   const authorize = createAuthorizer(req => ({ ok: true, record: req.record }));
   assert.equal(authorize({ record: { permissions: [] } }), false);
   assert.equal(authorize({ record: { permissions: ['view'] } }), true);
-  assert.equal(authorize({ record: {} }), true);
+  // 需求变为不接老权限缺省：有记录却缺 permissions 不再当全权（启动时已补成显式）。
+  assert.equal(authorize({ record: {} }), false);
 }
 test('当前装配authorizer使仍存活的旧mux同样拒绝空权限', () => {
   const file = path.join(__dirname, '../lib/mobile/mux.js');

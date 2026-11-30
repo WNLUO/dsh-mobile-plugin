@@ -894,7 +894,7 @@ test('真 runner 经接线层：另一个身份占端口时不写回地址、不
   const runImpl = async (_bin, args) => {
     cmds.push(args.join(' '));
     if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({
-      login: true, running: true, client_id: 'cid-other', cloud_server_addr: 'zns.other:7000',
+      login: true, connected: true, client_id: 'cid-other', cloud_server_addr: 'zns.other:7000',
     }), stderr: '' };
     return { code: 0, stdout: '', stderr: '' };
   };

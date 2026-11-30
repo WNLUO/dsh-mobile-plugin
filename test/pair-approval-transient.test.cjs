@@ -59,7 +59,8 @@ test('局域网配对校验以主进程为准：旁车现取配对码/票据，�
   assert.match(proxy, /async function resolvePairing\(/, '局域网配对前要现取主进程那份');
   assert.match(proxy, /ticket: pairing\.ticket \|\| ''/, '解票用权威票据，不用旁车缓存');
   assert.match(proxy, /instanceId: pairing\.instanceId/, '实例号也用权威那份');
-  assert.match(proxy, /safeEqual\(code, String\(pairing\.code/, '老形状比对也用权威配对码');
+  // 需求变为不接老配对：六位码入口已停用，不再按码比对；权威配对以票据派生密钥解开。
+  assert.doesNotMatch(proxy, /safeEqual\(code, String\(pairing\.code/, '六位码入口已停用，不再按码比对');
 });
 
 test('内部环节失手时兜底转本机配对接口，不让用户吃 500', () => {
