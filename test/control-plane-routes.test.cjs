@@ -1,3 +1,4 @@
+// 2026-11-30：桌面 config 收 ipVersionPolicy，三档枚举拒非法值，status 回显已存值。
 // 2026-11-27：二维码回归一次性门票——隧道段只在唯一通路进码、点对点只带身份，并守住最坏载荷仍能出码。
 // 2026-11-25：面板保存「手机优先用这条」与手机端同一道校验，存了不生效的地址当场拒。
 // 2026-11-25：状态接口逐路隔离，一路抛错不再整条 400。
@@ -185,7 +186,7 @@ test('改配置的路由逐字段校验，不接受任意键', () => {
   assert.notEqual(at, -1);
   const end = source.indexOf('registerRoute', at + 1);
   const route = source.slice(at, end < 0 ? at + 1600 : end);
-  for (const field of ['relayUrl', 'lanEnabled', 'lanPort', 'name', 'pairingPolicy', 'registerSecret', 'preferredLanAddress', 'manualLanUrl', 'manualIpv6Url', 'desktopPhoneIcon', 'desktopComputerIcon']) {
+  for (const field of ['relayUrl', 'lanEnabled', 'lanPort', 'name', 'pairingPolicy', 'ipVersionPolicy', 'registerSecret', 'preferredLanAddress', 'manualLanUrl', 'manualIpv6Url', 'desktopPhoneIcon', 'desktopComputerIcon']) {
     assert.ok(route.includes(`patch.${field}`), `config 路由必须逐字段校验并只写白名单字段，缺 ${field}`);
   }
   // 端口范围与注册密钥长度是防呆，别被"顺手清理"掉。
@@ -408,6 +409,34 @@ test('行为：面板保存优先地址与手机端同一道校验，存了不�
     assert.equal(calls[1].preferredLanAddress, '');
   } finally {
     os.networkInterfaces = realNetworkInterfaces;
+  }
+});
+
+test('行为：出站协议族策略三档写得进、回得来，非法值整次拒绝', async () => {
+  const { POLICIES } = require('../lib/relay/net-family.cjs');
+  for (const policy of POLICIES) {
+    const state = { ipVersionPolicy: 'auto' };
+    const calls = [];
+    const table = controlRoutes({ state, settingsCalls: calls });
+    const saved = {};
+    await table.get('/api/relay/config')({ method: 'POST', body: { ipVersionPolicy: policy } }, saved);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.equal(calls[0].ipVersionPolicy, policy, '合法档位要写进 settings');
+    assert.equal(state.ipVersionPolicy, policy, '同一份 settings 要读回新值');
+    assert.equal(saved.body.ipVersionPolicy, policy, 'config 的 200 回包要回显已存值，面板才不会永远读到 auto');
+  }
+  const message = `ipVersionPolicy 只能是 ${POLICIES.join(' / ')}`;
+  for (const bad of ['ipv6-only', 'bogus', '', null, 42, ['auto'], {}]) {
+    const state = { ipVersionPolicy: 'auto' };
+    const calls = [];
+    const table = controlRoutes({ state, settingsCalls: calls });
+    const rejected = {};
+    await table.get('/api/relay/config')({ method: 'POST', body: { ipVersionPolicy: bad, name: 'ok' } }, rejected);
+    assert.equal(rejected.status, 400, JSON.stringify(bad));
+    assert.equal(rejected.body.error.code, 'bad-request', '沿用本路由既有的错误格式');
+    assert.equal(rejected.body.error.message, message, '与手机端同一句文案，不另造措辞');
+    assert.equal(calls.length, 0, `${JSON.stringify(bad)} 不该落盘，也不连累同一发里的其余字段`);
+    assert.equal(state.ipVersionPolicy, 'auto');
   }
 });
 
