@@ -1,3 +1,4 @@
+// 2026-11-30：连接前主动探目标回环端口、记判据后原地纠偏（老隧道空判据不再等二次重连）的守卫。
 // 2026-11-29：登录 CLI 显式带可写 --workdir 的守卫；clientLabel / NO_TTY / 链接提取照旧。
 // 2026-11-29：重载窗口静默退出要靠本地判活定时器发现（不打开面板、不跑官方 CLI）的守卫。
 // 2026-11-29：判活改由面板读账号快照触发，去掉 15 秒定时体检的用例。
@@ -739,7 +740,7 @@ test('运行中才点连接：进面板读快照仍能判活，客户端静默�
  * 真 runner 经接线层挂载：portOf() 走 wiring 的 tunnelPort()（按判据首选值），落点端口可随时改。
  * CLI / HTTP / spawn / sleep 全用假体，形状抄 zeronews-runner.test.cjs 的 tunnelHarness。
  */
-function mountRealRunner({ preferredPort, localPort: initialLocalPort, repointOk = false, withTunnelId = false }) {
+function mountRealRunner({ preferredPort, localPort: initialLocalPort, repointOk = false, withTunnelId = false, probeLoopback, noteLoopbackVerdict }) {
   const state = { zeroNewsEnabled: true, zeroNewsUrl: '' };
   const writes = [];
   const cmds = [];
@@ -775,6 +776,8 @@ function mountRealRunner({ preferredPort, localPort: initialLocalPort, repointOk
     runnerFactory: (opts) => createZeroNewsRunner({ ...opts, fetchImpl, runImpl,
       spawnImpl: () => ({ on() {}, unref() {} }), sleepImpl: () => Promise.resolve() }),
     ensure: async () => ({ ok: true, path: '/x' }),
+    ...(typeof probeLoopback === 'function' ? { probeLoopback } : {}),
+    ...(typeof noteLoopbackVerdict === 'function' ? { noteLoopbackVerdict } : {}),
   });
   return { facade, state, writes, cmds, setLocalPort: (p) => { localPort = p; }, setPreferred: (p) => { preferred = p; } };
 }
@@ -834,6 +837,45 @@ test('退让到专属入口：重连时用 set-local 把老隧道原地拨到新
   // 变异证明：接线层若继续沿用旧落点，重连时就不会失配、不会调 set-local。
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'wiring.cjs'), 'utf8');
   assert.match(source, /if \(Number\.isInteger\(preferred\) && preferred > 0\) return preferred;/, '判据端口优先于隧道旧落点');
+});
+
+test('连接前主动探回环：空判据也能原地改老隧道落点，不等第二次重连', async () => {
+  const probed = [];
+  const noted = [];
+  const env = mountRealRunner({
+    preferredPort: 18787, localPort: 18787, repointOk: true, withTunnelId: true,
+    probeLoopback: async (port) => {
+      probed.push(port);
+      return { state: 'blocked', reason: '回环 health 回的是别的程序' };
+    },
+    noteLoopbackVerdict: (verdict) => { noted.push(verdict); env.setPreferred(49697); },
+  });
+  env.state.zeroNewsUrl = 'https://new.example.com';
+  const result = await env.facade.start();
+  assert.deepEqual(probed, [18787], '探的是老隧道目标端口，不是专属入口');
+  assert.equal(noted.length, 1, '拿到别的程序应答才记一次判据');
+  assert.equal(result.phase, 'connected', '同一趟连接就恢复');
+  assert.equal(result.tunnelLocalPort, 49697, '落点跟到专属入口');
+  assert.equal(result.url, 'https://new.example.com', '域名不变');
+  assert.ok(env.cmds.some((c) => /^tunnel tid-1 set-local 127\.0\.0\.1 49697 --json --workdir \S+$/.test(c)), '官方 set-local 原地改端口');
+  assert.ok(!env.cmds.some((c) => c.startsWith('add ')), '不新建云端隧道');
+  assert.ok(!env.cmds.some((c) => /^(delete|remove)\b/.test(c)), '不删云端隧道');
+
+  // 探测失败就是没证据：不改判据、不纠偏，避免一次超时把好隧道改错。
+  const calm = mountRealRunner({
+    preferredPort: 18787, localPort: 18787,
+    probeLoopback: async () => ({ state: 'unknown', reason: '没回应' }),
+    noteLoopbackVerdict: () => { throw new Error('没证据不该记判据'); },
+  });
+  calm.state.zeroNewsUrl = 'https://new.example.com';
+  const unchanged = await calm.facade.start();
+  assert.equal(unchanged.phase, 'connected');
+  assert.equal(unchanged.tunnelLocalPort, 18787, '没证据就沿用旧落点');
+
+  // 变异证明：拿掉连接前的探针接线，首轮就无法纠偏。
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'wiring.cjs'), 'utf8');
+  assert.match(source, /if \(probeLoopback && noteLoopbackVerdict\)/, '探针与记账入口齐了才主动核实');
+  assert.match(source, /noteLoopbackVerdict\(verdict\)/, '拿到被抢判据要交给记账入口');
 });
 
 test('入口判据翻转的接线在装配层：零讯也跟着重连，不是只有 Cloudflare 兜底', () => {
