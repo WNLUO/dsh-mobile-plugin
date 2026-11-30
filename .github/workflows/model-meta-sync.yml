@@ -45,13 +45,13 @@ jobs:
           fi
 
       - name: 导出 App 吃的 JSON
-        if: steps.change.outputs.changed == 'true'
         run: |
           node -e "const {REV,ROWS}=require('./lib/mobile/model-meta-table.cjs');
           require('fs').writeFileSync('/tmp/model-meta.json',JSON.stringify({revision:REV,items:ROWS}))"
 
+      # 每次都发布，不挂在 changed 上：官网那个文件可能被官网部署覆盖、也可能首次还没铺好，
+      # 而那一刻公开表恰好没变化时，只在 changed 时传就永远补不回来。250KB 传一次很便宜。
       - name: 发布到国内官网
-        if: steps.change.outputs.changed == 'true'
         env:
           SSH_KEY: ${{ secrets.SHIYAN_DEPLOY_KEY }}
           SSH_HOST: ${{ secrets.SHIYAN_HOST }}
