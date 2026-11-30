@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
- * 清单仓库守卫：投稿规范（名称=npm 包名、11 门语言、图标可选）、build 产物一致性、变异证明。
- * 纯本地，不联网。需求变更 2026-11-18：从"至少一门语言"收紧为"必须齐 11 门"。
+ * 清单仓库守卫：投稿规范（名称=npm 包名、11 门语言、真实扩展 slug、图标可选）、
+ * build 产物一致性、变异证明。纯本地，不联网。
+ * 需求变更 2026-11-18：从"至少一门语言"收紧为"必须齐 11 门"。
+ * 需求变更 2026-11-30：extensions 必须逐项列出真实 slug，空数组挡下（公开目录详情不能空白）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -48,6 +50,14 @@ const sample = () => ({
   category: 'tools',
   npm: 'dsh-sample-plugin',
   added: '2026-11-18',
+  extensions: [{
+    slug: 'dsh-sample-plugin.sample',
+    name: 'Sample',
+    purpose: 'A sample plugin.',
+    sourceUrl: 'https://github.com/owner/dsh-sample-plugin',
+    publicUrl: 'https://ai-hub.wnluo.com/extensions/dsh-sample-plugin.sample/',
+    capabilities: ['host.data'],
+  }],
 });
 
 test('投稿条目字段齐全、name 是 npm 包名、owner 与 repo 对得上', () => {
@@ -74,6 +84,20 @@ test('title / description 齐 11 门，且语言标签与 App 完全一致', () 
   }
 });
 
+test('每条投稿都列出真实扩展 slug，不能只填包名', () => {
+  for (const { file, value } of readEntries()) {
+    assert.ok(Array.isArray(value.extensions) && value.extensions.length, `${file} 的 extensions 空着`);
+    const prefix = value.name.replace(/^@/, '').replace('/', '.') + '.';
+    for (const extension of value.extensions) {
+      assert.match(extension.slug || '', /^[A-Za-z0-9._-]{1,64}$/, `${file} 的扩展 slug 不合法`);
+      assert.ok(extension.slug.startsWith(prefix), `${file} 的扩展 slug 与包名不符`);
+      assert.ok(extension.name && extension.purpose, `${file} 的扩展缺名称或用途`);
+      assert.match(extension.sourceUrl || '', /^https:\/\//, `${file} 的扩展来源不是 https`);
+      assert.match(extension.publicUrl || '', /^https:\/\//, `${file} 的扩展详情页不是 https`);
+    }
+  }
+});
+
 test('index.json 形状对、条目数一致、每条都带 11 门语言', () => {
   const index = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
   assert.ok(index.title && typeof index.title === 'string');
@@ -86,6 +110,7 @@ test('index.json 形状对、条目数一致、每条都带 11 门语言', () =>
     assert.equal(plugin.npm, plugin.name, '索引 npm 与 name 一致');
     assert.deepEqual(Object.keys(plugin.title).sort(), [...LANGUAGES].sort());
     assert.deepEqual(Object.keys(plugin.description).sort(), [...LANGUAGES].sort());
+    assert.ok(Array.isArray(plugin.extensions) && plugin.extensions.length, '索引条目缺真实扩展登记');
     const key = `${plugin.owner}/${plugin.name}`.toLowerCase();
     assert.ok(!seen.has(key), `索引里有重名条目 ${key}`);
     seen.add(key);
@@ -97,7 +122,7 @@ test('build --check 能验证当前 index.json 与 entries 一致', () => {
   assert.equal(r.status, 0, r.stderr);
 });
 
-test('变异：缺一门语言、name 非包名、npm 与 name 打架，build 都挡下', () => {
+test('变异：缺语言、包名不符、空扩展登记或错 slug，build 都挡下', () => {
   const missingLang = sample();
   delete missingLang.description.tr;
   assert.notEqual(buildWith({ 'a.json': missingLang }).status, 0, '缺 tr 应挡下');
@@ -115,6 +140,18 @@ test('变异：缺一门语言、name 非包名、npm 与 name 打架，build �
   const clash = sample();
   clash.npm = 'dsh-other-plugin';
   assert.notEqual(buildWith({ 'a.json': clash }).status, 0, 'npm 与 name 不一致应挡下');
+
+  const noExtensions = sample();
+  delete noExtensions.extensions;
+  assert.notEqual(buildWith({ 'a.json': noExtensions }).status, 0, '空 extensions 应挡下');
+
+  const emptyExtensions = sample();
+  emptyExtensions.extensions = [];
+  assert.notEqual(buildWith({ 'a.json': emptyExtensions }).status, 0, 'extensions 空数组应挡下');
+
+  const wrongSlug = sample();
+  wrongSlug.extensions[0].slug = 'dsh-other-plugin.sample';
+  assert.notEqual(buildWith({ 'a.json': wrongSlug }).status, 0, 'slug 与包名不符应挡下');
 });
 
 test('首条收录的是 magpie：包名、11 门语言、可用图标地址、npm 安装目标', () => {

@@ -1,0 +1,41 @@
+# 清单投稿的合规打标。
+#
+# CI 在 pull_request 上跑（代码不可信，令牌只读）；这里由 workflow_run 在基准分支上下文里
+# 接结果，拿写权限只打标签，不合并、不改代码。打标条件见 scripts/label-registry-pr.mjs。
+# 标记只说明机器判得了的规范过了，最终能不能合由维护者读完源码决定。
+
+name: 清单投稿打标
+
+on:
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+concurrency:
+  group: registry-label-${{ github.event.workflow_run.id }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    name: 合规待核标记
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: 按 CI 结果打标或撤标
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+        run: node scripts/label-registry-pr.mjs

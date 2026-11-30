@@ -7,6 +7,8 @@
  *  2. title / description 必须齐 App 支持的全部 11 门语言，用户用哪种语言就显示哪种；
  *     语言标签与 App 的 AppLanguage 一字不差（zh-Hans 不是 zh、zh-Hant 不是 zh-TW）。
  *  3. icon 可选：填合法的 https 图片地址，不填显示名字首字母；repo/owner 对得上。
+ *  4. extensions 必须逐项列出真实 slug（包名 + '.' + 扩展目录名），不能空着；
+ *     每条带名称、用途、https 来源与详情页地址。
  *
  * 输出成社区「主源」形状：name 是包名、title 是双语显示名、npm 是安装目标，宿主按主源分支收窄。
  * 纯文件操作，不联网。--check 时只比对现有 index.json 与合成结果是否一致（CI 用）。
@@ -23,6 +25,8 @@ const GITHUB_REPO = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)
 const NPM_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 /** 与 App 的 AppLanguage 完全一致；多一门少一门都不行。 */
 const LANGUAGES = ['zh-Hans', 'zh-Hant', 'en', 'ja', 'ko', 'de', 'es', 'fr', 'pt', 'ru', 'tr'];
+/** 真实扩展 slug：包名（@scope/name 换成 scope.name）+ '.' + 扩展目录名。 */
+const SLUG_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 const CATEGORIES = {
   tools: { en: 'Tools', zh: '工具' },
   office: { en: 'Office', zh: '办公' },
@@ -66,6 +70,47 @@ function requiredLocalized(value, field, file) {
     if (!LANGUAGES.includes(key)) throw new Error(`${file} 的 ${field} 有多余语言 ${key}（只认 App 的 11 门，注意 zh-Hans / zh-Hant）`);
   }
   return out;
+}
+
+/** 包名到 slug 前缀：@scope/name → scope.name.，普通包 → name. */
+function slugPrefix(name) {
+  return name.replace(/^@/, '').replace('/', '.') + '.';
+}
+
+/** 公开目录按真实 slug 登记；包级列表不算数，空数组详情页会没有内容。 */
+function normalizeExtensions(value, name, file) {
+  if (!Array.isArray(value) || !value.length) {
+    throw new Error(`${file} 的 extensions 必须逐项列出真实扩展 slug，不能只填包名`);
+  }
+  const prefix = slugPrefix(name);
+  return value.map((item, index) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`${file} 的 extensions[${index}] 不是对象`);
+    }
+    const slug = text(item.slug, 64);
+    if (!slug || !SLUG_PATTERN.test(slug) || !slug.startsWith(prefix)) {
+      throw new Error(`${file} 的 extensions[${index}].slug 必须是 ${prefix}<目录名> 这种真实 slug`);
+    }
+    const extensionName = text(item.name, 200);
+    if (!extensionName) throw new Error(`${file} 的 extensions[${index}].name 缺失`);
+    const purpose = text(item.purpose, 600);
+    if (!purpose) throw new Error(`${file} 的 extensions[${index}].purpose 缺失`);
+    const sourceUrl = httpsOrNull(item.sourceUrl);
+    if (!sourceUrl) throw new Error(`${file} 的 extensions[${index}].sourceUrl 必须是 https 地址`);
+    const publicUrl = httpsOrNull(item.publicUrl);
+    if (!publicUrl) throw new Error(`${file} 的 extensions[${index}].publicUrl 必须是 https 地址`);
+    return {
+      slug,
+      name: extensionName,
+      purpose,
+      sourceUrl,
+      publicUrl,
+      ageRating: ageRatingOf(item.ageRating),
+      capabilities: Array.isArray(item.capabilities)
+        ? item.capabilities.filter((capability) => typeof capability === 'string' && capability.trim()).slice(0, 12)
+        : [],
+    };
+  });
 }
 
 function normalize(entry, file) {
@@ -113,21 +158,7 @@ function normalize(entry, file) {
     purpose: text(entry.purpose, 600),
     ageRating: ageRatingOf(entry.ageRating),
     publicUrl: httpsOrNull(entry.publicUrl),
-    extensions: Array.isArray(entry.extensions)
-      ? entry.extensions
-          .filter((item) => item && typeof item === 'object' && !Array.isArray(item))
-          .map((item) => ({
-            slug: text(item.slug, 64),
-            name: text(item.name, 200),
-            purpose: text(item.purpose, 600),
-            sourceUrl: httpsOrNull(item.sourceUrl),
-            publicUrl: httpsOrNull(item.publicUrl),
-            ageRating: ageRatingOf(item.ageRating),
-            capabilities: Array.isArray(item.capabilities)
-              ? item.capabilities.filter((capability) => typeof capability === 'string' && capability.trim()).slice(0, 12)
-              : [],
-          }))
-      : [],
+    extensions: normalizeExtensions(entry.extensions, name, file),
   };
 }
 
