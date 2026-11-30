@@ -1,3 +1,4 @@
+// 2026-11-30：需求变为不接老权限缺省——测试里的凭据记录显式带全权，缺位不再当全权。
 // 验证多路移动请求、可信连接头、路径边界与设备吊销。
 'use strict';
 
@@ -6,6 +7,7 @@ const assert = require('node:assert');
 const http = require('node:http');
 const { WebSocket } = require('ws');
 const { createMuxService } = require('../lib/mobile/mux.js');
+const { permissionsForTier } = require('../lib/mobile/permissions.js');
 
 function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -218,7 +220,7 @@ test('mux: 吊销只关闭对应已鉴权设备，关闭后注销连接', async 
   const registry = require('../lib/mobile/stream-registry.js');
   registry.reset();
   const up = await startUpstream();
-  const mux = await startMux(up.port, (req) => { req.__dshRecord = { deviceId: req.headers['x-dsh-device'] }; return true; });
+  const mux = await startMux(up.port, (req) => { req.__dshRecord = { deviceId: req.headers['x-dsh-device'], permissions: permissionsForTier('full') }; return true; });
   const first = await connect(mux.port, { 'x-dsh-device': 'revoked' });
   const second = await connect(mux.port, { 'x-dsh-device': 'kept' });
   try {

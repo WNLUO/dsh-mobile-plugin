@@ -1,3 +1,4 @@
+// 2026-11-30：需求变为不接老权限缺省——测试里的凭据记录显式带全权。
 // 验证 mux 半开回收、响应头期限与吊销回执的定时边界。
 'use strict';
 
@@ -9,6 +10,7 @@ const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const { once } = require('node:events');
 const { WebSocket, WebSocketServer } = require('ws');
+const { permissionsForTier } = require('../lib/mobile/permissions.js');
 
 const FILE = require.resolve('../lib/mobile/mux.js');
 
@@ -79,7 +81,7 @@ async function fixture(t, handler = (_req, res) => { res.writeHead(200); res.flu
   const upstreamPort = await listen(upstream);
   const svc = loaded.exports.createMuxService({
     upstream: { host: '127.0.0.1', port: upstreamPort },
-    authorize(req) { req.__dshRecord = { deviceId: 'phone', instanceId: 'instance' }; return true; },
+    authorize(req) { req.__dshRecord = { deviceId: 'phone', instanceId: 'instance', permissions: permissionsForTier('full') }; return true; },
   });
   const server = http.createServer();
   for (const host of [upstream, server]) host.on('connection', (socket) => {

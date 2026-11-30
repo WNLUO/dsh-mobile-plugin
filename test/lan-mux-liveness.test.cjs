@@ -1,3 +1,4 @@
+// 2026-11-30：需求变为不接老权限缺省——测试里的凭据记录显式带全权。
 // 验证 LAN/IPv6 代理透传手机协议心跳，半开 mux 与上游流一起回收。
 'use strict';
 
@@ -9,6 +10,7 @@ const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const { once } = require('node:events');
 const { WebSocket, WebSocketServer } = require('ws');
+const { permissionsForTier } = require('../lib/mobile/permissions.js');
 
 const MUX = require.resolve('../lib/mobile/mux.js');
 const LAN = require.resolve('../lib/relay/lan-proxy.js');
@@ -128,7 +130,7 @@ async function fixture(t, host = '127.0.0.1', mutate = (source) => source) {
   async function connect(deviceId = 'lost') {
     const id = String(++nextId);
     const credential = `fixture-${id}`;
-    records.set(credential, { deviceId, instanceId: 'instance', credential });
+    records.set(credential, { deviceId, instanceId: 'instance', credential, permissions: permissionsForTier('full') });
     const phone = new WebSocket(url, { autoPong: false, headers: { 'x-fixture-id': id, 'x-dsh-device-credential': credential } });
     phones.push(phone);
     const frames = [];

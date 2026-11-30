@@ -1,3 +1,4 @@
+// 2026-11-30：需求变为不接老配对——配对改走带票据的密文，来源对称性断言保留。
 // 2026-11-25：专属回环入口的独立端口与共用 handler。
 // 验证直连双栈与关闭 IPv4 后独立保留 IPv6 的真实监听。
 'use strict'
@@ -16,6 +17,7 @@
  */
 
 const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const http = require('node:http')
 const net = require('node:net')
@@ -28,11 +30,14 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-lan-ipv6-'))
 process.env.DEVICE_CREDENTIALS_FILE = path.join(tmp, 'relay-device-credentials.json')
 
 const { createLanProxy } = require('../lib/relay/lan-proxy.js')
+const e2ee = require('../lib/shared/e2ee.js')
 const core = require('../lib/relay/core.js')
 const { isGlobalUnicastV6 } = require('../lib/relay/lan-network.cjs')
 
 const INSTANCE = 'lanipv601'
 const CODE = '246810'
+/** 协议 v2 的一次性票据：局域网配对用它派生配对密钥，没票据的六位码入口已停用。 */
+const TICKET = crypto.randomBytes(32).toString('base64url')
 const SECRET = 'lan-ipv6-secret-0123456789'
 const HOST_TOKEN = core.signLanToken(SECRET, INSTANCE, core.MOBILE_BEARER_TTL_SEC)
 /** 配对被拒时 lan-proxy 回的响应（`pairDenied`）：被拦下来的来源必须与它一字不差。 */
@@ -72,13 +77,34 @@ function request(port, { host = '127.0.0.1', family, localAddress, method = 'GET
 }
 
 /** 打一次配对接口。不传 `code` 就是用正确的配对码。 */
-function pair(port, { code = CODE, ...rest } = {}) {
+function pairKeyOf(ticket = TICKET) {
+  return e2ee.derivePairKey(Buffer.from(ticket, 'base64url'), INSTANCE)
+}
+
+/** 组一份协议 v2 的加密配对请求（模拟手机扫到带票据的二维码）。 */
+function sealedPairBody(device = { name: '测试手机', platform: 'ios' }, ticket = TICKET) {
+  const sealed = e2ee.seal(pairKeyOf(ticket), Buffer.from(JSON.stringify({
+    deviceKey: crypto.randomBytes(32).toString('base64url'),
+    keyId: crypto.randomBytes(8).toString('hex'),
+    device,
+  }), 'utf8'), e2ee.pairAad(INSTANCE))
+  return { instanceId: INSTANCE, sealed: sealed.toString('base64') }
+}
+
+/** 解开协议 v2 的配对回包；回包里是 token / cookie / 凭据，必须是密文。 */
+function openedPair(res, ticket = TICKET) {
+  const body = JSON.parse(res.body)
+  assert.ok(body && typeof body.sealed === 'string', '配对回包必须是密文')
+  return JSON.parse(e2ee.open(pairKeyOf(ticket), Buffer.from(body.sealed, 'base64'), e2ee.pairAad(INSTANCE)).toString('utf8'))
+}
+
+function pair(port, { ticket = TICKET, ...rest } = {}) {
   return request(port, {
     ...rest,
     method: 'POST',
     path: '/__lan_pair',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ code, device: { name: '测试手机', platform: 'ios' } }),
+    body: JSON.stringify(sealedPairBody(undefined, ticket)),
   })
 }
 
@@ -214,16 +240,18 @@ test('/__lan_pair：公网 IPv6 与公网 IPv4 来源都能配对', async (t) =>
   const upstream = await startUpstream()
   const approved = []
   const { proxy, port } = await startProxy(upstream.port, {
+    pairingTicket: TICKET,
     onApprove: async (device) => {
       approved.push(device)
       return { approved: true, token: HOST_TOKEN }
     },
   })
   try {
-    // 基准：配对码错时是什么响应。被拦下来的来源必须与它一字不差。
-    const wrongCode = await pair(port, { code: '000000' })
-    assert.equal(wrongCode.status, 401)
-    assert.deepEqual(JSON.parse(wrongCode.body), PAIR_DENIED)
+    // 基准：票据对不上时是什么响应。被拦下来的来源必须与它一字不差。
+    const wrongTicket = crypto.randomBytes(32).toString('base64url')
+    const wrongPair = await pair(port, { ticket: wrongTicket })
+    assert.equal(wrongPair.status, 401)
+    assert.deepEqual(JSON.parse(wrongPair.body), PAIR_DENIED)
 
     // 原生全球 IPv6 来源：配对码对就走完整个流程。用它当源地址连接 `::1`：
     // 服务端 `remoteAddress` 就是这条公网地址。
@@ -238,13 +266,13 @@ test('/__lan_pair：公网 IPv6 与公网 IPv4 来源都能配对', async (t) =>
     }
     assert.ok(v6, '本机的全球 IPv6 地址一条都拨不通，这条用例没测到东西')
     assert.equal(v6.status, 200, `来源 ${source} 的配对应当成功`)
-    assert.equal(JSON.parse(v6.body).ok, true)
+    assert.equal(openedPair(v6).ok, true)
     assert.equal(approved.length, 1, '公网 IPv6 来源要走到桌面端授权')
 
     // IPv4 来源照旧：同一个实例、同一个配对码，走完整个配对流程。
     const granted = await pair(port)
     assert.equal(granted.status, 200, 'IPv4 来源的公网配对是现有受支持用法，不能被一起拦掉')
-    const grant = JSON.parse(granted.body)
+    const grant = openedPair(granted)
     assert.equal(grant.ok, true)
     // §3.2：token / cookie / deviceCredential 是同一枚每设备凭据，三段形状。
     assert.equal(grant.token, grant.deviceCredential)
