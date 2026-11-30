@@ -132,7 +132,21 @@
       "purpose": null,
       "ageRating": null,
       "publicUrl": null,
-      "extensions": []
+      "extensions": [
+        {
+          "slug": "dsh-nearby.nextseat",
+          "name": "邻座 NextSeat",
+          "purpose": "从手机管理已配对电脑上的邻座分享房间，分享文件、提示词和本地插件包。",
+          "sourceUrl": "https://github.com/Azhu9701/dsh-nearby",
+          "publicUrl": "https://ai-hub.wnluo.com/extensions/dsh-nearby.nextseat/",
+          "ageRating": null,
+          "capabilities": [
+            "host.data",
+            "file.pick",
+            "file.save"
+          ]
+        }
+      ]
     }
   ]
 }
