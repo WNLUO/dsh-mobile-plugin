@@ -1,0 +1,75 @@
+# 公开模型参数表的定时同步。
+#
+# 每天抓一次 models.dev + LiteLLM 两张公开表，和仓库里的快照比 revision：
+#   - 没变：什么都不做（build 脚本本来就幂等，写了也是同一份字节）；
+#   - 变了：把新表提交回本仓，并把同一份表导出的 JSON 传到国内官网固定地址，
+#     App 本机读的就是那个地址（见 app/src/services/model-meta-cache.ts）。
+#
+# 这样上游公开表更新后无需人盯，最迟次日到用户手机；国内海外都能取到，不依赖 GitHub 下载。
+# 传到官网用的是部署专用 SSH key（secrets.SHIYAN_DEPLOY_KEY），只给写这一个静态文件的权限。
+
+name: 模型参数表同步
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: model-meta-sync
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    name: 抓取并发布
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: 重新生成快照
+        run: node scripts/build-model-meta.mjs
+
+      - name: 判断是否有变化
+        id: change
+        run: |
+          if git diff --quiet -- lib/mobile/model-meta-table.cjs; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 导出 App 吃的 JSON
+        if: steps.change.outputs.changed == 'true'
+        run: |
+          node -e "const {REV,ROWS}=require('./lib/mobile/model-meta-table.cjs');
+          require('fs').writeFileSync('/tmp/model-meta.json',JSON.stringify({revision:REV,items:ROWS}))"
+
+      - name: 发布到国内官网
+        if: steps.change.outputs.changed == 'true'
+        env:
+          SSH_KEY: ${{ secrets.SHIYAN_DEPLOY_KEY }}
+          SSH_HOST: ${{ secrets.SHIYAN_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          # -O 走经典 scp：服务器端用 command= 把这把 key 限制到只能写这一个文件，
+          #   而 SFTP 子系统不经过 command=，公钥会因此拿到整台机器的写权限。
+          scp -O -i ~/.ssh/deploy_key -o IdentitiesOnly=yes /tmp/model-meta.json \
+            "root@$SSH_HOST:/www/wwwroot/ai-hub.wnluo.com/model-meta.json"
+
+      - name: 提交更新后的表
+        if: steps.change.outputs.changed == 'true'
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add lib/mobile/model-meta-table.cjs
+          git commit -m "chore(model-meta): 同步公开模型参数快照"
+          git push
