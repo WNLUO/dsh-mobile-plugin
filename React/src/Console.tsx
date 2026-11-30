@@ -38,11 +38,9 @@ import { Spinner } from '@appica/ui-react/spinner'
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@appica/ui-react/dialog'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { ChinaLinesPage } from './components/ChinaLinesPage.tsx'
 import { CloudflareDialog } from './components/CloudflareDialog.tsx'
 import { CloudflarePage } from './components/CloudflarePage.tsx'
 import { GlobalLinesPage } from './components/GlobalLinesPage.tsx'
-import { ZeroNewsPage } from './components/ZeroNewsPage.tsx'
 import { ConnectionCard } from './components/ConnectionCard.tsx'
 import { LanguageMenu } from './components/LanguageMenu.tsx'
 import { NetworkPanel } from './components/NetworkPanel.tsx'
@@ -76,7 +74,7 @@ import {
 import { Dot } from './components/InfoRow.tsx'
 import { type Tone } from './lib/format.ts'
 import { pageVisible } from './lib/embed-visibility.ts'
-import { hashOfPage, pageFromHash, PROVIDERS, type NetworkPage, type NetworkProvider, type NetworkRegion, type ProviderPage } from './lib/network-region.ts'
+import { hashOfPage, pageFromHash, type NetworkPage, type NetworkProvider, type ProviderPage } from './lib/network-region.ts'
 import { reportPanelState } from './lib/panel-load.ts'
 import { t } from './lib/i18n/index.ts'
 import { useNotify } from './lib/notify.ts'
@@ -138,12 +136,16 @@ export function Console() {
   /** 网络配置铺在首页；这一格留个锚点，方便以后从别处滚进来。 */
   const configRef = useRef<HTMLDivElement | null>(null)
   /** 进地区子页：地址栏留一层历史，浏览器返回键就回首页（网络配置在首页）。 */
-  const openRegion = (region: NetworkRegion) => showPage(region)
+  const openRegion = (region: 'global') => showPage(region)
   const backToHome = () => showPage('home', true)
   /** 进服务商页：地址栏留一层历史，浏览器返回键回地区页。 */
-  const openProvider = (provider: NetworkProvider) => showPage(`${PROVIDERS[provider].region}/${provider}` as ProviderPage)
+  const openProvider = (provider: NetworkProvider) => {
+    // 现在只有 Cloudflare 还有自己的服务商页；国内走原地一键接入，不再有 ZeroNews 子页。
+    if (provider !== 'cloudflare') return
+    showPage('global/cloudflare' as ProviderPage)
+  }
   /** 从服务商页退回它所属的地区页（不堆历史）。 */
-  const backToRegion = (region: NetworkRegion) => showPage(region, true)
+  const backToRegion = (region: 'global') => showPage(region, true)
   const [portOpen, setPortOpen] = useState(false)
   const [tailcatOpen, setTailcatOpen] = useState(false)
   const [p2pOpen, setP2POpen] = useState(false)
@@ -574,19 +576,6 @@ export function Console() {
       <VoicePage
         open={page === 'voice'}
         onOpenChange={(next) => (next ? showPage('voice') : backToHome())}
-      />
-
-      <ChinaLinesPage
-        open={page === 'cn'}
-        onOpenChange={(next) => (next ? openRegion('cn') : backToHome())}
-        onOpenProvider={openProvider}
-      />
-
-      <ZeroNewsPage
-        open={page === 'cn/zeronews'}
-        onOpenChange={(next) => (next ? openProvider('zeronews') : backToRegion('cn'))}
-        status={status}
-        busy={busy}
       />
 
       <GlobalLinesPage

@@ -1,3 +1,4 @@
+// 2026-11-30：首页「登录」改成胶囊按钮，原地走一键接入，安装 / 等待确认 / 连接三个阶段都写在按钮里。
 // 2026-11-30：国际（Cloudflare）面板补「我的账号」入口，点进命名隧道配置页（此前首页无入口可达）。
 // 2026-11-28：需求变更——「去订阅」改跳 ZeroNews 用户中心，不再去官网定价页。
 // 2026-11-28：错误提示按错误码/原文取词，外文界面不再显示宿主给的中文。
@@ -9,7 +10,8 @@
  * 中国面板从上到下四段：① 服务商 + 套餐 + 连接状态；② 当前公网地址（单独一行，可复制）；
  * ③ 四个关键指标（带宽 / 设备 / 在线 / 并发，不带「使用情况」标题，里面并不全是用量）；
  * ④ 三档套餐对照（当前档高亮，非当前档可点进用户中心订阅）。操作按钮放在同一张卡里：
- * 未接入时给「登录」按钮进配置页走一键接入，已接入后是「停止连接」与「重置本机设置」两颗
+ * 未接入时给一颗胶囊「登录」，点了原地走一键接入（装客户端 → 打开浏览器确认 → 建隧道），
+ * 每一步的状态直接写在这颗按钮里，不再跳配置页；已接入后是「停止连接」与「重置本机设置」两颗
  * （重置是破坏性动作、带二次确认）；不再单列「打开控制台」——想看用量 / 升级都在套餐入口里完成。
  *
  * 数据分两类绝不混：设备数 / 在线数 / 套餐名 / 地址 / 本月流量来自宿主账号快照与 status，是真实事实；
@@ -22,10 +24,11 @@
 import { Badge } from '@appica/ui-react/badge'
 import { Button } from '@appica/ui-react/button'
 import { Card } from '@appica/ui-react/card'
+import { Spinner } from '@appica/ui-react/spinner'
 import { useEffect, useState, type ReactNode } from 'react'
 
-import { errorText, replyErrorText, zeroNewsAccount, zeroNewsDisconnect, zeroNewsPurge,
-  type StatusView, type ZeroNewsAccount,
+import { errorText, replyErrorText, zeroNewsAccount, zeroNewsConnect, zeroNewsDisconnect, zeroNewsPrepare,
+  zeroNewsPurge, type StatusView, type ZeroNewsAccount,
 } from '../lib/api.ts'
 import { cn, toneText, type Tone } from '../lib/format.ts'
 import { t } from '../lib/i18n/index.ts'
@@ -211,15 +214,16 @@ function PlanCompare({ current }: { current: PlanTier | null }) {
   )
 }
 
-function ChinaProviderPanel({ status, onChanged, onOpenProvider }: {
+function ChinaProviderPanel({ status, onChanged }: {
   status: StatusView
   onChanged?: () => void
-  onOpenProvider?: (provider: NetworkProvider) => void
 }) {
   /** 先用本地留底铺上，再悄悄刷一次；面板不轮询。 */
   const [account, setAccount] = useState<ZeroNewsAccount | null>(() => readZnCache())
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
+  /** 一键接入走到哪一步：按钮里显示的那句由它决定，非 idle 时按钮不可再点。 */
+  const [stage, setStage] = useState<'idle' | 'preparing' | 'waiting' | 'connecting'>('idle')
 
   useEffect(() => {
     let active = true
@@ -235,6 +239,35 @@ function ChinaProviderPanel({ status, onChanged, onOpenProvider }: {
     return () => { active = false }
   }, [])
 
+  /**
+   * 等用户在浏览器里确认登录：每 1.5 秒读一次账号，登录一真就接着建隧道；
+   * 两分钟没等到就退回「登录」，并把原因说清楚（宿主那边的 login 进程仍可重开）。
+   */
+  useEffect(() => {
+    if (stage !== 'waiting') return undefined
+    let active = true
+    const timer = setInterval(() => {
+      void zeroNewsAccount()
+        .then((next) => {
+          if (!active || !next || next.ok === false) return
+          setAccount(next)
+          if (next.login === true) void connectNow()
+        })
+        .catch(() => { /* 读不到就下一拍再试 */ })
+    }, 1500)
+    const timeout = setTimeout(() => {
+      setStage('idle')
+      setNote(t('panel.zeronews.loginTimeout'))
+    }, 120_000)
+    return () => {
+      active = false
+      clearInterval(timer)
+      clearTimeout(timeout)
+    }
+    // connectNow 每次渲染都是新的，放进依赖会把计时器重开一遍；它只读当前的 stage 与 setter。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage])
+
   const connected = status.zeroNews?.phase === 'connected'
   const address = status.zeroNews?.url || ''
   const devices = (account?.devices || []).length
@@ -247,6 +280,63 @@ function ChinaProviderPanel({ status, onChanged, onOpenProvider }: {
   const quota = tier ? ZN_QUOTAS[tier] : null
   const statusText = connected ? t('panel.providerRegion.connected') : t('panel.providerRegion.notConnected')
   const tone: Tone = connected ? 'ok' : 'off'
+  /** 胶囊按钮上的那行字：接入的每一步都写在这里，用户不用猜现在在干什么。 */
+  const loginLabel = stage === 'preparing'
+    ? t('panel.providerRegion.loginPreparing')
+    : stage === 'waiting'
+      ? t('panel.providerRegion.loginWaiting')
+      : stage === 'connecting'
+        ? t('panel.providerRegion.loginConnecting')
+        : t('panel.providerRegion.login')
+
+  /** 已登录（或刚确认完）之后：让宿主起客户端、建隧道，成功后重读账号并让外层刷新 status。 */
+  async function connectNow() {
+    setStage('connecting')
+    setNote('')
+    try {
+      const res = await zeroNewsConnect()
+      if (res.phase === 'connected') {
+        setAccount(await zeroNewsAccount())
+        onChanged?.()
+      } else {
+        setNote(replyErrorText(res, t('panel.zeronews.loadFailed')))
+      }
+    } catch (error) {
+      setNote(errorText(error))
+    } finally {
+      setStage('idle')
+    }
+  }
+
+  /**
+   * 这颗「登录」：装客户端 + 打开浏览器确认，装完直接进等待；全程留在这张卡里。
+   * 老用户（本机已登录）由 prepare 自己回 already，跳过浏览器那一步直接连——
+   * 不拿本地缓存里的登录态判捷径，缓存过期时也能回到真正的接入流程。
+   */
+  async function startLink() {
+    if (stage !== 'idle') return
+    setNote('')
+    setStage('preparing')
+    try {
+      const res = await zeroNewsPrepare()
+      if (!res.ok) {
+        setNote(replyErrorText(res, t('panel.zeronews.loadFailed')))
+        setStage('idle')
+        return
+      }
+      if (res.already) {
+        void connectNow()
+        return
+      }
+      setNote(!res.opened && res.url
+        ? t('panel.zeronews.openFailed', { url: res.url })
+        : t('panel.zeronews.loginWaiting'))
+      setStage('waiting')
+    } catch (error) {
+      setNote(errorText(error))
+      setStage('idle')
+    }
+  }
 
   /** 断开：停客户端、撤域名；成功后重读账号并让外层刷新 status，地址与状态立刻更新。 */
   async function disconnect() {
@@ -336,8 +426,15 @@ function ChinaProviderPanel({ status, onChanged, onOpenProvider }: {
               </Button>
             </>
           ) : (
-            <Button variant="ghost" size="sm" disabled={!onOpenProvider} onClick={() => onOpenProvider?.('zeronews')}>
-              {t('panel.providerRegion.login')}
+            <Button
+              variant="primary"
+              size="sm"
+              className="rounded-full px-4"
+              disabled={stage !== 'idle'}
+              onClick={() => void startLink()}
+            >
+              {stage !== 'idle' ? <Spinner /> : null}
+              {loginLabel}
             </Button>
           )}
         </div>
@@ -378,6 +475,6 @@ export function ProviderRegionPanel({ region, status, onChanged, onOpenProvider 
   onOpenProvider?: (provider: NetworkProvider) => void
 }) {
   return region === 'cn'
-    ? <ChinaProviderPanel status={status} onChanged={onChanged} onOpenProvider={onOpenProvider} />
+    ? <ChinaProviderPanel status={status} onChanged={onChanged} />
     : <GlobalProviderPanel status={status} onOpenProvider={onOpenProvider} />
 }

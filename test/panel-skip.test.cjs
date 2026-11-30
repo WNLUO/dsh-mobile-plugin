@@ -74,8 +74,10 @@ test('第三页服务商一家一行：接好就不给「去配置」，跳过�
   assert.match(step3, /<div className="flex flex-col gap-2">/, '服务商竖着排，一家一行');
   assert.doesNotMatch(step3, /sm:grid-cols-2/, '不再两列大卡');
   assert.doesNotMatch(step3, /look\.hint/, '卡片上不再写服务商说明');
-  // 接好之后这一行只剩状态。
-  assert.match(step3, /\{ready \? null : \(/, '已就绪就不再给「去配置」');
+  // 接好之后这一行只剩状态；没接好时能原地一键接入的直接在行里点（ZeroNews），
+  // 还需要整页配置的才给「去配置」（Cloudflare）。
+  assert.match(step3, /\{ready \? null : Quick \? \(/, '已就绪就不再给任何接入入口');
+  assert.match(step3, /<Quick disabled=\{!status\} onChanged=\{\(\) => void loadStatus\(\)\} \/>/, '原地接入按钮就在这一行里');
   // 两个按钮都靠右，跳过在下一步左边；没配好时下一步点不动。
   const footer = step3.slice(step3.indexOf('justify-end gap-2 px-4 pb-4'));
   assert.ok(footer.indexOf('skipSetup') !== -1 && footer.indexOf('skipSetup') < footer.indexOf('setStep(4)'), '跳过在下一步左边');

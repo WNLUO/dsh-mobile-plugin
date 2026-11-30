@@ -1,33 +1,41 @@
+// 2026-11-30：ZeroNews 不再挂整页配置，改成引导页一行里一颗按钮原地接入。
 // 2026-11-27：国内服务商只留 ZeroNews，节点小宝与 FRP 的入口与就绪判定收掉。
 // 2026-11-27：引导页国内只列 ZeroNews，可见范围由 onboardingProviderKeys 收口。
 // 2026-11-25：服务商「已接好」还要求线路真能用（端口已绕开 / 没有未解决的兜底原因）。
-// 引导页的服务商注册表：地区、是否主推、就绪判定、点开时挂载哪个配置面板。
+// 引导页的服务商注册表：地区、是否主推、就绪判定、接入时用整页面板还是原地按钮。
 /**
  * 首次接入引导页要按地区列出服务商、主推一家、接好之后再放二维码。这套信息集中在这里，
  * 引导页只按地区读这份清单渲染，不写死任何一家。
  *
  * 新增一家服务商：在 `network-region.ts` 的 `PROVIDERS` 里加一项（决定它在哪个地区、哪一页），
- * 再在这里补一条（主推与否、怎么判就绪、点开挂哪个面板）。这里用的是
+ * 再在这里补一条（主推与否、怎么判就绪、接入给 `Page` 还是 `Quick`）。这里用的是
  * `Record<NetworkProvider, ...>` —— 少补一条，TypeScript 当场编译不过，引导页本身一个字都不用改。
  *
- * 引导页可见哪些家由 `onboardingProviderKeys` 单独定：国内这一轮只放 ZeroNews，
- * 节点小宝与 FRP 的宿主能力照旧，只是入口不在这里；国际不变。
+ * `Quick` 是原地接入的一条路：一颗按钮把安装、浏览器确认、连接做完，不离开引导页；
+ * 还需要在整页里填东西的才给 `Page`。ZeroNews 现在只剩 `Quick`。
  */
 import type { ComponentType } from 'react'
 
 import type { StatusView } from './api.ts'
 import { PROVIDERS, providersOfRegion, type NetworkProvider, type NetworkRegion } from './network-region.ts'
 import { CloudflarePage } from '../components/CloudflarePage.tsx'
-import { ZeroNewsPage } from '../components/ZeroNewsPage.tsx'
+import { ZeroNewsQuickLink } from '../components/ZeroNewsQuickLink.tsx'
 
-/** 各服务商配置面板共用的入参：都复用它们自己那一页，引导页不另写一套连接逻辑。 */
+/** 各服务商整页配置面板共用的入参：都复用它们自己那一页，引导页不另写一套连接逻辑。 */
 export type ProviderPanelProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   status: StatusView
-  /** ZeroNews 那页要它来禁按钮；引导页不跑全局 busy，传空串即可。 */
   busy?: string
   /** 面板里做过动作后让引导页重读一次宿主状态。 */
+  onChanged?: () => void
+}
+
+/** 原地接入件的入参：不占整页，只给一颗按钮和进度。 */
+export type QuickSetupProps = {
+  /** 宿主状态还没到，先禁住按钮。 */
+  disabled?: boolean
+  /** 连上之后让引导页重读一次宿主状态。 */
   onChanged?: () => void
 }
 
@@ -41,8 +49,10 @@ type SetupEntry = {
   primary: boolean
   /** 这条线路此刻是不是已经能用（能写进二维码、手机能连）。 */
   ready: (ctx: ReadyContext) => boolean
-  /** 点开时挂载的配置面板。 */
-  Page: ComponentType<ProviderPanelProps>
+  /** 还需要整页配置的服务商：点开时挂载它自己的配置面板。 */
+  Page?: ComponentType<ProviderPanelProps>
+  /** 能一颗按钮原地接上的服务商：有它就不进整页配置。 */
+  Quick?: ComponentType<QuickSetupProps>
 }
 
 /**
@@ -64,9 +74,7 @@ const PROVIDER_SETUP: Record<NetworkProvider, SetupEntry> = {
   zeronews: {
     primary: true,
     ready: ({ status }) => lanRouteUsable(status) && status.zeroNews?.phase === 'connected' && Boolean(status.zeroNews?.url),
-    Page: (props) => (
-      <ZeroNewsPage open={props.open} onOpenChange={props.onOpenChange} status={props.status} busy={props.busy ?? ''} />
-    ),
+    Quick: (props) => <ZeroNewsQuickLink disabled={props.disabled} onChanged={props.onChanged} />,
   },
   cloudflare: {
     primary: true,
@@ -82,7 +90,8 @@ export type OnboardingProvider = {
   region: NetworkRegion
   primary: boolean
   ready: (ctx: ReadyContext) => boolean
-  Page: ComponentType<ProviderPanelProps>
+  Page?: ComponentType<ProviderPanelProps>
+  Quick?: ComponentType<QuickSetupProps>
 }
 
 /**

@@ -1,3 +1,4 @@
+// 2026-11-30 需求变更：ZeroNews 改原地一键接入，旧配置页 / 国内列表页 / AuthToken 兜底撤掉，相关断言随之收窄。
 // 2026-11-28 需求变更：「去订阅」改跳 ZeroNews 用户中心，不再去官网定价页；旧断言随之收窄。
 // 2026-11-28 需求变更：网络配置首页改两张大入口卡，点进去展开对应区域、顶部可返回。
 // 2026-11-27 用户反馈第七轮：公网地址/带宽/设备三项同一行，每项标题左值右。
@@ -30,9 +31,13 @@ test('网络配置是独立子页：用 hash 路由，刷新留在这一页，�
   const routes = read('React', 'src', 'lib', 'network-region.ts');
   // 2026-11-27 需求变更：国内服务商只留 ZeroNews，节点小宝与 FRP 的配置页从面板撤掉，
   // 宿主能力保留。原来钉住的 cn/jdxb、cn/frp 路由随之删除。
-  for (const hash of ['network/cn', 'network/global', 'network/cn/zeronews', 'network/global/cloudflare']) {
+  // 2026-11-30 需求变更：ZeroNews 改成原地一键接入，旧的国内列表页与服务商配置页整体撤掉，
+  // 只留国际地区页与 Cloudflare 命名隧道子页。旧地址不再可达（回落首页）。
+  for (const hash of ['network/global', 'network/global/cloudflare']) {
     assert.ok(routes.includes(hash), `要有 ${hash} 这条路径`);
   }
+  assert.ok(!routes.includes('network/cn'), '国内列表页路由已撤掉');
+  assert.ok(!routes.includes('network/cn/zeronews'), 'ZeroNews 配置子页路由已撤掉');
 });
 
 test('自建中转有「检测」：确认是不是我们的中转、取版本与延迟', () => {
@@ -141,8 +146,9 @@ test('网络配置页分区：主配置页平铺字段，线路按地区与服�
   // 2026-11-27：新增登录回调，组件调用行随之多一个 prop（断言跟着收紧，不是放宽）。
   assert.ok(page.includes('<NetworkRegions status={status} onChanged={onProviderChanged} onOpenProvider={onOpenProvider} />'), '主配置页挂标签面板');
   assert.ok(!page.includes('<JdxbLineCard />'), '节点小宝不在主配置页里');
-  const china = read('React', 'src', 'components', 'ChinaLinesPage.tsx');
-  assert.ok(china.includes('providersOfRegion(\'cn\')'), '中国页列国内服务商');
+  // 2026-11-30 需求变更：ZeroNews 的国内列表页与配置页撤掉，只剩国际地区页。
+  assert.ok(!fs.existsSync(path.join(ROOT, 'React', 'src', 'components', 'ChinaLinesPage.tsx')), '国内列表页已删除');
+  assert.ok(!fs.existsSync(path.join(ROOT, 'React', 'src', 'components', 'ZeroNewsPage.tsx')), 'ZeroNews 配置页已删除');
   const globalPage = read('React', 'src', 'components', 'GlobalLinesPage.tsx');
   assert.ok(globalPage.includes('providersOfRegion(\'global\')'), '国际页列国际服务商');
   // 2026-11-27 需求变更：节点小宝与 FRP 的配置页已从面板撤掉，宿主能力保留，这里不再钉它们的页面。
@@ -283,20 +289,25 @@ test('操作文案人话化、断开/重置后刷新 status，且不再有打开
   assert.match(consoleSrc, /onProviderChanged=\{\(\) => void loadStatus\(\)\}/, 'Console 收到回调后重读 status');
 });
 
-test('ZeroNews 等浏览器确认不再无限转圈：显地址、可重开/重试、超时收口，并留 AuthToken 兜底', () => {
-  // 现场反馈：登录页弹不出来 / 确认没生效时，面板只显示「已打开浏览器，请确认登录」一直转圈，
-  // 地址被藏起来、按钮锁死，用户只能干看着。现在等确认时把地址摆出来，可重开或点「我已登录，
-  // 重试」；等太久自动收口；浏览器这条路走不通还能粘 AuthToken 直接绑。
-  const page = read('React', 'src', 'components', 'ZeroNewsPage.tsx');
-  assert.match(page, /panel\.zeronews\.loginUrlHint/, '要把确认地址和手动打开的提示摆出来');
-  assert.match(page, /panel\.zeronews\.reopen/, '要能重新打开登录页');
-  assert.match(page, /panel\.zeronews\.loginRetry/, '要能「我已登录，重试」');
-  assert.match(page, /panel\.zeronews\.loginTimeout/, '等太久要收口，不许一直转圈');
-  assert.match(page, /setTimeout\(/, '等待要有超时');
-  assert.match(page, /async function saveToken/, '要有粘贴 AuthToken 绑定的兜底');
-  assert.match(page, /zeroNewsConnect\(value\)/, '兜底要把 token 交给宿主连接');
+test('引导页一颗按钮原地接入：装客户端 / 等确认 / 超时收口，不再进旧配置页', () => {
+  // 2026-11-30 需求变更：引导页点「去配置」再进一个满是概览 / 隧道 / 设备的大页面，对只想接上
+  // 线路的新用户是多余一跳。现在这一行直接给接入按钮，状态写在按钮里；旧配置页与其 AuthToken
+  // 兜底一并撤掉（用户已确认不留），浏览器打不开时仍会把地址摆出来让人手动打开。
+  const onboarding = read('React', 'src', 'Onboarding.tsx');
+  assert.match(onboarding, /const Quick = entry\.Quick/, '能原地接入的服务商在行里直接渲染按钮');
+  assert.match(onboarding, /<Quick disabled=\{!status\} onChanged=\{\(\) => void loadStatus\(\)\} \/>/, '接入成功后让引导页重读状态');
+  assert.ok(!onboarding.includes('ZeroNewsPage'), '引导页不再引用旧配置页');
+  const quick = read('React', 'src', 'components', 'ZeroNewsQuickLink.tsx');
+  assert.match(quick, /zeroNewsPrepare\(\)/, '按钮先装客户端并打开登录页');
+  assert.match(quick, /zeroNewsAccount\(\)/, '等确认时轮询宿主登录状态');
+  assert.match(quick, /zeroNewsConnect\(\)/, '登录成功后自动连接');
+  assert.match(quick, /setTimeout\(/, '等待要有超时，不许一直转圈');
+  assert.match(quick, /panel\.zeronews\.loginTimeout/, '等太久要收口并说明');
+  assert.match(quick, /panel\.zeronews\.openFailed/, '浏览器没打开时把地址摆出来');
+  assert.ok(!quick.includes('saveToken') && !quick.includes('token'), '不再留 AuthToken 兜底');
+  assert.ok(!fs.existsSync(path.join(ROOT, 'React', 'src', 'components', 'ZeroNewsPage.tsx')), '旧配置页已删除');
   const panel = read('React', 'src', 'lib', 'i18n', 'messages', 'panel.ts');
-  for (const key of ['panel.zeronews.loginUrlHint', 'panel.zeronews.reopen', 'panel.zeronews.loginRetry', 'panel.zeronews.loginTimeout']) {
+  for (const key of ['panel.zeronews.loginTimeout', 'panel.zeronews.openFailed']) {
     // 2026-11-26：新增土耳其语，界面语言数由 10 变 11，断言跟着抬。
     assert.equal(panel.split(`'${key}':`).length - 1, 11, `${key} 要十一门齐全`);
   }
@@ -314,25 +325,20 @@ test('国际（Cloudflare）面板给「我的账号」入口，回调进命名�
   assert.equal((dict.match(/'panel\.providerRegion\.myAccount':/g) || []).length, 11, '入口文案十一门齐全');
 });
 
-test('未接入时面板给「登录」按钮，回调经四层传到 zeronews 配置页', () => {
+test('服务商面板未接入时给「登录」按钮，原地一键接入，不再跳配置页', () => {
   // 2026-11-27 用户反馈：服务商线路面板没登录入口，已装好却没接 zeronews 的用户找不到地方登录。
-  // 修法：未接入时给「登录」按钮，点它进已有的 zeronews 配置页走一键接入；已接入仍只留停止 / 重置。
+  // 2026-11-30 需求变更：登录不再跳 zeronews 配置页（那页已删），按钮原地走安装 / 等确认 / 连接。
   const panels = read('React', 'src', 'components', 'ProviderRegionPanel.tsx');
   assert.match(panels, /t\('panel\.providerRegion\.login'\)/, '未接入按钮文案走登录');
-  assert.match(panels, /onOpenProvider\?\.\('zeronews'\)/, '点登录进 zeronews 配置页');
+  assert.match(panels, /zeroNewsPrepare\(\)/, '点登录原地开始接入');
+  assert.match(panels, /zeroNewsConnect\(\)/, '登录成功后自动连接');
   const chinaPart = panels.slice(panels.indexOf('function ChinaProviderPanel'), panels.indexOf('function GlobalProviderPanel'));
-  assert.match(chinaPart, /connected \? \([\s\S]*\) : \([\s\S]*panel\.providerRegion\.login/, '登录按钮在「未接入」分支，已接入仍是停止/重置');
-  assert.match(chinaPart, /onOpenProvider\?: \(provider: NetworkProvider\) => void/, '面板接服务商跳转回调');
-  assert.match(chinaPart, /disabled=\{!onOpenProvider\}/, '回调没接上时按钮禁用，不给点了没反应的按钮');
-
-  const regions = read('React', 'src', 'components', 'NetworkRegions.tsx');
-  assert.match(regions, /onOpenProvider\?: \(provider: NetworkProvider\) => void/, '回调经 NetworkRegions 传下来');
-  assert.match(regions, /onOpenProvider=\{onOpenProvider\}/, 'NetworkRegions 把回调传给面板');
-  const config = read('React', 'src', 'components', 'RelayConfigDialog.tsx');
-  assert.match(config, /onOpenProvider\?: \(provider: NetworkProvider\) => void/, '回调经 RelayConfigDialog 传下来');
-  assert.match(config, /<NetworkRegions[^>]*onOpenProvider=\{onOpenProvider\}/, 'RelayConfigDialog 把回调传给线路面板');
+  assert.match(chinaPart, /const loginLabel = stage === 'preparing'[\s\S]*t\('panel\.providerRegion\.login'\)/, '未接入时按钮文案走登录，接入各阶段写在按钮里');
+  assert.match(chinaPart, /connected \? \([\s\S]*\) : \([\s\S]*loginLabel/, '登录按钮在「未接入」分支，已接入仍是停止/重置');
+  assert.ok(!chinaPart.includes('onOpenProvider'), '国内面板不再接服务商跳转回调');
   const consoleSrc = read('React', 'src', 'Console.tsx');
-  assert.match(consoleSrc, /onOpenProvider=\{openProvider\}/, 'Console 把进服务商页的回调交给网络配置区');
+  assert.ok(!consoleSrc.includes('ZeroNewsPage') && !consoleSrc.includes('ChinaLinesPage'), '控制台不再挂这两个旧页');
+  assert.match(consoleSrc, /onOpenProvider=\{openProvider\}/, '国际面板的入口回调仍由控制台提供');
 
   const dict = read('React', 'src', 'lib', 'i18n', 'messages', 'provider-region.ts');
   assert.equal((dict.match(/'panel\.providerRegion\.login':/g) || []).length, 11, '登录文案十一门齐全');

@@ -287,7 +287,8 @@ export function Onboarding({ onDone }: Props) {
   const providers = onboardingProvidersOf(region)
   const readyCtx = { status: status as StatusView }
   const anyReady = status !== null && regionHasReadyRoute(region, readyCtx)
-  const activeEntry = providers.find((entry) => entry.provider === providerOpen) ?? null
+  /** 只有还需要整页配置的服务商才会占满一屏；能原地接上的（ZeroNews）不在这里。 */
+  const ActivePage = providers.find((entry) => entry.provider === providerOpen && entry.Page)?.Page ?? null
 
   /** 接好之后再去取二维码；没接好时码里没有可用的远程路，取了也是空的。 */
   useEffect(() => {
@@ -697,12 +698,14 @@ export function Onboarding({ onDone }: Props) {
               </p>
             </div>
 
-            {/* 一家一行：图标、名字、推荐标签、状态，没接好时右边再放一颗「去配置」。
-                服务商以后只会越来越多，所以不做大卡片；接好之后这一行就是纯状态，改配置去控制台。 */}
+            {/* 一家一行：图标、名字、推荐标签、状态，没接好时右边再给接入入口。
+                能原地一键接入的直接在行里点；还需要整页配置的才进它自己的面板。
+                接好之后这一行就是纯状态，改配置去控制台。 */}
             <div className="flex flex-col gap-2">
               {providers.map((entry) => {
                 const look = PROVIDER_LOOK[entry.provider]
                 const ready = status !== null && entry.ready(readyCtx)
+                const Quick = entry.Quick
                 return (
                   <div
                     key={entry.provider}
@@ -717,7 +720,9 @@ export function Onboarding({ onDone }: Props) {
                     <span className={cn('ml-auto text-xs', ready ? 'text-foreground-strong' : 'text-foreground-muted')}>
                       {ready ? t('panel.onboarding.providerReady') : t('panel.onboarding.providerNotReady')}
                     </span>
-                    {ready ? null : (
+                    {ready ? null : Quick ? (
+                      <Quick disabled={!status} onChanged={() => void loadStatus()} />
+                    ) : (
                       <Button
                         variant={entry.primary ? 'primary' : 'outline'}
                         size="sm"
@@ -892,11 +897,12 @@ export function Onboarding({ onDone }: Props) {
         </Card>
       ) : null}
 
-      {/* 服务商面板：复用各家自己的配置页铺满一屏，配完关掉即可。 */}
-      {activeEntry && status ? (
+      {/* 还要整页配置的服务商：复用其自己的面板铺满一屏，配完关掉即可。
+          能原地一键接入的（ZeroNews）走上面的行内按钮，不会到这里。 */}
+      {ActivePage && status ? (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-background p-4 sm:p-6">
           <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
-            <activeEntry.Page
+            <ActivePage
               open
               onOpenChange={(next) => {
                 if (!next) setProviderOpen(null)
