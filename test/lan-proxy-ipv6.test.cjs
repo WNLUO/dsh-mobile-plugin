@@ -1,3 +1,4 @@
+// 2026-11-30：Windows 权限拒绝（EACCES/EPERM）也要让专属回环入口退到内核分配端口。
 // 2026-11-30：需求变为不接老配对——配对改走带票据的密文，来源对称性断言保留。
 // 2026-11-25：专属回环入口的独立端口与共用 handler。
 // 验证直连双栈与关闭 IPv4 后独立保留 IPv6 的真实监听。
@@ -384,5 +385,58 @@ test('专属回环入口端口独立、共用 handler、被占另分', async () 
     await proxy.stop()
     await new Promise((resolve) => holder.close(resolve))
     await new Promise((resolve) => upstream.server.close(resolve))
+  }
+})
+
+// 2026-11-30：Windows 上系统服务（PID 4）占着首选端口时 listen 抛 EACCES/EPERM，不是 EADDRINUSE。
+// 从源码里取出真正的 bindIngress + startIngress 闭包体（不另抄一份），注入假 http 让首选端口抛指定错误码，
+// 钉住「权限拒绝也回退到 bindIngress(0) 并上报实绑端口」，而不是放弃返回 0。
+test('专属回环入口：首选端口被权限拒绝（EACCES/EPERM）仍退到内核另分端口', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'relay', 'lan-proxy.js'), 'utf8')
+  const match = source.match(
+    /const bindIngress = \(port\) => new Promise\(\(onDone\) => \{([\s\S]*?)\n      \}\);\s*const startIngress = async \(\) => \{([\s\S]*?)\n      \};/
+  )
+  assert.ok(match, 'lan-proxy 找不到 bindIngress/startIngress 定义')
+
+  async function run(code, preferred) {
+    const kernelPort = 53177
+    const bound = []
+    const logs = []
+    function makeServer() {
+      const handlers = {}
+      const server = {
+        on: (evt, fn) => { (handlers[evt] ||= []).push(fn) },
+        once: (evt, fn) => { (handlers[evt] ||= []).push(fn) },
+        emit: (evt, ...args) => { for (const fn of handlers[evt] || []) fn(...args) },
+        close: () => {},
+        address: () => ({ port: kernelPort }),
+        listen(port) {
+          bound.push(port)
+          process.nextTick(() => {
+            if (port === preferred) server.emit('error', Object.assign(new Error(`bind ${code}`), { code }))
+            else server.emit('listening')
+          })
+        },
+      }
+      return server
+    }
+    const factory = new Function('http', 'handleRequest', 'log', 'ingressPort', 'trackSocket', 'handleUpgrade', `
+      let actualIngressPort = 0;
+      let ingressServer = null;
+      const bindIngress = (port) => new Promise((onDone) => { ${match[1]} });
+      const startIngress = async () => { ${match[2]} };
+      return startIngress;
+    `)
+    const noop = () => {}
+    const start = factory({ createServer: makeServer }, noop, (...args) => logs.push(args.join(' ')), preferred, noop, noop)
+    return { actual: await start(), bound, logs, kernelPort }
+  }
+
+  for (const code of ['EACCES', 'EPERM']) {
+    const preferred = 49991
+    const { actual, bound, logs, kernelPort } = await run(code, preferred)
+    assert.equal(actual, kernelPort, `${code}：必须上报内核另分的实绑端口，而不是放弃返回 0`)
+    assert.deepEqual(bound, [preferred, 0], `${code}：首选失败后必须再 bindIngress(0)`)
+    assert.ok(logs.some(line => line.includes('改由内核另分')), `${code}：回退要留下日志`)
   }
 })
