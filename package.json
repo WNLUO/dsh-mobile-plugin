@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.147",
+  "version": "0.5.148",
   "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
@@ -117,22 +117,22 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.147",
+    "version": "0.5.148",
     "kinds": [
-      "feature"
+      "fix"
     ],
     "notes": {
-      "zh-Hans": "- ZeroNews 改成一键接入：点「登录」后自动装客户端、打开浏览器确认登录并建隧道，每一步都写在按钮上，不用再跳配置页；已登录的会直接连上。\n- 引导页的服务商行也能原地一键接入 ZeroNews，只有 Cloudflare 还需要进配置页。",
-      "zh-Hant": "- ZeroNews 改成一鍵接入：點「登入」後自動裝用戶端、開啟瀏覽器確認登入並建立隧道，每一步都寫在按鈕上，不用再跳設定頁；已登入的會直接連上。\n- 引導頁的服務商列也能原地一鍵接入 ZeroNews，只有 Cloudflare 還需要進設定頁。",
-      "en": "- ZeroNews now connects in one click: tap \"Log in\" and the plugin installs the client, opens your browser to confirm sign-in, and sets up the tunnel — each step shows right on the button, with no separate setup page. If you're already signed in, it connects straight away.\n- The provider row in the onboarding screen also lets you connect ZeroNews in place; only Cloudflare still opens its own setup page.",
-      "ja": "- ZeroNews がワンクリックで接続できるようになりました。「ログイン」を押すとクライアントのインストール、ブラウザーでのログイン確認、トンネルの構築までその場で進み、各手順の状態がボタンに表示されます。設定ページに移動する必要はありません。すでにログイン済みの場合はそのまま接続します。\n- 初期設定画面のサービス一覧でも ZeroNews をその場でワンクリック接続できます。設定ページが必要なのは Cloudflare だけです。",
-      "ko": "- ZeroNews가 이제 한 번의 클릭으로 연결됩니다. \"로그인\"을 누르면 클라이언트 설치, 브라우저에서 로그인 확인, 터널 생성이 그 자리에서 진행되고 각 단계 상태가 버튼에 표시됩니다. 설정 페이지로 이동할 필요가 없으며, 이미 로그인된 경우에는 바로 연결됩니다.\n- 첫 설정 화면의 서비스 목록에서도 ZeroNews를 바로 한 번의 클릭으로 연결할 수 있습니다. 설정 페이지가 필요한 곳은 Cloudflare뿐입니다.",
-      "de": "- ZeroNews verbindet sich jetzt mit einem Klick: Tippe auf „Anmelden“, und das Plugin installiert den Client, öffnet den Browser zur Bestätigung und baut den Tunnel — jeder Schritt steht direkt auf dem Button, ohne separate Einstellungsseite. Wer bereits angemeldet ist, verbindet sich sofort.\n- Auch in der Einrichtungsansicht lässt sich ZeroNews direkt in der Provider-Zeile verbinden; nur Cloudflare benötigt weiterhin eine eigene Einstellungsseite.",
-      "es": "- ZeroNews ahora se conecta con un solo toque: pulsa «Iniciar sesión» y el plugin instala el cliente, abre el navegador para confirmar el acceso y crea el túnel; cada paso se muestra en el propio botón, sin ir a una página de configuración. Si ya has iniciado sesión, la conexión se hace directamente.\n- La fila de proveedores de la configuración inicial también permite conectar ZeroNews en el lugar; solo Cloudflare sigue necesitando su página de configuración.",
-      "fr": "- ZeroNews se connecte désormais en un seul clic : appuyez sur « Connexion » et le plugin installe le client, ouvre le navigateur pour confirmer la connexion et crée le tunnel — chaque étape s'affiche directement sur le bouton, sans passer par une page de réglages. Si vous êtes déjà connecté, la liaison se fait immédiatement.\n- La ligne du fournisseur dans l'écran de configuration initiale permet aussi de connecter ZeroNews sur place ; seul Cloudflare nécessite encore sa propre page de réglages.",
-      "pt": "- O ZeroNews agora conecta com um toque: toque em \"Entrar\" e o plugin instala o cliente, abre o navegador para confirmar o login e cria o túnel — cada etapa aparece no próprio botão, sem ir para uma página de configuração. Se você já estiver conectado, a ligação é feita diretamente.\n- A linha do provedor na tela de configuração inicial também permite conectar o ZeroNews no local; apenas o Cloudflare ainda precisa da sua própria página de configuração.",
-      "ru": "- ZeroNews теперь подключается в один клик: нажмите «Войти», и плагин установит клиент, откроет браузер для подтверждения входа и создаст туннель — каждый шаг отображается прямо на кнопке, без отдельной страницы настроек. Если вы уже вошли, соединение устанавливается сразу.\n- В строке провайдера на начальном экране настройки ZeroNews также можно подключить прямо на месте; отдельная страница настроек нужна только Cloudflare.",
-      "tr": "- ZeroNews artık tek tıkla bağlanıyor: \"Giriş yap\"a dokunduğunuzda eklenti istemciyi kurar, girişi onaylamak için tarayıcıyı açar ve tüneli oluşturur; her adım doğrudan düğmede gösterilir, ayrı bir ayarlar sayfasına gitmeniz gerekmez. Zaten giriş yaptıysanız bağlantı hemen kurulur.\n- İlk kurulum ekranındaki sağlayıcı satırından da ZeroNews yerinde tek tıkla bağlanabilir; yalnızca Cloudflare için kendi ayarlar sayfası gerekiyor."
+      "zh-Hans": "- 修复端口被别的程序占用、对方回了健康应答却一直不关连接时，插件误判端口可用、手机约每半小时掉线一次的问题；现在能正确识别并自动换到备用端口。",
+      "zh-Hant": "- 修正通訊埠被其他程式占用、對方回了健康應答卻一直不關連線時，外掛誤判連線埠可用、手機約每半小時斷線一次的問題；現在能正確辨識並自動切換到備用連線埠。",
+      "en": "- Fixed an issue where, if another program took the plugin's port and sent a health reply but kept the connection open, the plugin mistook the port as free and the phone went offline about every half hour. It now detects this correctly and switches to a spare port.",
+      "ja": "- プラグインの通信ポートが別のプログラムに占有され、相手がヘルス応答を返したまま接続を閉じない場合、プラグインがポートを空いていると誤判定し、スマートフォンが約30分ごとにオフラインになる問題を修正しました。正しく検出し、予備ポートへ自動的に切り替えます。",
+      "ko": "다른 프로그램이 플러그인 통신 포트를 점유했지만 헬스 응답을 보낸 뒤 연결을 닫지 않을 때, 플러그인이 포트가 비어 있다고 오판해 휴대폰이 약 30분마다 오프라인되던 문제를 수정했습니다. 이제 이를 올바르게 감지하고 예비 포트로 자동 전환합니다.",
+      "de": "Behoben: Wenn ein anderes Programm den Port des Plugins belegt, eine Health-Antwort sendet, die Verbindung aber offen hält, hielt das Plugin den Port für frei und das Telefon ging etwa alle halbe Stunde offline. Es erkennt dies jetzt korrekt und wechselt automatisch auf einen Ersatzport.",
+      "es": "Se corrigió un problema en el que, si otro programa ocupaba el puerto del plugin y enviaba una respuesta de estado sin cerrar la conexión, el plugin creía que el puerto estaba libre y el teléfono se desconectaba cada media hora. Ahora lo detecta correctamente y cambia a un puerto alternativo.",
+      "fr": "Correction d'un problème où, lorsqu'un autre programme occupait le port du plugin et envoyait une réponse de santé sans fermer la connexion, le plugin considérait le port comme libre et le téléphone passait hors ligne environ toutes les demi-heures. Il détecte désormais correctement ce cas et bascule automatiquement sur un port de secours.",
+      "pt": "Corrigido um problema em que, quando outro programa ocupava a porta do plugin e enviava uma resposta de saúde sem fechar a conexão, o plugin achava que a porta estava livre e o telefone ficava offline cerca de meia em meia hora. Agora ele detecta corretamente e muda automaticamente para uma porta reserva.",
+      "ru": "Исправлена проблема, когда другая программа занимала порт плагина, отправляла ответ о работоспособности, но не закрывала соединение: плагин считал порт свободным, и телефон терял связь примерно каждые полчаса. Теперь это определяется правильно, и плагин автоматически переключается на резервный порт.",
+      "tr": "Başka bir program eklentinin portunu kapladığında ve bir sağlık yanıtı gönderip bağlantıyı kapatmadığında, eklentinin portu boş sanıp telefonun yaklaşık yarım saatte bir çevrimdışı kalmasına yol açan sorun düzeltildi. Artık bunu doğru tespit ediyor ve otomatik olarak yedek porta geçiyor."
     }
   }
 }
