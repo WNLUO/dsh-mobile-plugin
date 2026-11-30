@@ -82,6 +82,57 @@
           ]
         }
       ]
+    },
+    {
+      "name": "dsh-nearby",
+      "url": "https://github.com/Azhu9701/dsh-nearby",
+      "repository": {
+        "url": "https://github.com/Azhu9701/dsh-nearby"
+      },
+      "owner": "Azhu9701",
+      "title": {
+        "zh-Hans": "邻座 NextSeat",
+        "zh-Hant": "鄰座 NextSeat",
+        "en": "NextSeat",
+        "ja": "NextSeat",
+        "ko": "NextSeat",
+        "de": "NextSeat",
+        "es": "NextSeat",
+        "fr": "NextSeat",
+        "pt": "NextSeat",
+        "ru": "NextSeat",
+        "tr": "NextSeat"
+      },
+      "description": {
+        "zh-Hans": "从手机管理已配对电脑上的临时分享房间，发送文件、提示词和本地插件包。",
+        "zh-Hant": "從手機管理已配對電腦上的臨時分享房間，傳送檔案、提示詞和本機外掛套件。",
+        "en": "Manage temporary sharing rooms on your paired computer from your phone and send files, prompts, and local plugin packages.",
+        "ja": "スマートフォンからペアリング済みのパソコンの一時共有ルームを管理し、ファイル、プロンプト、ローカルプラグインのパッケージを送信できます。",
+        "ko": "휴대폰에서 페어링된 컴퓨터의 임시 공유 방을 관리하고 파일, 프롬프트, 로컬 플러그인 패키지를 보냅니다.",
+        "de": "Verwalte temporäre Freigaberäume auf deinem gekoppelten Computer vom Handy aus und sende Dateien, Prompts und lokale Plugin-Pakete.",
+        "es": "Gestiona desde el móvil salas temporales para compartir en tu ordenador emparejado y envía archivos, prompts y paquetes de complementos locales.",
+        "fr": "Gérez depuis votre téléphone les salons de partage temporaires sur votre ordinateur associé et envoyez des fichiers, des prompts et des paquets d’extensions locales.",
+        "pt": "Gerencie pelo celular salas temporárias de compartilhamento no computador pareado e envie arquivos, prompts e pacotes de plugins locais.",
+        "ru": "Управляйте с телефона временными комнатами обмена на сопряжённом компьютере и отправляйте файлы, запросы и пакеты локальных плагинов.",
+        "tr": "Telefonunuzdan eşleştirilmiş bilgisayarınızdaki geçici paylaşım odalarını yönetin ve dosya, istem ve yerel eklenti paketleri gönderin."
+      },
+      "npm": "dsh-nearby",
+      "category": "tools",
+      "stars": 0,
+      "downloads": null,
+      "icon": "https://raw.githubusercontent.com/Azhu9701/dsh-nearby/main/assets/icon-180.png",
+      "screenshots": [],
+      "capabilities": [
+        "host.data",
+        "file.pick",
+        "file.save"
+      ],
+      "added": "2026-11-30",
+      "version": "0.8.0",
+      "purpose": null,
+      "ageRating": null,
+      "publicUrl": null,
+      "extensions": []
     }
   ]
 }
