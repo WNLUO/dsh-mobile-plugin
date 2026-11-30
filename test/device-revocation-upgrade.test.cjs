@@ -1,3 +1,4 @@
+// 2026-11-30：需求变为不接老权限缺省——fixture 显式发放全权，空权限设备仍在 mux 握手阶段被拒。
 // 真实升级连接覆盖连续换号后的吊销、回执排空与实例隔离。
 'use strict';
 
@@ -17,6 +18,7 @@ process.env.DEVICE_CREDENTIALS_FILE = path.join(home, 'credentials.json');
 const store = require('../lib/shared/credentials-entry').credentialsEntry();
 const core = require('../lib/relay/core');
 const { createMuxService, REVOKE_DRAIN_TIMEOUT_MS } = require('../lib/mobile/mux');
+const { permissionsForTier } = require('../lib/mobile/permissions');
 const { createPreviewService } = require('../lib/relay/preview');
 const { registerMobileRoutes } = require('../lib/routes/mobile-api');
 const { registerControlPlaneRoutes } = require('../lib/routes/control-plane');
@@ -39,9 +41,10 @@ async function fixture(upstreamAgent, services = {}) {
   const instanceId = `revoke-${Math.random().toString(36).slice(2)}`;
   const otherId = `${instanceId}-other`;
   const state = { ...core.defaultState(), instanceId, enabled: true };
-  const first = store.issue(instanceId, { deviceId: 'same-phone' }, '');
-  const second = store.issue(instanceId, { deviceId: 'another-phone' }, '');
-  const other = store.issue(otherId, { deviceId: 'same-phone' }, '');
+  const full = { permissions: permissionsForTier('full') };
+  const first = store.issue(instanceId, { deviceId: 'same-phone' }, '', undefined, full);
+  const second = store.issue(instanceId, { deviceId: 'another-phone' }, '', undefined, full);
+  const other = store.issue(otherId, { deviceId: 'same-phone' }, '', undefined, full);
   const tokens = new Map([[first.credential, instanceId], [second.credential, instanceId], [other.credential, otherId]]);
   const auth = (req) => {
     const token = /^Bearer\s+(.+)$/.exec(req.headers.authorization || '')?.[1];
@@ -388,7 +391,9 @@ test('变异：mux或preview漏迁移scope会被真实连接吊销断言拒绝',
   const preview = serviceWithMutation('../lib/relay/preview.js', marker);
   await assert.rejects(assertRotatedUpgradeCleanup(true, preview), assert.AssertionError);
 });
-test('mux握手在建WS前拒绝空权限设备，保留老凭据', async () => {
+// 需求变为不接老权限缺省：老记录在库加载时补成显式全权，这里按显式权限构造正常凭据；
+// 空权限设备在 mux 握手阶段仍然拒绝（上面那段）。
+test('mux握手在建WS前拒绝空权限设备，显式权限的凭据正常连上', async () => {
   const statuses = [];
   const mux = createMuxService({ authorize(req) { req.__dshRecord = { permissions: [] }; return true; } });
   mux.handleUpgrade({ url: '/api/mobile/v1/mux', headers: {}, method: 'GET' }, {
@@ -399,6 +404,6 @@ test('mux握手在建WS前拒绝空权限设备，保留老凭据', async () => 
   const f = await fixture();
   try {
     const phone = await f.open('mux', f.first.credential);
-    assert.equal(phone.ws.readyState, WebSocket.OPEN, '没有permissions字段的旧凭据仍可连');
+    assert.equal(phone.ws.readyState, WebSocket.OPEN, '显式发放权限的凭据仍可连');
   } finally { await f.close(); }
 });
