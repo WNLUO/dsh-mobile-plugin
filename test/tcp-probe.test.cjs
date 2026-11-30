@@ -1,3 +1,4 @@
+// 2026-11-30：补回归——对端回 chunked 应答后 stall 不关连接，自动体检要判被抢而非 unknown。
 // 2026-11-25：回环 health 守卫：403 页面与异 service 都不算本插件。
 // TCP 直连检测读的是 HTTP 响应正文：chunked 与 content-length 两种分帧都要认，非 JSON 一律当没通。
 'use strict'
@@ -113,6 +114,18 @@ test('回环自动体检：超时只是没证据，收到别人的 403/异服务
   });
   assert.deepEqual(await probeLoopbackVerdict(right, 2000), { state: 'ok', reason: '' });
 });
+
+test('回环自动体检：对端回了 chunked 应答却拖着不关连接，也要判被抢（不是 unknown）', async (t) => {
+  // 占端口的程序回了 HTTP chunked health 应答却不 end：超时先到时已收的字节不能被丢掉，
+  // 否则 verdict 落 unknown → 清掉 shadowed → 隧道重连又落到被占的口。
+  const port = await startServer(t, (_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    // 只 write、不 end：chunked 帧已经发出，socket 一直挂着。
+    res.write(JSON.stringify({ ok: true, service: 'dsh-mobile-relay', instanceId: 'stalled', apiVersion: '1' }))
+  })
+  const verdict = await probeLoopbackVerdict(port, 300)
+  assert.equal(verdict.state, 'blocked', JSON.stringify(verdict))
+})
 
 test('接线：自检用 control-plane 的裸 TCP 探针打回环 health', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'routes', 'control-plane.js'), 'utf8')
