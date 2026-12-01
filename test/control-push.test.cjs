@@ -122,3 +122,67 @@ test('disabling reporting blocks a queued approval upgrade without recalling an 
   assert.equal(signal.aborted, false, 'an already sent request is not revoked');
   assert.equal(state.controlToken, TOKEN);
 });
+
+// ── 失败重试与原因（issue #61）──────────────────────────────────────────────
+// 直接构造 notifier 而不是走 assemble：这里要控制退避延迟与 fetch 的失败序列。
+
+function retryFixture(t, results, { target = { baseUrl: BASE, token: TOKEN, instanceId: 'instance-1' } } = {}) {
+  const posts = [];
+  let index = 0;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    posts.push({ url, ...init, payload: JSON.parse(init.body) });
+    const next = results[Math.min(index, results.length - 1)];
+    index += 1;
+    if (next && next.throw) throw next.throw;
+    return { ok: !!(next && next.ok), status: next && next.status };
+  });
+  const warns = [];
+  t.mock.method(console, 'warn', (...args) => { warns.push(args); });
+  const notifier = createPushNotifier({
+    controlTarget: () => target,
+    workspaceIdOf: async () => 'workspace-1',
+    retryDelaysMs: [0, 0, 0],
+  });
+  return { posts, warns, notifier };
+}
+
+test('send failure retries with backoff, then succeeds: only the successful send counts for dedup', async t => {
+  const { posts, notifier } = retryFixture(t, [
+    { ok: false, status: 503 },
+    { throw: new Error('network blip') },
+    { ok: true },
+  ]);
+  await notifier.notifyInteraction('session-1', question);
+  await drain();
+  assert.equal(posts.length, 3, 'a transient failure must be retried, not dropped on the first miss');
+  // the same card again within the TTL must not be pushed — the successful attempt was recorded
+  await notifier.notifyInteraction('session-1', question);
+  await drain();
+  assert.equal(posts.length, 3, 'dedup bookkeeping must still be written by the successful attempt only');
+});
+
+test('send failure keeps retrying until attempts run out, and logs the real reason', async t => {
+  const { posts, warns, notifier } = retryFixture(t, [{ ok: false, status: 500 }]);
+  await notifier.notifyInteraction('session-1', question);
+  await drain();
+  assert.equal(posts.length, 4, 'first try + 3 retries');
+  const drop = warns.find(call => call[0] && String(call[0]).includes('push dropped'));
+  assert.ok(drop, 'the drop must be logged, not silent');
+  assert.equal(drop[1].reason, 'http-500', 'log the HTTP status, not a generic send-failed');
+  assert.equal(drop[1].attempts, 4, 'log how many attempts were made');
+});
+
+test('target-not-ready is a config state, not a transient failure: no retries', async t => {
+  const { posts, notifier } = retryFixture(t, [{ ok: true }], { target: {} });
+  await notifier.notifyInteraction('session-1', question);
+  await drain();
+  assert.equal(posts.length, 0, 'nothing to send, so retrying would be pointless');
+});
+
+test('fetch errors are distinguished from timeouts and HTTP status in the log', async t => {
+  const { warns, notifier } = retryFixture(t, [{ throw: new Error('socket hang up') }]);
+  await notifier.notifyInteraction('session-1', question);
+  await drain();
+  const drop = warns.find(call => call[0] && String(call[0]).includes('push dropped'));
+  assert.match(drop[1].reason, /^fetch-error: socket hang up$/, 'carry the underlying error message');
+});

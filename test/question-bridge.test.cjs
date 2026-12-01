@@ -380,6 +380,37 @@ test('请求被取消：卡收掉，钩子按 abort 抛出（别假装成空回�
   assert.ok(resolved, '取消也要收卡，否则留一张点不动的卡');
 });
 
+test('换代/卸载收走挂起提问：按 ASK_ABORTED 取消，不落到 PROVIDER_ERROR', async () => {
+  // 2026-12-01（issue #60）：就地换代时 drain 只等在飞 HTTP，挂起提问会被 dispose 清掉。
+  // 此前 settle(entry, null) 让钩子抛裸的 `ask_user_question aborted`，宿主不认这个形状，
+  // 最后包成 PROVIDER_ERROR，模型读成「提问不算数、自己往下走」。这里钉住正确的取消语义：
+  // 错误形状与宿主 UserQuestionError 一致（name + 字符串 code），宿主据此重建、按 ASK_ABORTED 分派。
+  questions.resetForTest();
+  const ctx = fakeCtx();
+  const dispose = questions.installQuestionBridge(ctx);
+  const frames = [];
+  const unwatch = questions.attachSession('s-1', (frame) => frames.push(frame));
+  const held = runHook(ctx, ask(), HOLD);
+  await flush();
+  const card = frames.find((frame) => frame.type === 'question/requested');
+  assert.ok(card, '换代前这张卡得挂着');
+  assert.equal(questions.pendingKind('s-1'), 'question');
+
+  dispose();
+
+  await assert.rejects(held, (error) => {
+    assert.equal(error.name, 'UserQuestionError', '错误形状要能被宿主 restoreUserQuestionError 认出');
+    assert.equal(error.code, 'ASK_ABORTED', '用宿主自己的取消码，别落到 PROVIDER_ERROR');
+    assert.match(error.message, /换代|卸载/, '原因要说清是插件换代收走的，不是人跳过或 provider 坏了');
+    return true;
+  });
+  assert.equal(questions.pendingKind('s-1'), undefined, '挂起项要清掉');
+  const resolved = frames.find((frame) => frame.type === 'question/resolved');
+  assert.ok(resolved, '换代也要收卡，否则手机留一张点不动的卡');
+  assert.equal(resolved.questionRpcId, card.rpcId);
+  unwatch();
+});
+
 test('未知 rpcId 走 0.1.x 的 apiProxy 兜底；两条都不认就 409', async () => {
   const ctx = fakeCtx();
   const res = jsonResponse();
