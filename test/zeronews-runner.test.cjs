@@ -1,3 +1,4 @@
+// 2026-12-01：withWorkDir 对 shebang 脚本不追加 --workdir，普通二进制仍追加（feedback 2179:6212）。
 // 2026-11-30：需求变为不接外部组件老形状，status 假体只报 connected，老 running 字段单独测拒绝。
 // 2026-11-29：CLI 统一追加 --workdir，假体断言同步钉住这个参数（普通用户不再落到 /etc/zeronews）。
 // 2026-11-29：本地判活守卫：attach 的客户端静默退出靠本机 healthz 发现，不跑官方 CLI。
@@ -12,10 +13,11 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const {
-  platformId, downloadUrlOf, runDir, extractFromTar, ensureZeroNews,
+  platformId, downloadUrlOf, runDir, extractFromTar, ensureZeroNews, withWorkDir,
 } = require('../lib/zeronews/provision.cjs');
 const {
   endpointUrl, pickEndpoint, createZeroNewsRunner,
@@ -130,6 +132,29 @@ test('Linux 的 tar 只挑出 zeronews 可执行文件', () => {
   name.copy(header, 0); size.copy(header, 124); header[156] = 0x30;
   const body = Buffer.concat([Buffer.from('BIN'), Buffer.alloc(509)]);
   assert.equal(extractFromTar(Buffer.concat([header, body])).toString(), 'BIN');
+});
+
+test('withWorkDir：普通二进制仍追加 --workdir 可执行文件所在目录', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zeronews-workdir-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const binary = path.join(dir, 'zeronews');
+  fs.writeFileSync(binary, Buffer.from([0x7f, 0x45, 0x4c, 0x46]));
+  assert.deepEqual(withWorkDir(['status', '--json'], binary), ['status', '--json', '--workdir', dir]);
+});
+
+test('withWorkDir：自定义入口是 shebang 脚本时不追加，尊重脚本自带的 workdir', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zeronews-workdir-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, 'zeronews');
+  fs.writeFileSync(script, '#!/bin/sh\nexec /usr/bin/zeronews --workdir /home/u/.dsh/zeronews-run "$@"\n');
+  assert.deepEqual(withWorkDir(['status', '--json'], script), ['status', '--json']);
+});
+
+test('withWorkDir：读不到入口文件时保守按普通二进制处理', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zeronews-workdir-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const missing = path.join(dir, 'gone');
+  assert.deepEqual(withWorkDir(['status'], missing), ['status', '--workdir', dir]);
 });
 
 // ── runner：整条链 ─────────────────────────────────────────────────────────
