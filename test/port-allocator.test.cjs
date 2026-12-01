@@ -1,3 +1,5 @@
+// 2026-12-01：主端口权限错误（EACCES/EPERM）与占用同口径换号（Windows 系统服务 / 保留段），
+// 旧断言「原样抛出」已不成立；固定端口仍保留原端口并报明，见下面的固定端口断言。
 // 2026-11-29：换号不再看发现能力；补固定端口与变异断言。
 // 原端口优先与配置失效无副作用保持为绑定契约。
 // 端口被占用即换一个可用端口；只有用户自己勾了固定端口才保留原端口。
@@ -47,10 +49,12 @@ test('端口真被占用就换号并发布实绑端口，不再看有没有已�
   assert.deepEqual(f.published, [23456]);
 });
 
-test('权限错误原样抛出；新入口发布失败就关闭', async () => {
+test('权限错误也当端口不可用换号；新入口发布失败就关闭', async () => {
+  // 需求 2026-12-01：EACCES/EPERM 与 EADDRINUSE 同口径——系统服务 / 保留段占着主端口时
+  // 换号起新入口，而不是把错误原样抛给用户；固定端口仍保留原端口并报明。
   const permission = fixture(Object.assign(new Error('denied'), { code: 'EACCES' }));
-  await assert.rejects(bindLanEndpoint(permission.args), /denied/);
-  assert.deepEqual(permission.attempts, [18787]);
+  assert.equal((await bindLanEndpoint(permission.args)).port, 23456);
+  assert.deepEqual(permission.attempts, [18787, 0]);
   const noDiscovery = fixture(busy(), false);
   await assert.rejects(bindLanEndpoint(noDiscovery.args), /保留原端口/);
   assert.deepEqual(noDiscovery.stopped, [18787, 0]);
