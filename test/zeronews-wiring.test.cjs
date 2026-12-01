@@ -1014,7 +1014,7 @@ test('重载窗口：客户端静默退出没人读快照，本地定时器也�
 
   // 变异证明：去掉 start() 里挂本地定时器那行，这条源码守卫就会红。
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'wiring.cjs'), 'utf8');
-  assert.match(source, /phase === 'connected'\) \{ retryMs = retryBaseMs; startLocalProbe\(\); \}/, '连上后要挂本地判活定时器');
+  assert.match(source, /phase === 'connected'\) \{ retryMs = retryBaseMs; deadRecoveryLeft = deadRecoveryMax; startLocalProbe\(\); \}/, '连上后要挂本地判活定时器');
 });
 
 test('用户主动停 / 彻底清理后撤掉本地判活定时器，不再自愈重连', async (t) => {
@@ -1091,17 +1091,54 @@ test('本地判活遇到确定性失效：清旧地址、不回调自愈、定�
   assert.ok(writes.some((w) => w.patch.zeroNewsUrl === '' && w.options && w.options.notify === false));
 });
 
+test('需求变更 2026-12-01：落点判死后有界重连，连上即停，不会无限重试', async (t) => {
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: '' };
+  const writes = [];
+  let starts = 0;
+  let onPortDead = null;
+  const runner = {
+    start: async () => { starts += 1; return { phase: 'connected', url: 'https://fresh.example.com' }; },
+    stop: () => ({ phase: 'off' }),
+    status: () => ({ phase: 'connected' }),
+  };
+  let cleanup = null;
+  const ctx = { effect: (fn) => { cleanup = fn(); return () => {}; } };
+  mountZeroNews({
+    mount: (_name, run) => run(),
+    settings: { update: async (patch, options) => { writes.push({ patch, options }); Object.assign(state, patch); } },
+    getState: () => state,
+    control: {}, warn: () => {}, ctx,
+    name: 'test-dead-recovery',
+    portOf: () => 62870,
+    retryBaseMs: 5,
+    deadRecoveryMax: 3,
+    runnerFactory: (opts) => { onPortDead = opts.onPortDead; return runner; },
+    ensure: async () => ({ ok: true, path: '/x' }),
+  });
+  t.after(() => { if (cleanup) cleanup(); });
+  await tick(20);
+  const initial = starts;
+  assert.equal(typeof onPortDead, 'function', 'runner 必须拿到判死回调');
+  onPortDead(18787); // 判死一次，接线层安排有界恢复
+  await tick(40);
+  assert.ok(starts > initial, '判死要触发一次重连，让 set-local 把隧道改到当前端口');
+  assert.equal(state.zeroNewsUrl, 'https://fresh.example.com', '重连成功写回新地址');
+  const afterRecover = starts;
+  await tick(60);
+  assert.equal(starts, afterRecover, '连上后不再续拍，恢复路径有界');
+});
+
 test('变异证明：本地判活定时器只问本机 healthz，断开要撤掉，不碰官方 CLI', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'wiring.cjs'), 'utf8');
   assert.match(source, /localProbeMs = Number\(options\.localProbeMs\) > 0 \? Number\(options\.localProbeMs\) : 20_000/,
     '默认间隔是本地探活，不是 15 秒官方 CLI 查询');
   assert.match(source, /runner\.checkLocalAlive\(\)/, '定时器只调本地判活');
   assert.doesNotMatch(source, /runner\.checkAlive\(\)/, '定时器不能走会跑官方 CLI 的判活入口');
-  assert.match(source, /return \(\) => \{ clearRetry\(\); clearLocalProbe\(\); killLogin\(\); runner\.stop\(\); \}/,
+  assert.match(source, /return \(\) => \{ clearRetry\(\); clearLocalProbe\(\); clearDeadRecoveryTimer\(\); killLogin\(\); runner\.stop\(\); \}/,
     '卸载要撤掉本地定时器');
-  const stripped = source.replace("if (result && result.phase === 'connected') { retryMs = retryBaseMs; startLocalProbe(); }", "if (result && result.phase === 'connected') { retryMs = retryBaseMs; }");
-  assert.match(source, /phase === 'connected'\) \{ retryMs = retryBaseMs; startLocalProbe\(\); \}/, '连上后要挂本地判活定时器');
-  assert.doesNotMatch(stripped, /phase === 'connected'\) \{ retryMs = retryBaseMs; startLocalProbe\(\); \}/, '抹掉挂定时器那行守卫必须转红');
+  const stripped = source.replace("if (result && result.phase === 'connected') { retryMs = retryBaseMs; deadRecoveryLeft = deadRecoveryMax; startLocalProbe(); }", "if (result && result.phase === 'connected') { retryMs = retryBaseMs; }");
+  assert.match(source, /phase === 'connected'\) \{ retryMs = retryBaseMs; deadRecoveryLeft = deadRecoveryMax; startLocalProbe\(\); \}/, '连上后要挂本地判活定时器');
+  assert.doesNotMatch(stripped, /phase === 'connected'\) \{ retryMs = retryBaseMs; deadRecoveryLeft = deadRecoveryMax; startLocalProbe\(\); \}/, '抹掉挂定时器那行守卫必须转红');
 });
 
 test('登录 CLI 显式带可写 --workdir，clientLabel / NO_TTY / 确认链接提取照旧', { timeout: 1000 }, async () => {

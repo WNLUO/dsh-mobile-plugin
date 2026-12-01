@@ -777,20 +777,29 @@ function aliveHarness({ localPort = 18787, port = 52831, listen = true } = {}) {
   return { runner, exits, probed, cmds };
 }
 
-test('体检：CLI 说在跑、旧隧道还在，但落点端口没人监听就判失效、不删不建', async () => {
+/**
+ * 需求变更（2026-12-01）：落点探活加连续失败宽限，扛过更新 / 重载窗口的短暂 refused。
+ * 判定失效要先连续探 grace 次才成立，所以守卫里探测次数按注入的 grace 给足。
+ */
+const DEAD_GRACE = 2;
+async function probeUntilDead(check, times = DEAD_GRACE) {
+  for (let i = 0; i < times; i += 1) await check();
+}
+
+test('体检：CLI 说在跑、旧隧道还在，但落点端口连续没人监听就判失效、不删不建', async () => {
   const { runner, exits, probed, cmds } = aliveHarness({ listen: false });
   const s = await runner.start();
   assert.equal(s.phase, 'connected');
   assert.equal(s.tunnelLocalPort, 18787, '隧道仍落在旧端口，没改端口也没重建');
-  await runner.checkAlive();
+  await probeUntilDead(() => runner.checkAlive());
   const after = runner.status();
   assert.equal(after.phase, 'error', '落点没人听就不能继续报已连接');
   assert.equal(after.errorReason, 'port-dead', '给出可识别的 reason，接线层据此清旧地址');
   assert.match(after.error, /18787.*没有服务监听/, '提示里带上失效端口，别只说「连不上」');
   assert.match(after.error, /删除旧隧道/, '给出下一步：去控制台删旧隧道');
   assert.equal(after.retryable, false, '重试不会让旧端口长出服务，别无限重连');
-  assert.deepEqual(probed, [18787], '探的是隧道自己的落点，不是当前首选端口');
-  assert.equal(exits.length, 0, '不交接线层自愈重连，免得反复起客户端');
+  assert.deepEqual(probed, [18787, 18787], '连续探隧道自己的落点，不是当前首选端口');
+  assert.equal(exits.length, 0, '判死不交 onUnexpectedExit；恢复另走 onPortDead 有界回调');
   assert.ok(!cmds.some((c) => c.startsWith('add ')), '失效不新建云端隧道（删/建都不做）');
 });
 
@@ -810,6 +819,42 @@ test('体检：没有落点端口字段（老数据）时不探、不误判', as
   await runner.checkAlive();
   assert.equal(runner.status().phase, 'connected');
   assert.deepEqual(probed, [], '没有端口就不探，按老数据复用');
+});
+
+test('宽限：一次探不到落点仍报已连接，连续失败才判死且只回调一次', async () => {
+  let listen = true;
+  let deadCalls = 0;
+  const { runner } = (() => {
+    const exits = [];
+    const probed = [];
+    const cmds = [];
+    const fetchImpl = async (url) => {
+      const key = url.replace(/^https?:\/\/[^/]+/, '');
+      if (key === '/healthz') return { ok: true, json: async () => ({}) };
+      if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [{ type: 'HTTPS', domain: 'old.example.com', status: 'active', local_port: 18787 }] } }) };
+      return { ok: false };
+    };
+    const runImpl = async (_bin, args) => ({ code: 0, stdout: args[0] === 'status' ? runningStatus() : '', stderr: '' });
+    const r = createZeroNewsRunner({
+      ensure: async () => ({ ok: true, path: '/x' }), portOf: () => 18787, fetchImpl, runImpl,
+      identityOf: () => OWN_IDENTITY,
+      spawnImpl: () => ({ on() {}, unref() {} }), sleepImpl: () => Promise.resolve(),
+      probePort: async () => listen,
+      portDeadGrace: 2,
+      onPortDead: () => { deadCalls += 1; },
+    });
+    return { runner: r, exits, probed, cmds };
+  })();
+  assert.equal((await runner.start()).phase, 'connected');
+  listen = false;
+  await runner.checkAlive(); // 第一次失败：还在宽限内
+  assert.equal(runner.status().phase, 'connected', '一次失败不能抖掉还能恢复的线路');
+  assert.equal(deadCalls, 0, '宽限内不回调判死');
+  await runner.checkAlive(); // 第二次失败：判死
+  assert.equal(runner.status().errorReason, 'port-dead');
+  assert.equal(deadCalls, 1, '判死只回调一次，接线层按此安排有界恢复');
+  await runner.checkAlive(); // 已在 error，不再探不再回调
+  assert.equal(deadCalls, 1);
 });
 
 test('变异证明：体检探的是落点端口，失效打 port-dead 且不自愈重建', () => {
@@ -854,16 +899,16 @@ test('本地判活：attach 的客户端静默退出，只靠本机 healthz 就�
   assert.equal(cliCalls.length, cliBefore, '本地判活不跑官方 CLI，不给官方后台加查询');
 });
 
-test('本地判活：healthz 还在但落点端口死了，只判失效不回调重连', async () => {
+test('本地判活：healthz 还在但落点端口连续死了，判失效但不回调意外退出', async () => {
   const { runner, exits, probed } = aliveHarness({ listen: false });
   assert.equal((await runner.start()).phase, 'connected');
-  await runner.checkLocalAlive();
+  await probeUntilDead(() => runner.checkLocalAlive());
   const after = runner.status();
   assert.equal(after.phase, 'error');
   assert.equal(after.errorReason, 'port-dead');
   assert.equal(after.retryable, false, '确定性失效不无限重试');
-  assert.deepEqual(probed, [18787], '本地判活也走既有落点探活');
-  assert.equal(exits.length, 0, '端口失效不回调自愈，免得反复起客户端');
+  assert.deepEqual(probed, [18787, 18787], '本地判活也连续探既有落点');
+  assert.equal(exits.length, 0, '判死不回调 onUnexpectedExit；恢复另走 onPortDead 有界回调');
 });
 
 test('变异证明：本地判活只问本机 healthz、不跑 CLI，落地仍共用既有判活逻辑', () => {

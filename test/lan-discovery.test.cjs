@@ -1,3 +1,4 @@
+// 2026-12-01：主端口被占 / 权限不足 / 系统策略拒绝都换号，只有固定端口才保留。
 // 2026-11-29：端口被占即换号，只有固定端口才保留。
 // 发现名片不含凭据；发布、退订和底层错误决定入口迁移事实。
 'use strict';
@@ -169,6 +170,41 @@ async function assertFailureReason(bind = bindLanEndpoint) {
   assert.equal(discovery.snapshot().state, 'off');
 }
 test('新入口发布失败关闭监听后，返回错误仍保留底层原因', async () => { await assertFailureReason(); });
+
+// 需求变更（2026-12-01）：Windows 上系统服务 / 保留段持有主端口时 listen 抛 EACCES/EPERM，
+// 和专属回环入口同一口径——都当「首选端口不可用」换号，不该直接抛错让局域网起不来。
+async function assertSwitchOnPortError(code) {
+  const discovery = {
+    publish: async () => true,
+    stop: async () => {},
+    snapshot: () => ({ error: '' }),
+  };
+  let bound = null;
+  const args = {
+    requestedPort: 18787, retryDelays: [], instanceId: 'host', discovery,
+    createProxy: port => ({
+      start: async () => { if (port) throw Object.assign(new Error(code), { code }); },
+      stop: async () => {}, port: () => port || 23456,
+    }),
+  };
+  const result = await bindLanEndpoint(args);
+  assert.equal(result.port, 23456, `${code} 要让内核另分端口`);
+  assert.equal(result.changed, true);
+}
+for (const code of ['EADDRINUSE', 'EACCES', 'EPERM']) {
+  test(`主端口 ${code} 不可用就换号`, async () => { await assertSwitchOnPortError(code); });
+}
+
+test('固定端口遇到权限拒绝也保留原端口并报明', async () => {
+  const discovery = { publish: async () => true, stop: async () => {}, snapshot: () => ({ error: '' }) };
+  await assert.rejects(bindLanEndpoint({
+    requestedPort: 18787, retryDelays: [], lockReason: 'fixed', discovery,
+    createProxy: port => ({
+      start: async () => { if (port) throw Object.assign(new Error('denied'), { code: 'EACCES' }); },
+      stop: async () => {}, port: () => port || 23456,
+    }),
+  }), /18787.*固定端口/);
+});
 
 test('变异：丢掉 UDP 错误监听会被同一行为断言拒绝', async () => {
   const changed = mutate("mdns.on('error', fail);", '');

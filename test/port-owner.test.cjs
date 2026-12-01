@@ -80,10 +80,10 @@ test('进程名查不到时保留 PID，不编造', async () => {
   assert.deepEqual(await findPortOwner(18787, { platform: 'win32', exec }), { pid: 17400, name: '' });
 });
 
-test('Unix 全链：只跑一次 lsof', async () => {
+test('Unix 全链：只探 127.0.0.1 的监听者，不把插件自己的 0.0.0.0 算进来', async () => {
   const { exec, calls } = fakeExec({ lsof: 'p17400\ncnode\n' });
   assert.deepEqual(await findPortOwner(18787, { platform: 'darwin', exec }), { pid: 17400, name: 'node' });
-  assert.deepEqual(calls, ['lsof -nP -iTCP:18787 -sTCP:LISTEN -F pc']);
+  assert.deepEqual(calls, ['lsof -nP -iTCP@127.0.0.1:18787 -sTCP:LISTEN -F pc']);
 });
 
 test('命令缺失 / 抛错 / 无监听 / 坏端口都回 null，不抛', async () => {
