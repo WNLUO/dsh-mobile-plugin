@@ -1,6 +1,7 @@
 // 2026-11-27：进码的服务商名字按二维码字节预算截短，完整名字仍在心跳与总控那份里。
 // 配对二维码带上服务商线路：以后加服务商不用再改二维码（与心跳 / 总控同源）。
 // 公用中转正式退役：码里不再塞内置地址，下面关于二维码兜底的旧断言不再成立。
+// 2026-12-01：FRP 地址四种形态回归（裸 IPv6 规整 / 方括号 / http / IPv4）。
 'use strict';
 
 const test = require('node:test');
@@ -37,6 +38,15 @@ test('providerLinesOf 把各家服务商折成同一份（http / tcp），空与
     { url: 'https://frp.example.com', name: 'FRP', transport: 'http' },
     { url: 'host.example:9000', name: '自定义', transport: 'tcp' },
   ]);
+});
+
+test('FRP 地址四种形态：裸 IPv6 规整成 [v6]:port 走 tcp，方括号 / http / IPv4 照旧', () => {
+  const host = '2408:8220:2c12:3230:9c94:f830:bf82:2e83';
+  const frpLine = (frpUrl) => providerLinesOf({ frpUrl }).find((row) => row.name === 'FRP');
+  assert.deepEqual(frpLine(`${host}:15187`), { url: `[${host}]:15187`, name: 'FRP', transport: 'tcp' });
+  assert.deepEqual(frpLine(`[${host}]:15187`), { url: `[${host}]:15187`, name: 'FRP', transport: 'tcp' });
+  assert.deepEqual(frpLine(`http://[${host}]:15187`), { url: `http://[${host}]:15187`, name: 'FRP', transport: 'http' });
+  assert.deepEqual(frpLine('1.2.3.4:8080'), { url: '1.2.3.4:8080', name: 'FRP', transport: 'tcp' });
 });
 
 test('没有服务商时二维码不多带 routes（老行为不回归）', () => {
