@@ -1,5 +1,6 @@
 // 2026-11-27 需求变更：续期 / 停止访问与列表重排回到面板，守卫补契约与界面断言、撤掉旧的「已撤」断言。
 // 2026-11-26 需求变更：按内置地址区分公用中转的分支已撤，线路名只认通道，守卫跟着改。
+// 2026-12-01：补 REMOTE_NO_ROUTE 错误码到 errorNoRoute 文案的断言。
 /** 远程电脑面板：既有错误展示映射真实网络与助手恢复诊断。 */
 // 2026-11-25：壳熬过宽限后才崩的，清单带一次性标记；面板取到后补开浏览器，正常关窗不补。
 'use strict';
@@ -387,7 +388,7 @@ test('新增文案纳入十种语言，每条状态与动态通道键可取到',
     assert.ok(MESSAGES.en[`panel.remote.state.${state}`]);
   }
   // 2026-11-27 面板新增文案十种语言都要齐；词条由另一路补，缺一条这里就红。
-  for (const key of ['renew', 'renewDone', 'stop', 'stopDone', 'stopConfirm', 'expiringSoon', 'timeLeft', 'devicesTitle', 'authorizedSeen', 'labelRoute', 'labelLatency', 'diagnosing', 'regenerate']) {
+  for (const key of ['renew', 'renewDone', 'stop', 'stopDone', 'stopConfirm', 'expiringSoon', 'timeLeft', 'devicesTitle', 'authorizedSeen', 'labelRoute', 'labelLatency', 'diagnosing', 'regenerate', 'errorNoRoute']) {
     assert.ok(MESSAGES.en[`panel.remote.${key}`], `panel.remote.${key}`);
   }
 });
@@ -397,11 +398,15 @@ test('远程错误按code翻译，未知与行错误不透传服务端中文', a
   const { ApiError } = await import(pathToFileURL(path.join(SRC, 'lib', 'api.ts')).href);
   const { setPanelLanguagePreference } = await import(pathToFileURL(path.join(SRC, 'lib', 'i18n', 'index.ts')).href);
   setPanelLanguagePreference('en');
-  for (const code of ['credentials-unavailable', 'REMOTE_AUTH', 'REMOTE_REVOKED', 'REMOTE_EXPIRED', 'REMOTE_TIMEOUT', 'REMOTE_CONNECT', 'REMOTE_PROXY', 'REMOTE_PROXY_CONFIGURED', 'REMOTE_INTERCEPTED', 'REMOTE_HELPER_RESTARTING', 'REMOTE_INVITATION', 'remote-operation-failed']) {
+  for (const code of ['credentials-unavailable', 'REMOTE_AUTH', 'REMOTE_REVOKED', 'REMOTE_EXPIRED', 'REMOTE_TIMEOUT', 'REMOTE_CONNECT', 'REMOTE_PROXY', 'REMOTE_PROXY_CONFIGURED', 'REMOTE_INTERCEPTED', 'REMOTE_HELPER_RESTARTING', 'REMOTE_INVITATION', 'REMOTE_NO_ROUTE', 'remote-operation-failed']) {
     const text = remoteErrorText(new ApiError('服务端中文不透出', code, 500));
     assert.ok(text && !/[\u4e00-\u9fff]/.test(text));
     assert.doesNotMatch(text, /panel\.remote\./);
   }
+  const noRoute = remoteErrorText(new ApiError('服务端中文不透出', 'REMOTE_NO_ROUTE', 500));
+  assert.match(noRoute, /no usable route/i);
+  assert.notEqual(noRoute, remoteErrorText('REMOTE_INVITATION'));
+  assert.notEqual(noRoute, remoteErrorText('unknown-code'));
   assert.equal(remoteErrorText(new Error('服务器报错')), remoteErrorText('unknown-code'));
   assert.match(component, /remoteErrorText\(device\.lastErrorCode\)/);
   assert.doesNotMatch(component, /errorText\(error\)|\{device\.lastError\}/);

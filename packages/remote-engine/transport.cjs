@@ -3,6 +3,7 @@
 // 握手超时按「有没有进展」判：升级阶段给一个上限，升级后每收到一条消息就重置沉默窗口，
 // 慢网只要还在往前推就一直等，只有彻底没声音的线路才会被判死。
 // 2026-11-29：配对回包里的总控订阅凭据（baseUrl/token/historyKey）原样带出，供本机零安装的启动器查线路。
+// 2026-12-01：邀请线路为空单独报 REMOTE_NO_ROUTE，与非法邀请和版本不兼容分开。
 'use strict';
 
 const http = require('node:http');
@@ -39,10 +40,12 @@ function parseInvitation(text) {
       if (url.protocol !== 'dshcomputer:' || url.hostname !== 'v1' || (url.pathname && url.pathname !== '/')) throw new Error();
       value = JSON.parse(Buffer.from(url.searchParams.get('data') || '', 'base64url').toString('utf8'));
     }
-    if (!value || value.type !== 'dsh-computer' || typeof value.instanceId !== 'string' || !value.instanceId || value.instanceId.length > 128 || typeof value.name !== 'string' || typeof value.ticketId !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(value.ticketId) || !Number.isFinite(value.expiresAt) || !Array.isArray(value.routes) || value.routes.length < 1 || value.routes.length > 32) throw new Error();
+    if (!value || value.type !== 'dsh-computer' || typeof value.instanceId !== 'string' || !value.instanceId || value.instanceId.length > 128 || typeof value.name !== 'string' || typeof value.ticketId !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(value.ticketId) || !Number.isFinite(value.expiresAt) || !Array.isArray(value.routes) || value.routes.length > 32) throw new Error();
     if (typeof value.version === 'number' && value.version !== 1) throw c.error('REMOTE_VERSION', 'Unsupported computer invitation version');
     if (value.version !== 1) throw new Error();
     c.keyBytes(value.ticket);
+    // 其余结构都合法、只是线路为空：这是对方没配出可用线路，不是邀请串无效，单独报码。
+    if (value.routes.length < 1) throw c.error('REMOTE_NO_ROUTE', 'No usable route on this computer');
     const routes = value.routes.map((route) => {
       c.endpoint(route, PAIR_PATH);
       if (typeof route.channel !== 'string' || !route.channel || route.channel.length > 32) throw new Error();
@@ -50,7 +53,7 @@ function parseInvitation(text) {
     });
     return { type: value.type, version: 1, instanceId: value.instanceId, name: value.name.slice(0, 128), ticketId: value.ticketId, ticket: value.ticket, expiresAt: value.expiresAt, routes };
   } catch (error) {
-    if (error?.code === 'REMOTE_VERSION') throw error;
+    if (error?.code === 'REMOTE_VERSION' || error?.code === 'REMOTE_NO_ROUTE') throw error;
     throw c.error('REMOTE_INVITATION', 'Invalid computer invitation');
   }
 }

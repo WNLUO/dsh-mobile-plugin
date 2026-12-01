@@ -1,4 +1,5 @@
 // 真实HTTP/WS验证单次授权、记录变更和逐设备断流。
+// 2026-12-01：补空线路拒绝出码与 onInvite 先于算线路的断言。
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -15,7 +16,7 @@ test('生成邀请前先请求打开局域网：onInvite 在算线路之前被�
   const order = [];
   const host = createRemoteHost({
     state: { instanceId: 'A', name: 'A' }, credentials: {},
-    routesOf: async () => { order.push('routes'); return []; },
+    routesOf: async () => { order.push('routes'); return [{ url: 'http://127.0.0.1:49152', channel: 'lan' }]; },
     getUpstreamPort: async () => 1, getWebPort: () => 1, getLaunchToken: () => 'token',
     getConnectionInfo: async () => undefined,
     onInvite: async (ttl) => { order.push('invite:' + ttl); },
@@ -24,6 +25,21 @@ test('生成邀请前先请求打开局域网：onInvite 在算线路之前被�
     const invite = await host.mintInvite();
     assert.ok(invite.invite.startsWith('dshcomputer://v1?data='));
     assert.deepEqual(order, ['invite:' + INVITE_TTL, 'routes']);
+  } finally { host.close(); }
+});
+
+test('没有可用线路时生成端拒绝出码，且仍先调用 onInvite', async () => {
+  const order = [];
+  const host = createRemoteHost({
+    state: { instanceId: 'A', name: 'A' }, credentials: {},
+    routesOf: async () => { order.push('routes'); return []; },
+    getUpstreamPort: async () => 1, getWebPort: () => 1, getLaunchToken: () => 'token',
+    getConnectionInfo: async () => undefined,
+    onInvite: async () => { order.push('invite'); },
+  });
+  try {
+    await assert.rejects(host.mintInvite(), { code: 'REMOTE_NO_ROUTE' });
+    assert.deepEqual(order, ['invite', 'routes']);
   } finally { host.close(); }
 });
 

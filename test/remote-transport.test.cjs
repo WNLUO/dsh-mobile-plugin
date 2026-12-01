@@ -1,4 +1,5 @@
 // 真实 HTTP/WS 响应验证加密传输边界与有证据的环境诊断。
+// 2026-12-01：补空线路邀请报 REMOTE_NO_ROUTE、与非法/版本区分的断言。
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -217,6 +218,16 @@ test('邀请版本号是数字但不等于1时报版本不兼容，非数字仍�
   const invite = { type: 'dsh-computer', instanceId: 'a', name: 'a', ticketId: c.random(16), ticket: c.random(), expiresAt: Date.now() + 1000, routes: [{ url: 'http://127.0.0.1:1/prefix', channel: 'relay' }] };
   assert.throws(() => parseInvitation({ ...invite, version: 2 }), { code: 'REMOTE_VERSION' });
   assert.throws(() => parseInvitation({ ...invite, version: '1' }), { code: 'REMOTE_INVITATION' });
+});
+
+test('邀请线路为空单独报无线路，不混成非法邀请或版本不兼容', () => {
+  const invite = { type: 'dsh-computer', version: 1, instanceId: 'a', name: 'a', ticketId: c.random(16), ticket: c.random(), expiresAt: Date.now() + 1000, routes: [] };
+  assert.throws(() => parseInvitation(invite), { code: 'REMOTE_NO_ROUTE' });
+  const encoded = `dshcomputer://v1?data=${Buffer.from(JSON.stringify(invite)).toString('base64url')}`;
+  assert.throws(() => parseInvitation(encoded), { code: 'REMOTE_NO_ROUTE' });
+  // 结构非法（哪怕线路也空）仍按邀请非法；数字版本号优先报版本不兼容。
+  assert.throws(() => parseInvitation({ ...invite, ticketId: 'bad' }), { code: 'REMOTE_INVITATION' });
+  assert.throws(() => parseInvitation({ ...invite, version: 2 }), { code: 'REMOTE_VERSION' });
 });
 
 test('配对响应版本号是数字但不等于1时报版本不兼容', async () => {

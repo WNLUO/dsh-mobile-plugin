@@ -2,6 +2,7 @@
 // 2026-11-19：回退浏览器时把「没装桌面端」和「壳没起来」分开标记，前者单独提示；新增错误码补上词条映射。
 // 2026-11-25：壳熬过宽限后才崩的，经清单轮询取一次性标记补开浏览器；正常关窗不带标记。
 // 2026-11-27：面板补回临期手动续期与停止访问，契约补 renew / stop 两条 POST（路由已在宿主侧）。
+// 2026-12-01：新增 REMOTE_NO_ROUTE 到 errorNoRoute 的文案映射。
 import { ApiError, apiGet, apiPost } from './api.ts'
 import { t } from './i18n/index.ts'
 
@@ -61,7 +62,7 @@ export function remoteErrorText(error: unknown): string {
     REMOTE_EXPIRED: 'errorExpired', REMOTE_TIMEOUT: 'errorTimeout', REMOTE_CONNECT: 'errorConnect',
     REMOTE_PROXY: 'errorProxy', REMOTE_PROXY_CONFIGURED: 'errorProxyConfigured',
     REMOTE_INTERCEPTED: 'errorIntercepted', REMOTE_HELPER_RESTARTING: 'errorHelperRestarting',
-    REMOTE_INVITATION: 'errorInvitation', REMOTE_OPEN_URL: 'invalidOpenUrl',
+    REMOTE_INVITATION: 'errorInvitation', REMOTE_NO_ROUTE: 'errorNoRoute', REMOTE_OPEN_URL: 'invalidOpenUrl',
     REMOTE_POPUP: 'popupBlocked', REMOTE_EXTERNAL_OPEN: 'externalOpenFailed',
     REMOTE_VERSION: 'errorVersion', SHELL_UNAVAILABLE: 'shellUnavailable',
     REMOTE_UNAVAILABLE: 'errorUnavailable', REMOTE_NOT_FOUND: 'errorNotFound',
