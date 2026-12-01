@@ -290,6 +290,15 @@ test('草稿的填充窗口是 250ms（底线从 16KB/s 降到 8KB/s）', async 
   }
 });
 
+// 2026-12-01：中途进入正在跑的会话，内存直播副本丢了要从本轮历史事件重建，
+// 否则开流那份 full 快照什么都不发，App 侧过程入口看不到（用户报的缺口）。
+// 重建必须走 live-steps 自己的 noteLiveEvent：key / 摘要口径与后续增量一致，
+// 同一步才不会被算两遍；且只在副本为空时做，别用历史盖掉别的流正在接的实时态。
+test('开流内存副本空时从本轮历史事件重建过程清单', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../lib/mobile/stream.js'), 'utf8');
+  assert.match(src, /if \(liveStepsOf\(ctx, sessionId\)\.length === 0\) \{[\s\S]{0,200}for \(const event of initial\.events \|\| \[\]\) noteLiveEvent\(ctx, sessionId, event, liveWriterId\)/);
+});
+
 test('过程清单帧：一步一条、开流不空发、摘要等参数齐了才带', async () => {
   // 跑着那一轮的过程清单走自制帧（`session/live-steps`）：思考从第一段推理就算一步，
   // 工具的参数齐了才拼出摘要（路径 / 命令 —— 这一行是 2026-10-29 过程清单的一部分，
