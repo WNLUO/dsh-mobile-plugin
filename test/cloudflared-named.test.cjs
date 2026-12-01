@@ -205,7 +205,7 @@ test('runner：命名隧道不传 --url，token 在 --token 参数，日志里�
     tokenOf: () => 'SUPER_SECRET_TOKEN',
     hostnameOf: () => 't.example.com',
     portOf: () => 51887,
-    ensureBin: async () => '/bin/cloudflared',
+    ensureBin: async () => ({ path: '/bin/cloudflared', version: null, source: 'cache' }),
     spawnImpl: (bin, args) => {
       spawns.push({ bin, args });
       const child = fakeChild();
@@ -217,6 +217,9 @@ test('runner：命名隧道不传 --url，token 在 --token 参数，日志里�
   await runner.start();
   await new Promise(r => setImmediate(r));
   assert.equal(spawns.length, 1);
+  // provision.ensureBinary 真实形状是 {path,...}：runner 必须取 path，spawn 的 file 不能是空串
+  assert.equal(spawns[0].bin, '/bin/cloudflared');
+  assert.ok(spawns[0].bin.length > 0);
   assert.deepEqual(spawns[0].args.slice(0, 4), ['tunnel', 'run', '--token', 'SUPER_SECRET_TOKEN']);
   assert.ok(!spawns[0].args.some(a => a === '--url' || a.startsWith('--url=')));
   // cloudflared 万一把 token 原样打进日志，对外 error 里不能出现它
@@ -230,14 +233,18 @@ test('runner：命名隧道不传 --url，token 在 --token 参数，日志里�
 test('runner：只有 Registered tunnel connection 才报对外地址，地址来自域名不是 banner', async () => {
   let address = '';
   const children = [];
+  const spawns = [];
   const runner = createNamedRunner({
     tokenOf: () => 'tok', hostnameOf: () => 't.example.com', portOf: () => 51887,
-    ensureBin: async () => '/bin/cloudflared',
-    spawnImpl: () => { const c = fakeChild(); children.push(c); return c; },
+    ensureBin: async () => ({ path: '/bin/cloudflared', version: null, source: 'cache' }),
+    spawnImpl: (bin) => { spawns.push(bin); const c = fakeChild(); children.push(c); return c; },
     onAddress: (url) => { address = url; },
   });
   await runner.start();
   await new Promise(r => setImmediate(r));
+  assert.equal(spawns.length, 1);
+  assert.equal(spawns[0], '/bin/cloudflared');
+  assert.ok(spawns[0].length > 0);
   // 假 banner 是 quick tunnel 那种随机域名——命名隧道不该从它取地址
   children[0].stdout.emit('data', 'https://random.trycloudflare.com\n');
   assert.equal(address, '');
