@@ -1,3 +1,4 @@
+// 2026-12-01：「添加地址」在局域网那栏按宿主同一判据先拦，只收裸 IPv4 且必须是检测到的候选。
 // 2026-11-28：宿主状态里的错误文案不再原样显示，外文界面收成通用失败。
 // 2026-11-28：按用户要求撤掉两张入口卡上的图标，只留标题、说明与进入提示。
 // 2026-11-28：网络配置首页改成两张大入口卡（服务商 / 自定义网络），点进去展开对应区域，顶部可返回。
@@ -272,6 +273,23 @@ export function RelayConfigDialog({
   /** 能用的局域网地址（与宿主 `advertisedCandidates` 同口径：有私网就只带私网）。 */
   const pickableAddresses = addressBook ? (addressBook.lan.length > 0 ? addressBook.lan : addressBook.public) : []
 
+  /**
+   * 能进「手机优先用这条」的地址 = 宿主自己扫出来的那两份（局域网 + 公网）。
+   *
+   * 这一栏在宿主那边只做一件事：把候选往前排（`orderCandidates` 按地址匹配，匹配不上原样
+   * 返回），**不新增地址**。`public` 末尾缀着用户手填的公网 IPv4（`interface: 'manual'`），
+   * 宿主的分栏候选里没有它，所以这里一并剔掉 —— 不然「添加地址」放行了、保存才被 400 拒掉。
+   */
+  const preferredCandidates = (addressBook ? [...addressBook.lan, ...addressBook.public] : [])
+    .filter((item) => item.interface !== 'manual')
+    .map((item) => item.address)
+
+  /** 局域网那栏只认裸 IPv4：`主机:端口` / `http://主机:端口` 都归成主机部分。 */
+  function bareLanAddress(value: string): string {
+    const host = value.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').replace(/:\d{1,5}$/, '')
+    return /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) ? host : ''
+  }
+
   // 只在开窗那一刻灌一次当前值：status 每 3 秒换一个对象，
   // 把它当依赖会让正在敲的字被轮询覆盖掉。
   useEffect(() => {
@@ -483,14 +501,27 @@ export function RelayConfigDialog({
       setAddError('')
       return
     }
+    if (addOpen === 'lan') {
+      // 与宿主 `addressSlotProblem` 同一判据：网卡上根本没有的地址（Tailscale / 运营商大内网
+      // 那种 100.64/10、或者随手敲的一条）存进去也不生效，宿主会整次拒掉保存。候选为空
+      // （端口没监听 / 局域网关）时宿主不拦，这里也不拦。
+      const address = bareLanAddress(value)
+      if (!address || (preferredCandidates.length > 0 && !preferredCandidates.includes(address))) {
+        setAddError(t('panel.address.lanUnknown'))
+        return
+      }
+      setExtraLan((prev) => (prev.includes(address) ? prev : [...prev, address]))
+      editedPreferredRef.current = true
+      setPreferredLan(address)
+      setAddOpen(null)
+      setAddDraft('')
+      setAddError('')
+      return
+    }
     if (!/^(?:https?:\/\/[^\s]+|[^\s/:?#]+:\d+)$/i.test(value)) { setAddError(t('panel.address.addInvalid')); return }
     if (addOpen === 'ipv6') {
       editedIpv6Ref.current = true
       setManualIpv6Url(value)
-    } else {
-      setExtraLan((prev) => (prev.includes(value) ? prev : [...prev, value]))
-      editedPreferredRef.current = true
-      setPreferredLan(value)
     }
     setAddOpen(null)
     setAddDraft('')

@@ -83,6 +83,11 @@ test('局域网 / IPv6 只选不手填，且能「添加地址」', () => {
   assert.match(page, /setAddOpen\('lan'\)/, '局域网能添加地址');
   assert.match(page, /setAddOpen\('ipv6'\)/, 'IPv6 能添加地址');
   assert.match(page, /extraLan/, '手动添加的局域网地址并入候选');
+  // 2026-12-01：这一栏在宿主那边只挪候选顺序、不新增地址，网卡上没有的地址保存必被 400 拒。
+  // 前端要按同一份候选先拦，并且只存裸地址（宿主按地址匹配，带端口永远匹配不上）。
+  assert.match(page, /preferredCandidates/, '局域网那栏要按宿主检测到的候选先拦');
+  assert.match(page, /preferredCandidates\.includes\(address\)/, '填的地址必须落在宿主检测到的候选里');
+  assert.match(page, /setPreferredLan\(address\)/, '存进去的要是裸地址，不是用户敲的「主机:端口」');
   const panel = read('React', 'src', 'lib', 'i18n', 'messages', 'panel.ts');
   for (const key of ['panel.address.add', 'panel.address.addInvalid']) {
     // 2026-11-26：新增土耳其语，界面语言数由 10 变 11，断言跟着抬。

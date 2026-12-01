@@ -28,3 +28,21 @@ test('常见宿主错误码都有映射，不再靠中文原文撑界面', () =>
   assert.match(api, /export function replyErrorText[\s\S]{0,400}localizedError/, '回包里的错误也要本地化');
   assert.match(api, /export function apiMessageText[\s\S]{0,120}localizedError/, '状态里的错误也要本地化');
 });
+
+/**
+ * 2026-12-01：宿主对 `/api/relay/config` 的 400 带的是能直接定位到哪一栏的中文原句
+ * （「优先的局域网地址不在这台电脑当前检测到的地址里」）。按 `bad-request` 这个码收成
+ * 「请求参数不对，请重试」会把唯一有用的信息丢掉，用户只能看到一句笼统的失败。
+ * 所以中文界面上「宿主给了中文原句」要排在错误码映射**之前**判。
+ */
+test('中文界面上宿主给的具体原因优先于错误码的通用话', () => {
+  const api = read('lib', 'api.ts');
+  const start = api.indexOf('function localizedError');
+  const body = api.slice(start, api.indexOf('export function errorText'));
+  assert.ok(start > 0 && body.length > 0, '找不到 localizedError');
+  assert.match(body, /if \(chinese && isChineseUI\(\)\) return message/, '中文原句要原样回给界面');
+  assert.ok(
+    body.indexOf('isChineseUI()') < body.indexOf('ERROR_CODES[code]'),
+    '具体原因必须在错误码映射之前判，否则又被收成一句通用失败',
+  );
+});

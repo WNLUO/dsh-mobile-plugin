@@ -1,3 +1,4 @@
+// 2026-12-01：中文界面优先显示宿主给的具体原因，不再一律收成「请求参数不对」。
 // 2026-11-30：二维码勾选预览的五类 token 与 URL 收在这里，放大弹窗与宿主 ?include= 同一套词。
 // 2026-11-28：报错按错误码/中文原文取词，外文界面不再冒宿主给的中文。
 // 2026-11-28：状态契约与配置补丁补 `ipVersionPolicy`（出站协议族：auto / ipv4-first / ipv4-only）。
@@ -1112,10 +1113,17 @@ function isChineseUI(): boolean {
 }
 
 function localizedError(message: string, code?: string): string {
-  const key = ERROR_MESSAGES[message] || (code ? ERROR_CODES[code] : undefined)
+  const key = ERROR_MESSAGES[message]
   if (key) return t(key)
+  const chinese = /[\u4e00-\u9fff]/.test(message)
+  // 中文界面上，宿主给的那句具体原因比一句笼统的「请求参数不对」有用得多：400 带回来的
+  // 常是「优先的局域网地址不在这台电脑当前检测到的地址里」这种直接点出哪一栏错了的原句，
+  // 按错误码收成通用话会把唯一能定位的信息丢掉。
+  if (chinese && isChineseUI()) return message
+  const codeKey = code ? ERROR_CODES[code] : undefined
+  if (codeKey) return t(codeKey)
   if (!message) return t('panel.net.requestFailedNoStatus')
-  if (!isChineseUI() && /[\u4e00-\u9fff]/.test(message)) return t('panel.error.unknown')
+  if (chinese) return t('panel.error.unknown')
   return message
 }
 
