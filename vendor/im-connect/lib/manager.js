@@ -1604,7 +1604,17 @@ export class ChannelManager {
             if (!selected || selected.broken)
                 return { ok: false, error: 'Agent 预设不存在或不可用' };
         }
-        const fallback = this.currentAssistant();
+        let fallback = this.currentAssistant();
+        if (!fallback?.provider || !fallback?.model) {
+            // 没配默认模型时挑目录里第一个可用项，让扫码接入开箱即用；界面后续可改。
+            try {
+                for (const provider of await this.listModelCatalog()) {
+                    if (!provider.models?.length) continue;
+                    fallback = { provider: provider.id, model: provider.models[0].id };
+                    break;
+                }
+            } catch { /* 目录不可用时维持空，下面照旧报错 */ }
+        }
         const assistant = normalizeAssistantModel({
             provider: input.provider ?? previous.assistant?.provider ?? fallback?.provider,
             model: input.model ?? previous.assistant?.model ?? fallback?.model,
@@ -1612,7 +1622,11 @@ export class ChannelManager {
         });
         if (!assistant)
             return { ok: false, error: '请选择提供商和模型' };
-        const cwd = normalizeWorkspacePath(input.cwd ?? previous.cwd ?? this.currentWorkspace());
+        let cwd = normalizeWorkspacePath(input.cwd ?? previous.cwd ?? this.currentWorkspace());
+        if (this.workspaceSaveError(cwd)) {
+            const registered = this.registeredWorkspacePaths();
+            if (registered?.length) cwd = registered[0];
+        }
         const workspaceError = this.workspaceSaveError(cwd);
         if (workspaceError)
             return { ok: false, error: workspaceError };
