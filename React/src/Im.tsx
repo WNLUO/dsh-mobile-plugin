@@ -86,7 +86,7 @@ type PairingView = {
 
 function useImState() {
   const [channels, setChannels] = useState<ChannelRow[]>([])
-  const [sessions, setSessions] = useState<Session[]>(isDemo ? SEED_SESSIONS : [])
+  const sessions = isDemo ? SEED_SESSIONS : []
   const [loading, setLoading] = useState(!isDemo)
   const [error, setError] = useState('')
 
@@ -108,11 +108,11 @@ function useImState() {
   }, [])
   useEffect(() => { void refresh() }, [refresh])
 
-  return { channels, sessions, loading, error, refresh, setChannels }
+  return { channels, sessions, loading, error, refresh }
 }
 
 export function Im() {
-  const { channels, sessions, loading, error, refresh, setChannels } = useImState()
+  const { channels, sessions, loading, error, refresh } = useImState()
   const [tab, setTab] = useState<'channels' | 'sessions'>('channels')
   const [qrChannel, setQrChannel] = useState<ChannelMeta | null>(null)
   const [pairing, setPairing] = useState<PairingView | null>(null)
