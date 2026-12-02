@@ -1,6 +1,7 @@
 // 反馈 1569：容器里 eth0 是容器内网、手机拨不进来，按「进程在容器里」整条私网清单不产出。
 // 反馈 1012：172.16/12 整段都算局域网候选，容器 / 虚拟网卡靠网卡名黑名单挡；用户已确认需求变化，旧断言照此改。
 // 反馈 1562：节点小宝 NodeBabyLink 是第三方穿透 VPN 虚拟网卡，按网卡名挡，不进局域网候选。
+// 反馈 2348：OpenWrt 的 br-lan 是真实 LAN 桥，不能再按 br- 前缀当 Docker 网桥滤掉。
 'use strict'
 
 /**
@@ -184,6 +185,27 @@ test('反馈 1012：Wi-Fi 落在 172.17/16 时局域网自动发现恢复', () =
   assert.deepEqual(publicUrls(18787, host), [])
 })
 
+test('反馈 2348：OpenWrt 的 br-lan 进候选，Docker 风格的 br-<hash> 仍被挡', () => {
+  // OpenWrt x86 软路由的标准 LAN 桥就叫 br-lan，挂着手机同 Wi-Fi 能直连的 192.168.99.1。
+  // 修复前 VIRTUAL_INTERFACE 按 br- 前缀把整块桥滤掉，lan 空、本机又没有公网地址，
+  // advertisedCandidates 因此一条可拨地址都没有：二维码报「已失效」、重扫卡配对页，
+  // 只有手填 manualLanUrl 才通。收窄判据后 br-lan 照常进清单，链路恢复。
+  const host = ifaces({
+    lo: '127.0.0.1',
+    'br-lan': '192.168.99.1',
+  })
+  assert.equal(isVirtualInterface('br-lan'), false)
+  assert.deepEqual(lanUrls(18787, host), ['http://192.168.99.1:18787'])
+  assert.deepEqual(lanCandidates(18787, host), [
+    { url: 'http://192.168.99.1:18787', interface: 'br-lan', family: 'IPv4', address: '192.168.99.1' },
+  ])
+  assert.deepEqual(advertisedCandidates(18787, host).map((c) => c.url), ['http://192.168.99.1:18787'])
+
+  // 1012 的 Docker 网桥判据没被推翻：12 位十六进制 hash 形状的 br- 仍挡在门外。
+  assert.equal(isVirtualInterface('br-4fda23006641'), true)
+  assert.deepEqual(lanUrls(18787, ifaces({ 'br-4fda23006641': '172.17.18.1' })), [])
+})
+
 test('publicInterfaces 与 lanInterfaces 共用同一套网卡黑名单与排序', () => {
   const host = ifaces({
     lo0: '127.0.0.1',
@@ -215,9 +237,10 @@ test('容器 / WAF / 虚拟网桥一律排除', () => {
   for (const name of virtual) assert.equal(isVirtualInterface(name), true, name)
 })
 
-test('物理网卡（含 macOS 互联网共享）不能被误杀', () => {
+test('物理网卡（含 macOS 互联网共享、OpenWrt br-lan）不能被误杀', () => {
   // bridge100 / ap* 是 macOS 互联网共享，确实是真实局域网，必须保留。
-  for (const name of ['en0', 'en1', 'eth0', 'enp3s0', 'ens18', 'eno1', 'wlan0', 'wl0', 'bridge100', 'ap1']) {
+  // br-lan 是 OpenWrt 的标准 LAN 桥名，挂的是手机同 Wi-Fi 能直连的地址（反馈 2348）。
+  for (const name of ['en0', 'en1', 'eth0', 'enp3s0', 'ens18', 'eno1', 'wlan0', 'wl0', 'bridge100', 'ap1', 'br-lan']) {
     assert.equal(isVirtualInterface(name), false, name)
     assert.equal(isVpnInterface(name), false, name)
   }

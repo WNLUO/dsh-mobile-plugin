@@ -1,5 +1,6 @@
 // Cloudflare 快速隧道 runner：banner 地址解析、起停状态、崩溃退避重连与用户开关标记回归。
 // 钉住进程消失的清理契约：exit 单独到也清状态撤地址重连，exit+close 幂等，spawn error 后能重新起进程。
+// 反馈 2348：快隧道必须带独立空 --config，隔离用户本机 /etc/cloudflared/config.yml 的 ingress。
 'use strict';
 
 /**
@@ -63,10 +64,11 @@ function retryClock() {
 }
 
 function harness({ port = 49906, clock = {}, onAddress, onAddressGone, ensure } = {}) {
+  const root = tempDir();
   const children = [];
   const spawns = [];
   const runner = createCloudflaredRunner({
-    root: tempDir(),
+    root,
     portOf: () => port,
     ensureBin: ensure || (async () => ({ ok: true, path: '/fake/cloudflared' })),
     spawnImpl: (binary, args) => { spawns.push({ binary, args }); const child = fakeChild(); children.push(child); return child; },
@@ -74,7 +76,7 @@ function harness({ port = 49906, clock = {}, onAddress, onAddressGone, ensure } 
     onAddressGone,
     ...clock,
   });
-  return { runner, children, spawns };
+  return { runner, children, spawns, root };
 }
 
 test('端口未就绪时不启动，status 报 waitingForPort', async () => {
@@ -98,14 +100,14 @@ test('端口未就绪时不启动，status 报 waitingForPort', async () => {
 
 test('start 起进程、从 stderr banner 解析地址、spawn 参数正确', async () => {
   const published = [];
-  const { runner, children, spawns } = harness({ onAddress: async (value, isCurrent) => { if (isCurrent()) published.push(value); } });
+  const { runner, children, spawns, root } = harness({ onAddress: async (value, isCurrent) => { if (isCurrent()) published.push(value); } });
   const st = await runner.start();
   assert.equal(st.running, false, '进程起来不等于隧道通，边缘还没连上不能说运行中');
   assert.equal(st.starting, true);
   assert.equal(st.pid, 4242);
   assert.equal(st.url, '');
   assert.equal(spawns.length, 1);
-  assert.deepEqual(spawns[0].args, ['tunnel', '--url', 'http://127.0.0.1:49906', '--no-autoupdate']);
+  assert.deepEqual(spawns[0].args, ['tunnel', '--config', path.join(root, 'config.yml'), '--url', 'http://127.0.0.1:49906', '--no-autoupdate']);
   children[0].stderr.emit('data', `${BANNER}\n`);
   assert.equal(runner.status().url, 'https://brave-lamp-trycloudflare.trycloudflare.com');
   assert.deepEqual(published, [], '只有 banner 地址、还没连上边缘：这条地址先不交出去');
@@ -118,17 +120,44 @@ test('start 起进程、从 stderr banner 解析地址、spawn 参数正确', as
 test('协议族策略 ipv4-only 时 spawn 带 --edge-ip-version 4；auto 不带', async () => {
   for (const [policy, expectEdge] of [['ipv4-only', true], ['auto', false]]) {
     const spawns = [];
+    const root = tempDir();
     const runner = createCloudflaredRunner({
-      root: tempDir(), portOf: () => 49906,
+      root, portOf: () => 49906,
       ensureBin: async () => ({ ok: true, path: '/fake/cloudflared' }),
       spawnImpl: (binary, args) => { spawns.push(args); return fakeChild(); },
       ipVersionPolicy: () => policy,
     });
     await runner.start();
-    const expected = ['tunnel', '--url', 'http://127.0.0.1:49906', '--no-autoupdate'];
+    const expected = ['tunnel', '--config', path.join(root, 'config.yml'), '--url', 'http://127.0.0.1:49906', '--no-autoupdate'];
     if (expectEdge) expected.push('--edge-ip-version', '4');
     assert.deepEqual(spawns[0], expected, `${policy} 的 spawn 参数不对`);
   }
+});
+
+test('快隧道隔离用户本机 cloudflared 配置：--config 指向插件自管空配置，--url 仍在 tunnel 层', async () => {
+  // 现场：用户已有自建命名隧道 /etc/cloudflared/config.yml（末条 http_status:404）。cloudflared
+  // 默认按 FindDefaultConfigPath() 读到它，那份 ingress 顶掉 --url，域名任意路径全 404，
+  // 但 banner 照出地址、Registered 照出现，runner 就发布了一条死链（反馈 2348）。
+  // 修法：--config 指向插件自管的空配置。cloudflared 读空文件按「没有 ingress 规则」处理，
+  // 仍用 --url 生成指向本机监听端口的单条 ingress，快隧道本身照常工作。
+  const root = tempDir();
+  const spawns = [];
+  const runner = createCloudflaredRunner({
+    root, portOf: () => 49906,
+    ensureBin: async () => ({ path: '/fake/cloudflared' }),
+    spawnImpl: (binary, args) => { spawns.push(args); return fakeChild(); },
+  });
+  await runner.start();
+  const args = spawns[0];
+  // --config 是 tunnel 层 flag：紧跟 tunnel、排在 --url 之前（与命名隧道 2343 的层级约定一致）。
+  assert.equal(args[0], 'tunnel');
+  assert.equal(args[1], '--config');
+  assert.equal(args[2], path.join(root, 'config.yml'));
+  assert.equal(args[2].startsWith(root), true, '配置必须在插件自管目录，不能是用户的 /etc/cloudflared');
+  assert.equal(fs.readFileSync(args[2], 'utf8'), '', '空配置才不带入用户的 ingress');
+  assert.deepEqual(args.slice(3), ['--url', 'http://127.0.0.1:49906', '--no-autoupdate'], '--url 与 --no-autoupdate 必须仍在且顺序正确');
+  assert.equal(args.includes('/etc/cloudflared/config.yml'), false);
+  runner.dispose();
 });
 
 test('同一 URL 只回调一次', async () => {
