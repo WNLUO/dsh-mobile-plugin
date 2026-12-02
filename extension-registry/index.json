@@ -104,17 +104,17 @@
         "tr": "NextSeat"
       },
       "description": {
-        "zh-Hans": "从手机管理已配对电脑上的临时分享房间，发送文件、提示词和本地插件包。",
-        "zh-Hant": "從手機管理已配對電腦上的臨時分享房間，傳送檔案、提示詞和本機外掛套件。",
-        "en": "Manage temporary sharing rooms on your paired computer from your phone and send files, prompts, and local plugin packages.",
-        "ja": "スマートフォンからペアリング済みのパソコンの一時共有ルームを管理し、ファイル、プロンプト、ローカルプラグインのパッケージを送信できます。",
-        "ko": "휴대폰에서 페어링된 컴퓨터의 임시 공유 방을 관리하고 파일, 프롬프트, 로컬 플러그인 패키지를 보냅니다.",
-        "de": "Verwalte temporäre Freigaberäume auf deinem gekoppelten Computer vom Handy aus und sende Dateien, Prompts und lokale Plugin-Pakete.",
-        "es": "Gestiona desde el móvil salas temporales para compartir en tu ordenador emparejado y envía archivos, prompts y paquetes de complementos locales.",
-        "fr": "Gérez depuis votre téléphone les salons de partage temporaires sur votre ordinateur associé et envoyez des fichiers, des prompts et des paquets d’extensions locales.",
-        "pt": "Gerencie pelo celular salas temporárias de compartilhamento no computador pareado e envie arquivos, prompts e pacotes de plugins locais.",
-        "ru": "Управляйте с телефона временными комнатами обмена на сопряжённом компьютере и отправляйте файлы, запросы и пакеты локальных плагинов.",
-        "tr": "Telefonunuzdan eşleştirilmiş bilgisayarınızdaki geçici paylaşım odalarını yönetin ve dosya, istem ve yerel eklenti paketleri gönderin."
+        "zh-Hans": "在手机上管理已配对电脑的邻座房间，向房间或远程收件箱发送文件、提示词卡片、技能和插件包，并申请安装技能或插件。",
+        "zh-Hant": "在手機上管理已配對電腦的鄰座房間，傳送檔案、提示詞卡片、技能和外掛套件到房間或遠端收件匣，並申請安裝技能或外掛。",
+        "en": "Manage NextSeat rooms on a paired computer, send files, prompt cards, skills, and plugin packages to a room or remote inbox, and request skill or plugin installation.",
+        "ja": "ペアリング済みのパソコンの NextSeat ルームをスマートフォンで管理し、ファイル、プロンプトカード、スキル、プラグインパッケージをルームやリモート受信箱に送ったり、スキルやプラグインのインストールを申請したりできます。",
+        "ko": "휴대폰에서 페어링된 컴퓨터의 NextSeat 방을 관리하고, 파일, 프롬프트 카드, 스킬, 플러그인 패키지를 방이나 원격 받은편지함으로 보내고, 스킬이나 플러그인 설치를 요청할 수 있습니다.",
+        "de": "Verwalte NextSeat-Räume auf einem gekoppelten Computer, sende Dateien, Prompt-Karten, Skills und Plugin-Pakete an einen Raum oder den Remote-Posteingang und beantrage die Installation von Skills oder Plugins.",
+        "es": "Gestiona las salas de NextSeat de un ordenador emparejado, envía archivos, tarjetas de prompts, habilidades y paquetes de complementos a una sala o a la bandeja de entrada remota y solicita la instalación de habilidades o complementos.",
+        "fr": "Gérez les salons NextSeat d’un ordinateur associé, envoyez des fichiers, des cartes de prompts, des compétences et des paquets d’extensions vers un salon ou la boîte de réception distante et demandez l’installation de compétences ou d’extensions.",
+        "pt": "Gerencie as salas do NextSeat em um computador pareado, envie arquivos, cartões de prompts, habilidades e pacotes de plugins para uma sala ou para a caixa de entrada remota e solicite a instalação de habilidades ou plugins.",
+        "ru": "Управляйте комнатами NextSeat на сопряжённом компьютере, отправляйте файлы, карточки промптов, навыки и пакеты плагинов в комнату или в папку входящих на удалённом компьютере и запрашивайте установку навыков или плагинов.",
+        "tr": "Eşleştirilmiş bilgisayardaki NextSeat odalarını yönetin, dosyaları, istem kartlarını, becerileri ve eklenti paketlerini bir odaya veya uzak gelen kutusuna gönderin, beceri ya da eklenti kurulumu isteyin."
       },
       "npm": "dsh-nearby",
       "category": "tools",
@@ -128,7 +128,7 @@
         "file.save"
       ],
       "added": "2026-11-30",
-      "version": "0.8.0",
+      "version": "0.10.0",
       "purpose": null,
       "ageRating": null,
       "publicUrl": null,
@@ -136,7 +136,7 @@
         {
           "slug": "dsh-nearby.nextseat",
           "name": "邻座 NextSeat",
-          "purpose": "从手机管理已配对电脑上的邻座分享房间，分享文件、提示词和本地插件包。",
+          "purpose": "在手机上管理已配对电脑的邻座房间，向房间或远程收件箱发送文件、提示词卡片、技能和插件包，并申请安装技能或插件。",
           "sourceUrl": "https://github.com/Azhu9701/dsh-nearby",
           "publicUrl": "https://ai-hub.wnluo.com/extensions/dsh-nearby.nextseat/",
           "ageRating": null,
