@@ -262,6 +262,48 @@ test('runner：只有 Registered tunnel connection 才报对外地址，地址�
   runner.dispose();
 });
 
+test('runner：进程退出按新退避签名只排一次重启，exit/close 幂等不双开进程', async () => {
+  // 捕获注入的定时器，验证退避首档与「只排一次」；不用真实 setTimeout。
+  const timers = [];
+  let seq = 1;
+  const setTimerImpl = (fn, ms) => { const t = { id: seq++, fn, ms, cleared: false }; timers.push(t); return t; };
+  const clearTimerImpl = (t) => { if (t) t.cleared = true; };
+  const spawns = [];
+  const children = [];
+  const runner = createNamedRunner({
+    tokenOf: () => 'tok', hostnameOf: () => 't.example.com', portOf: () => 51887,
+    ensureBin: async () => ({ path: '/bin/cloudflared', version: null, source: 'cache' }),
+    spawnImpl: (bin, args) => {
+      spawns.push({ bin, args });
+      const c = fakeChild();
+      children.push(c);
+      return c;
+    },
+    setTimerImpl,
+    clearTimerImpl,
+    connectTimerImpl: setTimerImpl,
+    clearConnectTimerImpl: clearTimerImpl,
+  });
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  assert.equal(spawns.length, 1);
+
+  // 进程退出：exit 与 close 都触发，旧签名在这里同步抛错、直接把宿主带崩。
+  assert.doesNotThrow(() => {
+    children[0].emit('exit');
+    children[0].emit('close');
+  });
+  const pending = timers.filter(t => !t.cleared);
+  assert.equal(pending.length, 1); // 幂等守卫：两个事件只排一个重试 timer（连接 timer 已被清理）
+  assert.equal(pending[0].ms, 1000); // 退避首档 1000ms，证明走的是新签名
+
+  // 触发那一个重试 timer：只新起一个进程，幂等守卫没有重复 spawn。
+  pending[0].fn();
+  await new Promise(r => setImmediate(r));
+  assert.equal(spawns.length, 2);
+  runner.dispose();
+});
+
 // ── wiring：状态对外只有标识、configure 两种模式都接线 ────────────────────────
 test('wiring：状态对外只报 hostname/id/url，不含任何 token', () => {
   const root = tempDir();
