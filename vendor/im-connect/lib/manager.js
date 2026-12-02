@@ -1292,6 +1292,10 @@ export class ChannelManager {
     /** 宿主已提供工作区列表时，空列表和未登记路径都不能保存。列表不可用时保持原行为。 */
     workspaceSaveError(cwd) {
         const registered = this.registeredWorkspacePaths();
+        // 未显式选工作区时用引擎默认的独立 IM 目录，它不在注册列表里，视为合法。
+        const defaultWorkspace = normalizeWorkspacePath(this.engineConfig?.cwd);
+        if (defaultWorkspace && sameWorkspacePath(defaultWorkspace, cwd || defaultWorkspace))
+            return undefined;
         if (!registered)
             return undefined;
         if (registered.length === 0)

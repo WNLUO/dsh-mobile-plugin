@@ -20,7 +20,9 @@ export const inject = [
 ];
 export const Config = Schema.object({
     stateDir: Schema.string().default(''),
-    cwd: Schema.string().default(process.cwd()),
+    // 默认落在独立的 IM 工作区，不借用 DSH 启动目录（通常是当前项目），避免 IM 对话混进项目。
+    // 用户可在 IM 里用 /workspace 切到任意已注册工作区，每次对话都能选。
+    cwd: Schema.string().default(''),
     provider: Schema.string().default(''),
     model: Schema.string().default(''),
     agentPreset: Schema.string().default('standard'),
@@ -50,8 +52,10 @@ export function apply(ctx, config) {
         ctx.logger(name).info(line);
         fileLog.append(`${stamped}\n`);
     };
+    const imWorkspace = join(stateDir, 'workspace');
+    mkdirSync(imWorkspace, { recursive: true });
     const engineConfig = {
-        cwd: config.cwd || process.cwd(),
+        cwd: config.cwd || imWorkspace,
         provider: config.provider,
         model: config.model,
         agentPreset: config.agentPreset || 'standard',
