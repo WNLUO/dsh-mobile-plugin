@@ -20,6 +20,7 @@ import { normalizeAssistantModel, normalizePermission, normalizeWorkspacePath } 
 import { KeyedSerialQueue } from './engine/keyed-queue.js';
 import { backupCorruptFileSync, writeFileAtomicSync } from './engine/atomic-file.js';
 import { sameWorkspacePath } from './engine/workspace-path.js';
+import { handlePanelApi } from './panel-api.js';
 export const API_CLIENT_HEADER = 'x-dsh-mobile-im-client';
 const MAX_API_BODY_BYTES = 1024 * 1024;
 const ACCOUNT_REMARK_LIMIT = 40;
@@ -608,6 +609,11 @@ export class ChannelManager {
             try {
                 // 路由段统一从插件前缀之后开始，身份认证只由下方入口负责。
                 const parts = ('/dsh-im-connect/api' + path).split('/').filter(Boolean);
+                if (parts[2] === 'panel' && parts.length >= 3) {
+                    const handled = await handlePanelApi(this, method, parts.slice(3), readBody, send);
+                    if (handled)
+                        return;
+                }
                 if (parts[2] === 'sidebar-entry' && parts.length === 3) {
                     if (method === 'GET' || method === 'HEAD') {
                         const location = this.getEntryLocation();
