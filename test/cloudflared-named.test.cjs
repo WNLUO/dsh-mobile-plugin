@@ -331,3 +331,30 @@ test('wiring：状态对外只报 hostname/id/url，不含任何 token', () => {
   named.stop();
   fs.rmSync(root, { recursive: true });
 });
+
+test('wiring：configure 落盘凭据后必须调 start 拉起进程，不能只 reconfigure', async () => {
+  const root = tempDir();
+  const state = {};
+  const settings = { update: async (patch) => { Object.assign(state, patch); return patch; } };
+  let capturedRunner;
+  const named = mountNamedCloudflare({
+    mount: (key, runnerOf) => { capturedRunner = runnerOf(); },
+    warn: () => {},
+    state,
+    settings,
+    portOf: () => 51887,
+    ctx: {},
+    name: 'test',
+    root,
+  });
+  // configure 经 runner 起进程；把 start/reconfigure 换成假体只记调用，避免真起进程/联网。
+  const calls = [];
+  capturedRunner.start = () => { calls.push('start'); return Promise.resolve(capturedRunner.status()); };
+  capturedRunner.reconfigure = () => { calls.push('reconfigure'); return Promise.resolve(capturedRunner.status()); };
+  await named.configure({ mode: 'token', tunnelToken: 'tok', hostname: 't.example.com', localPort: 51887 });
+  // 凭据确实落盘，证明走的是完整 configure 路径。
+  assert.equal(provision.readMeta(root).hostname, 't.example.com');
+  // stop() 已把 desired 清掉：只有 start() 会重新置 desired 并 spawn，reconfigure() 是空转。
+  assert.deepEqual(calls, ['start']);
+  fs.rmSync(root, { recursive: true });
+});
