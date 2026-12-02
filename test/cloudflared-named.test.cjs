@@ -1,5 +1,6 @@
 // Cloudflare 命名隧道核心守卫：两种凭证模式、凭据隔离、API 路径约束、runner 不泄 token。
 // 不真起进程、不联网：fetch/spawn/二进制都注入假体。
+// 另钉两件事：tunnel 层 flag 必须在 run 子命令之前；退出/Usage 错误要进 error 且 token 脱敏。
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -229,13 +230,81 @@ test('runner：命名隧道不传 --url，token 在 --token 参数，日志里�
   // provision.ensureBinary 真实形状是 {path,...}：runner 必须取 path，spawn 的 file 不能是空串
   assert.equal(spawns[0].bin, '/bin/cloudflared');
   assert.ok(spawns[0].bin.length > 0);
-  assert.deepEqual(spawns[0].args.slice(0, 4), ['tunnel', 'run', '--token', 'SUPER_SECRET_TOKEN']);
+  assert.deepEqual(spawns[0].args, ['tunnel', '--no-autoupdate', 'run', '--token', 'SUPER_SECRET_TOKEN']);
   assert.ok(!spawns[0].args.some(a => a === '--url' || a.startsWith('--url=')));
-  // cloudflared 万一把 token 原样打进日志，对外 error 里不能出现它
+  // cloudflared 万一把 token 原样打进日志，对外 error 里不能出现它，原 ERR 捕获路径仍要在
   children[0].stderr.emit('data', 'ERR something SUPER_SECRET_TOKEN leaked\n');
   const st = runner.status();
+  assert.match(st.error, /something \[redacted\] leaked/, '原有 ERR 日志捕获路径不能被替换掉');
   assert.ok(!JSON.stringify(st).includes('SUPER_SECRET_TOKEN'));
   assert.equal(st.localPort, 51887);
+  runner.dispose();
+});
+
+test('runner：--no-autoupdate / --edge-ip-version 都在 run 之前，token 只在 run 的 --token', async () => {
+  for (const policy of ['auto', 'ipv4-only']) {
+    const spawns = [];
+    const runner = createNamedRunner({
+      tokenOf: () => 'TOKEN_FROM_CONFIG',
+      hostnameOf: () => 't.example.com',
+      portOf: () => 51887,
+      ensureBin: async () => ({ path: '/bin/cloudflared', version: null, source: 'cache' }),
+      spawnImpl: (bin, args) => { spawns.push({ bin, args }); return fakeChild(); },
+      ipVersionPolicy: () => policy,
+    });
+    await runner.start();
+    await new Promise(r => setImmediate(r));
+    const args = spawns[0].args;
+    const runAt = args.indexOf('run');
+    assert.ok(runAt > 0, '必须有 run 子命令');
+    assert.deepEqual(args.slice(0, runAt), policy === 'auto'
+      ? ['tunnel', '--no-autoupdate']
+      : ['tunnel', '--no-autoupdate', '--edge-ip-version', '4'], `${policy} 的 tunnel 层 flag 位置/顺序不对`);
+    assert.deepEqual(args.slice(runAt), ['run', '--token', 'TOKEN_FROM_CONFIG'], 'token 只能在 run 层的 --token');
+    runner.dispose();
+  }
+});
+
+test('runner：stderr 的 Usage/flag 错写进 error，token 脱敏且不再显示 starting', async () => {
+  const children = [];
+  const runner = createNamedRunner({
+    tokenOf: () => 'SECRET_TOKEN_2343',
+    hostnameOf: () => 't.example.com',
+    portOf: () => 51887,
+    ensureBin: async () => ({ path: '/bin/cloudflared', version: null, source: 'cache' }),
+    spawnImpl: () => { const c = fakeChild(); children.push(c); return c; },
+  });
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  children[0].stderr.emit('data', 'Incorrect Usage: flag provided but not defined: -no-autoupdate SECRET_TOKEN_2343\n');
+  const st = runner.status();
+  assert.match(st.error, /flag provided but not defined/, 'Usage 错误必须进 error 给面板显示');
+  assert.ok(st.error.includes('[redacted]'), '错误里的 token 要脱敏');
+  assert.ok(!st.error.includes('SECRET_TOKEN_2343'));
+  assert.equal(st.starting, false);
+  runner.dispose();
+});
+
+test('runner：进程非零退出把 stderr 原因写进 error，token 脱敏', async () => {
+  const children = [];
+  const runner = createNamedRunner({
+    tokenOf: () => 'SECRET_EXIT_TOKEN',
+    hostnameOf: () => 't.example.com',
+    portOf: () => 51887,
+    ensureBin: async () => ({ path: '/bin/cloudflared', version: null, source: 'cache' }),
+    spawnImpl: () => { const c = fakeChild(); children.push(c); return c; },
+  });
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  children[0].stderr.emit('data', 'Incorrect Usage: flag provided but not defined: -no-autoupdate SECRET_EXIT_TOKEN\n');
+  // exit/close 都触发，幂等守卫不该写两份错误或排两次重试
+  children[0].emit('exit', 1);
+  children[0].emit('close', 1);
+  const st = runner.status();
+  assert.match(st.error, /退出码 1/, '非零退出要有明确原因');
+  assert.match(st.error, /flag provided but not defined/, '退出原因要带 stderr 原文');
+  assert.ok(st.error.includes('[redacted]'));
+  assert.ok(!JSON.stringify(st).includes('SECRET_EXIT_TOKEN'));
   runner.dispose();
 });
 
