@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "IM bots",
-    "description": "Connect nine messaging channels, including WeChat, Feishu and DingTalk, to local DeepSeek Harness. Maintained with the mobile plugin.",
-    "detail": "docs/DETAIL.md"
-  }
-}

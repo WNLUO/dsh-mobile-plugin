@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "IM-боты",
-    "description": "Подключает девять каналов обмена сообщениями, включая WeChat, Feishu и DingTalk, к локальному DeepSeek Harness.",
-    "detail": "docs/DETAIL.md"
-  }
-}

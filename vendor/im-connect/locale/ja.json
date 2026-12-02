@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "IM ボット",
-    "description": "WeChat、Feishu、DingTalk など9つのメッセージングチャネルをローカルの DeepSeek Harness に接続します。",
-    "detail": "docs/DETAIL.md"
-  }
-}
