@@ -1,3 +1,4 @@
+// 2026-12-02：虚拟币那块默认收起，加「注重隐私也可虚拟币」按钮展开/收起。
 // 2026-12-02：爱发电换成微信赞赏码整图，中文界面仍显示这一块，按钮本身各语言都在。
 /**
  * 「赞助」按钮，点开弹赞助窗：微信赞赏码整图 + USDT 收款二维码。
@@ -106,6 +107,8 @@ function SponsorDialog({
   // USDT 是全球通的，所以只藏这一块，赞助按钮本身各门语言都在。
   const language = usePanelLanguage()
   const showReward = language === 'zh-Hans' || language === 'zh-Hant'
+  // 虚拟币那块默认收起：进窗先看到赞赏码与这句开关，想用 USDT 再点开，免得地址与二维码占着地方。
+  const [cryptoOpen, setCryptoOpen] = useState(false)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-sm">
@@ -132,52 +135,78 @@ function SponsorDialog({
             </div>
           ) : null}
 
-          {/* 二维码：收到 180 以内，留白给下面的地址与提醒；底色必须是白的，深色主题下
-              半透明白底会让码的对比度掉下来。 */}
-          <div className="flex justify-center">
-            <img
-              src={sponsorQr}
-              alt={t('panel.links.sponsorQrAlt')}
-              className="size-44 rounded-lg border border-border-muted bg-white p-2"
-            />
-          </div>
+          {/* 虚拟币默认收起：一行开关点开才露二维码与地址。箭头写法抄 DevicesCard 的历史折叠行。 */}
+          <button
+            type="button"
+            aria-expanded={cryptoOpen}
+            className="flex w-full cursor-pointer items-center justify-center gap-2 text-xs text-foreground-muted focus-visible:outline-none"
+            onClick={() => setCryptoOpen((open) => !open)}
+          >
+            <span>{t('panel.links.sponsorCryptoToggle')}</span>
+            <svg
+              viewBox="0 0 12 12"
+              className={`size-3 shrink-0 transition-transform ${cryptoOpen ? 'rotate-90' : ''}`}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m4.5 2.5 3.5 3.5-3.5 3.5" />
+            </svg>
+          </button>
 
-          {/* 币种与网络两枚标签：比一整块「网络：Polygon」省一半高度，读起来也更快。 */}
-          <div className="flex justify-center gap-2">
-            <Chip variant="soft" size="sm">
-              USDT
-            </Chip>
-            <Chip variant="soft" size="sm">
-              Polygon
-            </Chip>
-          </div>
+          {cryptoOpen ? (
+            <>
+              {/* 二维码：收到 180 以内，留白给下面的地址与提醒；底色必须是白的，深色主题下
+                  半透明白底会让码的对比度掉下来。 */}
+              <div className="flex justify-center">
+                <img
+                  src={sponsorQr}
+                  alt={t('panel.links.sponsorQrAlt')}
+                  className="size-44 rounded-lg border border-border-muted bg-white p-2"
+                />
+              </div>
 
-          <div className="flex flex-col gap-2 rounded-lg border border-border-muted bg-background-muted p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-foreground-muted">
-                {t('panel.links.sponsorAddress')}
-              </span>
-              <CopyButton
-                value={SPONSOR_ADDRESS}
-                label={t('panel.links.sponsorCopy')}
-                copiedLabel={t('panel.links.sponsorCopied')}
-                size="sm"
-                variant="outline"
-                onCopyError={() => setCopyFailed(true)}
-                onCopy={() => setCopyFailed(false)}
-              >
-                {t('panel.links.sponsorCopy')}
-              </CopyButton>
-            </div>
-            <code className="block select-all break-all font-mono text-[11px] leading-4 text-foreground-strong">
-              {SPONSOR_ADDRESS}
-            </code>
-            {copyFailed ? (
-              <p className="text-[11px] leading-4 text-foreground-strong">
-                {t('panel.links.sponsorCopyFailed')}
-              </p>
-            ) : null}
-          </div>
+              {/* 币种与网络两枚标签：比一整块「网络：Polygon」省一半高度，读起来也更快。 */}
+              <div className="flex justify-center gap-2">
+                <Chip variant="soft" size="sm">
+                  USDT
+                </Chip>
+                <Chip variant="soft" size="sm">
+                  Polygon
+                </Chip>
+              </div>
+
+              <div className="flex flex-col gap-2 rounded-lg border border-border-muted bg-background-muted p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-foreground-muted">
+                    {t('panel.links.sponsorAddress')}
+                  </span>
+                  <CopyButton
+                    value={SPONSOR_ADDRESS}
+                    label={t('panel.links.sponsorCopy')}
+                    copiedLabel={t('panel.links.sponsorCopied')}
+                    size="sm"
+                    variant="outline"
+                    onCopyError={() => setCopyFailed(true)}
+                    onCopy={() => setCopyFailed(false)}
+                  >
+                    {t('panel.links.sponsorCopy')}
+                  </CopyButton>
+                </div>
+                <code className="block select-all break-all font-mono text-[11px] leading-4 text-foreground-strong">
+                  {SPONSOR_ADDRESS}
+                </code>
+                {copyFailed ? (
+                  <p className="text-[11px] leading-4 text-foreground-strong">
+                    {t('panel.links.sponsorCopyFailed')}
+                  </p>
+                ) : null}
+              </div>
+            </>
+          ) : null}
         </DialogBody>
 
         {/* 收尾那句单独垫在最底下，不与地址框挤在一起。 */}
