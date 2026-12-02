@@ -121,6 +121,15 @@ test('模式 B：域名已有指向别处的记录时拒绝，不建隧道不写
   assert.equal(f.calls.length, 1); // 只查了一次 DNS，没往下建
 });
 
+test('模式 B：同名 CNAME 指向另一条隧道时同样拒绝，不建隧道不写 DNS', async () => {
+  const f = fakeFetchForApi({ dns: [{ name: 't.example.com', type: 'CNAME', content: 'old-tunnel-id.cfargotunnel.com' }] });
+  await assert.rejects(
+    provision.provisionWithApi({ apiToken: 'tok', accountId: 'acct', zoneId: 'zone', hostname: 't.example.com', localPort: 51887 }, { fetchImpl: f.fetchImpl }),
+    (e) => e.code === 'CF_DNS_CONFLICT',
+  );
+  assert.equal(f.calls.length, 1); // 只查了一次 DNS，没往下建隧道/写 DNS
+});
+
 test('模式 B：API 调用只打固定官方路径，token 只在 authorization 头、不进 URL/body', async () => {
   const f = fakeFetchForApi();
   await provision.provisionWithApi({ apiToken: 'tok-secret', accountId: 'acct', zoneId: 'zone', hostname: 't.example.com', localPort: 51887 }, { fetchImpl: f.fetchImpl });
