@@ -1,3 +1,4 @@
+// 2026-12-02：畸形请求行回 400，不能把共用 handler 的三条监听一起打死（feedback 2254:6482）。
 // 2026-11-30：Windows 权限拒绝（EACCES/EPERM）也要让专属回环入口退到内核分配端口。
 // 2026-11-30：需求变为不接老配对——配对改走带票据的密文，来源对称性断言保留。
 // 2026-11-25：专属回环入口的独立端口与共用 handler。
@@ -61,7 +62,7 @@ async function hasIpv6Loopback() {
 }
 
 /** 一次请求。`host` / `family` 决定走哪个协议族，`localAddress` 决定服务端看到的来源地址。 */
-function request(port, { host = '127.0.0.1', family, localAddress, method = 'GET', path: p, headers = {}, body } = {}) {
+function request(port, { host = '127.0.0.1', family, localAddress, method = 'GET', path: p, headers = {}, body, timeout } = {}) {
   return new Promise((resolve, reject) => {
     const options = { host, port, method, path: p, headers }
     if (family) options.family = family
@@ -71,6 +72,8 @@ function request(port, { host = '127.0.0.1', family, localAddress, method = 'GET
       res.on('data', (chunk) => { data += chunk })
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: data }))
     })
+    // 畸形请求在旧实现里不回包而是抛穿进程：没有超时这条用例会挂住，而不是红。
+    if (timeout) req.setTimeout(timeout, () => req.destroy(Object.assign(new Error('request timeout'), { code: 'ETIMEDOUT' })))
     req.on('error', reject)
     if (body !== undefined) req.write(body)
     req.end()
@@ -438,5 +441,31 @@ test('专属回环入口：首选端口被权限拒绝（EACCES/EPERM）仍退�
     assert.equal(actual, kernelPort, `${code}：必须上报内核另分的实绑端口，而不是放弃返回 0`)
     assert.deepEqual(bound, [preferred, 0], `${code}：首选失败后必须再 bindIngress(0)`)
     assert.ok(logs.some(line => line.includes('改由内核另分')), `${code}：回退要留下日志`)
+  }
+})
+
+// 2026-12-02（feedback 2254:6482）：公网扫描器打来的畸形请求行曾经在 URL 解析处抛穿进程，
+// 一次扫描就打死共用 handler 的三条监听。这里钉两件事：回 400（正文不回显原始路径），
+// 以及同一条 server 之后还能正常应答 —— 顺带确认原本可解析的路径没被一起挡掉。
+test('畸形请求行回 400，且同一条 server 仍能应答正常路径', async () => {
+  const upstream = await startUpstream()
+  const { proxy, port } = await startProxy(upstream.port)
+  try {
+    const malformed = await request(port, { path: '//%2e%2e%2f%2eenv', timeout: 5000 })
+    assert.equal(malformed.status, 400, '畸形 URL 应回 400，而不是穿透成进程级异常')
+    assert.equal(malformed.body, 'bad request', '400 正文不回显原始路径')
+
+    const health = await request(port, { path: '/healthz', timeout: 5000 })
+    assert.equal(health.status, 200, '畸形请求之后同一条 server 必须照常应答')
+    assert.equal(health.body, 'ok')
+
+    // 这几条原本就解析得开，收口不能把它们一起挡掉。
+    const doubleSlash = await request(port, { path: '//evil', timeout: 5000 })
+    assert.equal(doubleSlash.status, 404, '原本可解析的 //evil 仍按未出示凭据走 404')
+    const apiHealth = await request(port, { path: '/api/mobile/v1/health', timeout: 5000 })
+    assert.equal(apiHealth.status, 200, '原本放行的健康检查不能被一起挡掉')
+  } finally {
+    proxy.stop()
+    await new Promise((resolve) => upstream.server.close(resolve))
   }
 })
