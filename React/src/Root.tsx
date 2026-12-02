@@ -15,6 +15,7 @@ import { Spinner } from '@appica/ui-react/spinner'
 import { useEffect, useState } from 'react'
 
 import { Console } from './Console.tsx'
+import { Im } from './Im.tsx'
 import { Onboarding } from './Onboarding.tsx'
 import { Remote } from './Remote.tsx'
 import { apiGet, errorText, type StatusView } from './lib/api.ts'
@@ -41,8 +42,10 @@ export function Root() {
   const forcedSettings = path.endsWith('/settings')
   /** `/api/relay/panel/remote`：远程电脑独立页（桌面端那颗电脑图标点开的那一窗）。 */
   const forcedRemote = path.endsWith('/remote')
-  /** 除强制引导 / 强制主页 / 远程电脑页之外（含根地址与 `/console`）都要先问宿主配过没有。 */
-  const needsStatus = !forcedSetup && !forcedSettings && !forcedRemote
+  /** `/api/relay/panel/im`：IM 机器人配置页，独立一屏，不经过引导判定。 */
+  const forcedIm = path.endsWith('/im')
+  /** 除强制引导 / 强制主页 / 远程电脑页 / IM 页之外（含根地址与 `/console`）都要先问宿主配过没有。 */
+  const needsStatus = !forcedSetup && !forcedSettings && !forcedRemote && !forcedIm
   /** null = 首屏状态尚未返回；请求失败时显示错误与重新载入入口。强制主页直接当作已配过。 */
   const [configured, setConfigured] = useState<boolean | null>(forcedSettings ? true : null)
   /** null = 还没问到。真 = 第一次装进正在跑的 DSH、还没完整重启：只给「请重启」拦截页。 */
@@ -111,6 +114,8 @@ export function Root() {
   }
 
   if (forcedRemote) return <Remote />
+
+  if (forcedIm) return <Im />
 
   if (forcedSetup) return entered ? <Console /> : <Onboarding onDone={() => setEntered(true)} />
 
