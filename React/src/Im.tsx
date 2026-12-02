@@ -34,6 +34,7 @@ type ChannelRow = {
 type Session = { id: string; channel: string; title: string; last: string; time: string }
 
 const API_BASE = '/api/dsh-mobile-im'
+const API_CLIENT_HEADER = 'x-dsh-mobile-im-client'
 
 const CHANNELS: ChannelMeta[] = [
   { id: 'weixin', kind: 'qr', fields: [], icon: 'W' },
@@ -60,14 +61,14 @@ const SEED_SESSIONS: Session[] = [
 const isDemo = new URLSearchParams(window.location.search).get('scene') === 'im'
 
 async function apiGet<T>(path: string): Promise<T> {
-  const res = await fetch(path, { headers: { accept: 'application/json' } })
+  const res = await fetch(path, { headers: { accept: 'application/json', [API_CLIENT_HEADER]: '1' } })
   if (!res.ok) throw new Error(String(res.status))
   return await res.json() as T
 }
 async function apiPost<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    headers: { 'content-type': 'application/json', accept: 'application/json', [API_CLIENT_HEADER]: '1' },
     body: JSON.stringify(body ?? {}),
   })
   const payload = await res.json()
@@ -89,6 +90,7 @@ function useImState() {
   const sessions = isDemo ? SEED_SESSIONS : []
   const [loading, setLoading] = useState(!isDemo)
   const [error, setError] = useState('')
+  const [cwd, setCwd] = useState('')
 
   const refresh = useCallback(async () => {
     if (isDemo) {
@@ -98,8 +100,12 @@ function useImState() {
     }
     setLoading(true); setError('')
     try {
-      const data = await apiGet<{ ok: boolean; channels?: ChannelRow[]; groups?: unknown }>(`${API_BASE}/channels`)
-      setChannels(Array.isArray(data.channels) ? data.channels : [])
+      const [list, assistant] = await Promise.all([
+        apiGet<{ ok: boolean; channels?: ChannelRow[] }>(`${API_BASE}/channels`),
+        apiGet<{ ok: boolean; cwd?: string }>(`${API_BASE}/assistant`),
+      ])
+      setChannels(Array.isArray(list.channels) ? list.channels : [])
+      if (assistant.cwd) setCwd(assistant.cwd)
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e))
     } finally {
@@ -108,11 +114,11 @@ function useImState() {
   }, [])
   useEffect(() => { void refresh() }, [refresh])
 
-  return { channels, sessions, loading, error, refresh }
+  return { channels, sessions, loading, error, refresh, cwd }
 }
 
 export function Im() {
-  const { channels, sessions, loading, error, refresh } = useImState()
+  const { channels, sessions, loading, error, refresh, cwd } = useImState()
   const [tab, setTab] = useState<'channels' | 'sessions'>('channels')
   const [qrChannel, setQrChannel] = useState<ChannelMeta | null>(null)
   const [pairing, setPairing] = useState<PairingView | null>(null)
@@ -131,7 +137,7 @@ export function Im() {
     stopPoll()
     pollRef.current = window.setInterval(async () => {
       try {
-        const data = await apiGet<{ ok: boolean; pairing: PairingView }>(`${API_BASE}/${id}/qr/status`)
+        const data = await apiGet<{ ok: boolean; pairing: PairingView }>(`${API_BASE}/channels/${id}/qr/status`)
         setPairing(data.pairing)
         if (data.pairing?.status === 'success' || data.pairing?.status === 'failed') {
           stopPoll()
@@ -157,18 +163,18 @@ export function Im() {
       return
     }
     try {
-      const data = await apiPost<{ ok: boolean; pairing: PairingView }>(`${API_BASE}/${meta.id}/qr/start`, {})
+      const data = await apiPost<{ ok: boolean; pairing: PairingView }>(`${API_BASE}/channels/${meta.id}/qr/start`, { settings: cwd ? { cwd } : {} })
       setPairing(data.pairing); setQrBusy(false)
       pollQr(meta.id)
     } catch (e) {
       setPairing({ status: 'failed', error: String(e instanceof Error ? e.message : e) }); setQrBusy(false)
     }
-  }, [pollQr])
+  }, [pollQr, cwd])
 
   const closeQr = useCallback(() => {
     stopPoll()
     if (qrChannel && !isDemo && pairing?.status === 'waiting') {
-      void apiPost(`${API_BASE}/${qrChannel.id}/qr/cancel`, {}).catch(() => {})
+      void apiPost(`${API_BASE}/channels/${qrChannel.id}/qr/cancel`, {}).catch(() => {})
     }
     setQrChannel(null); setPairing(null)
   }, [stopPoll, qrChannel, pairing])
@@ -185,7 +191,7 @@ export function Im() {
     const config: Record<string, string> = {}
     for (const f of formChannel.fields) if (formValues[f.key]?.trim()) config[f.key] = formValues[f.key].trim()
     try {
-      await apiPost(`${API_BASE}/${formChannel.id}/connect`, { config })
+      await apiPost(`${API_BASE}/channels/${formChannel.id}/connect`, { config })
       setFormChannel(null); void refresh()
     } catch (e) {
       setFormError(String(e instanceof Error ? e.message : e))

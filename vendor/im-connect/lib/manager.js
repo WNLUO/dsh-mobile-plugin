@@ -744,12 +744,19 @@ export class ChannelManager {
                     const body = await readBody();
                     if (action === 'start') {
                         const incoming = body.settings;
-                        const workspaceError = this.workspaceSaveError(normalizeWorkspacePath(incoming?.cwd));
+                        // 扫码绑定用已注册的第一个工作区作默认，省去前端必须先选工作区；
+                        // 显式传了合法 cwd 时仍按调用方选择。
+                        let cwd = normalizeWorkspacePath(incoming?.cwd);
+                        if (this.workspaceSaveError(cwd)) {
+                            const registered = this.registeredWorkspacePaths();
+                            if (registered?.length) cwd = registered[0];
+                        }
+                        const workspaceError = this.workspaceSaveError(cwd);
                         if (workspaceError) {
                             send(400, { ok: false, error: workspaceError });
                             return;
                         }
-                        const pairing = await this.pairing.start(id, pairingSettings(incoming));
+                        const pairing = await this.pairing.start(id, pairingSettings({ ...incoming, cwd }));
                         send(pairing.status === 'failed' ? 400 : 200, { ok: pairing.status !== 'failed', pairing, error: pairing.error });
                         return;
                     }
@@ -873,34 +880,33 @@ export class ChannelManager {
         const dispose = webServer.register({
             kind: 'prefix',
             path: basePath,
-            auth: 'required',
+            // 与移动端面板控制面同档：本机面板页 localOnly 可开，这组接口也只做来源/跨站校验，
+            // 不依赖 DSH 登录 cookie —— 否则浏览器直开本机面板页时页面里的 fetch 会全部 401。
+            // 防跨站由 handler 内的本机 Host/Origin 判定 + validateApiMutation（自定义头）承担。
+            auth: 'anonymous',
             handler: async (req, res, peer) => {
                 try {
-                    // 动态读取活动服务，并保留 requestRejection 的 this 绑定；兼容 0.2.3+ 的 connection.admit 模式。
-                    let rejection;
-                    if (!peer) {
-                        const connection = (typeof ctx.get === 'function' ? ctx.get('connection') : undefined);
-                        if (!connection || (typeof connection.requestRejection !== 'function' && typeof connection.admit !== 'function')) {
-                            send(res, 503, { ok: false, error: '宿主认证服务尚未就绪或版本不支持；请稍后重试或升级宿主。 / Retry or upgrade DSH to enable authenticated management.' });
+                    // 本机面板口径：只挡跨站/代理转发，不依赖 DSH 登录 cookie。
+                    // 浏览器直开本机面板页时没有登录态，若走 connection.requestRejection 会一律 401，
+                    // 于是页面里的 fetch 全挂。这里按 Host/Origin 判本机来源，写操作另有自定义头防跨站。
+                    try {
+                        const host = String(req.headers?.host ?? '');
+                        const origin = String(req.headers?.origin ?? '');
+                        const isLocalHost = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host);
+                        const via = req.headers?.['x-forwarded-for'] || req.headers?.['x-real-ip'];
+                        if (!isLocalHost || via) {
+                            send(res, 403, { ok: false, error: '宿主拒绝此 Host 或跨站请求 / Host or cross-site request forbidden' });
                             return;
                         }
-                        if (typeof connection.requestRejection === 'function') {
-                            rejection = connection.requestRejection(req);
-                        }
-                        else if (typeof connection.admit === 'function') {
-                            try {
-                                const admission = connection.admit(req);
-                                if (admission && typeof admission === 'object' && 'rejection' in admission) {
-                                    rejection = admission.rejection;
-                                }
-                            }
-                            catch {
-                                // 如果 connection.admit 抛出内部子服务注入异常，在有 WebServer 保护下不阻断
+                        if (origin) {
+                            const u = new URL(origin);
+                            if (!/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(u.hostname)) {
+                                send(res, 403, { ok: false, error: '宿主拒绝此 Host 或跨站请求 / Host or cross-site request forbidden' });
+                                return;
                             }
                         }
-                    }
-                    if (rejection !== undefined) {
-                        send(res, rejection, { ok: false, error: rejection === 401 ? '请先登录 DSH / Sign in to DSH first' : '宿主拒绝此 Host 或跨站请求 / Host or cross-site request forbidden' });
+                    } catch {
+                        send(res, 403, { ok: false, error: '宿主拒绝此 Host 或跨站请求 / Host or cross-site request forbidden' });
                         return;
                     }
                     const requestError = validateApiMutation(req);
