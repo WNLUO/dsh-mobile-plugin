@@ -1,0 +1,45 @@
+{
+  "name": "dsh-mobile-im",
+  "version": "0.1.0",
+  "description": "IM 渠道接入核心（vendored from @michengai/dsh-im-connect, Apache-2.0），由 dsh-mobile-plugin 自带并维护，供移动端 IM 配置页使用。",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "icon": "./icon.svg",
+  "files": [
+    "lib",
+    "locale",
+    "docs",
+    "cordis.patch.yml",
+    "icon.svg",
+    "LICENSE"
+  ],
+  "license": "Apache-2.0",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.36.0",
+    "@tencent-connect/qqbot-connector": "^1.2.0",
+    "@wecom/aibot-node-sdk": "^1.0.7",
+    "dingtalk-stream": "^2.1.4",
+    "qrcode": "^1.5.4",
+    "undici": "^6.29.1"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

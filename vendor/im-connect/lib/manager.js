@@ -20,7 +20,7 @@ import { normalizeAssistantModel, normalizePermission, normalizeWorkspacePath } 
 import { KeyedSerialQueue } from './engine/keyed-queue.js';
 import { backupCorruptFileSync, writeFileAtomicSync } from './engine/atomic-file.js';
 import { sameWorkspacePath } from './engine/workspace-path.js';
-export const API_CLIENT_HEADER = 'x-dsh-im-connect-client';
+export const API_CLIENT_HEADER = 'x-dsh-mobile-im-client';
 const MAX_API_BODY_BYTES = 1024 * 1024;
 const ACCOUNT_REMARK_LIMIT = 40;
 const PROXY_SUPPORTED_PLATFORMS = new Set(['telegram', 'discord']);
@@ -869,7 +869,7 @@ export class ChannelManager {
                 send(500, { ok: false, error: '操作失败，请查看本机日志' });
             }
         };
-        const basePath = '/api/michengai/dsh-im-connect';
+        const basePath = '/api/dsh-mobile-im';
         const dispose = webServer.register({
             kind: 'prefix',
             path: basePath,
@@ -923,7 +923,7 @@ export class ChannelManager {
         });
         if (typeof dispose === 'function')
             this.apiDisposers.push(dispose);
-        this.log('[manager] API 已注册 /api/michengai/dsh-im-connect');
+        this.log('[manager] API 已注册 /api/dsh-mobile-im');
     }
     disposeApi() {
         this.disposed = true;

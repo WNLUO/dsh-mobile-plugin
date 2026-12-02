@@ -1,0 +1,5 @@
+# 把 IM 核心作为独立 fiber 插进 profile。
+# 插件内部 fiber 名见 lib/index.js 的 `name = 'dsh-mobile-im'`。
+- insert:
+    - id: dsh-mobile-im
+      name: 'dsh-mobile-im'

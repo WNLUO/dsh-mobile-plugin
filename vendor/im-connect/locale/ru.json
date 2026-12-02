@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "IM Connect",
-    "description": "Подключайте популярные платформы обмена сообщениями к локальным агентам DeepSeek Harness.",
-    "detail": "README.ru.md"
+    "title": "IM-боты",
+    "description": "Подключает девять каналов обмена сообщениями, включая WeChat, Feishu и DingTalk, к локальному DeepSeek Harness.",
+    "detail": "docs/DETAIL.md"
   }
 }

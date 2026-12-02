@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "IM Connect",
-    "description": "将主流即时通讯平台接入本机 DeepSeek Harness。",
-    "detail": "README.zh-CN.md"
+    "title": "IM 机器人",
+    "description": "把微信、飞书、钉钉等九个即时通讯渠道接入本机 DeepSeek Harness，由移动端插件自带维护。",
+    "detail": "docs/DETAIL.md"
   }
 }

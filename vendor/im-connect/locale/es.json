@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "IM Connect",
-    "description": "Conecte las principales plataformas de mensajería a los agentes locales de DeepSeek Harness.",
-    "detail": "README.es.md"
+    "title": "Bots de IM",
+    "description": "Conecta nueve canales de mensajería, incluidos WeChat, Feishu y DingTalk, con DeepSeek Harness local.",
+    "detail": "docs/DETAIL.md"
   }
 }
