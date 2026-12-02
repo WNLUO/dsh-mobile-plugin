@@ -1,3 +1,4 @@
+// 2026-12-02：弹窗内容区限高可滚，展开虚拟币后底部地址不再被裁掉。
 // 2026-12-02：虚拟币那块默认收起，加「注重隐私也可虚拟币」按钮展开/收起。
 // 2026-12-02：爱发电换成微信赞赏码整图，中文界面仍显示这一块，按钮本身各语言都在。
 /**
@@ -117,7 +118,7 @@ function SponsorDialog({
           <DialogDescription>{t('panel.links.sponsorIntro')}</DialogDescription>
         </DialogHeader>
 
-        <DialogBody className="flex flex-col gap-4">
+        <DialogBody className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto">
           {showReward ? (
             /* 赞赏码在最上面：进窗第一眼就看到还能这样支持一下，不用等看完收款码。
                整张图直接用，连图上的文案与署名一起展示；白底保留，深色主题下码的对比度才不会掉。 */
