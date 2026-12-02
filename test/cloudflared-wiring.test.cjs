@@ -322,6 +322,11 @@ test('别的线路判据：助手就绪但没拿到落点不算线路，真有�
   assert.equal(p2pRouteReady({ ...P2P_IDLE, active: true }), true, '真在转发仍算别的线路');
   assert.equal(p2pRouteReady({ ...P2P_IDLE, url: 'http://10.99.0.1:48950' }), true, '拿到隧道地址仍算别的线路');
   assert.equal(p2pRouteReady({ ...P2P_IDLE, url: 'http://10.99.0.1:48950', ready: false }), false);
+  // 反馈 2277:6579：path=failed（nat-blocked）时 url 可能是 TUN 本地地址，看着非空但手机拨不进来，
+  // 和「没拿到落点」一样是退化态，不能挡住兜底自动起步。active 为真也不信 failed。
+  assert.equal(p2pRouteReady({ ...P2P_IDLE, path: 'failed', url: 'http://10.99.0.1:48950' }), false, '打洞失败的 TUN 地址不算别的线路');
+  assert.equal(p2pRouteReady({ ...P2P_IDLE, path: 'failed', active: true }), false, 'path=failed 即便在转发也不算线路');
+  assert.equal(p2pRouteReady({ ...P2P_IDLE, path: 'punching', url: 'http://10.99.0.1:48950' }), true, '打洞进行中仍算进行态，不按终态失败排除');
   assert.equal(p2pRouteReady(null), false);
 });
 
