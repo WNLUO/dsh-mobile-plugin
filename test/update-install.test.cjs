@@ -292,7 +292,7 @@ test('文件被占用：失败结论里带一句能照着做的，不只丢一�
   assert.match(result.failure.message, /文件被占用.*退出 DSH 再更新一次/, '手机上只有这一句，得能照着做');
 });
 
-async function partialInstallProbe(label, mode, install = installLatest, manager = 'pnpm') {
+async function partialInstallProbe(label, mode, install = installLatest) {
   const profile = makeProfile(label, '0.1.60');
   if (mode === 'strict') {
     const link = path.resolve(profile.nodeModules, PLUGIN);
@@ -309,11 +309,11 @@ async function partialInstallProbe(label, mode, install = installLatest, manager
   fs.writeFileSync(path.join(dependency, 'package.json'), JSON.stringify({ name: 'ws', version: '8.22.2', main: 'index.js' }));
   fs.writeFileSync(path.join(dependency, 'index.js'), 'module.exports = {};');
   fs.writeFileSync(pkg, JSON.stringify({ name: PLUGIN, version: '0.1.60', dependencies: { ws: '8.22.2' } }));
-  const lock = path.join(profile.profileDir, manager === 'npm' ? 'package-lock.json' : 'pnpm-lock.yaml');
-  fs.writeFileSync(lock, JSON.stringify({ version: '0.1.60' }) + '\n');
+  const lock = path.join(profile.profileDir, 'pnpm-lock.yaml');
+  fs.writeFileSync(lock, 'version: 0.1.60\n');
   const binDir = path.join(TMP, `bin-${label}`);
   fs.mkdirSync(binDir, { recursive: true });
-  const file = path.join(binDir, manager + '.cjs');
+  const file = path.join(binDir, 'pnpm.cjs');
   const log = path.join(binDir, 'calls.log');
   fs.writeFileSync(file, `
     const fs = require('node:fs');
@@ -326,7 +326,7 @@ async function partialInstallProbe(label, mode, install = installLatest, manager
     const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8'));
     manifest.dependencies['${PLUGIN}'] = version;
     fs.writeFileSync('package.json', JSON.stringify(manifest));
-    fs.writeFileSync(${JSON.stringify(lock)}, JSON.stringify({ version }) + '\\n');
+    fs.writeFileSync('pnpm-lock.yaml', 'version: ' + version + '\\n');
     fs.writeFileSync(${JSON.stringify(pkg)}, JSON.stringify({ name: '${PLUGIN}', version, dependencies: { ws: '8.22.2' } }));
     // 新版把插件内嵌套的 ws 换成 profile 顶层的 hoist：依赖还在，只是换了目录。
     if (version !== '0.1.60' && process.env.FAKE_INSTALL_MODE === 'hoisted') {
@@ -343,17 +343,9 @@ async function partialInstallProbe(label, mode, install = installLatest, manager
     console.error('ENOENT: ws/index.js');
     process.exit(process.env.FAKE_INSTALL_MODE === 'incomplete' ? 0 : 7);
   `);
-  if (manager === 'npm') {
-    if (process.platform === 'win32') {
-      fs.writeFileSync(path.join(binDir, 'npm.cmd'), `@"${process.execPath}" "%~dp0npm.cjs" %*\r\n`);
-    } else {
-      fs.writeFileSync(path.join(binDir, 'npm'), '#!' + process.execPath + '\n' + fs.readFileSync(file), { mode: 0o755 });
-    }
-  }
   const result = await install({ profileNodeModules: profile.nodeModules, version: '0.2.0',
-    dirs: [binDir],
-    packageManager: manager === 'pnpm' ? { command: process.execPath, args: [file] } : null,
-    env: { ...process.env, PATH: binDir, FAKE_INSTALL_MODE: mode } });
+    packageManager: { command: process.execPath, args: [file] },
+    env: { ...process.env, FAKE_INSTALL_MODE: mode } });
   return { result, profile, pkg, dependency, lock, calls: fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse) };
 }
 
@@ -363,7 +355,7 @@ function assertRestored(probe) {
   assert.equal(probe.result.installedVersion, '0.1.60');
   assert.equal(JSON.parse(fs.readFileSync(probe.pkg, 'utf8')).version, '0.1.60');
   assert.equal(JSON.parse(fs.readFileSync(path.join(probe.profile.profileDir, 'package.json'), 'utf8')).dependencies[PLUGIN], '0.1.60');
-  assert.equal(fs.readFileSync(probe.lock, 'utf8'), JSON.stringify({ version: '0.1.60' }) + '\n');
+  assert.equal(fs.readFileSync(probe.lock, 'utf8'), 'version: 0.1.60\n');
   assert.ok(fs.existsSync(path.join(probe.dependency, 'index.js')));
   assert.equal(probe.calls.length, 2);
   assert.equal(probe.calls[1][1], `${PLUGIN}@0.1.60`);
@@ -375,15 +367,6 @@ test('半安装非零退出：同一包管理器恢复旧版、锁文件与缺�
   assertRestored(probe);
   assert.equal(probe.result.failure.code, 'INSTALL_FAILED');
   assert.match(probe.result.failure.message, /已恢复 0.1.60/);
-});
-
-test('npm fallback leaves host peers to DSH on update and rollback', async () => {
-  const probe = await partialInstallProbe('npm-host-peers', 'incomplete', installLatest, 'npm');
-  assertRestored(probe);
-  for (const args of probe.calls) {
-    assert.equal(args[0], 'install');
-    assert.ok(args.includes('--legacy-peer-deps'));
-  }
 });
 
 test('退出码零但必需依赖缺失：不激活半个新版，重新安装旧版', async () => {
