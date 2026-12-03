@@ -1,9 +1,11 @@
+// 2026-12-03：新增自助解绑界线用例——旧凭据撤销不误伤重配后新签的同设备凭据。
 // 2026-11-30：需求变为不接老权限缺省——fixture 显式发放全权，空权限设备仍在 mux 握手阶段被拒。
 // 真实升级连接覆盖连续换号后的吊销、回执排空与实例隔离。
 'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -148,6 +150,32 @@ test('自助解绑经真实mux收到完整回执，随后关闭同设备preview/
     assert.equal(f.closedCounts[0], 3, 'SSE、preview、mux各计一次');
     assert.equal(other.ws.readyState, WebSocket.OPEN);
     assert.equal(store.lookup(f.other.credential, f.otherId).revokedAt, undefined);
+  } finally { await f.close(); }
+});
+
+// 2026-12-03：同一台删完立刻重配时，迟到的旧撤销只收旧绑定；新凭据必须还能查到且仍然有效。
+test('自助解绑只作废旧凭据及更早的绑定，重配后新签的同设备凭据仍有效', async () => {
+  const f = await fixture();
+  // 在出示的那枚之后又签一枚。直接把签发时刻拨开，避免两次 issue 落在同一毫秒让界线失去意义。
+  const fresh = store.issue(f.instanceId, { deviceId: 'same-phone' }, '', undefined, { permissions: permissionsForTier('full') });
+  const hashOf = (issued) => crypto.createHash('sha256').update(issued.credential).digest('hex');
+  const credentialFile = process.env.DEVICE_CREDENTIALS_FILE;
+  const records = JSON.parse(fs.readFileSync(credentialFile, 'utf8'));
+  const oldAt = records.find((r) => r.hash === hashOf(f.first)).createdAt;
+  records.find((r) => r.hash === hashOf(fresh)).createdAt = oldAt + 1000;
+  fs.writeFileSync(credentialFile, JSON.stringify(records, null, 2));
+  store.refresh();
+  try {
+    assert.equal(store.lookup(fresh.credential, f.instanceId).createdAt, oldAt + 1000);
+    const body = await f.request('/api/mobile/v1/device-credential/revoke', {}, f.first.credential);
+    assert.equal(body.ok, true);
+    assert.equal(body.revoked, true);
+    assert.equal(body.count, 1, '回执 count 只算旧的那条，重配后的新凭据不算');
+    assert.ok(store.lookup(f.first.credential, f.instanceId).revokedAt, '出示的旧凭据已吊销');
+    assert.equal(store.lookup(fresh.credential, f.instanceId).revokedAt, undefined, '新签的没被这次迟到撤销带走');
+    assert.ok(store.find(fresh.credential, f.instanceId), '新凭据仍然有效');
+    assert.ok(store.find(f.second.credential, f.instanceId), '另一台设备不受影响');
+    assert.equal(store.lookup(f.other.credential, f.otherId).revokedAt, undefined, '另一实例不受影响');
   } finally { await f.close(); }
 });
 

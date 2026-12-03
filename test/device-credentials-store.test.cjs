@@ -1,3 +1,4 @@
+// 2026-12-03：新增 revokeDeviceUpTo 单测——只吊销签发时刻及以前的旧绑定，upTo=0 回退到整台吊销。
 'use strict';
 
 /**
@@ -93,6 +94,53 @@ test('单台吊销：按 deviceId 吊销它名下所有仍有效的记录', () =
   assert.equal(credentials.find(a.credential, INSTANCE), null)
   assert.equal(credentials.find(b.credential, INSTANCE), null)
   assert.ok(credentials.find(c.credential, INSTANCE), '别的设备不受影响')
+})
+
+// 2026-12-03：迟到的自助解绑不能带走重配后新签的那枚，界线就是出示凭据的 createdAt。
+test('revokeDeviceUpTo：只吊销不晚于给定签发时刻的活记录，别的设备与实例不动', () => {
+  reset();
+  credentials.setReadOnly(false)
+  const old = credentials.issue(INSTANCE, { deviceId: 'upgrade' }, '')
+  const mid = credentials.issue(INSTANCE, { deviceId: 'upgrade' }, '')
+  const fresh = credentials.issue(INSTANCE, { deviceId: 'upgrade' }, '')
+  const sibling = credentials.issue(INSTANCE, { deviceId: 'other-device' }, '')
+  const otherInstance = credentials.issue('other-instance', { deviceId: 'upgrade' }, '')
+  // 把三次签发时刻拨开，避免同毫秒 issue 让界线失去意义（沿用上面「直接改盘再重读」的写法）。
+  const hashOf = (issued) => crypto.createHash('sha256').update(issued.credential).digest('hex')
+  const records = raw()
+  for (const [issued, createdAt] of [[old, 1000], [mid, 2000], [fresh, 3000]]) {
+    records.find((record) => record.hash === hashOf(issued)).createdAt = createdAt
+  }
+  fs.writeFileSync(FILE, JSON.stringify(records))
+  credentials.refresh()
+  const cutoff = credentials.lookup(mid.credential, INSTANCE).createdAt
+  assert.equal(cutoff, 2000)
+  assert.equal(credentials.revokeDeviceUpTo(INSTANCE, 'upgrade', cutoff), 2, '旧的那条与界线那条都收，更晚的不算')
+  assert.equal(credentials.find(old.credential, INSTANCE), null)
+  assert.equal(credentials.find(mid.credential, INSTANCE), null)
+  assert.ok(credentials.find(fresh.credential, INSTANCE), '界线之后签的那枚仍然有效')
+  assert.ok(credentials.find(sibling.credential, INSTANCE), '别的设备不受影响')
+  assert.ok(credentials.find(otherInstance.credential, 'other-instance'), '别的实例不受影响')
+  assert.equal(credentials.revokeDeviceUpTo(INSTANCE, 'upgrade', cutoff), 0, '重复调用不重复计数')
+})
+
+test('revokeDeviceUpTo：upTo 缺失或 <=0 回退到整台吊销（与 revokeDevice 同形状）', () => {
+  reset();
+  credentials.setReadOnly(false)
+  const a = credentials.issue(INSTANCE, { deviceId: 'fallback' }, '')
+  const b = credentials.issue(INSTANCE, { deviceId: 'fallback' }, '')
+  const other = credentials.issue(INSTANCE, { deviceId: 'elsewhere' }, '')
+  assert.equal(credentials.revokeDeviceUpTo(INSTANCE, 'fallback', 0), 2, 'upTo=0 必须与整台吊销同一形状')
+  assert.equal(credentials.find(a.credential, INSTANCE), null)
+  assert.equal(credentials.find(b.credential, INSTANCE), null)
+  assert.ok(credentials.find(other.credential, INSTANCE), '别的设备不受影响')
+  // 不传、负数同样回退。
+  const c = credentials.issue(INSTANCE, { deviceId: 'fallback' }, '')
+  assert.equal(credentials.revokeDeviceUpTo(INSTANCE, 'fallback'), 1, '不传 upTo 也回退')
+  assert.equal(credentials.find(c.credential, INSTANCE), null)
+  const d = credentials.issue(INSTANCE, { deviceId: 'fallback' }, '')
+  assert.equal(credentials.revokeDeviceUpTo(INSTANCE, 'fallback', -1), 1, '负数也回退')
+  assert.equal(credentials.find(d.credential, INSTANCE), null)
 })
 
 test('按 keyId 找设备密钥：吊销后不认，也不能被更老的记录复活', () => {

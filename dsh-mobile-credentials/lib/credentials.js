@@ -1,3 +1,4 @@
+// 2026-12-03：新增 revokeDeviceUpTo，手机自助解绑只吊销不晚于出示凭据签发时刻的旧绑定，给重配后的新凭据留活路。
 // 2026-11-30：凭据记录新增 lastInteractionAt（按设备的最后一次真实操作），写盘沿用 touch 的节流。
 // 2026-11-30：需求变为不接老权限缺省——缺权限位的老记录加载时补成显式全权并落盘。
 // 2026-11-29：不再记录局域网发现能力。
@@ -494,6 +495,36 @@ function revokeDevice(instanceId, deviceId) {
   return count;
 }
 
+/**
+ * 手机自助解绑：只吊销同一实例、同一 deviceId、签发时刻不晚于 `upToCreatedAt` 的活记录。
+ *
+ * 出示的那枚凭据是「点删除设备」那一刻手机手上最新的一枚；删完立刻重配同一台电脑时新签的
+ * 那枚 `createdAt` 更晚，按整台吊销会把它一起废掉 —— 面板显示已解绑，新凭据却当场验不过。
+ * 界线画在出示凭据的签发时刻：之前的一概收掉（同一台重配几次留下的旧绑定都算），之后的一概
+ * 不碰。只认记录上已有的 `createdAt`，不往记录里加字段。
+ *
+ * `upToCreatedAt` 缺失或 <= 0 时与 `revokeDevice` 等价，老调用方与面板那条整台吊销不用改。
+ * load / prune / save / 只读副本沿用同一套口径。
+ *
+ * @returns {number} 吊销了几条
+ */
+function revokeDeviceUpTo(instanceId, deviceId, upToCreatedAt) {
+  load();
+  const now = Date.now();
+  const cutoff = Number(upToCreatedAt);
+  const bounded = Number.isFinite(cutoff) && cutoff > 0;
+  let count = 0;
+  for (const record of records) {
+    if (record.instanceId !== instanceId || record.deviceId !== deviceId || record.revokedAt) continue;
+    // 没有 / 坏掉的 createdAt 当 0（最早），落在线内；只挡住真正更晚签的那几条。
+    if (bounded && (Number(record.createdAt) || 0) > cutoff) continue;
+    record.revokedAt = now;
+    count += 1;
+  }
+  if (count && !readOnly) { prune(now); save(); }
+  return count;
+}
+
 /** 吊销本实例的全部记录。轮换 `lanSecret` 另算，那一刀专杀旧 HMAC。 */
 function revokeAllByInstance(instanceId) {
   load();
@@ -876,6 +907,7 @@ module.exports = {
   activeDigests,
   revoke,
   revokeDevice,
+  revokeDeviceUpTo,
   revokeAllByInstance,
   reassignInstance,
   resetForTest,
