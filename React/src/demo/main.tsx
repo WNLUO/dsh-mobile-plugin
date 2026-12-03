@@ -5,6 +5,7 @@
  * 顺序不能反：`installDemoHost()` 必须在任何模块发出第一个请求之前跑完，所以它放在
  * 全部 import 之后的第一句（ESM 的 import 只做模块求值，真正的请求都发生在 React 挂载之后）。
  * 这一页只由开发服务器加载（`React/demo.html`），正式产物不含它。
+ * 2026-12-03：全局公告弹窗挂这一层，与正式入口共用一份，进页面即弹。
  */
 import { ToastProvider, Toaster } from '@appica/ui-react/toast'
 import { StrictMode, useEffect, useState } from 'react'
@@ -14,6 +15,7 @@ import { Console } from '../Console.tsx'
 import { Im } from '../Im.tsx'
 import { Onboarding } from '../Onboarding.tsx'
 import { Shell } from '../Shell.tsx'
+import { NoticeDialog } from '../components/NoticeDialog.tsx'
 import { usePanelLanguage } from '../lib/i18n/use-language.ts'
 import { watchShellTheme } from '../lib/shell-theme.ts'
 import { installDemoHost } from './host.ts'
@@ -83,6 +85,7 @@ function Demo() {
   return (
     <>
       <Scene />
+      <NoticeDialog />
       <Toaster position="top-right" />
     </>
   )
