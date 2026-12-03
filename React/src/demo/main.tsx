@@ -1,4 +1,5 @@
 /**
+ * 2026-12-03：撤掉群码入口，顶栏这一排只剩 Star 与赞助两颗。
  * 演示版的入口：与正式入口（`src/main.tsx`）逐行对应，唯一多出来的一件事是**先把假宿主装上**。
  *
  * 顺序不能反：`installDemoHost()` 必须在任何模块发出第一个请求之前跑完，所以它放在
@@ -41,7 +42,7 @@ function Scene() {
   if (scene === 'im') return <ImScene />
   // 控制台那一幕要连**主题跟随**一起画：外壳在正式页里负责这件事（见 `Shell.tsx`），
   // 而演示版绕过了外壳直接渲染组件，所以自己补上 —— 否则日夜按钮「按了会变、刷新又回去」。
-  // Star / 赞助 / 交流群三颗 2026-11-17 已进 Console 顶栏，这里不再单独挂。
+  // Star / 赞助两颗 2026-11-17 已进 Console 顶栏，这里不再单独挂。
   if (scene === 'console' || scene === 'bare') return <ConsoleScene />
   return <Shell />
 }

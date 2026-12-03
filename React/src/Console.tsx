@@ -1,3 +1,4 @@
+// 2026-12-03：撤掉群码入口，顶栏这一排只剩 Star 与赞助两颗。
 // 2026-11-29：端口设置入口挪到连接卡局域网端口那行的图标按钮，顶栏文字按钮撤掉。
 // 2026-11-29：顶栏语音入口接入 Button 组件。
 // 2026-11-29：控制台顶栏加「端口设置」文字按钮，开同一个端口弹窗（含备用入口口）。
@@ -438,7 +439,7 @@ export function Console() {
           <Badge variant="soft" size="sm">
             {status.appVersion || t('panel.shell.unknownVersion')}
           </Badge>
-          {/* 2026-11-17 用户要求：Star / 赞助 / 交流群从页面悬浮挪进顶栏、挨着左侧设备名。 */}
+          {/* 2026-11-17 用户要求：Star / 赞助从页面悬浮挪进顶栏、挨着左侧设备名。 */}
           <FloatingActions compact />
         </div>
         {busy ? (

@@ -1,3 +1,4 @@
+// 2026-12-03：群码入口已撤，SSR 冒烟去掉对应组件与用例。
 // 2026-11-26：两档版日夜按钮与外壳按钮组已清掉，SSR 冒烟改用三档版唯一实现。
 // 冒烟渲染：在 node 里把各张卡与配置弹窗渲染一遍，抓运行期崩（不依赖浏览器）。
 // Base UI 的弹窗走 portal，SSR 渲染出来是空字符串，弹窗要另用浏览器验收。
@@ -59,7 +60,7 @@ const pairing = {
   svg: '<svg xmlns="http://www.w3.org/2000/svg" width="280" height="280"><rect width="280" height="280" fill="#fff"/></svg>',
 }
 
-const [Conn, Pair, Upd, Dialog, Lan, Con, Onb, Join, Spn, Star, Toggle, Picker, Inbox, Dl, Lang, Notice] = await Promise.all([
+const [Conn, Pair, Upd, Dialog, Lan, Con, Onb, Spn, Star, Toggle, Picker, Inbox, Dl, Lang, Notice] = await Promise.all([
   server.ssrLoadModule('/src/components/ConnectionCard.tsx'),
   server.ssrLoadModule('/src/components/PairingCard.tsx'),
   server.ssrLoadModule('/src/components/UpdateCard.tsx'),
@@ -67,7 +68,6 @@ const [Conn, Pair, Upd, Dialog, Lan, Con, Onb, Join, Spn, Star, Toggle, Picker, 
   server.ssrLoadModule('/src/components/PortDialog.tsx'),
   server.ssrLoadModule('/src/Console.tsx'),
   server.ssrLoadModule('/src/Onboarding.tsx'),
-  server.ssrLoadModule('/src/components/JoinGroupButton.tsx'),
   server.ssrLoadModule('/src/components/SponsorButton.tsx'),
   server.ssrLoadModule('/src/components/StarButton.tsx'),
   server.ssrLoadModule('/src/components/ThemeToggle.tsx'),
@@ -196,9 +196,6 @@ const cases = [
   // 四页的完整流程要用浏览器点（见 .../api/relay/panel/setup）。
   ['Onboarding（欢迎页）', h(Onb.Onboarding, {})],
   ['Onboarding（强制引导 setup）', h(Onb.Onboarding, { replay: true })],
-  // 「加入交流群」独立于两张卡，单独过一遍：文字和微信图标都得在（烟测已钉 zh-Hans，
-  // 所以这颗对中文用户是渲染的）。点开之后是什么还没定，所以只看按钮在不在。
-  ['JoinGroupButton', h(Join.JoinGroupButton, {}), '加入交流群'],
   // 赞助那颗悬浮按钮：按钮文字与网络说明都得在；弹窗同样走 portal，SSR 是空串，
   // 收款地址 / 二维码要真浏览器点开看。
   ['SponsorButton', h(Spn.SponsorButton, {}), '赞助'],
@@ -233,20 +230,6 @@ for (const [label, element, must] of cases) {
     failed += 1
     console.log(`FAIL ${label}: ${err && err.message}`)
     console.log(String((err && err.stack) || '').split('\n').slice(1, 4).join('\n'))
-  }
-}
-
-// 「加入交流群」只对中文用户显示（2026-11-17）：切到英文后这颗按钮不该渲染，
-// 简中 / 繁中仍要渲染。切回 zh-Hans，别影响下面按源语言原文断言的用例。
-for (const [language, shouldShow] of [['en', false], ['zh-Hant', true], ['zh-Hans', true]]) {
-  setPanelLanguagePreference(language)
-  const html = renderToString(h(ToastProvider, {}, h(Join.JoinGroupButton, {})))
-  const shown = html.includes('加入交流群')
-  if (shown !== shouldShow) {
-    failed += 1
-    console.log(`FAIL JoinGroupButton[${language}]: ${shouldShow ? '该显示却没渲染' : '不该显示却渲染了'}`)
-  } else {
-    console.log(`ok   JoinGroupButton[${language}]  ${shouldShow ? '显示' : '隐藏'}`)
   }
 }
 

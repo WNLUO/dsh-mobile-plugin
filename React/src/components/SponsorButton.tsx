@@ -1,3 +1,4 @@
+// 2026-12-03：撤掉群码入口，这一排只剩 Star 与赞助两颗。
 // 2026-12-02：弹窗内容区限高可滚，展开虚拟币后底部地址不再被裁掉。
 // 2026-12-02：虚拟币那块默认收起，加「注重隐私也可虚拟币」按钮展开/收起。
 // 2026-12-02：爱发电换成微信赞赏码整图，中文界面仍显示这一块，按钮本身各语言都在。
@@ -11,8 +12,8 @@
  * 赞赏码走微信，只对中文用户有意义，所以沿用爱发电原来的中文界面门槛（见 `usePanelLanguage`）；
  * 赞助按钮本身各门语言都在，USDT 那条也是全球通的。
  *
- * 与「加入交流群」「给个 Star」同一排：2026-11-17 从页面悬浮挪进控制台顶栏左侧，
- * 三颗横排，由 `FloatingActions` 统一编排，这里只管自己这颗按钮与那扇窗。
+ * 与「给个 Star」同一排：2026-11-17 从页面悬浮挪进控制台顶栏左侧，
+ * 两颗横排，由 `FloatingActions` 统一编排，这里只管自己这颗按钮与那扇窗。
  *
  * 收款地址是 Polygon 上的 USDT：`0x` 开头是 EVM 地址，收不了 TRC20 那种 `T` 开头的。
  * 二维码里编的是**纯地址**，不带 EIP-681 的链前缀 —— 带链的写法只有部分钱包认，认不出
@@ -74,7 +75,7 @@ export function SponsorButton({ compact = false }: { compact?: boolean } = {}) {
 
   return (
     <>
-      {/* 三颗的横排编排归 `FloatingActions`；这里只管自己那颗按钮。 */}
+      {/* 两颗的横排编排归 `FloatingActions`；这里只管自己那颗按钮。 */}
       <Button
         variant="ghost"
         size={compact ? 'sm' : 'lg'}
@@ -104,7 +105,7 @@ function SponsorDialog({
   copyFailed: boolean
   setCopyFailed: (value: boolean) => void
 }) {
-  // 赞赏码走微信 / 支付宝，只对中文用户有意义；微信群那颗按钮也是同一条规矩。
+  // 赞赏码走微信 / 支付宝，只对中文用户有意义。
   // USDT 是全球通的，所以只藏这一块，赞助按钮本身各门语言都在。
   const language = usePanelLanguage()
   const showReward = language === 'zh-Hans' || language === 'zh-Hant'

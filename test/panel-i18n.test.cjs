@@ -1,3 +1,4 @@
+// 2026-12-03：用户要求撤掉群码入口，位置与字典断言跟着改，其余断言不放宽。
 // 2026-11-28：用户确认扩大范围——日语问诊词里不许再夹中文网络术语；其余断言不放宽。
 // 2026-11-27：用户要求加一条「外语文案照抄中文」守卫；日韩汉字合法，只钉与中文源逐字相同的。
 // 2026-11-26：两档版日夜按钮与永不渲染的外壳按钮组一并清掉，守卫跟着改，其余断言不放宽。
@@ -373,14 +374,14 @@ test('右上角两颗按钮：同一处渲染，两个入口共用一份外壳',
   // 外壳：页面本体 + 那组按钮，并且**订阅了语言**（不订阅就换不动语言）。
   const shell = read('Shell.tsx');
   assert.match(shell, /<Root \/>/, '外壳里要渲染页面本体');
-  // Star / 赞助 / 交流群三颗 2026-11-17 从全局悬浮挪进 Console 顶栏左侧（用户要求），
+  // Star / 赞助两颗 2026-11-17 从全局悬浮挪进 Console 顶栏左侧（用户要求），
   // 外壳不再全局挂载。组件仍只有一份 `FloatingActions`，由 Console 的 header 渲染。
-  assert.equal(/FloatingActions/.test(shell), false, '外壳不再挂那三颗，顶栏里有了');
-  assert.equal(/<JoinGroupButton|<SponsorButton|<StarButton/.test(shell), false, '三颗不在外壳里摆坐标');
+  assert.equal(/FloatingActions/.test(shell), false, '外壳不再挂那两颗，顶栏里有了');
+  assert.equal(/<SponsorButton|<StarButton/.test(shell), false, '两颗不在外壳里摆坐标');
   const consoleSrc = read('Console.tsx');
   assert.match(consoleSrc, /<FloatingActions compact \/>/, 'Console 顶栏要渲染那排按钮');
-  const group = read('components', 'FloatingActions.tsx');
-  assert.match(group, /<JoinGroupButton[^>]*>\s*<DownloadAppButton|JoinGroupButton[\s\S]{0,120}DownloadAppButton/, '下载 APP 紧跟在交流群右边');
+  const actions = read('components', 'FloatingActions.tsx');
+  assert.match(actions, /<SponsorButton[^>]*>\s*<DownloadAppButton|SponsorButton[\s\S]{0,120}DownloadAppButton/, '下载 APP 紧跟在赞助右边');
   // 2026-11-24 需求变更：配置已铺在首页，顶栏那颗「网络配置」按钮多余、撤掉。
   assert.doesNotMatch(consoleSrc, /extraActions=\{[\s\S]{0,200}panel\.pairing\.openConfig/, '顶栏不再摆网络配置按钮');
   assert.doesNotMatch(consoleSrc, /panel\.pairing\.checkNetwork|SelfCheckDialog/, '检查网络按钮与弹窗入口已撤');
@@ -394,7 +395,7 @@ test('右上角两颗按钮：同一处渲染，两个入口共用一份外壳',
     const text = read(...entry);
     assert.match(text, /from '\.{1,2}\/Shell\.tsx'/, `${entry.join('/')} 应当从 Shell 进来`);
     assert.match(text, /<Shell \/>/, `${entry.join('/')} 应当渲染 Shell`);
-    assert.equal((text.match(/<ThemeToggle|<LanguageMenu|<JoinGroupButton|<StarButton/g) ?? []).length, 0,
+    assert.equal((text.match(/<ThemeToggle|<LanguageMenu|<StarButton/g) ?? []).length, 0,
       `${entry.join('/')} 里别再单独挂按钮，按钮归各页顶栏`);
   }
 

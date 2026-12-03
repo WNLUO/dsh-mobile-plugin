@@ -1,3 +1,4 @@
+// 2026-12-03：撤掉群码入口，十一门语言同步删掉对应两条文案。
 // 2026-12-02：赞助窗虚拟币那块默认收起，加开关按钮文案，十一门语言键同步。
 // 2026-12-02：赞助窗爱发电换成微信赞赏码整图，十一门语言键同步替换。
 // 2026-11-30：放大二维码弹窗的五类勾选与「全不选」提示，十一门语言逐键对齐。
@@ -3205,7 +3206,7 @@ export const ADDRESS: PanelMessages = {
   },
 }
 
-/** 下载渠道、交流群入口、主题切换、网络错误。 */
+/** 下载渠道、主题切换、网络错误。 */
 export const CHANNELS: PanelMessages = {
   'zh-Hans': {
     'panel.links.android': '安卓',
@@ -3215,8 +3216,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.overseasRecommended': '海外下载推荐',
     'panel.links.appStore': '正式版，稳定',
     'panel.links.testFlight': '测试版，更新多',
-    'panel.links.wechatQrAlt': '微信群二维码：用微信或企业微信扫码加入',
-    'panel.links.joinGroup': '加入交流群',
     'panel.links.sponsor': '赞助',
     'panel.links.sponsorTitle': '赞助开发者',
     'panel.links.sponsorIntro': '如果这个插件帮到了你，可以请开发者喝杯咖啡。',
@@ -3263,8 +3262,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.overseasRecommended': '海外下載推薦',
     'panel.links.appStore': '正式版，穩定',
     'panel.links.testFlight': '測試版，更新多',
-    'panel.links.wechatQrAlt': '微信群 QR 碼：用微信或企業微信掃碼加入',
-    'panel.links.joinGroup': '加入交流群',
     'panel.links.sponsor': '贊助',
     'panel.links.sponsorTitle': '贊助開發者',
     'panel.links.sponsorIntro': '如果這個外掛幫到了你，可以請開發者喝杯咖啡。',
@@ -3311,8 +3308,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.overseasRecommended': 'Recommended overseas',
     'panel.links.appStore': 'Release build, stable',
     'panel.links.testFlight': 'Beta, more builds',
-    'panel.links.wechatQrAlt': 'WeChat group QR code: scan with WeChat or WeCom',
-    'panel.links.joinGroup': 'Join the group',
     'panel.links.sponsor': 'Sponsor',
     'panel.links.sponsorTitle': 'Sponsor the developer',
     'panel.links.sponsorIntro': 'If this plugin has been useful, you can buy the developer a coffee.',
@@ -3359,8 +3354,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.overseasRecommended': '海外向けの推奨',
     'panel.links.appStore': '正式版・安定版',
     'panel.links.testFlight': 'ベータ版、更新が多い',
-    'panel.links.wechatQrAlt': 'WeChat グループの QR コード：WeChat または WeCom でスキャン',
-    'panel.links.joinGroup': 'グループに参加',
     'panel.links.sponsor': '支援',
     'panel.links.sponsorTitle': '開発者を支援',
     'panel.links.sponsorIntro': 'このプラグインが役に立ったら、開発者にコーヒーを一杯おごれます。',
@@ -3407,8 +3400,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.overseasRecommended': '해외 다운로드 권장',
     'panel.links.appStore': '정식 버전, 안정',
     'panel.links.testFlight': '베타, 업데이트 많음',
-    'panel.links.wechatQrAlt': 'WeChat 그룹 QR 코드: WeChat 또는 WeCom으로 스캔',
-    'panel.links.joinGroup': '그룹 참여',
     'panel.links.sponsor': '후원',
     'panel.links.sponsorTitle': '개발자 후원',
     'panel.links.sponsorIntro': '이 플러그인이 도움이 되었다면 개발자에게 커피 한 잔을 사 주세요.',
@@ -3455,8 +3446,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.overseasRecommended': 'Empfehlung fürs Ausland',
     'panel.links.appStore': 'Release-Version, stabil',
     'panel.links.testFlight': 'Beta, mehr Builds',
-    'panel.links.wechatQrAlt': 'WeChat-Gruppen-QR-Code: mit WeChat oder WeCom scannen und beitreten',
-    'panel.links.joinGroup': 'Gruppe beitreten',
     'panel.links.sponsor': 'Unterstützen',
     'panel.links.sponsorTitle': 'Entwickler unterstützen',
     'panel.links.sponsorIntro': 'Wenn dir dieses Plugin geholfen hat, kannst du dem Entwickler einen Kaffee spendieren.',
@@ -3503,8 +3492,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.overseasRecommended': 'Recomendado en el extranjero',
     'panel.links.appStore': 'Versión estable',
     'panel.links.testFlight': 'Beta, más actualizaciones',
-    'panel.links.wechatQrAlt': 'Código QR del grupo de WeChat: escanea con WeChat o WeCom para unirte',
-    'panel.links.joinGroup': 'Unirse al grupo',
     'panel.links.sponsor': 'Patrocinar',
     'panel.links.sponsorTitle': 'Patrocina al desarrollador',
     'panel.links.sponsorIntro': 'Si este complemento te ha sido útil, puedes invitar al desarrollador a un café.',
@@ -3551,8 +3538,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.overseasRecommended': 'Recommandé à l\'étranger',
     'panel.links.appStore': 'Version stable',
     'panel.links.testFlight': 'Bêta, plus de mises à jour',
-    'panel.links.wechatQrAlt': 'QR code du groupe WeChat : scannez avec WeChat ou WeCom pour rejoindre',
-    'panel.links.joinGroup': 'Rejoindre le groupe',
     'panel.links.sponsor': 'Soutenir',
     'panel.links.sponsorTitle': 'Soutenir le développeur',
     'panel.links.sponsorIntro': 'Si ce plugin vous a été utile, vous pouvez offrir un café au développeur.',
@@ -3599,8 +3584,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.overseasRecommended': 'Recomendado no exterior',
     'panel.links.appStore': 'Versão estável',
     'panel.links.testFlight': 'Beta, mais atualizações',
-    'panel.links.wechatQrAlt': 'QR code do grupo do WeChat: escaneie com WeChat ou WeCom para entrar',
-    'panel.links.joinGroup': 'Entrar no grupo',
     'panel.links.sponsor': 'Apoiar',
     'panel.links.sponsorTitle': 'Apoie o desenvolvedor',
     'panel.links.sponsorIntro': 'Se este plugin foi útil, você pode pagar um café ao desenvolvedor.',
@@ -3647,8 +3630,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.overseasRecommended': 'Рекомендуем за рубежом',
     'panel.links.appStore': 'Стабильная версия',
     'panel.links.testFlight': 'Бета, больше сборок',
-    'panel.links.wechatQrAlt': 'QR-код группы WeChat: отсканируйте в WeChat или WeCom, чтобы вступить',
-    'panel.links.joinGroup': 'Вступить в группу',
     'panel.links.sponsor': 'Поддержать',
     'panel.links.sponsorTitle': 'Поддержать разработчика',
     'panel.links.sponsorIntro': 'Если этот плагин оказался полезен, вы можете угостить разработчика кофе.',
@@ -3695,8 +3676,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.overseasRecommended': 'Yurt dışında önerilen',
     'panel.links.appStore': 'Resmî sürüm, kararlı',
     'panel.links.testFlight': 'Beta sürüm, daha sık güncelleme',
-    'panel.links.wechatQrAlt': 'WeChat grubu QR kodu: WeChat veya WeCom ile tarayın',
-    'panel.links.joinGroup': 'Gruba katıl',
     'panel.links.sponsor': 'Destek ol',
     'panel.links.sponsorTitle': 'Geliştiriciyi destekle',
     'panel.links.sponsorIntro': 'Bu eklenti işinize yaradıysa geliştiriciye bir kahve ısmarlayabilirsiniz.',

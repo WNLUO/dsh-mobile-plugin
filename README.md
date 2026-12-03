@@ -120,10 +120,6 @@ DeepSeek Harness 跑在电脑上，但我不是一直坐在电脑前。出门、
 
 ## 交流与反馈
 
-![企业微信群二维码](https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/wechat-group.png)
-
-扫上面的码进企业微信群。**如果扫不出来或者提示已过期**，发邮件到 <admin@wnluo.com> 索取新的，或者直接提 issue。
-
 不方便的话发邮件到 <admin@wnluo.com> 或 <wnluo2@gmail.com>。用着顺手就给仓库点个 star，这是最实在的支持。
 
 隐私政策见 [PRIVACY.md](PRIVACY.md)，常见问题见 [SUPPORT.md](SUPPORT.md)。

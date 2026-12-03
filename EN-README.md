@@ -117,12 +117,6 @@ That made two constraints hard. One is networking: no public IP, no port forward
 
 ## Contact
 
-<p align="center">
-  <img src="assets/wechat-group.png" alt="WeCom group QR code" width="180">
-</p>
-
-Scan the code above to join our WeCom group. **If it will not scan or says it has expired**, email <admin@wnluo.com> for a fresh one, or open an issue.
-
 If that is awkward, email <admin@wnluo.com> or <wnluo2@gmail.com>. If it works well for you, a star on the repository is the most concrete way to help.
 
 Privacy policy: [PRIVACY.md](PRIVACY.md). Support and FAQ: [SUPPORT.md](SUPPORT.md).
