@@ -279,6 +279,44 @@ test('同一轮里多次尝试折成的那一行也带正确区间', () => {
   assert.equal(rows[0].shadowedTurnTo, 30);
 });
 
+// 2026-12-03：检查点先到 / Retry 换 id 的真实事件序，必须收敛成一行，迟到的旧 id 不许串摘要。
+test('检查点先到后同轮重试：只留一条 running，不再冒两行「正在压缩」', () => {
+  const rows = compactions(deriveMessages([
+    checkpoint('c1', 1),
+    start('c1', 3, 2),
+    start('c2', 3, 3),
+  ]));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, 'c2');
+  assert.equal(rows[0].state, 'running');
+});
+
+test('被顶替的旧 id 的迟到 summary 不许串到当前行上', () => {
+  const rows = compactions(deriveMessages([
+    start('c1', 3, 1),
+    end('c1', 3, 2, REFUSED),
+    start('c2', 3, 3),
+    summary('c1', 4),
+    end('c2', 3, 5),
+  ]));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, 'c2');
+  assert.equal(rows[0].state, 'done');
+  assert.equal(rows[0].summary, null, '旧 id 的摘要不许落到这次尝试上');
+  assert.equal(rows[0].shadowedItemCount, null);
+});
+
+test('检查点先到、失败 end 之后同轮重试也只留一条', () => {
+  const rows = compactions(deriveMessages([
+    checkpoint('c1', 1),
+    end('c1', 3, 2, REFUSED),
+    start('c2', 3, 3),
+  ]));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, 'c2');
+  assert.equal(rows[0].state, 'running');
+});
+
 test('检查点先到、summary 在窗口里时，检查点那条也带区间', () => {
   const rows = compactions(deriveMessages([
     turnEvent(10, 12),
