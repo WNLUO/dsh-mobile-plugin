@@ -1,4 +1,4 @@
-<!-- 移动端插件功能、连接设置与开发说明。 -->
+<!-- 移动端插件功能、连接设置与开发说明。2026-12-04：合作方对外名称补上「 AI」。 -->
 <h3 align="center">AI-HUB 移动端插件</h3>
 
 ![AI-HUB：手机和平板上的 DeepSeek Harness 会话界面](https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/banner.jpg)
@@ -134,11 +134,11 @@ DeepSeek Harness 跑在电脑上，但我不是一直坐在电脑前。出门、
 <table>
   <tr>
     <td width="190" align="center">
-      <a href="https://www.infistar.cc/register?aff=KXHFFGTF&ref_source=link" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/infistar.png" width="163" alt="InfiStar 无限星河"></a>
+      <a href="https://www.infistar.cc/register?aff=KXHFFGTF&ref_source=link" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/infistar.png" width="163" alt="InfiStar 无限星河 AI"></a>
     </td>
     <td>
-      <strong>无限星河 × DSH Mobile｜内置渠道 · 全模态统一 API</strong>
-      💡&nbsp;原生内置：InfiStar 已作为一条预设渠道放进 App 的「选服务商」，填上自己的 Key 就能用，不用手动配端点。
+      <strong>无限星河 AI × DSH Mobile｜内置渠道 · 全模态统一 API</strong>
+      💡&nbsp;原生内置：InfiStar 无限星河 AI 已作为一条预设渠道放进 App 的「选服务商」，填上自己的 Key 就能用，不用手动配端点。
       🎨&nbsp;多模态：文本、图像、视频等主流模型一个入口，兼容 OpenAI、Anthropic Messages 与 Gemini 三种接口格式。
       ⚡&nbsp;按量结算：一个 Key 接多家模型，调用记录与用量可查。
       🎁&nbsp;通过 <a href="https://www.infistar.cc/register?aff=KXHFFGTF&ref_source=link" target="_blank" rel="noopener noreferrer">专属链接</a> 注册，即支持本项目持续维护。
@@ -146,7 +146,7 @@ DeepSeek Harness 跑在电脑上，但我不是一直坐在电脑前。出门、
   </tr>
 </table>
 
-这是推广合作关系，不构成项目对 InfiStar 的背书；功能对所有人一致，不会因合作解锁或隐藏能力。
+这是推广合作关系，不构成项目对 InfiStar 无限星河 AI 的背书；功能对所有人一致，不会因合作解锁或隐藏能力。
 
 ## 仓库地图
 

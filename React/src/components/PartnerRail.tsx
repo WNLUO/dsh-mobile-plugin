@@ -1,3 +1,4 @@
+// 2026-12-04：合作方对外名称补上「 AI」。
 // 2026-12-04：面板标题统一为赞助合作，右上角加企业微信咨询入口弹窗。
 /**
  * PartnerRail：贴面板右边缘、垂直居中的竖排「赞助·合作」入口，像手机侧边的刘海。
@@ -103,7 +104,7 @@ export function PartnerRail() {
                 <img src={infistarLogo} alt="" className="size-14 shrink-0 rounded-xl bg-white p-1" />
                 <span className="flex min-w-0 flex-1 flex-col gap-2">
                   <span className="flex flex-col gap-1">
-                    <span className="text-sm font-semibold text-foreground-intense">InfiStar 无限星河</span>
+                    <span className="text-sm font-semibold text-foreground-intense">InfiStar 无限星河 AI</span>
                   </span>
                   <span className="flex flex-wrap gap-1.5">
                     {TAGS.map((tag) => (
