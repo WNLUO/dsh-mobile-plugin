@@ -1,3 +1,4 @@
+// 2026-12-05：抽键值的正则只认单引号与 [\w.] 键名，双引号写的值和带连字符的键整行漏网；改为单双引号都认、键名允许连字符，转义按字面量还原。其余断言不放宽。
 // 2026-12-03：用户要求撤掉群码入口，位置与字典断言跟着改，其余断言不放宽。
 // 2026-11-28：用户确认扩大范围——日语问诊词里不许再夹中文网络术语；其余断言不放宽。
 // 2026-11-27：用户要求加一条「外语文案照抄中文」守卫；日韩汉字合法，只钉与中文源逐字相同的。
@@ -44,10 +45,18 @@ function loadDomain(file) {
   for (const block of blocks) {
     const language = block[1] || block[2];
     if (!LANGUAGES.includes(language)) continue;
-    for (const line of block[3].matchAll(/^\s+'([\w.]+)': '((?:[^'\\]|\\.)*)',$/gm)) {
-      const key = line[1];
+    // 单双引号都认、键名允许连字符：`'a-b': "…"` 这种混着写的条目以前整行漏网。
+    // 反斜杠转义在这里一次性收掉，抽出来的值与 TS 求值后的字符串逐字相同。
+    const ENTRY = /^\s*(?:'([\w.-]+)'|"([\w.-]+)")\s*:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*,?\s*$/gm;
+    const unescape = (text) =>
+      text.replace(/\\(u[\da-fA-F]{4}|x[\da-fA-F]{2}|['"\\nrt])/g, (_, esc) => {
+        if (esc.length > 1) return String.fromCharCode(parseInt(esc.slice(1), 16));
+        return { n: '\n', r: '\r', t: '\t' }[esc] ?? esc;
+      });
+    for (const line of block[3].matchAll(ENTRY)) {
+      const key = line[1] ?? line[2];
       out[key] = out[key] || {};
-      out[key][language] = line[2].replace(/\\'/g, "'").replace(/\\\\/g, '\\');
+      out[key][language] = unescape(line[3] ?? line[4]);
     }
   }
   return out;

@@ -1,3 +1,4 @@
+// 2026-12-05：合作入口只对中文用户有意义，非中文界面不渲染。
 // 2026-12-05：合作方名称与折扣标签改走字典，十一门语言不再钉死中文。
 // 2026-12-04：合作方对外名称补上「 AI」。
 // 2026-12-04：面板标题统一为赞助合作，右上角加企业微信咨询入口弹窗。
@@ -33,6 +34,7 @@ import { useState } from 'react'
 import infistarLogo from '../assets/infistar.png'
 import wechatQr from '../assets/wechat-qr.jpg'
 import { t } from '../lib/i18n/index.ts'
+import { usePanelLanguage } from '../lib/i18n/use-language.ts'
 
 /** 注册外链，带推广邀请码。换邀请码只改这里。 */
 const PROMO_URL = 'https://www.infistar.cc/register?aff=KXHFFGTF&ref_source=link'
@@ -58,6 +60,12 @@ function ChatIcon() {
 export function PartnerRail() {
   const [open, setOpen] = useState(false)
   const [qrOpen, setQrOpen] = useState(false)
+
+  // 合作入口走企业微信、折扣也是国内渠道价，只对中文用户有意义。
+  // 海外用户用不上，非中文界面整块不渲染（隐藏判定放在所有 hook 之后，保持 hook 顺序稳定）。
+  const language = usePanelLanguage()
+  const showPartner = language === 'zh-Hans' || language === 'zh-Hant'
+  if (!showPartner) return null
 
   return (
     <>

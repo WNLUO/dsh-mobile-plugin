@@ -1,3 +1,4 @@
+// 2026-12-05：土耳其语补齐端口冲突的八条 auto/todo 文案，十一门语言键集对齐。
 // 2026-11-27：引导页新增第二页「选个方式」，十一门语言补 mode 四条文案。
 // 2026-11-27：简体中文「装 App」提示改短为「先下个app吧」。
 // 2026-11-26：面板补齐第 11 门语言土耳其语（tr），新增完整 tr 文案表。
@@ -1099,6 +1100,14 @@ export const ONBOARDING: PanelMessages = {
     'panel.onboarding.feedback': 'Bu sorunu bildir',
     'panel.portConflict.title': 'Port kullanılıyor, bir adım kaldı',
     'panel.portConflict.intro': 'Portu başka bir program kullanıyor. Geçerli giriş {port}. Eklenti bunu zaten atlayıp bir yedek denedi; geriye sizin yapabileceğiniz bir adım kaldı.',
+    'panel.portConflict.auto.port-locked': 'Eklenti özgün bağlantı noktasını korudu ve genel girişi ayrı bir geri döngü girişine taşıdı.',
+    'panel.portConflict.todo.port-locked': 'Bu bağlantı noktası kilitli olduğu için eklenti otomatik değiştiremiyor. Onu kullanan programı kapatın veya bağlantı noktası ayarlarından kilidi açıp başka bir bağlantı noktası seçin.',
+    'panel.portConflict.auto.external-target': 'Eklenti ayrı girişe geçti ve yerleşik yedeği denedi.',
+    'panel.portConflict.todo.external-target': 'Harici tünel programına elle girdiğiniz hedef adresi eklenti değiştiremez; o programda hedef bağlantı noktasını {port} yapın.',
+    'panel.portConflict.auto.cloudflare-unavailable': 'Eklenti meşgul bağlantı noktasını atladı ancak bu bilgisayarda kullanılabilir bir Cloudflare yedeği yok.',
+    'panel.portConflict.todo.cloudflare-unavailable': 'cloudflared kurun veya başka bir çalışan genel hat ayarlayın; hazır olduğunda eklenti kendiliğinden düzelir.',
+    'panel.portConflict.auto.zeronews-stale': 'Eklenti eski tüneli silmedi ve yerleşik yedekle idare etti.',
+    'panel.portConflict.todo.zeronews-stale': 'ZeroNews konsolunda tünel hedefini {port} olarak değiştirin veya tüneli yeni girişe yönlendirerek yeniden oluşturun.',
     'panel.portConflict.openPort': 'Port ayarlarını aç',
     'panel.onboarding.routeBlocked': 'Hat henüz hazır değil: port meşgul veya yedek bağlantı kurulmadı. Önce yukarıdaki adımları izleyin; QR kodu birazdan görünecek.',
   },

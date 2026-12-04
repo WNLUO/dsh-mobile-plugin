@@ -1,3 +1,4 @@
+// 2026-12-05：补手填 IPv6 去重回归——同址不同端口两条都留、同址同端口不同写法不重复。
 // 反馈 1569：容器里 eth0 是容器内网、手机拨不进来，按「进程在容器里」整条私网清单不产出。
 // 反馈 1012：172.16/12 整段都算局域网候选，容器 / 虚拟网卡靠网卡名黑名单挡；用户已确认需求变化，旧断言照此改。
 // 反馈 1562：节点小宝 NodeBabyLink 是第三方穿透 VPN 虚拟网卡，按网卡名挡，不进局域网候选。
@@ -461,7 +462,7 @@ test('手填的 IPv6 地址：解出裸地址、只收 v6 字面量、缀在网�
   assert.deepEqual(nic.map((item) => item.address), ['240e:338:5213:6c11::998', '240e:338:5213:6c11::1'], '原数组不许被就地改掉')
 })
 
-test('手填的 IPv6 值不合法时原样退回网卡候选；同一地址的不同写法按数值去重', () => {
+test('手填的 IPv6 值不合法时原样退回网卡候选；同址同端口的不同写法只留一条', () => {
   const nic = [{ url: 'http://[240e::1]:18787', address: '240e::1', interface: 'en1', family: 'IPv6' }]
   for (const bad of ['', '   ', '240e::1', 'home.example.com', 'http://home.example.com:8443', 'http://10.0.0.9:18787', 'ftp://[240e::1]', 'http://', null, undefined, 42]) {
     assert.equal(manualIpv6Candidate(bad), null, String(bad))
@@ -470,13 +471,38 @@ test('手填的 IPv6 值不合法时原样退回网卡候选；同一地址的�
   assert.deepEqual(withManualIpv6Candidate(null, 'http://[240e::1]:18787'), [
     { url: 'http://[240e::1]:18787', address: '240e::1', interface: 'manual', family: 'IPv6' },
   ])
-  // `[240e:0:0:0:0:0:0:1]` 与 `[240e::1]` 是同一个地址的两种写法：按解出来的数值去重，
-  // 逐字比 URL 会留下两条、让手机对同一个地址各探一次。
+  // `[240e:0:0:0:0:0:0:1]` 与 `[240e::1]` 是同一个地址的两种写法，端口也相同才算同一个
+  // endpoint；去重按规范化的地址 + 端口。逐字比 URL 会留下两条、让手机对同一个地址各探一次。
   const expanded = [{ url: 'http://[240e:0:0:0:0:0:0:1]:18787', address: '240e:0:0:0:0:0:0:1', interface: 'en1', family: 'IPv6' }]
   assert.deepEqual(
     withManualIpv6Candidate(expanded, 'http://[240e::1]:18787').map((item) => item.interface),
     ['manual'],
   )
+})
+
+test('手填 IPv6 与网卡候选同址不同端口：两条都留着，网卡在前手填在后', () => {
+  // 这次修的 bug：旧实现只按地址数值去重，手填端口写错时把网卡那条唯一活着的候选整条删掉。
+  const nic = [{ url: 'http://[240e::1]:18788', address: '240e::1', interface: 'en1', family: 'IPv6' }]
+  const merged = withManualIpv6Candidate(nic, 'http://[240e::1]:18787')
+  assert.deepEqual(merged.map((item) => item.url), [
+    'http://[240e::1]:18788', // 自动候选照旧在前，端口一个字没改
+    'http://[240e::1]:18787', // 手填兜底缀在最后
+  ])
+  assert.deepEqual(merged.map((item) => item.interface), ['en1', 'manual'])
+  assert.deepEqual(nic, [{ url: 'http://[240e::1]:18788', address: '240e::1', interface: 'en1', family: 'IPv6' }], '原数组不许被就地改掉')
+  // 手填用展开 / 大写写法也一样：地址归一后只是端口不同，仍然两条都留。
+  assert.deepEqual(
+    withManualIpv6Candidate(nic, 'http://[240E:0:0:0:0:0:0:1]:18787').map((item) => item.url),
+    ['http://[240e::1]:18788', 'http://[240E:0:0:0:0:0:0:1]:18787'],
+  )
+})
+
+test('手填 IPv6 非法（含端口写错）时网卡候选一条不少', () => {
+  const nic = [{ url: 'http://[240e::1]:18788', address: '240e::1', interface: 'en1', family: 'IPv6' }]
+  for (const bad of ['', 'http://[240e::1]:nope', 'http://[240e::1]:70000', 'http://not-an-ip:18788']) {
+    assert.equal(manualIpv6Candidate(bad), null, String(bad))
+    assert.deepEqual(withManualIpv6Candidate(nic, bad), nic, String(bad))
+  }
 })
 
 /**

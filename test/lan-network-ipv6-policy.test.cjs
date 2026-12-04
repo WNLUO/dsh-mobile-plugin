@@ -1,3 +1,4 @@
+// 2026-12-05：补 ipv4-only 下同址不同端口的手填 IPv6 仍不上报。
 'use strict';
 // 协议族策略对 IPv6 候选产出的影响：ipv4-only 时整条 v6 通道不产出，手填 v6 也不上报。
 const test = require('node:test');
@@ -20,6 +21,14 @@ test('ipv4-only：IPv6 网卡候选与手填 IPv6 都不产出，恢复 auto 后
       lan.withManualIpv6Candidate(
         [{ url: 'http://[240e:338:5213:6c11::1]:49906', address: '240e:338:5213:6c11::1' }],
         'http://[240e:9::1]:49906',
+      ),
+      [],
+    );
+    // 去重键改按「地址 + 端口」后，同址不同端口也不该在 ipv4-only 下开出口子。
+    assert.deepEqual(
+      lan.withManualIpv6Candidate(
+        [{ url: 'http://[240e:338:5213:6c11::1]:49906', address: '240e:338:5213:6c11::1' }],
+        'http://[240e:338:5213:6c11::1]:49907',
       ),
       [],
     );

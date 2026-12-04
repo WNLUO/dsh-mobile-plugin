@@ -11,6 +11,7 @@
  *  5. 路由表只有 /sync/ack，没有老的 /sync/inbox（老 App 的删除广播到不了宿主）。
  *
  * 运行：node --test test/sync.test.cjs
+ * 2026-12-05：补 IPv6 候选口径测试——关掉局域网直连仍上报、lanUrls 仍受开关管、无依赖回空。
  */
 
 const test = require('node:test');
@@ -158,6 +159,54 @@ test('领券 → 用 ticketId 配对成功，券被用掉', async () => {
   assert.equal(issued[0].device.deviceId, 'new-phone');
   // 配成功即作废。
   assert.equal(ticketStore.resolve(INSTANCE, ticketId), null, '配对成功后券必须失效');
+});
+
+test('换机券概况：关掉局域网直连后 IPv6 仍上报，lanUrls 仍受开关管', async () => {
+  const summary = async (state) => {
+    const handlers = createSyncHandlers({
+      state: { ...STATE, ...state },
+      ticketStore: { mint: () => [{ ticket: 'x', ticketId: 'y' }] },
+      safeLanCandidates: (port) => [{ url: `http://192.168.1.5:${port}` }],
+      safeIpv6Candidates: () => [{ url: 'http://[240e::1]:18787' }],
+      lanPortInUse: () => 18787,
+    });
+    const res = fakeRes();
+    await handlers.handleMintTickets(null, fakeReq({}), res);
+    assert.equal(res.status, 200);
+    return res.body.host;
+  };
+
+  const on = await summary({ lanEnabled: true });
+  assert.deepEqual(on.lanUrls, ['http://192.168.1.5:18787']);
+  assert.deepEqual(on.ipv6Candidates, ['http://[240e::1]:18787']);
+
+  const off = await summary({ lanEnabled: false });
+  assert.deepEqual(off.lanUrls, [], '关掉局域网直连就不再上报 IPv4 候选');
+  assert.deepEqual(off.ipv6Candidates, ['http://[240e::1]:18787'], 'IPv6 直连独立，关掉局域网后换机券照样带它');
+});
+
+test('换机券概况：没有 IPv6 依赖 / 端口无效都回空数组、不崩', async () => {
+  const noIpv6Dep = createSyncHandlers({
+    state: { ...STATE, lanEnabled: false },
+    ticketStore: { mint: () => [{ ticket: 'x', ticketId: 'y' }] },
+    safeLanCandidates: (port) => [{ url: `http://192.168.1.5:${port}` }],
+    lanPortInUse: () => 18787,
+  });
+  const noDepRes = fakeRes();
+  await noIpv6Dep.handleMintTickets(null, fakeReq({}), noDepRes);
+  assert.equal(noDepRes.status, 200);
+  assert.deepEqual(noDepRes.body.host.ipv6Candidates, [], '没有 safeIpv6Candidates 依赖时回空、不崩');
+
+  const badPort = createSyncHandlers({
+    state: { ...STATE, lanEnabled: false, lanPort: 0 },
+    ticketStore: { mint: () => [{ ticket: 'x', ticketId: 'y' }] },
+    safeIpv6Candidates: () => [{ url: 'http://[240e::1]:18787' }],
+    lanPortInUse: () => 0,
+  });
+  const badPortRes = fakeRes();
+  await badPort.handleMintTickets(null, fakeReq({}), badPortRes);
+  assert.equal(badPortRes.status, 200);
+  assert.deepEqual(badPortRes.body.host.ipv6Candidates, [], '端口无效时与 /connection-info 一致：不上报');
 });
 
 test('同一张券第二次用必然失败（一次性）', async () => {

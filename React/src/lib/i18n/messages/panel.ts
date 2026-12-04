@@ -1,3 +1,4 @@
+// 2026-12-05：土耳其语补固定端口两条文案；日语 ZeroNews 提示里的「地址」改成「アドレス」。
 // 2026-12-04：删掉面板底部那句支持项目的话，十一门语言同步。
 // 2026-12-04：面板标题统一赞助合作、删介绍段，加咨询弹窗文案，十一门语言。
 // 2026-12-04：入口文字改「赞助·合作」，删渠道描述行让卡片两行。
@@ -923,6 +924,8 @@ export const PAIRING: PanelMessages = {
     'panel.pairing.ingressPortHint': '0 = otomatik atama veya 1024–65535 arası sabit bir değer. LAN portu meşgulse veya geri döngü ele geçirilirse hatlar buraya yönlendirilir; meşgulse numara otomatik değişir.',
     'panel.pairing.portTitle': 'Yerel ağ portunu değiştir',
     'panel.pairing.portHint': '1024–65535 arası bir tam sayı. Port meşgulse otomatik olarak boş bir port seçilir.',
+    'panel.pairing.portFixed': 'Sabit bağlantı noktası',
+    'panel.pairing.portFixedHint': 'Harici bağlantı noktası yönlendirmesi kullanıyorsanız açın; meşgulken özgün bağlantı noktası korunur ve uyarı gösterilir.',
     'panel.pairing.sidecarRestartFailed': 'Sidecar son yeniden başlatılamadı',
     'panel.onboarding.lanOff': 'Yerel ağ doğrudan bağlantısı kapalı',
     'panel.connection.lanPort': 'Yerel ağ portu',
@@ -1678,7 +1681,7 @@ export const ADDRESS: PanelMessages = {
     'panel.zeronews.linkOn': '接続済み · {url}',
     'panel.zeronews.linkError': '接続失敗',
     'panel.zeronews.reading': '読み取り中…',
-    'panel.zeronews.readOk': 'ZeroNews トンネル地址を入力しました。保存してください。',
+    'panel.zeronews.readOk': 'ZeroNews トンネルアドレスを入力しました。保存してください。',
     'panel.zeronews.readOkMultiple': '{count} 件のトンネルが見つかりました。最初の 1 件を入力しました。保存してください。',
     'panel.zeronews.notAvailable': 'ローカルの ZeroNews クライアントに接続できません。先にインストールして起動してください。',
     'panel.zeronews.noTunnel': 'ZeroNews は動作中ですが、HTTPS トンネルがまだありません。先に作成してください。',

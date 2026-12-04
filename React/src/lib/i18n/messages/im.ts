@@ -98,7 +98,7 @@ export const IM: PanelMessages = {
     'panel.im.field.appToken': 'App Token',
     'panel.im.field.wsPlaceholder': '預設 wss://openws.work.weixin.qq.com',
     'panel.im.scanTitle': '接入 {channel}',
-    'panel.im.scanLoading': '正在準備二维码…',
+    'panel.im.scanLoading': '正在準備二維碼…',
     'panel.im.scanHint': '請使用 {channel} 掃碼，並在手機上確認',
     'panel.im.scanScanned': '已掃描，請在手機上確認',
     'panel.im.scanDone': '接入成功',
