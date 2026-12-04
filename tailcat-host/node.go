@@ -77,7 +77,7 @@ func realStart(ctx context.Context, spec Spec) (Running, error) {
 	server := &tailcat.Server{
 		Key:            spec.Key,
 		PresharedKey:   spec.PSK,
-		Region:         spec.Region,
+		Region:         regionForSpec(spec),
 		AllowedClients: spec.Allowed,
 		OnTCP:          spec.OnTCP,
 		ServedTCPPorts: []filter.PortRange{{First: port, Last: port}},
