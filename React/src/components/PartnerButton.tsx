@@ -28,7 +28,7 @@ import infistarLogo from '../assets/infistar.png'
 import { t } from '../lib/i18n/index.ts'
 
 /** 注册外链，带推广邀请码。换邀请码只改这里；主域名兜底不可用于收益追踪。 */
-const PROMO_URL = 'https://infistar.cc/'
+const PROMO_URL = 'https://www.infistar.cc/register?aff=KXHFFGTF&ref_source=link'
 
 /** 手掌 / 握手式的「合作」标记，通用的描边图标，跟着主题色走。 */
 function PartnerMark() {
