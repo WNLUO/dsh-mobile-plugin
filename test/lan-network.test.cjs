@@ -2,6 +2,7 @@
 // 反馈 1012：172.16/12 整段都算局域网候选，容器 / 虚拟网卡靠网卡名黑名单挡；用户已确认需求变化，旧断言照此改。
 // 反馈 1562：节点小宝 NodeBabyLink 是第三方穿透 VPN 虚拟网卡，按网卡名挡，不进局域网候选。
 // 反馈 2348：OpenWrt 的 br-lan 是真实 LAN 桥，不能再按 br- 前缀当 Docker 网桥滤掉。
+// 反馈 2609：Linux 有线网卡名不止 enp3s0，enp86s0 / enp0s31f6 / enx* 也要排在无线之前。
 'use strict'
 
 /**
@@ -251,6 +252,10 @@ test('网卡排序：Linux 以太网 → macOS en → Linux 无线 → 其它', 
   assert.equal(interfaceRank('enp3s0'), 0)
   assert.equal(interfaceRank('ens18'), 0)
   assert.equal(interfaceRank('eno1'), 0)
+  // 多段 PCI 路径 / USB 网卡转接的名字：都是物理有线口，必须排在同一档（反馈 2609）。
+  assert.equal(interfaceRank('enp86s0'), 0)
+  assert.equal(interfaceRank('enp0s31f6'), 0)
+  assert.equal(interfaceRank('enx5c3a45a1b2c3'), 0)
   assert.equal(interfaceRank('en0'), 1)
   assert.equal(interfaceRank('en7'), 1)
   assert.equal(interfaceRank('wlan0'), 2)

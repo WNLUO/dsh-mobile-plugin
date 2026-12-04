@@ -1,3 +1,4 @@
+/** 覆盖排除清单被 pnpm 折行时的合并与插入位置。 */
 /** 覆盖更新半途改盘、依赖缺失与旧版重新安装的恢复结果。 */
 /** 文件被占用那一条也要给出能照着做的提示，不只是一段原始日志。 */
 'use strict';
@@ -1036,6 +1037,60 @@ test('装成功后，插件声明的可选依赖按声明版本登记（所有�
   assert.match(yaml, /dsh-mobile-tailcat-win32-x64@1\.0\.0/, '没装到盘上的平台变体也要按声明版本登记');
   assert.equal((yaml.match(/dsh-mobile-tailcat-linux-x64/g) || []).length, 1, '同一个包只登记一次');
   assert.equal((yaml.match(/dsh-mobile-tailcat-win32-x64/g) || []).length, 1, '同一个包只登记一次');
+});
+
+test('排除清单：已有条目被折成两行，也要合回一行再并进新版本', async () => {
+  const profile = makeProfile('register-wrapped', '0.1.60');
+  // pnpm 重写这份文件时会折行：前半行正好断在 `||`，后半段缩进更深、不以 `-` 开头。
+  fs.writeFileSync(
+    path.join(profile.profileDir, 'pnpm-workspace.yaml'),
+    'packages:\n  - .\nminimumReleaseAge: 1440\nminimumReleaseAgeExclude:\n'
+      + '  - dsh-mobile-plugin@0.1.60 ||\n'
+      + '    dsh-mobile-plugin@0.1.61\n'
+      + '  - dsh-mobile-tailcat-linux-x64@1.0.0\n',
+  );
+  const fake = makeFakePnpm('register-wrapped');
+  const result = await installLatest({
+    profileNodeModules: profile.nodeModules,
+    version: '0.2.0',
+    dirs: [fake.binDir],
+    env: isolatedEnv(fake.binDir),
+  });
+  assert.equal(result.installed, true);
+  assert.equal(result.releaseAgeRecorded, true);
+  const yaml = fs.readFileSync(path.join(profile.profileDir, 'pnpm-workspace.yaml'), 'utf8');
+  assert.match(
+    yaml,
+    /^  - dsh-mobile-plugin@0\.1\.60 \|\| dsh-mobile-plugin@0\.1\.61 \|\| 0\.2\.0$/m,
+    '折开的两半要合成一行，新版本接在整条规则后面',
+  );
+  assert.equal((yaml.match(/dsh-mobile-plugin@/g) || []).length, 2, '这一条不许被拆成两行');
+  assert.equal(/\|\|\s*\|\|/.test(yaml), false, '不许拼出空段（pnpm 会报 Invalid versions union）');
+  assert.match(yaml, /^  - dsh-mobile-tailcat-linux-x64@1\.0\.0$/m, '别的条目保持原样');
+});
+
+test('排除清单：别的包的条目折着行，新条目也要落在整块之后', async () => {
+  const profile = makeProfile('register-wrapped-append', '0.1.60');
+  fs.writeFileSync(
+    path.join(profile.profileDir, 'pnpm-workspace.yaml'),
+    'packages:\n  - .\nminimumReleaseAge: 1440\nminimumReleaseAgeExclude:\n'
+      + '  - some-other-pkg@1.0.0 ||\n'
+      + '    some-other-pkg@1.0.1\n'
+      + '  - dsh-mobile-tailcat-linux-x64@1.0.0\n',
+  );
+  const fake = makeFakePnpm('register-wrapped-append');
+  const result = await installLatest({
+    profileNodeModules: profile.nodeModules,
+    version: '0.2.0',
+    dirs: [fake.binDir],
+    env: isolatedEnv(fake.binDir),
+  });
+  assert.equal(result.installed, true);
+  assert.equal(result.releaseAgeRecorded, true);
+  const yaml = fs.readFileSync(path.join(profile.profileDir, 'pnpm-workspace.yaml'), 'utf8');
+  assert.match(yaml, /^  - some-other-pkg@1\.0\.0 \|\|\n    some-other-pkg@1\.0\.1$/m, '别人那条折行不动');
+  assert.match(yaml, /^  - dsh-mobile-tailcat-linux-x64@1\.0\.0\n  - dsh-mobile-plugin@0\.2\.0$/m, '新条目接在整块最后一条之后');
+  assert.equal(/^    dsh-mobile-plugin@/m.test(yaml), false, '新条目不许变成别人条目的续行');
 });
 
 test('宿主 pnpm 说依赖树是旧版建的：重建一次再重试', async () => {
