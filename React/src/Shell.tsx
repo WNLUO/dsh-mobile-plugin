@@ -13,9 +13,11 @@
  *
  * 两个入口（`main.tsx` 与 `demo/main.tsx`）都渲染这一个组件，别各写一份。
  */
+// 2026-12-04：右侧合作推广入口（刘海 + 合作面板）挂这一层，两页共用。
 import { useEffect } from 'react'
 
 import { AiDiagnosisFab } from './components/AiDiagnosisFab.tsx'
+import { PartnerRail } from './components/PartnerRail.tsx'
 import { t } from './lib/i18n/index.ts'
 import { usePanelLanguage } from './lib/i18n/use-language.ts'
 import { watchEmbedVisibility } from './lib/embed-visibility.ts'
@@ -55,6 +57,8 @@ export function Shell() {
       <Root />
       {/* 全局 AI 问诊入口：引导页和主页共用这一层，所以两页都在（2026-11-24 用户要求）。 */}
       <AiDiagnosisFab />
+      {/* 右侧合作推广入口：竖排刘海 + 点开的合作平台面板，引导页与主页共用。 */}
+      <PartnerRail />
       {/* Star / 赞助两颗 2026-11-17 挪进了顶栏左侧（Console 的 header 里），
           不再由外壳全局悬浮挂载；语言与日夜也由各页顶栏自己挂。 */}
     </>
