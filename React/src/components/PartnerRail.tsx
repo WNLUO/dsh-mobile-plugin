@@ -1,3 +1,4 @@
+// 2026-12-05：合作方名称与折扣标签改走字典，十一门语言不再钉死中文。
 // 2026-12-04：合作方对外名称补上「 AI」。
 // 2026-12-04：面板标题统一为赞助合作，右上角加企业微信咨询入口弹窗。
 /**
@@ -35,11 +36,6 @@ import { t } from '../lib/i18n/index.ts'
 
 /** 注册外链，带推广邀请码。换邀请码只改这里。 */
 const PROMO_URL = 'https://www.infistar.cc/register?aff=KXHFFGTF&ref_source=link'
-
-/** 折扣标签：公开价格页的输入价 / 官方参考价。只留最有吸引力的一条，卡片控制两行。 */
-const TAGS = [
-  'DeepSeek V4.1 Flash 0.5 折',
-]
 
 /** 竖排标签：每个字独占一行。 */
 function VerticalLabel({ text }: { text: string }) {
@@ -104,12 +100,10 @@ export function PartnerRail() {
                 <img src={infistarLogo} alt="" className="size-14 shrink-0 rounded-xl bg-white p-1" />
                 <span className="flex min-w-0 flex-1 flex-col gap-2">
                   <span className="flex flex-col gap-1">
-                    <span className="text-sm font-semibold text-foreground-intense">InfiStar 无限星河 AI</span>
+                    <span className="text-sm font-semibold text-foreground-intense">{t('panel.partnerRail.name')}</span>
                   </span>
                   <span className="flex flex-wrap gap-1.5">
-                    {TAGS.map((tag) => (
-                      <span key={tag} className="rounded-full bg-primary-subtle px-2 py-0.5 text-[11px] leading-4 text-foreground-strong">{tag}</span>
-                    ))}
+                    <span className="rounded-full bg-primary-subtle px-2 py-0.5 text-[11px] leading-4 text-foreground-strong">{t('panel.partnerRail.tag')}</span>
                   </span>
                 </span>
               </a>
