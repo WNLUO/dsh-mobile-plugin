@@ -1,3 +1,4 @@
+// 2026-12-05：2603 守卫——建隧道瞬时失败可重试且文案不带额度/名额/配额，接线层排重连；真配额原文仍停手。
 // 2026-12-01：withWorkDir 对 shebang 脚本不追加 --workdir，普通二进制仍追加（feedback 2179:6212）。
 // 2026-11-30：需求变为不接外部组件老形状，status 假体只报 connected，老 running 字段单独测拒绝。
 // 2026-11-29：CLI 统一追加 --workdir，假体断言同步钉住这个参数（普通用户不再落到 /etc/zeronews）。
@@ -988,4 +989,56 @@ test('变异证明：runner 任一 CLI 调用漏掉 --workdir 时守卫转红', 
   assert.doesNotMatch(source, /spawnImpl\(binary, \['start'\]/, 'start 不能裸传参数');
   const mutated = source.replace(/withWorkDir\(/g, '_noWorkDir(');
   assert.doesNotMatch(mutated, /withWorkDir\(\['status', '--json'\], binary\)/, '抹掉 workdir 后守卫必须转红');
+});
+
+// ── 反馈 2603：瞬时网络失败不能被误判成「配额类、重试也没用」而永久停手 ──────────────
+
+/** 建隧道失败的假体：endpoints 一直空，add 用给定的退出码和原文失败，跑完整条 start 链。 */
+function addFailHarness({ addStderr = '', addStdout = '', addCode = 1 } = {}) {
+  const fetchImpl = async (url) => {
+    const key = url.replace(/^https?:\/\/[^/]+/, '');
+    if (key === '/healthz') return { ok: true, json: async () => ({ ok: true }) };
+    if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [] } }) };
+    if (key === '/api/v1/tunnels') return { ok: true, json: async () => ({ code: 200 }) };
+    return { ok: false };
+  };
+  const runImpl = async (_bin, args) => {
+    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    if (args[0] === 'add') return { code: addCode, stdout: addStdout, stderr: addStderr };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  return createZeroNewsRunner({
+    ensure: async () => ({ ok: true, path: '/x' }), portOf: () => 49906,
+    fetchImpl, runImpl, spawnImpl: () => ({ on() {}, unref() {} }), sleepImpl: () => Promise.resolve(),
+  });
+}
+
+test('2603a 建隧道瞬时失败（对面 EOF）：只判 error，仍可重试，提示里不提额度/名额/配额', async () => {
+  const runner = addFailHarness({ addStderr: 'connect to cloud server failed: EOF' });
+  const s = await runner.start();
+  assert.equal(s.phase, 'error');
+  assert.notEqual(s.retryable, false, '瞬时网络失败不能判成不可重试，否则线路永久停手、之后也不排重连');
+  assert.doesNotMatch(s.error, /额度|名额|配额/, '我们自造的提示不能带这些会被判据扫到的词');
+  assert.match(s.error, /EOF/, 'CLI 原文要透出来，别只报一句猜不出原因的话');
+});
+
+test('2603b 建隧道真配额失败（原文含 quota）：判 terminal、不可重试', async () => {
+  const runner = addFailHarness({ addStderr: 'create tunnel failed: quota exceeded for free plan' });
+  const s = await runner.start();
+  assert.equal(s.phase, 'error');
+  assert.equal(s.retryable, false, '真配额错误重试也没用，必须停手');
+});
+
+test('2603b2 建隧道真名额失败（中文原文含「名额」）：判 terminal、不可重试', async () => {
+  const runner = addFailHarness({ addStderr: '建隧道失败：名额已满' });
+  const s = await runner.start();
+  assert.equal(s.phase, 'error');
+  assert.equal(s.retryable, false);
+});
+
+test('2603 变异证明：判据必须扫 CLI 原文、不扫我们拼的 message', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'runner.cjs'), 'utf8');
+  assert.match(source, /retryable = !\(err && err\.code === 'terminal'\) && !isFatalRaw\(err && err\.raw\)/, '重试判据只认结构化标记 + 原文');
+  assert.doesNotMatch(source, /test\(error\)/, '不能再拿我们自造的 message 去扫配额词');
+  assert.match(source, /FATAL_RAW_RE = \/quota\|bandwidth\|额度\|带宽\|名额\|already exists\|token update ignored\/i/, '原文判据正则是这一组确定性词');
 });

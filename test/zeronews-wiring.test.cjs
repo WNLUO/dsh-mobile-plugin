@@ -1,3 +1,4 @@
+// 2026-12-05：2603 守卫——建隧道瞬时失败接线层排一次自愈重连；真配额原文仍停手。
 // 2026-11-30：连接前主动探目标回环端口、记判据后原地纠偏（老隧道空判据不再等二次重连）的守卫。
 // 2026-11-29：登录 CLI 显式带可写 --workdir 的守卫；clientLabel / NO_TTY / 链接提取照旧。
 // 2026-11-29：重载窗口静默退出要靠本地判活定时器发现（不打开面板、不跑官方 CLI）的守卫。
@@ -1182,4 +1183,73 @@ test('变异证明：login 漏掉 --workdir 时守卫转红', () => {
   assert.match(source, /const args = withWorkDir\(\['login'\], binary\);/, 'login 必须经 withWorkDir 追加参数');
   const mutated = source.replace("const args = withWorkDir(['login'], binary);", "const args = ['login'];");
   assert.doesNotMatch(mutated, /withWorkDir\(\['login'\]/, '抹掉 workdir 后守卫必须转红');
+});
+
+// ── 反馈 2603：接线上瞬时失败要排一次自愈重连，真配额错误不排 ──────────────────────
+
+test('2603c 建隧道瞬时失败（EOF）：接线层排一次自愈重连，不永久停手', async () => {
+  let starts = 0;
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: '' };
+  const runImpl = async (_bin, args) => {
+    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    if (args[0] === 'add') { starts += 1; return { code: 1, stdout: '', stderr: 'connect to cloud server failed: EOF' }; }
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const fetchImpl = async (url) => {
+    const key = url.replace(/^https?:\/\/[^/]+/, '');
+    if (key === '/healthz') return { ok: true, json: async () => ({ ok: true }) };
+    if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [] } }) };
+    if (key === '/api/v1/tunnels') return { ok: true, json: async () => ({ code: 200 }) };
+    return { ok: false };
+  };
+  const facade = mountZeroNews({
+    mount: (_name, run) => { run(); return () => {}; },
+    settings: { update: async (patch) => { Object.assign(state, patch); } },
+    getState: () => state,
+    control: {}, warn: () => {},
+    ctx: { effect: () => () => {} },
+    name: 'test-transient-retry',
+    portOf: () => 49906,
+    retryBaseMs: 5,
+    runnerFactory: (opts) => createZeroNewsRunner({ ...opts, fetchImpl, runImpl,
+      spawnImpl: () => ({ on() {}, unref() {} }), sleepImpl: () => Promise.resolve() }),
+    ensure: async () => ({ ok: true, path: '/x' }),
+  });
+  await facade.start();
+  assert.equal(starts, 1, '首次连接建隧道失败一次');
+  await tick(60);
+  assert.ok(starts >= 2, '瞬时失败要排自愈重连，别永久停手让手机连一条死路');
+});
+
+test('2603c2 建隧道真配额失败：接线层不排自愈重连，只尝试一次', async () => {
+  let starts = 0;
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: '' };
+  const runImpl = async (_bin, args) => {
+    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    if (args[0] === 'add') { starts += 1; return { code: 1, stdout: '', stderr: 'create tunnel failed: quota exceeded' }; }
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const fetchImpl = async (url) => {
+    const key = url.replace(/^https?:\/\/[^/]+/, '');
+    if (key === '/healthz') return { ok: true, json: async () => ({ ok: true }) };
+    if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [] } }) };
+    if (key === '/api/v1/tunnels') return { ok: true, json: async () => ({ code: 200 }) };
+    return { ok: false };
+  };
+  const facade = mountZeroNews({
+    mount: (_name, run) => { run(); return () => {}; },
+    settings: { update: async (patch) => { Object.assign(state, patch); } },
+    getState: () => state,
+    control: {}, warn: () => {},
+    ctx: { effect: () => () => {} },
+    name: 'test-quota-no-retry',
+    portOf: () => 49906,
+    retryBaseMs: 5,
+    runnerFactory: (opts) => createZeroNewsRunner({ ...opts, fetchImpl, runImpl,
+      spawnImpl: () => ({ on() {}, unref() {} }), sleepImpl: () => Promise.resolve() }),
+    ensure: async () => ({ ok: true, path: '/x' }),
+  });
+  await facade.start();
+  await tick(80);
+  assert.equal(starts, 1, '真配额错误重试也没用，不该无限退避重连');
 });
