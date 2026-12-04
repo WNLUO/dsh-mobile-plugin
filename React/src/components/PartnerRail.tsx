@@ -3,7 +3,7 @@
  * PartnerRail：贴面板右边缘、垂直居中的竖排「赞助点合作」入口，像手机侧边的刘海。
  *
  * 点开在左侧展开圆角面板，里面是合作平台卡片。每张卡片两行：logo 在最左跨两行，
- * 第一行是名称与一句介绍，第二行是模型 / 折扣标签；整张卡片就是一个邀请链接。
+ * 第一行是名称，第二行是一条最有吸引力的折扣标签；整张卡片就是一个邀请链接。
  * 入口文字按用户指定逐字竖排（一行一个字）。
  *
  * 推广入口只此一处：旧的顶栏「合作渠道」按钮已撤掉，免得同一个合作有两处入口。
@@ -21,12 +21,9 @@ import { t } from '../lib/i18n/index.ts'
 /** 注册外链，带推广邀请码。换邀请码只改这里。 */
 const PROMO_URL = 'https://www.infistar.cc/register?aff=KXHFFGTF&ref_source=link'
 
-/** 折扣标签：公开价格页的输入价 / 官方参考价，约 0.3–0.5 折。 */
+/** 折扣标签：公开价格页的输入价 / 官方参考价。只留最有吸引力的一条，卡片控制两行。 */
 const TAGS = [
   'DeepSeek V4.1 Flash 0.5 折',
-  'Claude Haiku 5.5 0.3 折',
-  'Gemini 3.5 Flash Lite 0.5 折',
-  '212 个模型',
 ]
 
 /** 竖排标签：每个字独占一行。 */
@@ -74,7 +71,6 @@ export function PartnerRail() {
                 <span className="flex min-w-0 flex-1 flex-col gap-2">
                   <span className="flex flex-col gap-1">
                     <span className="text-sm font-semibold text-foreground-intense">InfiStar 无限星河</span>
-                    <span className="text-xs leading-5 text-foreground-muted">{t('panel.partnerRail.desc')}</span>
                   </span>
                   <span className="flex flex-wrap gap-1.5">
                     {TAGS.map((tag) => (
