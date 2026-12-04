@@ -427,3 +427,22 @@ test('wiring：configure 落盘凭据后必须调 start 拉起进程，不能只
   assert.deepEqual(calls, ['start']);
   fs.rmSync(root, { recursive: true });
 });
+
+test('wiring：重载时先撤掉上次留下的命名隧道地址，正在跑的不误清', async () => {
+  const root = tempDir();
+  const state = { cloudflareNamedUrl: 'https://old.example.com' };
+  const updates = [];
+  const settings = { update: async (patch) => { updates.push(patch); Object.assign(state, patch); return patch; } };
+  mountNamedCloudflare({
+    mount: () => {},
+    warn: () => {},
+    state,
+    settings,
+    portOf: () => 51887,
+    ctx: {},
+    name: 'test',
+    root,
+  });
+  assert.deepEqual(updates, [{ cloudflareNamedUrl: '' }], '没连上时先把死链撤掉');
+  fs.rmSync(root, { recursive: true });
+});

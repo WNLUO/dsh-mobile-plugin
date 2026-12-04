@@ -412,3 +412,151 @@ test('本机到点掐断报「没下完」，不再把 AbortError 当成连不�
   assert.match(r.message, /没下完（本机时限，不是连不上）/);
   assert.doesNotMatch(r.message, /This operation was aborted/);
 });
+
+// ── 每源完整时限 + 空闲续时 + 断点续传（2026-12-04）─────────────────────────
+test('空闲时限按数据到达续时：慢但一直在动的包能下完', async () => {
+  const root = tempDir();
+  const archive = makeTarGz([{ name: 'frp/frpc', content: 'SLOW-BUT-ALIVE' }]);
+  const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: sha256(archive) };
+  const cut = Math.ceil(archive.length / 2);
+  const fetchImpl = async () => ({
+    ok: true,
+    status: 200,
+    body: {
+      async *[Symbol.asyncIterator]() {
+        for (const chunk of [archive.subarray(0, cut), archive.subarray(cut)]) {
+          await new Promise((resolve) => setTimeout(resolve, 80));
+          yield chunk;
+        }
+      },
+    },
+  });
+  // 两段各 80ms，总时长超过 120ms 的旧绝对时限；按空闲续时则应成功。
+  const r = await ensureFrpc({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, timeoutMs: 150, fetchImpl });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(fs.readFileSync(r.path, 'utf8'), 'SLOW-BUT-ALIVE');
+});
+
+for (const [label, second] of [
+  ['206 且 Content-Range 对上才续写', (cut, bytes) => ({
+    ok: true, status: 206, headers: { 'content-range': `bytes ${cut}-${bytes.length - 1}/${bytes.length}` },
+    body: { async *[Symbol.asyncIterator]() { yield bytes.subarray(cut); } },
+  })],
+  ['服务端忽略 Range 回 200 就从头重写', (_cut, bytes) => ({
+    ok: true, status: 200,
+    body: { async *[Symbol.asyncIterator]() { yield bytes; } },
+  })],
+]) {
+  test(`半截包跨源续传：${label}，整包校验通过`, async () => {
+    const root = tempDir();
+    const archive = makeTarGz([{ name: 'frp/frpc', content: 'RESUMED-BIN' }]);
+    const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: sha256(archive) };
+    const cut = Math.floor(archive.length / 2);
+    let calls = 0;
+    let range = '';
+    const fetchImpl = async (_url, init) => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          ok: true, status: 200,
+          body: {
+            async *[Symbol.asyncIterator]() {
+              yield archive.subarray(0, cut);
+              await new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('halt')), { once: true }));
+            },
+          },
+        };
+      }
+      range = init.headers && init.headers.Range ? init.headers.Range : '';
+      return second(cut, archive);
+    };
+    const r = await ensureFrpc({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, timeoutMs: 120, fetchImpl });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(calls, 2, '首源中断后第二源接手');
+    assert.equal(range, `bytes=${cut}-`, '确实按断点发了 Range');
+    assert.equal(fs.readFileSync(r.path, 'utf8'), 'RESUMED-BIN', '拼出来的字节必须正好是原包');
+  });
+}
+
+test('首源按完整时限被掐断，不再被均分成四份', async () => {
+  const root = tempDir();
+  const archive = makeTarGz([{ name: 'frp/frpc', content: 'AFTER-FULL-BUDGET' }]);
+  const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: sha256(archive) };
+  let calls = 0;
+  const started = Date.now();
+  let firstEnded = 0;
+  const r = await ensureFrpc({
+    platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, timeoutMs: 220,
+    fetchImpl: async (_url, init) => {
+      calls += 1;
+      if (calls > 1) {
+        firstEnded = firstEnded || Date.now() - started;
+        return { ok: true, arrayBuffer: async () => archive };
+      }
+      return { ok: true, body: { async *[Symbol.asyncIterator]() {
+        await new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('halt')), { once: true }));
+        yield Buffer.alloc(0);
+      } } };
+    },
+  });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(firstEnded >= 160, `首源应拿到接近 220ms 的完整时限，实际 ${firstEnded}ms`);
+});
+
+// 变异证明：把新行为改坏，下面两条守卫必须转红。
+function loadDownloader(mutate = (source) => source) {
+  const vm = require('node:vm');
+  const { createRequire } = require('node:module');
+  const file = path.join(__dirname, '../lib/shared/binary-download.cjs');
+  const module = { exports: {} };
+  vm.runInNewContext(mutate(fs.readFileSync(file, 'utf8')), {
+    module, exports: module.exports, require: createRequire(file), process, Buffer, AbortController, setTimeout, clearTimeout,
+  });
+  return module.exports;
+}
+
+test('变异：收到数据不续时会被慢包契约拒绝', async () => {
+  const { downloadAssetToFile } = loadDownloader((source) => source.replace('          armIdle();\n', ''));
+  const target = path.join(tempDir(), 'part');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, '');
+  const bytes = Buffer.from('X'.repeat(500));
+  const result = await downloadAssetToFile({
+    url: 'https://example.invalid/x', targetPath: target, idleMs: 150, hardMs: 60_000,
+    setTimeoutImpl: setTimeout, clearTimeoutImpl: clearTimeout,
+    fetchImpl: async () => ({
+      ok: true, status: 200,
+      body: {
+        async *[Symbol.asyncIterator]() {
+          for (const chunk of [bytes.subarray(0, 250), bytes.subarray(250)]) {
+            await new Promise((resolve) => setTimeout(resolve, 80));
+            yield chunk;
+          }
+        },
+      },
+    }),
+  });
+  assert.equal(result.ok, false, '掐掉续时后，第二块到达前就该被本机时限中止');
+});
+
+test('变异：206 不按断点续写会被整包校验拒绝', async () => {
+  const { downloadAssetToFile } = loadDownloader((source) => source.replace(
+    'append = Boolean(match && Number(match[1]) === partialBytes);', 'append = false;'));
+  const full = Buffer.from('ORIGINAL-BYTES');
+  const cut = 5;
+  const target = path.join(tempDir(), 'part');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, full.subarray(0, cut));
+  const result = await downloadAssetToFile({
+    url: 'https://example.invalid/x', targetPath: target, idleMs: 1000, hardMs: 60_000,
+    setTimeoutImpl: setTimeout, clearTimeoutImpl: clearTimeout,
+    partialBytes: cut, expectedSha256: sha256(full),
+    fetchImpl: async () => ({
+      ok: true, status: 206,
+      headers: { 'content-range': `bytes ${cut}-${full.length - 1}/${full.length}` },
+      body: { async *[Symbol.asyncIterator]() { yield full.subarray(cut); } },
+    }),
+  });
+  assert.equal(result.ok, false, '不续写就拼不出原包');
+  assert.equal(result.code, 'checksum');
+});

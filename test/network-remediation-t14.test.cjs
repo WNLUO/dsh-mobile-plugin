@@ -269,7 +269,7 @@ function runnerModule(mutate) {
     process, Buffer, performance, setTimeout, clearTimeout, AbortController });
   return module.exports;
 }
-async function recoveryAddressContract(mutate = (source) => source) {
+async function recoveryAddressContract(mutate = (source) => source, mutateBinding = (source) => source) {
   const { createFrpcRunner } = runnerModule(mutate);
   const timers = new Map(), pending = [], published = [], children = [];
   let id = 0;
@@ -280,7 +280,7 @@ async function recoveryAddressContract(mutate = (source) => source) {
     fetchImpl: async () => new Promise((resolve) => pending.push((address) => resolve({ ok: true, json: async () => ({ tcp: [{ remote_addr: address }] }) }))),
   });
   const impl = fs.readFileSync(path.join(ROOT, 'lib/impl.js'), 'utf8');
-  const binding = impl.slice(impl.indexOf("  mount('frpc 公网地址'"), impl.indexOf('  if (!(frpHost && frpHost.runner))'));
+  const binding = mutateBinding(impl.slice(impl.indexOf("  mount('frpc 公网地址'"), impl.indexOf('  if (!(frpHost && frpHost.runner))')));
   // 「TCP 直连」这一格用户自己填了跟 FRP 相同的地址：整条链跑完它必须原样不动 ——
   // 任何线路都不许往用户自己配的那格里写，连"顺手清掉重复"都不行（2026-11-23 用户口径）。
   const state = { frpUrl: '', manualTcpUrl: 'example.com:6000' };
@@ -296,17 +296,25 @@ async function recoveryAddressContract(mutate = (source) => source) {
     const [key, retry] = timers.entries().next().value; timers.delete(key); retry(); await settle();
     assert.equal(pending.length, 1, '异常重启必须重新发现动态端口');
     pending.shift()('example.com:7000'); await settle();
-    assert.deepEqual(published, ['example.com:6000', 'example.com:7000']);
+    // 进程退出时那条地址已经死了：挂载层要把它从 frpUrl 撤掉，用户手填的 TCP 格一个字不动。
+    assert.deepEqual(published, ['example.com:6000', '', 'example.com:7000']);
     children.at(-1).close();
     const [lastKey, lastRetry] = timers.entries().next().value; timers.delete(lastKey); lastRetry(); await settle();
     const late = pending.shift();
     await runner.clear(); late('example.com:8000'); await settle();
-    assert.deepEqual(published, ['example.com:6000', 'example.com:7000'], '停止后的发现不能回写');
+    assert.deepEqual(published, ['example.com:6000', '', 'example.com:7000', ''], '停止后的发现不能回写，退出也要撤地址');
     assert.equal(state.manualTcpUrl, 'example.com:6000', '用户手填的 TCP 直连一个字都不能动');
     assert(patches.every((patch) => !('manualTcpUrl' in patch)), 'FRP 的任何一次写回都不许带上 manualTcpUrl');
   } finally { await runner.clear(); }
 }
 test('B3 每代真实发现更新动态TCP，停止挡住迟到回写', () => recoveryAddressContract());
+test('变异：不撤掉退出的 FRP 地址会被断链契约拒绝', async () => {
+  await assert.rejects(
+    recoveryAddressContract((source) => source, (binding) => binding.replace("frpRunner.setAddressGoneListener(() => { if (state.frpUrl) void settings.update({ frpUrl: '' }) })", 'void 0')),
+    assert.AssertionError,
+  );
+});
+
 test('变异：重启不主动发现会被动态TCP同步契约拒绝', async () => {
   await assert.rejects(recoveryAddressContract((source) => source.replace("if (addressListener) void discoverRemoteAddress().catch(() => '');", '')), assert.AssertionError);
 });
@@ -389,6 +397,8 @@ async function provisionContract(mode, mutate = (source) => source) {
   const sha256 = require('node:crypto').createHash('sha256').update(zipped).digest('hex');
   const pending = module.exports.ensureFrpc({ platformId: 'linux-x64', env: { PATH: '' },
     cacheRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'frpc-provision-t14-')), timeoutMs: 800,
+    setTimeoutImpl: (fn, ms) => { timers.set(++id, { fn, ms }); return id; },
+    clearTimeoutImpl: (key) => timers.delete(key),
     asset: { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256 },
     fetchImpl: async (_url, { signal }) => {
       calls++;
@@ -400,9 +410,11 @@ async function provisionContract(mode, mutate = (source) => source) {
   });
   if (mode !== 'checksum') {
     await settle();
-    assert.equal(timers.size, 1, '响应体读完前预算必须保持有效');
-    const [key, timer] = timers.entries().next().value;
-    assert.ok(timer.ms <= 200, '首源最多取得整轮四分之一预算');
+    // 每源拿到完整时限（800ms），不再被四源均分成 200ms；另有一道更长的硬上限。
+    const entries = [...timers.entries()];
+    const [key, timer] = entries.find(([, item]) => item.ms === 800) || [];
+    assert.ok(timer, '响应体读完前首源时限仍在');
+    assert.ok(entries.every(([, item]) => item.ms >= 800), '每源预算不再被均分');
     timers.delete(key); now += timer.ms; timer.fn();
   }
   const result = await pending;
@@ -416,11 +428,14 @@ for (const mode of ['checksum', 'headers', 'body']) {
 test('变异：坏校验终止整轮会被后源成功契约拒绝', async () => {
   await assert.rejects(provisionContract('checksum', (source) => source.replace('lastError = error;', "lastError = error; if (error.code === 'checksum') throw error;")), assert.AssertionError);
 });
-test('变异：首源独占预算会被每源时限拒绝', async () => {
-  await assert.rejects(provisionContract('headers', (source) => source.replace('remaining / (bases.length - index)', 'remaining')), assert.AssertionError);
+test('变异：首源只拿均分预算会被完整时限契约拒绝', async () => {
+  await assert.rejects(provisionContract('headers', (source) => source.replace(
+    'const idleMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : DOWNLOAD_TIMEOUT_MS;',
+    'const idleMs = (Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : DOWNLOAD_TIMEOUT_MS) / bases.length;')), assert.AssertionError);
 });
-test('变异：响应头后即清时限会被响应体预算契约拒绝', async () => {
-  await assert.rejects(provisionContract('body', (source) => source.replace('buffer = Buffer.from(await response.arrayBuffer());', 'clearTimeout(timer); buffer = Buffer.from(await response.arrayBuffer());')), assert.AssertionError);
+test('变异：把首源时限掐成 1ms 会被完整时限契约拒绝', async () => {
+  await assert.rejects(provisionContract('body', (source) => source.replace(
+    'idleMs, hardMs, partialBytes,', 'idleMs: 1, hardMs, partialBytes,')), assert.AssertionError);
 });
 
 // 2026-11-27：FRP 导入「点保存没反应」的回归——成功要有可见反馈，晚到的读回不能盖掉粘贴。

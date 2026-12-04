@@ -105,7 +105,9 @@ test('装配层回到一个可读的行数区间（兜底判据）', () => {
   // 一次 createLoopbackAutoWiring、控制面两条依赖、onLan 一行、起停两行，以及重报分支多行化）；
   // 形状/新鲜度在 relay/ingress-verdict-store.cjs、探测时机在 relay/loopback-auto.cjs、接线在
   // relay/loopback-auto-wiring.cjs，装配层没有搬回实现，上限随接线声明抬到 557。
-  assert.ok(lines <= 557, `lib/impl.js 回到 ${lines} 代码行了；超过 557 说明实现又被搬回装配层`);
+  // 2026-12-04 +4：frpc 本机路径取值器的 require 与注入、断链撤回出口的挂载与解绑；实现都在
+  // frpc/provision.cjs 与 frpc/runner.cjs，装配层没有搬回实现，上限随接线声明抬到 561。
+  assert.ok(lines <= 561, `lib/impl.js 回到 ${lines} 代码行了；超过 561 说明实现又被搬回装配层`);
 });
 
 test('sidecar 生命周期与镜像推送的实现没有回到装配层', () => {

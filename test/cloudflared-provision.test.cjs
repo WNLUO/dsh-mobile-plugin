@@ -314,3 +314,59 @@ test('本机到点掐断报「没下完」，不再把 AbortError 当成连不�
     },
   );
 });
+
+// ── 每源完整时限 + 空闲续时 + 断点续传（2026-12-04）─────────────────────────
+test('空闲时限按数据到达续时：慢但一直在动的包能下完', async () => {
+  const root = tempDir();
+  const raw = Buffer.from('SLOW-CLOUDFLARED');
+  const asset = { file: 'cloudflared-linux-amd64', archive: 'binary', bin: 'cloudflared', sha256: sha256(raw) };
+  const cut = Math.ceil(raw.length / 2);
+  const fetchImpl = async () => ({
+    ok: true, status: 200,
+    body: {
+      async *[Symbol.asyncIterator]() {
+        for (const chunk of [raw.subarray(0, cut), raw.subarray(cut)]) {
+          await new Promise((resolve) => setTimeout(resolve, 80));
+          yield chunk;
+        }
+      },
+    },
+  });
+  const r = await ensureCloudflared({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, timeoutMs: 150, fetchImpl });
+  assert.equal(r.source, 'download', JSON.stringify(r));
+  assert.equal(fs.readFileSync(r.path, 'utf8'), 'SLOW-CLOUDFLARED');
+});
+
+test('半截包按 Range 续传：206 对上才拼，整包校验通过', async () => {
+  const root = tempDir();
+  const raw = Buffer.from('RESUMED-CLOUDFLARED');
+  const asset = { file: 'cloudflared-linux-amd64', archive: 'binary', bin: 'cloudflared', sha256: sha256(raw) };
+  const cut = Math.floor(raw.length / 2);
+  let calls = 0;
+  let range = '';
+  const fetchImpl = async (_url, init) => {
+    calls += 1;
+    if (calls === 1) {
+      return {
+        ok: true, status: 200,
+        body: {
+          async *[Symbol.asyncIterator]() {
+            yield raw.subarray(0, cut);
+            await new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('halt')), { once: true }));
+          },
+        },
+      };
+    }
+    range = init.headers && init.headers.Range ? init.headers.Range : '';
+    return {
+      ok: true, status: 206,
+      headers: { 'content-range': `bytes ${cut}-${raw.length - 1}/${raw.length}` },
+      body: { async *[Symbol.asyncIterator]() { yield raw.subarray(cut); } },
+    };
+  };
+  const r = await ensureCloudflared({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, timeoutMs: 120, fetchImpl });
+  assert.equal(r.source, 'download', JSON.stringify(r));
+  assert.equal(calls, 2);
+  assert.equal(range, `bytes=${cut}-`);
+  assert.equal(fs.readFileSync(r.path, 'utf8'), 'RESUMED-CLOUDFLARED');
+});

@@ -63,7 +63,7 @@ function retryClock() {
   };
 }
 
-function harness({ port = 49906, clock = {}, onAddress, onAddressGone, ensure } = {}) {
+function harness({ port = 49906, clock = {}, onAddress, onAddressGone, ensure, probeAddress = () => true } = {}) {
   const root = tempDir();
   const children = [];
   const spawns = [];
@@ -74,6 +74,7 @@ function harness({ port = 49906, clock = {}, onAddress, onAddressGone, ensure } 
     spawnImpl: (binary, args) => { spawns.push({ binary, args }); const child = fakeChild(); children.push(child); return child; },
     onAddress,
     onAddressGone,
+    probeAddress,
     ...clock,
   });
   return { runner, children, spawns, root };
@@ -83,6 +84,7 @@ test('端口未就绪时不启动，status 报 waitingForPort', async () => {
   let port = 0;
   let spawns = 0;
   const runner = createCloudflaredRunner({
+    probeAddress: () => true,
     root: tempDir(),
     portOf: () => port,
     ensureBin: async () => { throw new Error('不该取二进制'); },
@@ -122,6 +124,7 @@ test('协议族策略 ipv4-only 时 spawn 带 --edge-ip-version 4；auto 不带'
     const spawns = [];
     const root = tempDir();
     const runner = createCloudflaredRunner({
+      probeAddress: () => true,
       root, portOf: () => 49906,
       ensureBin: async () => ({ ok: true, path: '/fake/cloudflared' }),
       spawnImpl: (binary, args) => { spawns.push(args); return fakeChild(); },
@@ -164,6 +167,7 @@ test('同一 URL 只回调一次', async () => {
   const published = [];
   const child = fakeChild();
   const runner = createCloudflaredRunner({
+    probeAddress: () => true,
     root: tempDir(),
     portOf: () => 49906,
     ensureBin: async () => ({ ok: true, path: '/fake/cloudflared' }),
@@ -182,6 +186,7 @@ test('同一 URL 只回调一次', async () => {
 test('setAddressListener 在已知地址时补发当前地址', async () => {
   const child = fakeChild();
   const runner = createCloudflaredRunner({
+    probeAddress: () => true,
     root: tempDir(),
     portOf: () => 49906,
     ensureBin: async () => ({ ok: true, path: '/fake/cloudflared' }),
@@ -329,6 +334,7 @@ test('dispose 杀进程、清地址、解绑监听，不动关闭标记', async 
   const got = [];
   const gone = [];
   const runner = createCloudflaredRunner({
+    probeAddress: () => true,
     root: tempDir(),
     portOf: () => 49906,
     ensureBin: async () => ({ ok: true, path: '/fake/cloudflared' }),
@@ -394,6 +400,7 @@ for (const method of ['syncLocalPort', 'restartForPolicy']) {
     let downloads = 0;
     let spawns = 0;
     const runner = createCloudflaredRunner({
+      probeAddress: () => true,
       root: tempDir(), portOf: () => port,
       ensureBin: async () => { downloads += 1; return { path: '/fake/cloudflared' }; },
       spawnImpl: () => { spawns += 1; return fakeChild(); },
@@ -485,6 +492,7 @@ test('全新机器：available 反映平台能否跑 cloudflared，与二进制�
 test('起进程后迟迟拿不到地址：状态报「连不上 Cloudflare」，不崩、不假装运行中', async () => {
   let fireConnect = null;
   const runner = createCloudflaredRunner({
+    probeAddress: () => true,
     root: tempDir(),
     portOf: () => 49906,
     ensureBin: async () => ({ path: '/fake/cloudflared' }),
@@ -562,4 +570,44 @@ test('连上后掉线：先回到未连通，重连超时才撤回地址', async
   fireConnect();
   assert.deepEqual(gone, [1], '重连超时才把地址撤回');
   assert.match(runner.status().error, /7844/);
+});
+
+test('回打不通就不写地址：连上边缘也不把死链交给总控', async () => {
+  const published = [];
+  const { runner, children } = harness({
+    probeAddress: () => false,
+    onAddress: (value, isCurrent) => { if (isCurrent()) published.push(value); },
+  });
+  await runner.start();
+  children[0].stderr.emit('data', `${BANNER}\n`);
+  children[0].stderr.emit('data', `${REGISTERED}\n`);
+  assert.equal(runner.status().running, true, '边缘确实连上了');
+  assert.deepEqual(published, [], '公网域名没探通，地址不能写进状态');
+});
+
+test('默认回打认服务身份：只有本插件的健康应答才算探通', async () => {
+  for (const [service, expect] of [['dsh-mobile-plugin', 1], ['some-other-service', 0]]) {
+    const published = [];
+    const requests = [];
+    const child = fakeChild();
+    const runner = createCloudflaredRunner({
+      root: tempDir(),
+      portOf: () => 49906,
+      ensureBin: async () => ({ ok: true, path: '/fake/cloudflared' }),
+      spawnImpl: () => child,
+      fetchImpl: async (url) => {
+        requests.push(url);
+        return { ok: true, json: async () => ({ ok: true, service }) };
+      },
+      onAddress: (value, isCurrent) => { if (isCurrent()) published.push(value); },
+    });
+    await runner.start();
+    child.stderr.emit('data', `${BANNER}\n`);
+    child.stderr.emit('data', `${REGISTERED}\n`);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(requests.length, 1, '发布前回打一次地址');
+    assert.match(requests[0], /^https:\/\/brave-lamp-trycloudflare\.trycloudflare\.com\/api\/mobile\/v1\/health$/);
+    assert.equal(published.length, expect, `服务名 ${service} 的判定`);
+    await runner.dispose();
+  }
 });

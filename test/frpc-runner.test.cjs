@@ -438,3 +438,32 @@ test('每代异常重启重新发现动态地址并同步，停止后迟到的�
   assert.deepEqual(published, ['example.com:6000', 'example.com:7000']);
   assert.equal(runner.status().remoteAddress, '');
 });
+
+test('frpc 退出与主动停止都撤回写过的公网地址，不只清内存', async () => {
+  const children = [], published = [], gone = [], responses = [];
+  const runner = createFrpcRunner({
+    root: tempDir(), portOf: () => 18787,
+    ensure: async () => ({ ok: true, path: '/fake/frpc' }),
+    spawnImpl: () => { const child = fakeChild(); children.push(child); return child; },
+    fetchImpl: async () => new Promise((resolve) => responses.push(() => resolve({ ok: true, json: async () => ({ tcp: [{ remote_addr: 'example.com:6000' }] }) }))),
+    onRemoteAddress: (value, isCurrent) => { if (isCurrent()) published.push(value); },
+    onAddressGone: (address) => gone.push(address),
+  });
+  runner.saveConfig(CONFIG);
+  await runner.start();
+  responses.shift()();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(published, ['example.com:6000']);
+
+  children[0].emit('close', 1, null);
+  assert.deepEqual(gone, ['example.com:6000'], '进程退出时通知状态层撤掉死链');
+
+  // 再起一轮：主动 stop 同样只撤这一条，不得凭空清用户手填的其它格。
+  responses.push();
+  await runner.start();
+  responses.shift()();
+  await new Promise((resolve) => setImmediate(resolve));
+  await runner.stop();
+  assert.deepEqual(gone, ['example.com:6000', 'example.com:6000']);
+  assert.deepEqual(published, ['example.com:6000', 'example.com:6000']);
+});

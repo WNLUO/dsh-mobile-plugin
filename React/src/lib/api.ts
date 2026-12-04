@@ -447,6 +447,10 @@ export type AddressBook = {
    * 顺序。老宿主没有这个字段，读成空串。
    */
   manualTcp?: string
+  /** 「用本机已有组件」指定的 frpc 绝对路径（空串 = 没指定）。老宿主没有这一格。 */
+  localFrpcPath?: string
+  /** 同上，cloudflared 的本机路径。 */
+  localCloudflaredPath?: string
   lan: AddressEntry[]
   public: AddressEntry[]
   /**
@@ -733,6 +737,12 @@ export type ConfigPatch = {
    * 手填的「TCP 直连」目标（`主机:端口`，可带 `http://` 前缀）。空串同样合法，表示「清掉这一条」。
    */
   manualTcpUrl?: string
+  /**
+   * 「用本机已有组件」：本机 frpc / cloudflared 的绝对路径。空串合法，表示清掉指定、恢复
+   * 自动获取；只存路径，不上传文件、不改系统设置。
+   */
+  localFrpcPath?: string
+  localCloudflaredPath?: string
   /**
    * 出站连接的协议族策略：`auto` / `ipv4-first` / `ipv4-only`。宿主拒非法值；
    * 老宿主不认这一格，写进去也读不回来。
