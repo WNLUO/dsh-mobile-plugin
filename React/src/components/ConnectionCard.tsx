@@ -1,3 +1,4 @@
+// 2026-12-04：手填 TCP 地址那行挂纯文案提示，引导用户自己清陈旧地址（不自动清）。
 // 2026-11-29：局域网端口那行恢复一颗图标按钮，开端口设置弹窗（文字按钮挪到顶栏后改这里）。
 // 2026-11-29：端口设置图标按钮接入 onOpenPortSettings 回调。
 // 2026-11-28：宿主状态里的错误文案不再原样显示，外文界面收成通用失败。
@@ -255,7 +256,7 @@ export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, 
             </span>
           </InfoRow>
         ) : null}
-        <InfoRow label={t('panel.connection.tcp')} tone={tcpTone}>
+        <InfoRow label={t('panel.connection.tcp')} tone={tcpTone} hint={tcpTarget ? t('panel.connection.tcpManualHint') : undefined}>
           <ToneValue tone={tcpTone} text={tcpText} />
         </InfoRow>
         {frpConfigured ? (

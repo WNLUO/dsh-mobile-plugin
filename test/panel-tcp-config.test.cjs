@@ -1,3 +1,4 @@
+// 2026-12-04：手填地址那行挂纯文案提示，引导用户自己清陈旧地址，不写自动清理逻辑。
 // FRP 导入仅暂存，父窗保存应用；取消零副作用是 PLUG-30 的明确契约。
 'use strict';
 
@@ -83,6 +84,21 @@ test('连接状态卡里也有「TCP 直连」一行：配了显示已配置+地
   assert.match(card, /addressBook\??\.manualTcp/, '从地址库的 manualTcp 读这条配置');
   const consoleSrc = read('React', 'src', 'Console.tsx');
   assert.match(consoleSrc, /<ConnectionCard[\s\S]*?addressBook=\{addresses\}/, '要把地址库传给连接状态卡');
+});
+
+test('连接状态卡的手填地址行挂纯文案提示，引导用户自己清陈旧地址，无自动清理/跳转', () => {
+  const card = read('React', 'src', 'components', 'ConnectionCard.tsx');
+  // 提示挂在「使用手填地址」那行的 hint 上，且只在真有手填地址（tcpTarget）时才给。
+  assert.match(card, /<InfoRow label=\{t\('panel\.connection\.tcp'\)\}[\s\S]*?hint=\{tcpTarget \? t\('panel\.connection\.tcpManualHint'\) : undefined\}/,
+    '手填地址提示走 InfoRow 现成的 hint 气泡，只在配了手填地址时出现');
+  // 纯文案：不新增回调 prop、不写任何自动清理手填地址的逻辑。
+  assert.ok(!/onOpenNetwork|onClearManual|clearManual|autoClear/.test(card), '不新增跳转回调，也不写自动清理');
+  const panel = read('React', 'src', 'lib', 'i18n', 'messages', 'panel.ts');
+  assert.equal(panel.split("'panel.connection.tcpManualHint':").length - 1, 11, '提示文案十一门齐');
+  // 变异证明：摘掉 hint 那句后守卫必须转红。
+  const without = card.replace("hint={tcpTarget ? t('panel.connection.tcpManualHint') : undefined}", '');
+  assert.notEqual(without, card, '变异点：手填地址提示');
+  assert.doesNotMatch(without, /hint=\{tcpTarget \? t\('panel\.connection\.tcpManualHint'\) : undefined\}/, '摘掉后不再有该提示');
 });
 
 test('TCP 那格只收「主机:端口」：带 scheme 的地址提示去直连地址并拦下保存', () => {
