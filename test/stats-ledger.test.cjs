@@ -3,6 +3,7 @@
 
 /**
  * 统计账本的守卫：按天归账、水位差、范围折算、模型维度、以及「归档 / 清理之后历史还在」。
+ * 清理 / 删除过的会话（即使宿主列表里还列着）标「已清理」且不被刷回，归档但没清理的不标。
  *
  * 这一组全部跑真实现（不喂桩逻辑），因为最容易坏的地方不是公式，而是**口径**：
  * 首次采集该不该把历史全量补进来、会话消失之后那天账上的数字要不要留、多出来的
@@ -19,6 +20,7 @@ const Module = require('node:module');
 
 const ledger = require('../lib/mobile/stats-ledger.cjs');
 const { collectStats, diffUsage, hostUsageOf, foldSessionEvents } = require('../lib/mobile/stats-collect.cjs');
+const { rememberDeletedSessionIds } = require('../lib/mobile/session-cache.js');
 const { handleStatsOverview, normalizeRange, settleWake } = require('../lib/mobile/stats.js');
 
 /**
@@ -62,7 +64,7 @@ function modelCatalog(provider, model, providerName, modelName) {
 }
 
 /** 一个只回会话清单、投影、当前模型与历史事件的假 ctx（够采集跑完一轮）。 */
-function fakeCtx({ items, projectionsById = {}, workspaces = [], modelsById = {}, historyById = {} }) {
+function fakeCtx({ items, projectionsById = {}, workspaces = [], archivedSessionIds = [], modelsById = {}, historyById = {} }) {
   return {
     apiProxy: {
       sessions: {
@@ -85,7 +87,7 @@ function fakeCtx({ items, projectionsById = {}, workspaces = [], modelsById = {}
       },
       workspace: {
         // 宿主的形状是「数组或 { items }」，条目上目录叫 path、展示名是 title。
-        list: () => ({ result: { ok: true, value: { items: workspaces } } }),
+        list: () => ({ result: { ok: true, value: { items: workspaces, archivedSessionIds } } }),
       },
     },
   };
@@ -635,6 +637,58 @@ test('采集：列表里没了的会话标成已清理，但账上的数字留�
     const afterGone = await collectStats(fakeCtx({ items: [], projectionsById: {} }), { force: true });
     assert.equal(afterGone.sessions.s1.gone, true);
     assert.equal(afterGone.sessions.s1.billed.uncachedInputTokens, 70);
+  });
+});
+
+test('采集：已清理的会话即使宿主列表还列着，也标成已清理且不再被刷回', async () => {
+  await withHome(async () => {
+    const items = [{ sessionId: 's1', title: 'x', updatedAt: Date.now() }];
+    // 清理入口只把 id 记进本进程的删除集（见 archive-clean.js），宿主那边的会话与日志都还在：
+    // 它不认识待删队列，sessions.list 也不过滤归档。
+    const ctx = fakeCtx({ items, projectionsById: { s1: tokenProjection(70, 7) } });
+    await collectStats(ctx, { force: true });
+    assert.notEqual(ledger.readLedger().sessions.s1.gone, true, '还没清理时是普通会话');
+
+    rememberDeletedSessionIds(ctx, ['s1']);
+    const cleared = await collectStats(ctx, { force: true });
+    assert.equal(cleared.sessions.s1.gone, true, '列表里还在也按「已不在」算');
+    assert.equal(cleared.sessions.s1.billed.uncachedInputTokens, 70, '记录留着，历史用量不动');
+
+    // 之后的轮次（整份列表那一轮、以及 60 秒内那条跳过分支）都不许把 gone 刷回 false。
+    const again = await collectStats(ctx, { force: true });
+    assert.equal(again.sessions.s1.gone, true, '重新出现在列表里也不刷回');
+    const skipped = await collectStats(ctx, {});
+    assert.equal(skipped.sessions.s1.gone, true, '跳过分支（补名字那条）同样不刷回');
+    assert.equal(ledger.readLedger().sessions.s1.billed.uncachedInputTokens, 70, '数字没有被重复计');
+  });
+});
+
+test('采集：归档但没清理的会话不会被标成已清理', async () => {
+  await withHome(async () => {
+    const items = [{ sessionId: 'archived', title: 'x', updatedAt: Date.now() }];
+    // 归档只是把会话挪进归档视图，日志还在、账照常采；它不在删除集里，就不该带 gone。
+    const ctx = fakeCtx({
+      items,
+      projectionsById: { archived: tokenProjection(10, 1) },
+      archivedSessionIds: ['archived'],
+    });
+    const first = await collectStats(ctx, { force: true });
+    assert.notEqual(first.sessions.archived.gone, true, '归档不改 gone');
+    const second = await collectStats(ctx, { force: true });
+    assert.notEqual(second.sessions.archived.gone, true, '归档不是清理，之后也不标');
+    assert.equal(second.sessions.archived.billed.uncachedInputTokens, 10, '归档会话照常记账');
+  });
+});
+
+test('采集：清理前排进队列的会话仍能补采到最后一段用量', async () => {
+  await withHome(async () => {
+    const items = [{ sessionId: 'q1', title: 'x', updatedAt: Date.now() }];
+    const ctx = fakeCtx({ items, projectionsById: { q1: tokenProjection(33, 3) } });
+    // 宿主启动时队列会被补回删除集（见 restoreQueuedArchivedClearIds），删日志前那一刀点名采它。
+    rememberDeletedSessionIds(ctx, ['q1']);
+    const book = await collectStats(ctx, { sessionIds: ['q1'], force: true, skipPreview: true });
+    assert.equal(book.sessions.q1.billed.uncachedInputTokens, 33, '定向补采照样读，不能因为已清理就跳过');
+    assert.equal(book.sessions.q1.gone, true, '它已经是「已清理」');
   });
 });
 
