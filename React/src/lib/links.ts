@@ -32,6 +32,14 @@ export const PLUGIN_REPO_URL = 'https://github.com/WNLUO/dsh-mobile-plugin'
  */
 export const TESTFLIGHT_URL = 'https://testflight.apple.com/join/4fn5PCMD'
 
+/**
+ * 鸿蒙内测邀请链接（华为应用市场邀请测试）。
+ *
+ * 唯一消费：下载渠道弹窗里的「HarmonyOS」那条。当前是邀请测试，不是公开商店版；
+ * 换链接只改这一行。
+ */
+export const HARMONY_URL = 'https://appgallery.huawei.com/link/invite-test-wap?taskId=371936300fc7185be83bf080ea61686e&invitationCode=2WDC2a4eFG5'
+
 /** 一个下载渠道：名字 + 一句话说明它是什么，`url` 是直链。 */
 export type DownloadChannel = {
   /** 品牌名，原样显示（GitHub / App Store / TestFlight 这类商标不翻）。 */
@@ -51,14 +59,14 @@ export type DownloadChannel = {
  * 判据不能建立在文案上：`platform === '安卓'` 这种写法在界面翻成日文之后永远为假
  * （这是 `device-online.ts` 那边踩过的同一个坑，见 App 的 `directChannelKind`）。
  */
-export type DownloadPlatform = 'android' | 'apple'
+export type DownloadPlatform = 'android' | 'apple' | 'harmony'
 
 /**
- * 「下载 APP」弹窗里的四条渠道，按平台分两组。
+ * 「下载 APP」弹窗里的五条渠道，按平台分三组。
  *
- * 分组不能省：安卓包装不进 iPhone，反过来也是，先报平台再报来源才不会让人点错。组内
- * 顺序按「多数人要走的那条」排前面 —— 安卓是分发平台、苹果是 App Store，后面那条是给
- * 「想拿更早 / 更新的构建」的人的备用来源。
+ * 分组不能省：安卓包装不进 iPhone，鸿蒙也不走前两家的包，先报平台再报来源才不会让人点错。
+ * 组内顺序按「多数人要走的那条」排前面 —— 安卓是分发平台、苹果是 App Store，后面那条是给
+ * 「想拿更早 / 更新的构建」的人的备用来源；鸿蒙目前只有邀请测试这一条。
  */
 export const DOWNLOAD_CHANNELS: { platform: DownloadPlatform; channels: DownloadChannel[] }[] = [
   {
@@ -95,11 +103,22 @@ export const DOWNLOAD_CHANNELS: { platform: DownloadPlatform; channels: Download
       },
     ],
   },
+  {
+    platform: 'harmony',
+    channels: [
+      {
+        name: 'HarmonyOS',
+        hintKey: 'panel.links.harmonyBeta',
+        // 邀请测试链接，不是公开商店版；当前第一版还在内测。
+        url: HARMONY_URL,
+      },
+    ],
+  },
 ]
 
 /**
  * 按界面语言排渠道：中文把国内分发平台放前，其余语言把 GitHub 放前。
- * 四条都照常显示、苹果那组顺序不动 —— 只改真正有地区偏好的那两条。
+ * 五条都照常显示，苹果与鸿蒙的顺序不动 —— 只改真正有地区偏好的那两条。
  */
 export function downloadChannels(language: string): typeof DOWNLOAD_CHANNELS {
   const preferred: DownloadChannel['preferredRegion'] = language === 'zh-Hans' || language === 'zh-Hant' ? 'cn' : 'global'

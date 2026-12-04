@@ -3,10 +3,11 @@
  * 「下载 APP」按钮 + 它点开的渠道弹窗。
  * 入口用手机轮廓与下载箭头表达移动端下载，不依赖平台品牌标识。
  *
- * 按钮原来是一条直链，跳到官网首页再让人自己挑；现在点开就在面板里挑。弹窗改成两列：
- * 左边安卓、右边苹果，每列两条渠道。分组理由是**平台不能选错**：安卓的包装不进 iPhone，
- * 反过来也一样，所以先报平台、再报渠道。组内顺序也不是随意的：分发平台那条与商店那条是
- * 绝大多数人要的，GitHub 与 TestFlight 是「想拿更早 / 更新的构建」才会走。
+ * 按钮原来是一条直链，跳到官网首页再让人自己挑；现在点开就在面板里挑。弹窗按平台分组：
+ * 安卓、苹果、鸿蒙三组，网格仍是两列，鸿蒙落在第二行。分组理由是**平台不能选错**：安卓的
+ * 包装不进 iPhone，鸿蒙也不走那两家的包，所以先报平台、再报渠道。组内顺序也不是随意的：
+ * 分发平台那条与商店那条是绝大多数人要的，GitHub 与 TestFlight 是「想拿更早 / 更新的构建」
+ * 才会走；鸿蒙目前只有邀请测试一条。
  *
  * 图标一律手写内联 SVG（Simple Icons 的 CC0 路径，Android / Apple / GitHub 三家）：
  * 插件产物是单文件内联，引不到仓外资源，也不值得为一个标多带一个图标库。App 自己的
@@ -45,11 +46,14 @@ function channelGlyph(channel: DownloadChannel) {
   if (channel.name === 'App Store') return <AppleMark />
   // TestFlight 也用苹果标：它是苹果自家的测试分发渠道，单画一颗纸飞机反而让人以为是别家。
   if (channel.name === 'TestFlight') return <AppleMark />
+  if (channel.name === 'HarmonyOS') return <HarmonyMark />
   return <DownloadMark />
 }
 
 function platformGlyph(platform: string) {
-  return platform === 'android' ? <AndroidMark /> : <AppleMark />
+  if (platform === 'android') return <AndroidMark />
+  if (platform === 'harmony') return <HarmonyMark />
+  return <AppleMark />
 }
 
 /** 渠道卡：图标在左，名字与那句说明在右；整张卡是一个外链，点哪都能开。 */
@@ -74,7 +78,7 @@ function ChannelCard({ channel }: { channel: DownloadChannel }) {
 }
 
 /**
- * 渠道网格：两列按平台分（安卓 / 苹果），每列两条渠道卡。
+ * 渠道网格：两列按平台分（安卓 / 苹果 / 鸿蒙），鸿蒙落在第二行。
  *
  * 引导页右栏与「下载 APP」弹窗渲染的是同一份 —— 各写一份必然只改掉其中一处。
  * 这里是纯内容，不带弹窗外壳，谁要摆就直接摆。
@@ -87,7 +91,7 @@ export function DownloadChannelsGrid() {
         <div key={group.platform} className="flex flex-col gap-2">
           <div className="flex items-center justify-center gap-1.5 pb-0.5 text-xs text-foreground-muted">
             {platformGlyph(group.platform)}
-            <span>{t(group.platform === 'android' ? 'panel.links.android' : 'panel.links.apple')}</span>
+            <span>{t(group.platform === 'android' ? 'panel.links.android' : group.platform === 'harmony' ? 'panel.links.harmony' : 'panel.links.apple')}</span>
           </div>
           {group.channels.map((channel) => (
             <ChannelCard key={channel.url} channel={channel} />
@@ -159,6 +163,15 @@ function GithubMark() {
   return (
     <svg viewBox="0 0 24 24" className="size-[18px] stroke-0" fill="currentColor" aria-hidden="true">
       <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
+    </svg>
+  )
+}
+
+/** 鸿蒙这一组没有现成的官方单色标，用一朵五瓣花表达 HarmonyOS，跟着主题色走。 */
+function HarmonyMark() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-[18px] stroke-0" fill="currentColor" aria-hidden="true">
+      <path d="M12 2.5c1.7 0 3 1.3 3 3s-1.3 3-3 3-3-1.3-3-3 1.3-3 3-3Zm7.2 5.7c1.7 0 3 1.3 3 3s-1.3 3-3 3-3-1.3-3-3 1.3-3 3-3Zm0 9c1.7 0 3 1.3 3 3s-1.3 3-3 3-3-1.3-3-3 1.3-3 3-3ZM12 17.2c1.7 0 3 1.3 3 3s-1.3 3-3 3-3-1.3-3-3 1.3-3 3-3ZM4.8 12c1.7 0 3 1.3 3 3s-1.3 3-3 3-3-1.3-3-3 1.3-3 3-3ZM12 8.9c1.7 0 3 1.4 3 3.1s-1.3 3.1-3 3.1-3-1.4-3-3.1 1.3-3.1 3-3.1Z" />
     </svg>
   )
 }

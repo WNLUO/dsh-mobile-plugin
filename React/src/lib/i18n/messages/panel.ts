@@ -3272,6 +3272,8 @@ export const CHANNELS: PanelMessages = {
   'zh-Hans': {
     'panel.links.android': '安卓',
     'panel.links.apple': '苹果',
+    'panel.links.harmony': '鸿蒙',
+    'panel.links.harmonyBeta': '内测邀请，HarmonyOS 版',
     'panel.links.distPlatform': 'APP 分发平台',
     'panel.links.domesticRecommended': '国内下载推荐',
     'panel.links.overseasRecommended': '海外下载推荐',
@@ -3327,6 +3329,8 @@ export const CHANNELS: PanelMessages = {
   'zh-Hant': {
     'panel.links.android': 'Android',
     'panel.links.apple': 'Apple',
+    'panel.links.harmony': '鴻蒙',
+    'panel.links.harmonyBeta': '內測邀請，HarmonyOS 版',
     'panel.links.distPlatform': 'APP 分發平台',
     'panel.links.domesticRecommended': '國內下載推薦',
     'panel.links.overseasRecommended': '海外下載推薦',
@@ -3382,6 +3386,8 @@ export const CHANNELS: PanelMessages = {
   en: {
     'panel.links.android': 'Android',
     'panel.links.apple': 'Apple',
+    'panel.links.harmony': 'HarmonyOS',
+    'panel.links.harmonyBeta': 'Beta invite, HarmonyOS build',
     'panel.links.distPlatform': 'App distribution platform',
     'panel.links.domesticRecommended': 'Recommended in China',
     'panel.links.overseasRecommended': 'Recommended overseas',
@@ -3437,6 +3443,8 @@ export const CHANNELS: PanelMessages = {
   ja: {
     'panel.links.android': 'Android',
     'panel.links.apple': 'Apple',
+    'panel.links.harmony': 'HarmonyOS',
+    'panel.links.harmonyBeta': 'ベータ招待、HarmonyOS 版',
     'panel.links.distPlatform': 'アプリ配布プラットフォーム',
     'panel.links.domesticRecommended': '中国国内向けの推奨',
     'panel.links.overseasRecommended': '海外向けの推奨',
@@ -3492,6 +3500,8 @@ export const CHANNELS: PanelMessages = {
   ko: {
     'panel.links.android': 'Android',
     'panel.links.apple': 'Apple',
+    'panel.links.harmony': 'HarmonyOS',
+    'panel.links.harmonyBeta': '베타 초대, HarmonyOS 버전',
     'panel.links.distPlatform': '앱 배포 플랫폼',
     'panel.links.domesticRecommended': '중국 내 다운로드 권장',
     'panel.links.overseasRecommended': '해외 다운로드 권장',
@@ -3547,6 +3557,8 @@ export const CHANNELS: PanelMessages = {
   de: {
     'panel.links.android': 'Android',
     'panel.links.apple': 'Apple',
+    'panel.links.harmony': 'HarmonyOS',
+    'panel.links.harmonyBeta': 'Beta-Einladung, HarmonyOS-Version',
     'panel.links.distPlatform': 'App-Vertriebsplattform',
     'panel.links.domesticRecommended': 'Empfehlung für China',
     'panel.links.overseasRecommended': 'Empfehlung fürs Ausland',
@@ -3602,6 +3614,8 @@ export const CHANNELS: PanelMessages = {
   es: {
     'panel.links.android': 'Android',
     'panel.links.apple': 'Apple',
+    'panel.links.harmony': 'HarmonyOS',
+    'panel.links.harmonyBeta': 'Invitación beta, versión HarmonyOS',
     'panel.links.distPlatform': 'Plataforma de distribución de apps',
     'panel.links.domesticRecommended': 'Recomendado en China',
     'panel.links.overseasRecommended': 'Recomendado en el extranjero',
@@ -3657,6 +3671,8 @@ export const CHANNELS: PanelMessages = {
   fr: {
     'panel.links.android': 'Android',
     'panel.links.apple': 'Apple',
+    'panel.links.harmony': 'HarmonyOS',
+    'panel.links.harmonyBeta': 'Invitation bêta, version HarmonyOS',
     'panel.links.distPlatform': 'Plateforme de distribution d\'apps',
     'panel.links.domesticRecommended': 'Recommandé en Chine',
     'panel.links.overseasRecommended': 'Recommandé à l\'étranger',
@@ -3712,6 +3728,8 @@ export const CHANNELS: PanelMessages = {
   pt: {
     'panel.links.android': 'Android',
     'panel.links.apple': 'Apple',
+    'panel.links.harmony': 'HarmonyOS',
+    'panel.links.harmonyBeta': 'Convite beta, versão HarmonyOS',
     'panel.links.distPlatform': 'Plataforma de distribuição de apps',
     'panel.links.domesticRecommended': 'Recomendado na China',
     'panel.links.overseasRecommended': 'Recomendado no exterior',
@@ -3767,6 +3785,8 @@ export const CHANNELS: PanelMessages = {
   ru: {
     'panel.links.android': 'Android',
     'panel.links.apple': 'Apple',
+    'panel.links.harmony': 'HarmonyOS',
+    'panel.links.harmonyBeta': 'Бета-приглашение, версия HarmonyOS',
     'panel.links.distPlatform': 'Площадка распространения приложений',
     'panel.links.domesticRecommended': 'Рекомендуем в Китае',
     'panel.links.overseasRecommended': 'Рекомендуем за рубежом',
@@ -3822,6 +3842,8 @@ export const CHANNELS: PanelMessages = {
   tr: {
     'panel.links.android': 'Android',
     'panel.links.apple': 'Apple',
+    'panel.links.harmony': 'HarmonyOS',
+    'panel.links.harmonyBeta': 'Beta daveti, HarmonyOS sürümü',
     'panel.links.distPlatform': 'Uygulama dağıtım platformu',
     'panel.links.domesticRecommended': 'Çin\'de önerilen',
     'panel.links.overseasRecommended': 'Yurt dışında önerilen',
