@@ -1,5 +1,6 @@
 // 2026-11-30：需求变为不接外部组件老形状，老 INI / 下划线字段改断言为拒绝并提示换格式。
 // FRP 真实端口等待与运行跟随、JSON 配置、有限重试及主动停止取消回归。
+// 2026-12-04：反馈 #72 —— 钉住域名型代理上报地址转 https 域名，且 TCP 线路不受影响。
 'use strict';
 
 // 2026-11-19：补一条断言——启动同步抛 UNKNOWN 时要翻译成能照着排查的提示，而不是原始 errno。
@@ -249,6 +250,42 @@ test('discoverRemoteAddress 从管理接口读出服务端分配的公网地址'
   const addr = await runner.discoverRemoteAddress(2000);
   assert.equal(addr, '103.40.14.14:51543');
   assert.equal(runner.status().remoteAddress, '103.40.14.14:51543');
+});
+
+/** 喂一份假的管理接口回报，返回 runner 最终认下的公网地址。 */
+async function addressFrom(payload, create = createFrpcRunner) {
+  const runner = create({ root: tempDir(), portOf: () => 49906, ensure: async () => ({ ok: true, path: '/x' }), spawnImpl: () => fakeChild(),
+    fetchImpl: async () => ({ ok: true, json: async () => payload }) });
+  runner.saveConfig(CONFIG);
+  await runner.start();
+  const addr = await runner.discoverRemoteAddress(2000);
+  await runner.clear();
+  return addr;
+}
+
+test('反馈 #72：域名型代理上报的「域名:内部端口」认成 https 域名，TCP 仍原样主机:端口', async () => {
+  // 主域名 https://frp.xxx.com、子域名 dsh、内部 http 端口 1111：frp 管理接口报的是
+  // dsh.frp.xxx.com:1111，手机真正该拨的是 https://dsh.frp.xxx.com（走 443，外面终结 TLS）。
+  assert.equal(await addressFrom({ http: [{ name: 'web', status: 'running', remote_addr: 'dsh.frp.xxx.com:1111' }] }), 'https://dsh.frp.xxx.com');
+  assert.equal(await addressFrom({ https: [{ name: 'web', status: 'running', remote_addr: 'dsh.frp.xxx.com:443' }] }), 'https://dsh.frp.xxx.com');
+  // customDomains 多个时 frp 用逗号连，取第一个，与面板静态解析同一口径。
+  assert.equal(await addressFrom({ http: [{ remote_addr: 'dsh.frp.xxx.com:1111,alt.frp.xxx.com:1111' }] }), 'https://dsh.frp.xxx.com');
+  // tcp / udp 组上报的已经是拼好的「主机:端口」，一字不动。
+  assert.equal(await addressFrom({ tcp: [{ remote_addr: '103.40.14.14:51543' }] }), '103.40.14.14:51543');
+  assert.equal(await addressFrom({ udp: [{ remote_addr: '103.40.14.14:6000' }] }), '103.40.14.14:6000');
+});
+
+test('变异：域名地址不转 https（回退成原样上报）时，#72 的断言必须红', async () => {
+  const broken = runnerFactory((source) => source.replace(
+    "if (type !== 'http' && type !== 'https') return raw;",
+    'if (true) return raw;',
+  ));
+  // 同一条 #72 断言：正常实现下应通过，变异实现下必须失败。
+  const assert72 = async (create) => {
+    assert.equal(await addressFrom({ http: [{ remote_addr: 'dsh.frp.xxx.com:1111' }] }, create), 'https://dsh.frp.xxx.com');
+  };
+  await assert72(createFrpcRunner);
+  await assert.rejects(assert72(broken), (err) => err instanceof assert.AssertionError);
 });
 
 function retryClock() {
