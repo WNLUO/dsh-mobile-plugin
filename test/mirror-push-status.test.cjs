@@ -1,3 +1,4 @@
+// 2026-12-04：陈旧清除纳入整个「未推送」家族，并钉住真推送成功闸门与真失败保留。
 // 清单独立推进后仍保持记账、离线短路与推送成功再广播的约束。
 // Source-contract tests for mirror push accounting and failure outcomes.
 'use strict'
@@ -81,28 +82,59 @@ test('status() 暴露的镜像字段来自记账器', () => {
     ),
     '推送调度器必须用取值器把镜像记账喂给状态视图',
   );
-  // 取值器把「上次推送的结果」投影成「当前状态」：隧道已恢复时，断线那条旧错误不再代表现在。
+  // 取值器把「上次推送的结果」投影成「当前状态」：隧道已恢复、且确实成功推过一轮时，
+  // 断线 / 快照不可用这类「未推送」瞬时旧文案不再代表现在，真失败仍原样挂着。
   const pusherSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'mirror', 'pusher.cjs'), 'utf8');
   const start = pusherSrc.indexOf('const mirrorPushView = () => {');
   assert.notEqual(start, -1, '缺少镜像状态投影');
   const body = pusherSrc.slice(start, pusherSrc.indexOf('\n  };', start)) + '\n  };';
   const state = {
     tunnelConnected: () => true,
-    TUNNEL_OFFLINE_ERROR: '隧道未连接，镜像未推送',
+    isTransientPushError: (e) => typeof e === 'string' && e.includes('未推送'),
+    mirrorRealPushOk: true,
     mirrorPushAt: 123, mirrorPushOk: false, mirrorPushError: '隧道未连接，镜像未推送',
     mirrorBodySkipCount: 0, mirrorBodySkipReason: null,
     mirrorListSessions: 0, mirrorListActiveSessions: 0, mirrorListSubagents: 0, mirrorListAt: 0,
   };
   const project = new Function(...Object.keys(state), `${body}\nreturn mirrorPushView();`);
   const view = project(...Object.values(state));
-  assert.equal(view.ok, null, '隧道已连时不能继续报上次断线的失败');
+  assert.equal(view.ok, null, '隧道已连且推成功过时不能继续报上次的瞬时失败');
   assert.equal(view.error, null, '旧错误不该继续挂在面板上');
   assert.equal(view.pushedAt, 123, '记账时刻不能被抹掉');
   state.tunnelConnected = () => false;
   assert.equal(project(...Object.values(state)).error, '隧道未连接，镜像未推送', '隧道仍断时如实报');
   state.tunnelConnected = () => true;
+  // 「本次未推送」这一族（快照不可用 / 响应不可用）同样是瞬时旧文案，纳入陈旧清除。
+  for (const transient of ['工作区 快照不可用，本次未推送', 'sessions 快照不可用，本次未推送', 'sessions 响应不可用，本次未推送']) {
+    state.mirrorPushError = transient;
+    assert.equal(project(...Object.values(state)).error, null, `推成功后应清掉：${transient}`);
+  }
+  // 闸门一：没确认过真推送成功，瞬时文案仍是真实现状，不能清。
+  state.mirrorPushError = '隧道未连接，镜像未推送';
+  state.mirrorRealPushOk = false;
+  assert.equal(project(...Object.values(state)).error, '隧道未连接，镜像未推送', '没推成功过时不能清');
+  state.mirrorRealPushOk = true;
+  // 闸门二：真失败（pushSync 抛错 / timeout）文字里没有「未推送」，一律保留。
   state.mirrorPushError = 'push timeout';
-  assert.equal(project(...Object.values(state)).error, 'push timeout', '只有隧道断线那条旧错误可被清');
+  assert.equal(project(...Object.values(state)).error, 'push timeout', '真失败不该被清');
+  state.mirrorPushError = 'internal server error';
+  assert.equal(project(...Object.values(state)).error, 'internal server error', '非瞬时错误不该被清');
+  // 变异证明：去掉「确实推成功过」闸门、去掉「瞬时文案」判据，分别让该清的清不动/不该清的被清。
+  const withoutRealGate = body.replace('tunnelConnected() && mirrorRealPushOk && isTransientPushError(mirrorPushError)', 'tunnelConnected() && isTransientPushError(mirrorPushError)');
+  assert.notEqual(withoutRealGate, body, '变异点：真推送闸门');
+  const mutatedA = new Function(...Object.keys(state), `${withoutRealGate}\nreturn mirrorPushView();`);
+  state.mirrorPushError = '隧道未连接，镜像未推送';
+  state.mirrorRealPushOk = false;
+  assert.equal(mutatedA(...Object.values(state)).error, null, '变异后应把没推成功过也清掉（守卫因此转红）');
+  const withoutTransient = body.replace('tunnelConnected() && mirrorRealPushOk && isTransientPushError(mirrorPushError)', 'tunnelConnected() && mirrorRealPushOk');
+  assert.notEqual(withoutTransient, body, '变异点：瞬时文案判据');
+  const mutatedB = new Function(...Object.keys(state), `${withoutTransient}\nreturn mirrorPushView();`);
+  state.mirrorPushError = 'push timeout';
+  state.mirrorRealPushOk = true;
+  assert.equal(mutatedB(...Object.values(state)).error, null, '变异后真失败也被清掉（守卫因此转红）');
+  // 源码契约：闸门必须真由推成功的记账置位，判重跳过（带文字）不算。
+  assert.ok(SOURCE.includes('if (ok === true && !error) mirrorRealPushOk = true'), '真推送成功才置闸门');
+  assert.ok(SOURCE.includes('const isTransientPushError = (error) => typeof error === \'string\' && error.includes(\'未推送\')'), '瞬时文案判据');
   // 「正文缺失、清单照推」是与「镜像还在不在更新」**分开**的诊断字段：把它并进
   // ok/pushedAt 就会重现 0.1.51 的误判（一次正文缺失把成功的清单推送翻成失败，
   // mirror.ok 长期 false，看的人以为镜像死了）。这里钉住两者没有混在一个布尔里。
