@@ -455,6 +455,27 @@ test('子代理 prompt：旧 descriptor 使用旧形状，图片和 Steer 不静
   assert.deepEqual(subagentPromptCapabilities(promptDescriptorCtx('unknown')), { images: null, delivery: null, queue: true, steer: null });
 });
 
+/**
+ * 归档与侧栏同一口径：宿主 `session.list` 自己不过滤归档，归档集合只在 `workspaceRegistry`。
+ * 目录读的是会话投影里的 `subagentCatalog`，不跟这份集合对齐就会留下「侧栏里没了、输入框
+ * 上方的子代理条还在」，点进去提示已归档、不可执行。
+ */
+test('子代理目录：归档的子会话与归档父会话都不出现，取消归档后回来', async () => {
+  const items = [{ sessionId: 'parent', agentAvailable: true }, { sessionId: 'keep', origin: 'subagent', parentSessionId: 'parent' }];
+  const projections = { parent: { subagentCatalog: [{ id: 'keep', name: 'keeper', mode: 'continuable' }, { id: 'gone', name: 'archived', mode: 'continuable' }] } };
+  const base = catalogCtx(items, projections);
+  const idsWith = async (archivedSessionIds, parentSessionId = 'parent') => {
+    const ctx = { ...base, get: (key) => (key === 'workspaceRegistry' ? { archivedSessionIds } : base.get(key)) };
+    const { value } = (await createApiProxy(ctx).subagents.list({ payload: { parentSessionId } })).result;
+    return value.entries.map((e) => e.id);
+  };
+  assert.deepEqual(await idsWith(['keep', 'gone']), [], '归档的子会话不进目录');
+  assert.deepEqual(await idsWith([]), ['keep', 'gone'], '取消归档后它回来');
+  assert.deepEqual(await idsWith(['gone']), ['keep'], '只剔归档的那一条');
+  assert.deepEqual(await idsWith(new Set(['gone'])), ['keep'], '集合形状是 Set 时同样生效');
+  assert.deepEqual(await idsWith(['parent']), [], '父会话归档时它的子代理一并不出现');
+});
+
 function catalogCtx(items, projections) {
   return { get: key => key === 'typertGateway' ? {
     invoke: async () => ({ items }),
