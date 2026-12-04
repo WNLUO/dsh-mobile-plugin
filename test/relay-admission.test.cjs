@@ -17,6 +17,8 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
+const { createRequire } = require('node:module');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { WebSocketServer } = require('ws');
@@ -40,6 +42,47 @@ const statusSrc = fs.readFileSync(path.join(LIB, 'relay', 'status.js'), 'utf8')
 // 抠不到；现在抠的写法本身就是「照着真代码另跑一遍」，哪天真代码改了这里还在绿。
 const classify = require('../lib/relay/status.js')
 
+// 真隧道源码 + 假 WebSocket：驱动 wsError 帧后 close(1006, 空 reason)，验证中转给的原因
+// 确实进了 start() 拒绝出来的 error 文本 —— 这是准入提示链在空 reason 路径上唯一的入口。
+const tunnelFile = require.resolve('../lib/relay/tunnel.js')
+const requireFromTunnel = createRequire(tunnelFile)
+const tunnelSrc = fs.readFileSync(tunnelFile, 'utf8')
+const { T } = requireFromTunnel('./protocol.js')
+
+function bootTunnel(text) {
+  const handlers = {}
+  class FakeWebSocket {
+    constructor(url) { this.url = url; this.readyState = 1; this.bufferedAmount = 0 }
+    on(event, fn) { handlers[event] = fn }
+    send() {}
+    terminate() { this.readyState = 3 }
+  }
+  FakeWebSocket.OPEN = 1
+  const loaded = { exports: {} }
+  vm.runInNewContext(text, {
+    module: loaded, exports: loaded.exports, Buffer, process, URL, console,
+    setTimeout() { return 0 }, clearTimeout() {}, setInterval() { return 0 }, clearInterval() {},
+    require(name) {
+      if (name === 'ws') return { WebSocket: FakeWebSocket }
+      return requireFromTunnel(name)
+    },
+  })
+  const tunnel = new loaded.exports.RelayTunnel({
+    relayUrl: 'ws://relay.example/tunnel', instanceId: 'admission', upstream: 'http://127.0.0.1:1234',
+  })
+  return { tunnel, handlers }
+}
+
+async function closeError(text, controlPayload) {
+  const { tunnel, handlers } = bootTunnel(text)
+  const ready = tunnel.start()
+  if (controlPayload) {
+    tunnel.handleFrame({ type: T.wsError, id: 0, payload: Buffer.from(JSON.stringify(controlPayload)) })
+  }
+  handlers.close(1006, Buffer.alloc(0))
+  try { await ready; return null } catch (error) { return error }
+}
+
 // `probeAdmission` / `reportAdmission` 那套安装器准入探测随安装器一起删掉了（插件改走 npm
 // 分发）。准入线索这半条链仍在，钉法见下面「宿主产出 + 网页版消费」那条。
 
@@ -56,6 +99,33 @@ test('describeTunnel：认得中转的两种拼法，都归到「需要注册密
     assert.equal(out.registerSecretRequired, true, `应当认出「要密钥」：${error}`)
     assert.equal(out.admissionHint, 'register-secret')
   }
+})
+
+test('wsError 帧 + close 1006 空 reason：拒绝原话进 error 文本，准入提示命中', async () => {
+  const err = await closeError(tunnelSrc, { code: 'bad_register_secret', message: 'bad registration secret' })
+  assert.ok(err, 'close 应当让 start() 拒绝')
+  assert.match(err.message, /bad registration secret/, 'wsError 的原因必须进 error 文本')
+  assert.equal(err.code, 'bad_register_secret')
+  const out = classify.describeTunnel({ state: 'error', error: err.message })
+  assert.equal(out.registerSecretRequired, true)
+  assert.equal(out.admissionHint, 'register-secret')
+})
+
+test('普通 close 1006 空 reason（没有 wsError）不该被判成注册密钥问题', async () => {
+  const err = await closeError(tunnelSrc, null)
+  assert.ok(err)
+  assert.ok(!/regist/i.test(err.message), `普通 1006 不能带出密钥原因：${err.message}`)
+  assert.equal(classify.describeTunnel({ state: 'error', error: err.message }).registerSecretRequired, undefined)
+})
+
+test('去掉新接线后上面的断言转红（变异证明）', async () => {
+  const wired = 'const closed = new Error(`隧道关闭: ${code} ${closeReason || controlMessage}`);'
+  assert.ok(tunnelSrc.includes(wired), '变异必须命中新接线')
+  const mutant = tunnelSrc.replace(wired, 'const closed = new Error(`隧道关闭: ${code} ${closeReason}`);')
+  const err = await closeError(mutant, { code: 'bad_register_secret', message: 'bad registration secret' })
+  assert.ok(err)
+  assert.ok(!/regist/i.test(err.message), '去掉接线后原因不该进 error 文本')
+  assert.equal(classify.describeTunnel({ state: 'error', error: err.message }).registerSecretRequired, undefined)
 })
 
 test('describeTunnel：白名单准入归到另一个键，不和密钥混为一谈', () => {

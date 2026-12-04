@@ -1,4 +1,5 @@
 // 验证隧道落点的可信来源标记与 P2P 独立归属。
+// 2026-12-04：补 Host 头回环守卫——连接目标跟绑定地址，Host 头必须回环才能和远端写的 Origin 对齐。
 'use strict';
 
 /**
@@ -218,6 +219,7 @@ test('落点代理按宿主实际绑定地址转发：宿主绑在非 127.0.0.1 
     assert.equal(JSON.parse(mobile.body).reached, 'mobile');
     const hit = host.seen.find((entry) => entry.url === '/api/mobile/v1/status');
     assert.equal(hit.via, 'tunnel', '到达宿主的请求仍要带落点代理的转发标记');
+    assert.equal(hit.host, `127.0.0.1:${host.port}`, '拨的是 ::1，Host 头却必须写回环，才和远端 Origin 对齐');
   } finally {
     forwarder.close();
     await new Promise((done) => host.server.close(done));
@@ -244,3 +246,85 @@ for (const lanEnabled of [false, true]) {
     } finally { for (const off of cleanups) await off(); await new Promise((done) => host.server.close(done)); }
   });
 }
+
+test('宿主绑在回环地址：Host 头固定回环且与远端 Origin 对齐，连接目标仍是绑定地址', async () => {
+  // 远端 local-headers.cjs 把 Origin 写成 http://127.0.0.1:<web端口>；宿主要求 origin.host === host.host。
+  // 宿主绑在 127.0.0.1 时，改写 Host 与不改写最容易混淆，所以单独钉一条。
+  const host = await startHost();
+  const forwarder = createTunnelForwarder({
+    upstreamPort: () => host.port,
+    upstreamHost: () => '127.0.0.1',
+    log: () => {},
+  });
+  const port = await forwarder.start();
+  try {
+    const mobile = await request(port, {
+      method: 'GET',
+      path: '/api/mobile/v1/status',
+      headers: { host: '127.0.0.1:12345', origin: `http://127.0.0.1:${host.port}`, authorization: 'Bearer demo' },
+    });
+    assert.equal(mobile.status, 200, '连接目标必须仍是宿主绑定地址，拨错整条手机链路就断');
+    assert.equal(JSON.parse(mobile.body).reached, 'mobile');
+    const hit = host.seen.find((entry) => entry.url === '/api/mobile/v1/status');
+    assert.equal(hit.host, `127.0.0.1:${host.port}`, 'Host 头必须写回环，和 Origin 的 host 完全一致');
+  } finally {
+    forwarder.close();
+    await new Promise((done) => host.server.close(done));
+  }
+});
+
+test('升级请求的 Host 头也固定回环：宿主绑在非回环地址时仍与 Origin 对齐', async (t) => {
+  // WebSocket 握手也在 tunnel-forwarder 里自己拼 Host；这里必须和 HTTP 那条同一口径。
+  const upgradeSeen = [];
+  const host = http.createServer((_req, res) => { res.writeHead(404); res.end(); });
+  const hostSockets = new Set();
+  host.on('connection', (socket) => { hostSockets.add(socket); socket.on('close', () => hostSockets.delete(socket)); });
+  host.on('upgrade', (req, socket) => {
+    upgradeSeen.push({ host: req.headers.host, origin: req.headers.origin });
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+    socket.on('data', (chunk) => socket.write(chunk));
+  });
+  let hostPort;
+  try {
+    hostPort = await new Promise((resolve, reject) => {
+      host.once('error', reject);
+      host.listen(0, '::1', () => resolve(host.address().port));
+    });
+  } catch {
+    await new Promise((done) => host.close(done));
+    t.skip('本机回环没有可用于绑定的 ::1');
+    return;
+  }
+  const forwarder = createTunnelForwarder({ upstreamPort: () => hostPort, upstreamHost: () => '::1', log: () => {} });
+  const port = await forwarder.start();
+  try {
+    const received = await new Promise((resolve, reject) => {
+      const socket = net.connect({ host: '127.0.0.1', port }, () => {
+        socket.write(
+          'GET /api/mobile/v1/preview?port=3001 HTTP/1.1\r\n'
+          + 'Host: 127.0.0.1:12345\r\n'
+          + 'Connection: Upgrade\r\n'
+          + 'Upgrade: websocket\r\n'
+          + 'Sec-WebSocket-Version: 13\r\n'
+          + `Origin: http://127.0.0.1:${hostPort}\r\n`
+          + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n',
+        );
+      });
+      let buffer = '';
+      socket.on('data', (chunk) => {
+        buffer += chunk.toString('utf8');
+        if (buffer.includes('101 Switching Protocols')) socket.write('PING');
+        if (buffer.includes('PING')) { socket.destroy(); resolve(buffer); }
+      });
+      socket.on('error', reject);
+    });
+    assert.ok(received.includes('101 Switching Protocols'), '升级必须握上，证明连接目标仍是 ::1');
+    assert.equal(upgradeSeen.length, 1);
+    assert.equal(upgradeSeen[0].origin, `http://127.0.0.1:${hostPort}`, '握手得带着回环 Origin，才测得出 Host 与它对齐');
+    assert.equal(upgradeSeen[0].host, `127.0.0.1:${hostPort}`, '升级 Host 头也必须回环，和 Origin 的 host 一致');
+  } finally {
+    forwarder.close();
+    for (const socket of hostSockets) socket.destroy();
+    await new Promise((done) => host.close(done));
+  }
+});

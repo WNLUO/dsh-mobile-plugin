@@ -1,5 +1,6 @@
 'use strict'
-// IPv6 退休地址探测：解析 Mac / Linux 网卡输出、缓存、读不到时安全退化。
+// IPv6 退休地址探测：解析 Mac / Linux / Windows 网卡输出、缓存、读不到时安全退化。
+// 反馈修复：新增 win32 netsh 用例，覆盖 Deprecated 与 0 首选生命周期，并钉住解析失败退化为空。
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const lifetime = require('../lib/relay/ipv6-lifetime.cjs')
@@ -26,6 +27,32 @@ test('Linux ip -6 addr：deprecated 与 preferred_lft 0sec 都认，大小写归
     '       valid_lft 100sec preferred_lft 0sec',
   ].join('\n')
   assert.deepEqual(lifetime.parseRetiredAddresses(text).sort(), ['240e:200::1', '240e:300::1'])
+})
+
+test('Windows netsh：Deprecated 行与 0 生命周期都认，表头/作用域后缀/正常行不误伤', () => {
+  const text = [
+    'Interface 12: Wi-Fi',
+    '',
+    'Addr Type  DAD State   Valid Life   Pref. Life   Address',
+    '---------  ----------  -----------  -----------  -----------------------------',
+    'Other      Preferred   infinite     infinite     ::1',
+    'Public     Preferred   23h58m22s    3h58m22s     240e:338:5213:6c11::7a20',
+    'Temporary  Deprecated  23h58m22s    0s           240e:338:5213:6c11::bc72',
+    'Temporary  Preferred   23h58m22s    0s           240E:338:5213:6C11::08F4',
+    'Other      Preferred   infinite     infinite     fe80::94f1:5c6b:8845:f2a7%12',
+  ].join('\r\n')
+  assert.deepEqual(lifetime.parseNetshRetiredAddresses(text).sort(), [
+    '240e:338:5213:6c11::08f4',
+    '240e:338:5213:6c11::bc72',
+  ])
+})
+
+test('netsh 列顺序/空格/语言后缀变化仍认 0 生命周期，非 netsh 文本回空', () => {
+  assert.deepEqual(lifetime.parseNetshRetiredAddresses('Temporary  0sec  xx  240e::9'), ['240e::9'])
+  assert.deepEqual(lifetime.parseNetshRetiredAddresses('Temporary  0  240e::10'), ['240e::10'])
+  assert.deepEqual(lifetime.parseNetshRetiredAddresses(''), [])
+  assert.deepEqual(lifetime.parseNetshRetiredAddresses(null), [])
+  assert.deepEqual(lifetime.parseNetshRetiredAddresses('something deprecated here'), [])
 })
 
 test('解析不出、非法输入一律回空，不把整段文本当地址', () => {
@@ -55,11 +82,27 @@ test('retiredAddresses 按 TTL 缓存；命令读不到退化为空且不反复 
   lifetime.reset()
 })
 
+test('retiredAddresses 在 win32 上跑 netsh 并按退休地址过滤', () => {
+  lifetime.reset()
+  let seen = null
+  const exec = (cmd, args) => {
+    seen = [cmd, args]
+    return [
+      'Addr Type  DAD State   Valid Life   Pref. Life   Address',
+      'Public     Preferred   infinite     infinite     240e::1',
+      'Temporary  Deprecated  1d0h0m0s    0s           240e::2',
+    ].join('\n')
+  }
+  assert.deepEqual(lifetime.retiredAddresses({ platform: 'win32', execFileSync: exec }), ['240e::2'])
+  assert.deepEqual(seen, ['netsh', ['interface', 'ipv6', 'show', 'addresses']])
+  lifetime.reset()
+})
+
 test('retiredAddresses 命令不存在 / 抛错时退化为空，不让候选生成断链', () => {
   lifetime.reset()
   const boom = () => { throw new Error('ENOENT') }
   assert.deepEqual(lifetime.retiredAddresses({ platform: 'linux', execFileSync: boom }), [])
-  // 不支持的平台（Windows）根本不 fork，直接空。
+  // win32 同样读不出就空集合，静默退化。
   assert.deepEqual(lifetime.retiredAddresses({ platform: 'win32', execFileSync: boom }), [])
   lifetime.reset()
 })
