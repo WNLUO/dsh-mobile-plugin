@@ -15,8 +15,10 @@
  *
  * 老版本宿主没有这四条（404），**不会有** `available: false` —— 那是新宿主在说「这一版装的
  * 是没外壳的实现」。两种都算装不了新版本，但给用户的话不一样。
+ *
+ * 2026-12-04：更新接口同样按页面自身地址推同源前缀，反代子路径下不再打根路径 404。
  */
-import { ApiError } from './api.ts'
+import { ApiError, panelApiUrl } from './api.ts'
 import { t } from './i18n/index.ts'
 
 export const UPDATE_PATHS = {
@@ -126,7 +128,7 @@ const asNumber = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null
 
 async function request(path: string, init?: RequestInit): Promise<Record<string, unknown>> {
-  const response = await fetch(path, {
+  const response = await fetch(panelApiUrl(path), {
     // 与 `api.ts` 同源直连：这组接口只放行本机来源，不需要 token。
     credentials: 'same-origin',
     headers: { accept: 'application/json', ...(init?.body ? { 'content-type': 'application/json' } : {}) },

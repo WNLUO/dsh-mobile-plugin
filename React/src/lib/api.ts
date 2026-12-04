@@ -8,6 +8,7 @@
 // 本机面板状态包含 Tailcat 内部落点端口，反馈可区分监听与助手就绪。
 // 本机面板读取真实上报去向，并区分入口恢复与 FRP 启用、启动、待重试状态。
 // Cloudflare 兜底隧道：状态读 `/api/relay/status` 的 cloudflare 格，开关走 start/stop 两条管理路由。
+// 2026-12-04：面板接口地址按页面自身 baseURI 推同源前缀，反代子路径下不再打根路径 404。
 /**
  * 控制面客户端：只碰 `/api/relay/*` 这一组本机接口。
  *
@@ -893,6 +894,32 @@ function cancelTimeout(id: number): void {
 }
 
 /**
+ * 面板接口都发在**这个页面自己**的同源地址上。
+ *
+ * 字面量根绝对路径 `/api/relay/...` 在反代子路径（`/app/Harness/dsh/`）下会打到域名根，一律 404；
+ * 宿主按 Host 头拼的 `panelUrl` 同样丢前缀，两个都不能用。页面自己的 `document.baseURI` 一定带
+ * 前缀，而面板页路径固定长成 `/api/relay/panel[/某页]`，剥掉这一段剩下的就是部署前缀；根路径
+ * 部署剥出来是空串，行为与从前一字不差（与 `lib/client.js` 的 `sameOriginPanelUrl` 同一口径）。
+ */
+export function panelApiUrl(path: string): string {
+  try {
+    const base = typeof document !== 'undefined' && document.baseURI
+      ? document.baseURI
+      : typeof location !== 'undefined'
+        ? location.href
+        : ''
+    if (!base) return path
+    const page = new URL(base)
+    const cut = page.pathname.lastIndexOf('/api/relay')
+    const prefix = cut < 0 ? '' : page.pathname.slice(0, cut)
+    const root = new URL(`${prefix}/`, base).href
+    return new URL(path.replace(/^\/+/, ''), root).href
+  } catch {
+    return path
+  }
+}
+
+/**
  * 读请求。`timeoutMs` 只给「宿主那边可能要跑几秒」的那几条自己设（如公网 IP 识别要挨个问
  * 回显服务）；不传就沿用原有语义，别把首屏状态那套时限套到别处去。
  */
@@ -904,7 +931,7 @@ export async function apiGet<T>(path: string, options?: { timeoutMs?: number }):
   const controller = timeout ? new AbortController() : null
   const timer = controller ? window.setTimeout(() => controller.abort(), timeout) : null
   try {
-    const response = await fetch(path, {
+    const response = await fetch(panelApiUrl(path), {
       headers: { accept: 'application/json' },
       ...(controller ? { signal: controller.signal } : {}),
     })
@@ -941,7 +968,7 @@ export async function apiPost<T>(
   const controller = timeout > 0 ? new AbortController() : null
   const timer = controller ? scheduleTimeout(() => controller.abort(), timeout) : null
   try {
-    const response = await fetch(path, {
+    const response = await fetch(panelApiUrl(path), {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify(body ?? {}),
@@ -1207,7 +1234,7 @@ export function zeroNewsEndpoints(): Promise<{
   available: boolean
   error: string
 }> {
-  return fetch('/api/relay/zeronews/endpoints', { headers: { accept: 'application/json' } })
+  return fetch(panelApiUrl('/api/relay/zeronews/endpoints'), { headers: { accept: 'application/json' } })
     .then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       return response.json()
@@ -1217,7 +1244,7 @@ export function zeroNewsEndpoints(): Promise<{
 
 /** 拉一份 ZeroNews 账号快照：套餐/账号、这台机器运行态、账号下隧道 / 设备 / 域名（只读）。 */
 export function zeroNewsAccount(): Promise<ZeroNewsAccount> {
-  return fetch('/api/relay/zeronews/account', { headers: { accept: 'application/json' } })
+  return fetch(panelApiUrl('/api/relay/zeronews/account'), { headers: { accept: 'application/json' } })
     .then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       return response.json()

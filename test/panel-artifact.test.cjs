@@ -19,6 +19,9 @@
  * 还有一条：**读不到产物时报什么**。真机上「装了打不开」几乎从不是「没构建」，而是「装完
  * 没重启」（旧实例挂在被删掉的目录上）或「装了老版本」—— 三者解法不同，所以
  * `panelDiagnosis` 必须分开报，这里按临时目录跑那几条分支。
+ *
+ * 2026-12-04：补一条面板接口同源地址的回归——反代子路径下必须带前缀，根路径下不变；
+ * 更新卡那组接口走同一条推导，一并钉住。
  */
 
 const test = require('node:test');
@@ -107,5 +110,96 @@ test('面板读不到：三种现场分开报，别把「没重启」说成「�
   assert.match(devTree.message, /pnpm run build/, '源码树里产物缺席就是要他构建');
 
   fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+/**
+ * 反馈 2570:7634：网关把 DSH 挂在 `/app/Harness/dsh/` 下时，面板里那些字面量根绝对路径
+ * （`/api/relay/status`、`/api/relay/devices`、`/api/relay/ai-diagnosis/options` …）全打到了
+ * 域名根，nginx 上 404；带前缀的同名请求 200。这里直接跑源码里那个地址推导，按住三种部署：
+ * 反代子路径带前缀、根路径一字不变、桌面壳协议同源。
+ */
+test('面板接口地址：反代子路径带前缀，根路径部署不变', async () => {
+  const ts = require(path.join(PLUGIN_DIR, 'React', 'node_modules', 'typescript'));
+  const source = fs.readFileSync(path.join(PLUGIN_DIR, 'React', 'src', 'lib', 'api.ts'), 'utf8');
+  const js = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+
+  const resolverOf = (href, useBase = true) => {
+    const mod = { exports: {} };
+    const document = useBase ? { baseURI: href } : {};
+    const location = { href };
+    new Function('require', 'module', 'exports', 'document', 'location', 'window', js)(
+      (id) => {
+        if (id === './i18n/index.ts') return { t: (key) => key, panelLanguage: () => 'zh' };
+        throw new Error(`api.ts 意外依赖了 ${id}`);
+      },
+      mod, mod.exports, document, location, {},
+    );
+    const resolve = mod.exports.panelApiUrl;
+    assert.equal(typeof resolve, 'function', 'api.ts 没有导出 panelApiUrl');
+    return resolve;
+  };
+
+  const sub = (p, useBase) => resolverOf('https://nas.example/app/Harness/dsh/api/relay/panel/console', useBase)(p);
+  assert.equal(sub('/api/relay/status'), 'https://nas.example/app/Harness/dsh/api/relay/status');
+  assert.equal(sub('/api/relay/devices?history=1'), 'https://nas.example/app/Harness/dsh/api/relay/devices?history=1');
+  assert.equal(sub('/api/relay/ai-diagnosis/options'), 'https://nas.example/app/Harness/dsh/api/relay/ai-diagnosis/options');
+  assert.equal(sub('/api/relay/pairing', false), 'https://nas.example/app/Harness/dsh/api/relay/pairing',
+    '没有 baseURI 时退回 location.href');
+
+  const root = resolverOf('https://nas.example/api/relay/panel/remote');
+  assert.equal(root('/api/relay/status'), 'https://nas.example/api/relay/status');
+  assert.equal(root('/api/relay/devices'), 'https://nas.example/api/relay/devices');
+
+  assert.equal(resolverOf('http://127.0.0.1:5273/')('/api/relay/status'), 'http://127.0.0.1:5273/api/relay/status',
+    '开发代理仍打同源 /api');
+  assert.equal(resolverOf('dsh-app://app/api/relay/panel/console')('/api/relay/status'), 'dsh-app://app/api/relay/status',
+    '桌面壳协议同样同源');
+
+  // 主控制台那张更新卡也走同一条推导：状态/检查/应用/自动开关与 OTA 三条都不能漏。
+  const relaySource = fs.readFileSync(path.join(PLUGIN_DIR, 'React', 'src', 'lib', 'relayUpdate.ts'), 'utf8');
+  const relayJs = ts.transpileModule(relaySource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const loadRelay = (resolve) => {
+    const mod = { exports: {} };
+    const urls = [];
+    const fetchStub = async (url) => {
+      urls.push(url);
+      return { ok: true, json: async () => ({ ok: true, data: {} }) };
+    };
+    new Function('require', 'module', 'exports', 'fetch', 'document', 'location', 'window', relayJs)(
+      (id) => {
+        if (id === './api.ts') return { ApiError: class ApiError extends Error {}, panelApiUrl: resolve };
+        if (id === './i18n/index.ts') return { t: (key) => key };
+        throw new Error(`relayUpdate.ts 意外依赖了 ${id}`);
+      },
+      mod, mod.exports, fetchStub, {}, {}, {},
+    );
+    return { api: mod.exports, urls };
+  };
+
+  const subRelay = loadRelay(resolverOf('https://nas.example/app/Harness/dsh/api/relay/panel/console'));
+  await subRelay.api.updateStatus();
+  await subRelay.api.updateCheck();
+  await subRelay.api.updateApply();
+  await subRelay.api.updateAuto(true);
+  await subRelay.api.otaStatus();
+  await subRelay.api.otaCheck();
+  await subRelay.api.otaApply();
+  const base = 'https://nas.example/app/Harness/dsh/api/relay/update';
+  assert.deepEqual(subRelay.urls, [
+    `${base}/status`, `${base}/check`, `${base}/apply`, `${base}/auto`,
+    `${base}/ota/status`, `${base}/ota/check`, `${base}/ota/apply`,
+  ]);
+
+  const rootRelay = loadRelay(root);
+  await rootRelay.api.updateStatus();
+  assert.equal(rootRelay.urls[0], 'https://nas.example/api/relay/update/status', '根路径部署的更新接口不变');
+
+  const html = fs.readFileSync(PANEL, 'utf8');
+  assert.ok(html.includes('document.baseURI'), '产物里没有按页面自身地址推前缀的逻辑，多半是没重建');
+  assert.match(html, /lastIndexOf\(['"`]\/api\/relay['"`]\)/, '产物里的前缀推导不是这一版源码生成的');
 });
 
