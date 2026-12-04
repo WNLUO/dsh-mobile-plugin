@@ -67,6 +67,8 @@ type punchedBind struct {
 	queue  []packet
 	// write 由分流器注入：真正往那块 socket 写包的动作归它管，这里只是借用。
 	write func([]byte, netip.AddrPort) error
+	// tcpWrite 由 TCP 通路注入：非空时所有包走分帧 TCP，写完可置回 nil 退回 UDP。
+	tcpWrite func([]byte) error
 }
 
 // queueLimit 是队列上限。
@@ -145,9 +147,21 @@ func (b *punchedBind) Send(bufs [][]byte, ep conn.Endpoint) error {
 	}
 	b.mu.Lock()
 	write := b.write
+	tcpWrite := b.tcpWrite
 	closed := b.closed
 	b.mu.Unlock()
-	if closed || write == nil {
+	if closed {
+		return net.ErrClosed
+	}
+	if tcpWrite != nil {
+		for _, buf := range bufs {
+			if err := tcpWrite(buf); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if write == nil {
 		return net.ErrClosed
 	}
 	for _, buf := range bufs {
@@ -197,6 +211,13 @@ func (b *punchedBind) shutdown() {
 	b.mu.Unlock()
 	// Broadcast 而非 Signal：收尾时可能不止一条接收协程在等，少叫一条就少一个人退出。
 	b.cond.Broadcast()
+}
+
+// attachTCPWriter 切换数据面到 TCP 通路；传 nil 退回 UDP。
+func (b *punchedBind) attachTCPWriter(write func([]byte) error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.tcpWrite = write
 }
 
 // attachWriter 把「真的往 socket 写」这一步交进来。

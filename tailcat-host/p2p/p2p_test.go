@@ -1,8 +1,10 @@
+// 2026-12-05：补多家 STUN 收集、对称 NAT 识别、候选形状、重试取消与端口映射协议的守卫。
 // P2P 原 socket 候选更新、健康直连保留、映射时效与 MTU 的行为回归。
 // 点对点隧道（P2P）的单元测试：STUN 解析、密钥、打洞。
 //
 // 这些测试**不需要外网**：STUN 用本地假的回声服务器，打洞用两个本地 socket 互相打。
 // 真机 / 真网络那一步只能在设备上验，这里守的是「逻辑别错」。
+// 2026-12-05：补 STUN 域名解析优先 IPv4、以及只有 AAAA 时回退 IPv6 的守卫。
 
 package p2p
 
@@ -11,6 +13,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/netip"
 	"testing"
@@ -148,6 +151,52 @@ func TestStunQueryAgainstLocalServer(t *testing.T) {
 	// 假服务器把请求的来源地址原样回给我们，那就是本机的回环地址。
 	if got.Port() != uint16(client.LocalAddr().(*net.UDPAddr).Port) {
 		t.Fatalf("端口对不上：%v vs %v", got, client.LocalAddr())
+	}
+}
+
+// STUN 解析必须优先 IPv4：域名同时有 A/AAAA 时不能碰巧取到 IPv6 映射。
+func TestResolveStunAddrPrefersIPv4(t *testing.T) {
+	v4 := netip.MustParseAddr("198.51.100.7")
+	v6 := netip.MustParseAddr("2001:db8::7")
+	var networks []string
+	lookup := func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		networks = append(networks, network)
+		if network == "ip4" {
+			return []netip.Addr{v4}, nil
+		}
+		// "ip" 故意把 v6 放在 v4 前面：证明优先 v4 靠的是先查 ip4，不是碰巧取第一个。
+		return []netip.Addr{v6, v4}, nil
+	}
+	got := resolveStunAddr(context.Background(), lookup, "stun.example.com", 3478)
+	if got == nil {
+		t.Fatal("解析结果不该为空")
+	}
+	if got.IP.String() != v4.String() {
+		t.Fatalf("域名同时有 A/AAAA 时应优先走 IPv4，实际 %v", got.IP)
+	}
+	if got.Port != 3478 {
+		t.Fatalf("端口不对：%v", got.Port)
+	}
+	if len(networks) == 0 || networks[0] != "ip4" {
+		t.Fatalf("应先查 ip4，实际查询顺序 %v", networks)
+	}
+}
+
+// 域名只有 AAAA 时仍要能问：ip4 查不到就退回 "ip" 的其它结果。
+func TestResolveStunAddrFallsBackToIPv6(t *testing.T) {
+	v6 := netip.MustParseAddr("2001:db8::7")
+	lookup := func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		if network == "ip4" {
+			return nil, errors.New("只有 AAAA 记录")
+		}
+		return []netip.Addr{v6}, nil
+	}
+	got := resolveStunAddr(context.Background(), lookup, "stun.example.com", 3478)
+	if got == nil {
+		t.Fatal("只有 AAAA 的域名也该退回 IPv6 地址")
+	}
+	if got.IP.String() != v6.String() {
+		t.Fatalf("退回的地址不对：%v", got.IP)
 	}
 }
 
@@ -429,8 +478,11 @@ func TestStunWaiterRoutesOnlyRegistered(t *testing.T) {
 		t.Fatal("没登记过的来源不该被收")
 	}
 	select {
-	case packet := <-inbox:
-		if mapped, err := parseStunResponse(packet); err != nil || mapped.String() != "198.51.100.1:9000" {
+	case reply := <-inbox:
+		if reply.from != want {
+			t.Fatalf("转交进来丢了来源地址：%v", reply.from)
+		}
+		if mapped, err := parseStunResponse(reply.data); err != nil || mapped.String() != "198.51.100.1:9000" {
 			t.Fatalf("转交进来的解错了：%v %v", mapped, err)
 		}
 	case <-time.After(time.Second):
@@ -881,5 +933,292 @@ func TestDiagnoseExportsCurrentCandidatesAndBudgets(t *testing.T) {
 	}
 	if value.MTU != 1200 || tunnelMTU+80 > 1280 {
 		t.Fatal("IPv6 外层最小路径的封装余量不足")
+	}
+}
+
+// 对称 NAT 的判据：多家返回的端口不全相同才算；只问到一家时保守当非对称。
+func TestIsSymmetricNat(t *testing.T) {
+	cases := []struct {
+		name  string
+		addrs []string
+		want  bool
+	}{
+		{"没有答案", nil, false},
+		{"只问到一家", []string{"203.0.113.10:40001"}, false},
+		{"两家端口相同", []string{"203.0.113.10:40001", "198.51.100.10:40001"}, false},
+		{"两家端口不同", []string{"203.0.113.10:40001", "203.0.113.10:40002"}, true},
+		{"三家只有一家不同", []string{"203.0.113.10:40001", "203.0.113.10:40001", "203.0.113.10:40009"}, true},
+	}
+	for _, tc := range cases {
+		var addrs []netip.AddrPort
+		for _, text := range tc.addrs {
+			addrs = append(addrs, netip.MustParseAddrPort(text))
+		}
+		if got := isSymmetricNat(addrs); got != tc.want {
+			t.Fatalf("%s：期望 %v，实际 %v", tc.name, tc.want, got)
+		}
+	}
+}
+
+// 两家假 STUN 回不同端口：discoverAll 必须**都收下**，并认出这是对称 NAT。
+// 旧版「谁先答用谁」会把第二家和这个信号一起丢掉。
+func TestDiscoverAllCollectsEveryServer(t *testing.T) {
+	mapped := []netip.AddrPort{
+		netip.MustParseAddrPort("203.0.113.10:40001"),
+		netip.MustParseAddrPort("203.0.113.10:40002"),
+	}
+	var servers []string
+	for i := range mapped {
+		server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+		if err != nil {
+			t.Skipf("本机起不了 UDP：%v", err)
+		}
+		defer server.Close()
+		reply := mapped[i]
+		go func() {
+			buf := make([]byte, 1500)
+			for {
+				n, from, err := server.ReadFromUDP(buf)
+				if err != nil {
+					return
+				}
+				if n < stunHeaderLen {
+					continue
+				}
+				_, _ = server.WriteToUDP(buildStunResponse(reply, true), from)
+			}
+		}()
+		servers = append(servers, server.LocalAddr().String())
+	}
+	client, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Skipf("本机起不了 UDP：%v", err)
+	}
+	defer client.Close()
+
+	begin := time.Now()
+	addrs, err := discoverAll(client, servers, nil)
+	if err != nil {
+		t.Fatalf("收集多家地址失败：%v", err)
+	}
+	if len(addrs) != 2 {
+		t.Fatalf("两家都答了却只收到 %d 条：%v", len(addrs), addrs)
+	}
+	for _, want := range mapped {
+		found := false
+		for _, got := range addrs {
+			if got == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("少了 %v：%v", want, addrs)
+		}
+	}
+	if !isSymmetricNat(addrs) {
+		t.Fatalf("两家返回不同端口却没认出对称 NAT：%v", addrs)
+	}
+	if elapsed := time.Since(begin); elapsed > stunBudget {
+		t.Fatalf("收集多家却花了 %v（超过总预算）", elapsed)
+	}
+}
+
+// 多家返回同一个映射（全锥 NAT）：去重后只留一条，也不能被误认成对称 NAT。
+func TestDiscoverAllDedupsIdenticalMappings(t *testing.T) {
+	want := netip.MustParseAddrPort("203.0.113.10:40001")
+	var servers []string
+	for i := 0; i < 2; i++ {
+		server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+		if err != nil {
+			t.Skipf("本机起不了 UDP：%v", err)
+		}
+		defer server.Close()
+		go func() {
+			buf := make([]byte, 1500)
+			for {
+				n, from, err := server.ReadFromUDP(buf)
+				if err != nil {
+					return
+				}
+				if n < stunHeaderLen {
+					continue
+				}
+				_, _ = server.WriteToUDP(buildStunResponse(want, true), from)
+			}
+		}()
+		servers = append(servers, server.LocalAddr().String())
+	}
+	client, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Skipf("本机起不了 UDP：%v", err)
+	}
+	defer client.Close()
+
+	addrs, err := discoverAll(client, servers, nil)
+	if err != nil {
+		t.Fatalf("收集多家地址失败：%v", err)
+	}
+	if len(addrs) != 1 || addrs[0] != want {
+		t.Fatalf("同一地址该去重成一条：%v", addrs)
+	}
+	if isSymmetricNat(addrs) {
+		t.Fatal("全锥 NAT 被误认成对称 NAT")
+	}
+}
+
+// 候选形状不因为「多家公网」而变：私网 v4 在前、IPv6 居中、公网在后，公网内部去重。
+func TestCandidatesKeepShapeWithManyPublicAddrs(t *testing.T) {
+	tunnel := &Tunnel{done: make(chan struct{}), stun: newStunWaiter()}
+	tunnel.setLocalPort(49521)
+	before := tunnel.Candidates()
+	public := []netip.AddrPort{
+		netip.MustParseAddrPort("203.0.113.20:49521"),
+		netip.MustParseAddrPort("198.51.100.20:49522"),
+		netip.MustParseAddrPort("203.0.113.20:49521"), // 重复：必须去重
+	}
+	tunnel.setLocalEndpoints(public)
+	got := tunnel.Candidates()
+	if len(got) != len(before)+2 {
+		t.Fatalf("候选数量不对：期望 %d，实际 %d（%v）", len(before)+2, len(got), got)
+	}
+	for i, text := range before {
+		if got[i] != text {
+			t.Fatalf("本地候选顺序被改写：%v vs %v", got, before)
+		}
+	}
+	if got[len(got)-2] != public[0].String() || got[len(got)-1] != public[1].String() {
+		t.Fatalf("公网候选顺序 / 去重不对：%v", got)
+	}
+	if !tunnel.isSymmetric() {
+		t.Fatal("两家公网端口不同却没标对称 NAT")
+	}
+}
+
+// 后台重试必须能被取消：第一轮失败后进入长退避，取消要立刻打断，不能卡住收尾。
+func TestPunchStopsWhenCanceled(t *testing.T) {
+	oldRound, oldBackoff := holeRoundTimeout, holeRetryBackoff
+	holeRoundTimeout = 100 * time.Millisecond
+	holeRetryBackoff = 3 * time.Second // 取消不生效就会在这里卡满三秒
+	defer func() { holeRoundTimeout, holeRetryBackoff = oldRound, oldBackoff }()
+
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Skipf("本机起不了 UDP：%v", err)
+	}
+	defer socket.Close()
+
+	tunnel := &Tunnel{done: make(chan struct{}), wake: make(chan struct{}, 1), refresh: make(chan struct{}, 1), stun: newStunWaiter()}
+	tunnel.device = &fakeDevice{ipc: "last_handshake_time_sec=0\n"}
+	peers := []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:1")}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		punch(ctx, socket, peers, tunnel)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for tunnel.Path() != "failed" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if tunnel.Path() != "failed" {
+		t.Fatal("第一轮没落到 failed，后续取消无从验证")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("取消后 punch 还卡在退避里 —— 关闭后协程不会退出")
+	}
+}
+
+// 握手落定要取消正在进行的打洞轮：否则重试会继续往旧地址发包。
+func TestConfirmDirectCancelsPunch(t *testing.T) {
+	tunnel := &Tunnel{wake: make(chan struct{}, 1)}
+	ctx, cancel := context.WithCancel(context.Background())
+	tunnel.punchTargets(cancel)
+	tunnel.confirmDirect()
+	if ctx.Err() == nil {
+		t.Fatal("握手落定没有取消当前打洞轮")
+	}
+	select {
+	case <-tunnel.wake:
+	default:
+		t.Fatal("握手落定没有唤醒维护循环")
+	}
+}
+
+// NAT-PMP 的请求布局与响应解析（WAN IP + 外部端口），失败结果码必须被拒。
+func TestNatPMPProtocolRoundTrip(t *testing.T) {
+	port := uint16(49521)
+	req := buildNatPMPMapRequest(port)
+	if len(req) != 12 || req[0] != 0 || req[1] != 1 {
+		t.Fatalf("NAT-PMP 映射请求头不对：%v", req)
+	}
+	if binary.BigEndian.Uint16(req[4:6]) != port || binary.BigEndian.Uint16(req[6:8]) != port {
+		t.Fatal("NAT-PMP 内外端口不一致")
+	}
+	if binary.BigEndian.Uint32(req[8:12]) != portMapLifetime {
+		t.Fatal("NAT-PMP 租期不对")
+	}
+
+	wan := netip.MustParseAddr("203.0.113.30")
+	external := make([]byte, 12)
+	external[0], external[1] = 0, 0x80
+	raw := wan.As4()
+	copy(external[8:12], raw[:])
+	gotWAN, ok := parseNatPMPExternalAddr(external)
+	if !ok || gotWAN != wan {
+		t.Fatalf("WAN IP 解错：%v %v", gotWAN, ok)
+	}
+
+	mapping := make([]byte, 16)
+	mapping[0], mapping[1] = 0, 0x81
+	binary.BigEndian.PutUint16(mapping[8:10], port)
+	binary.BigEndian.PutUint16(mapping[10:12], 51000)
+	want := netip.AddrPortFrom(wan, 51000)
+	got, ok := parseNatPMPMapping(mapping, gotWAN)
+	if !ok || got != want {
+		t.Fatalf("映射地址解错：%v %v，期望 %v", got, ok, want)
+	}
+	mapping[2], mapping[3] = 0, 1
+	if _, ok := parseNatPMPMapping(mapping, gotWAN); ok {
+		t.Fatal("result != 0 的响应不该被当成成功")
+	}
+}
+
+// PCP 的请求布局与响应解析：标准 IPv4-mapped IPv6 写法与裸 v4 写法都要认。
+func TestPCPProtocolRoundTrip(t *testing.T) {
+	port := uint16(49521)
+	req := buildPCPMapRequest(port)
+	if len(req) != 58 || req[0] != 2 || req[1] != 1 || req[30] != 17 {
+		t.Fatalf("PCP MAP 请求头不对：%v", req)
+	}
+	if binary.BigEndian.Uint16(req[34:36]) != port || binary.BigEndian.Uint32(req[54:58]) != portMapLifetime {
+		t.Fatal("PCP 端口 / 租期不对")
+	}
+
+	want := netip.MustParseAddrPort("203.0.113.40:51001")
+	ip := want.Addr().As4()
+	mapped := make([]byte, 42)
+	mapped[0], mapped[1] = 2, 0x81
+	mapped[34], mapped[35] = 0xff, 0xff // [24:40] 里的 ::ffff:203.0.113.40
+	copy(mapped[36:40], ip[:])
+	binary.BigEndian.PutUint16(mapped[40:42], want.Port())
+	if got, ok := parsePCPMapping(mapped); !ok || got != want {
+		t.Fatalf("PCP 映射解错：%v %v，期望 %v", got, ok, want)
+	}
+
+	plain := make([]byte, 42)
+	plain[0], plain[1] = 2, 0x81
+	copy(plain[24:28], ip[:])
+	binary.BigEndian.PutUint16(plain[40:42], want.Port())
+	if got, ok := parsePCPMapping(plain); !ok || got != want {
+		t.Fatalf("PCP 的裸 v4 写法没认出来：%v %v", got, ok)
+	}
+	plain[2] = 1
+	if _, ok := parsePCPMapping(plain); ok {
+		t.Fatal("result != 0 的响应不该被当成成功")
 	}
 }

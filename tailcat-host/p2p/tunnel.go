@@ -1,3 +1,4 @@
+// 2026-12-05：候选并入多家 STUN / 端口映射地址，打洞改为后台无上限可取消重试、退避封顶。
 // 点对点隧道在原 socket 更新会合目标，保持认证直连与本机候选端口一致。
 //
 // 与直连隧道（tailcat）的区别只在**怎么找到对方**：tailcat 借公共中继会合，这条借
@@ -31,6 +32,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"strconv"
@@ -57,14 +59,13 @@ const (
 	tunnelMTU = 1200
 	// holeTimeout 是**一轮**打洞的预算：两端同时在打，通常一秒内就有结论。
 	holeTimeout = 8 * time.Second
-	// holeAttempts 是整条隧道一共打几轮。一轮没成不判死刑：网络刚切换、NAT 映射刚被
-	// 回收这两种情况，下一轮往往就通了。上限刻意小 —— 打不通的 NAT 组合打一百轮也
-	// 打不通，而每一轮都要占住界面上的「正在打洞」。
-	holeAttempts = 3
-	// holeBackoff 是两轮之间的退避：**第一次失败就退避**，不退化成密集重试（与本项目
-	// 局域网那条「攒够阈值才退避」刻意不同：打洞的失败要么是还没打穿、要么是这条路根本
-	// 无解，两种都该让它歇一轮，而不是每发请求先白等一次握手超时）。
-	holeBackoff = 15 * time.Second
+	// 打洞改为后台持续重试：一轮没成如实报 failed，但按退避接着打，不再有限轮后放弃。
+	// 退避从 holeBackoff 起逐轮翻倍、封顶 holeBackoffMax —— 既不密集重试，也不无限增长。
+	holeBackoff    = 15 * time.Second
+	holeBackoffMax = 60 * time.Second
+	// 对称 NAT 上 IPv4 打洞基本无解，每轮不必等满 holeTimeout：缩短等待，让候选更新 /
+	// 换网唤醒更快生效；IPv6 那条干净路由由 watchHandshake 自己认。
+	holeSymmetricTimeout = 2 * time.Second
 	// handshakeWait 是「洞开了之后等 WireGuard 握手」的上限。握手没回音时它每 5 秒重
 	// 发一次，所以这里要盖住一个重传周期，否则「第一次发丢了、第二次才通」会被误判成失败。
 	handshakeWait = 12 * time.Second
@@ -134,11 +135,14 @@ type Tunnel struct {
 	listenOnly  bool
 	// holeOpen 是「这一轮收到了对端的探测包」：洞开了，但数据面通没通要看握手（见 Path）。
 	holeOpen bool
-	// localAddr 是 STUN 报出来的「我从外面看是什么样」；localPort 是本端 socket 的端口。
-	// 两样合起来就是我要告诉对端的候选 —— 没有它，对端只能往空气里打洞。
-	localAddr      netip.AddrPort
-	localAt        time.Time
-	localPort      int
+	// localAddrs 是 STUN / 端口映射报出来的「我从外面看是什么样」；localPort 是本端 socket
+	// 的端口。多家 STUN 各报一份，合起来就是我要告诉对端的候选 —— 没有它，对端只能往空气
+	// 里打洞。
+	localAddrs []netip.AddrPort
+	localAt    time.Time
+	localPort  int
+	// symmetricNat 由多家 STUN 映射地址的端口差异标出：只用于打洞策略（见 hole）。
+	symmetricNat   bool
 	lastHandshake  string
 	lastRx         uint64
 	healthAt       time.Time
@@ -160,6 +164,24 @@ type Tunnel struct {
 	stun *stunWaiter
 	// attempts 是已经打过几轮（诊断用：能让「它到底还在试还是已经放弃」一眼看出来）。
 	attempts int
+	// log 把路径级事实写到 stderr：每行 JSON，不写密钥。stdout 留给助手的协议事件。
+	log *p2pLogger
+	// selector 记各条候选路径的实测 RTT，按滞回规则挑最快的那条；只做决策，不做网络 I/O。
+	selector *pathSelector
+	// currentPath 是当前 WireGuard 端点对应的路径，避免后到的探测包把端点改来改去。
+	currentPath pathKey
+	lastRTT     time.Duration
+	// sentAt 记每个目标上一次发探测包的时刻，收到回包时用它估 RTT（同一块 socket，误差
+	// 不超过一个发包间隔，够选路用）。
+	sentAt map[string]time.Time
+	// extraOnce 让 UPnP / NAT64 这类慢速发现只做一次；STUN 仍按周期刷新。
+	extraOnce sync.Once
+	// psk 由配对时的一对密钥派生，两端相同；TCP 通路的 TLS 双向认证用它。
+	psk []byte
+	// peerKeyBytes 和 tcpServer 给 TCP 通路用：前者改 WireGuard 端点，后者定 TLS 角色。
+	peerKeyBytes []byte
+	tcpServer    bool
+	tcpAttempted bool
 }
 
 // Path 报这条隧道打通了没有：`direct` / `failed` / `punching` / `waiting` / `unknown`。
@@ -248,16 +270,21 @@ func (t *Tunnel) handshakeSeen() bool {
 	}
 	now := time.Now()
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	handshake := seconds + ":" + nanos
-	if seconds != "" && handshake != t.lastHandshake || rx > t.lastRx {
+	fresh := (seconds != "" && handshake != t.lastHandshake) || rx > t.lastRx
+	if fresh {
 		t.healthAt = now
 	}
 	if seconds != "" {
 		t.lastHandshake = handshake
 	}
 	t.lastRx = rx
-	return !t.healthAt.IsZero() && now.Sub(t.healthAt) <= directLifetime
+	healthy := !t.healthAt.IsZero() && now.Sub(t.healthAt) <= directLifetime
+	t.mu.Unlock()
+	if fresh {
+		t.logger().HandshakeOK()
+	}
+	return healthy
 }
 
 func (t *Tunnel) loseDirect(code string) {
@@ -274,6 +301,7 @@ func (t *Tunnel) loseDirect(code string) {
 	if !changed {
 		return
 	}
+	t.logger().PathDown(code)
 	t.requestRefresh()
 	select {
 	case t.wake <- struct{}{}:
@@ -320,6 +348,40 @@ func (t *Tunnel) getDevice() interface {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.device
+}
+
+// pathKeyFor 把探测包来源归一成选路用的键：IPv6 没有 NAT，和 IPv4 算两条独立路径。
+func pathKeyFor(addr netip.AddrPort) pathKey {
+	kind := "ipv4"
+	if addr.Addr().Is6() {
+		kind = "ipv6"
+	}
+	return pathKey{Addr: addr, Kind: kind}
+}
+
+// setObservability 给隧道接上日志与选路器；两者都由 assemble 在起隧道时建好。
+func (t *Tunnel) setObservability(log *p2pLogger, selector *pathSelector) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.log = log
+	t.selector = selector
+	t.sentAt = make(map[string]time.Time, 16)
+}
+
+func (t *Tunnel) attemptCount() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.attempts
+}
+
+// logger 取日志器；没接上时给一个丢弃所有输出的实例，调用方不必到处判空。
+func (t *Tunnel) logger() *p2pLogger {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.log != nil {
+		return t.log
+	}
+	return newP2PLogger(io.Discard, nil)
 }
 
 var errNoDevice = errors.New("p2p-no-device")
@@ -390,12 +452,32 @@ func (t *Tunnel) finishPunch(revision uint64) bool {
 	return revision != t.targetRevision
 }
 
-// setLocalEndpoint 记下 STUN 报出来的出口地址。
+// setLocalEndpoint 记下单个出口地址（只问到一家 / 测试的调用点）。
 func (t *Tunnel) setLocalEndpoint(addr netip.AddrPort) {
+	t.setLocalEndpoints([]netip.AddrPort{addr})
+}
+
+// setLocalEndpoints 记下多家 STUN / 端口映射报出来的出口地址，并据端口差异标出对称 NAT。
+func (t *Tunnel) setLocalEndpoints(addrs []netip.AddrPort) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.localAddr = addr
+	t.localAddrs = append([]netip.AddrPort(nil), addrs...)
 	t.localAt = time.Now()
+	t.symmetricNat = isSymmetricNat(t.localAddrs)
+}
+
+// isSymmetric 报出口是不是对称 NAT（只供打洞策略读，不对外）。
+func (t *Tunnel) isSymmetric() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.symmetricNat
+}
+
+// isDirectFast 是不读 IpcGet 的轻量直连判断：打洞循环用它尽早停手。
+func (t *Tunnel) isDirectFast() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.path == "direct"
 }
 
 // setLocalPort 记下本端 socket 的端口（同一张网里直连用得上）。
@@ -426,8 +508,16 @@ func (t *Tunnel) Candidates() []string {
 			out = append(out, netip.AddrPortFrom(addr, uint16(t.localPort)).String())
 		}
 	}
-	if t.localAddr.IsValid() && time.Since(t.localAt) <= stunLifetime {
-		out = append(out, t.localAddr.String())
+	// 多家公网地址（STUN 与端口映射）并进候选，去重后全部报给对端：多一份入口，对端就
+	// 多一条能打的路。顺序仍在私网 v4 与 IPv6 之后，保持原来的「公网最后」语义。
+	if time.Since(t.localAt) <= stunLifetime {
+		seen := make(map[string]bool, len(t.localAddrs))
+		for _, addr := range t.localAddrs {
+			if addr.IsValid() && !seen[addr.String()] {
+				seen[addr.String()] = true
+				out = append(out, addr.String())
+			}
+		}
 	}
 	return out
 }
@@ -855,12 +945,22 @@ func (t *Tunnel) confirmDirect() {
 	t.lastErr = ""
 	t.dialPending = false
 	t.listenOnly = false
+	cancel := t.punchCancel
+	key := t.currentPath
+	rtt := t.lastRTT
 	t.mu.Unlock()
 	if changed {
+		log := t.logger()
+		log.PathUp(key.Kind, key.Addr.String(), rtt)
+		log.PathSelected(key.Kind, key.Addr.String(), rtt)
 		select {
 		case t.wake <- struct{}{}:
 		default:
 		}
+	}
+	// 握手落定：立刻打断正在退避 / 等握手的那一轮，别让打洞协程继续往旧地址发包。
+	if cancel != nil {
+		cancel()
 	}
 }
 

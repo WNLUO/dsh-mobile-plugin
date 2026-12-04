@@ -1,3 +1,4 @@
+// 2026-12-05：新增 discoverAll 收集多家 STUN 映射地址并识别对称 NAT，供候选做厚与打洞策略使用。
 // STUN 探测把解析与响应计入同一预算，始终使用原打洞 socket。
 //
 // 为什么要它：手机与电脑要直接对话，必须先知道自己穿过多层 NAT 之后在公网上是哪个
@@ -14,6 +15,7 @@
 // 见到就转进来。问的时候**一次问遍全清单**、谁先答就用谁，总时长一个预算封顶 —— 早先
 // 是五家串行、每家三秒，最坏十几秒，而手机侧这条调用是同步阻塞的（`P2PModule.kt` 标了
 // `isBlockingSynchronousMethod`），卡住就是卡界面。
+// 2026-12-05：STUN 域名解析改为优先取 IPv4（先 ip4 再退回 ip），避免把 IPv6 映射喂给 isSymmetricNat 误判成对称 NAT。
 
 package p2p
 
@@ -66,7 +68,7 @@ type stunWaiter struct {
 	queryMu sync.Mutex
 	mu      sync.Mutex
 	pending map[netip.AddrPort]bool
-	inbox   chan []byte
+	inbox   chan stunReply
 }
 
 func newStunWaiter() *stunWaiter {
@@ -74,8 +76,8 @@ func newStunWaiter() *stunWaiter {
 }
 
 // open 登记这次查询关心的来源地址，回一个收件箱。调用方必须 HOLD 住 queryMu。
-func (w *stunWaiter) open(targets []*net.UDPAddr) chan []byte {
-	inbox := make(chan []byte, 4)
+func (w *stunWaiter) open(targets []*net.UDPAddr) chan stunReply {
+	inbox := make(chan stunReply, 4)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.pending = make(map[netip.AddrPort]bool, len(targets))
@@ -91,7 +93,7 @@ func (w *stunWaiter) open(targets []*net.UDPAddr) chan []byte {
 }
 
 // close 撤掉登记（收件箱关掉之后迟到的回包一律当普通数据）。
-func (w *stunWaiter) close(inbox chan []byte) {
+func (w *stunWaiter) close(inbox chan stunReply) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.inbox == inbox {
@@ -110,12 +112,32 @@ func (w *stunWaiter) offer(from netip.AddrPort, data []byte) bool {
 		return false
 	}
 	select {
-	case w.inbox <- append([]byte(nil), data...):
+	case w.inbox <- stunReply{from: from, data: append([]byte(nil), data...)}:
 		return true
 	default:
 		// 收件箱满了（同一家回了好几条）：丢掉这一条，查询还在等第一条能解开的。
 		return true
 	}
+}
+
+// lookupNetIPFn 是 net.Resolver.LookupNetIP 的形状；抽出来让解析逻辑能注入可控结果做测试。
+type lookupNetIPFn func(ctx context.Context, network, host string) ([]netip.Addr, error)
+
+// resolveStunAddr 解析 STUN 域名并优先选 IPv4 地址。
+//
+// STUN 在这里只用来发现 IPv4 NAT 映射；IPv6 候选由 localGlobalV6Addrs 独立提供，不靠 STUN。
+// 若解析到 IPv6，双栈 socket 回的是 IPv6 映射，和走 IPv4 的服务器回的端口天然不同，
+// isSymmetricNat 会据此把非对称 NAT 误判成对称 NAT，进而收紧打洞预算、连累本不需要打洞的
+// IPv6 路径。所以先查 "ip4"；只有查不到时才退回 "ip" 的其它结果（兼容只有 AAAA 的域名）。
+func resolveStunAddr(ctx context.Context, lookup lookupNetIPFn, host string, port uint16) *net.UDPAddr {
+	if addrs, err := lookup(ctx, "ip4", host); err == nil && len(addrs) > 0 {
+		return net.UDPAddrFromAddrPort(netip.AddrPortFrom(addrs[0].Unmap(), port))
+	}
+	addrs, err := lookup(ctx, "ip", host)
+	if err != nil || len(addrs) == 0 {
+		return nil
+	}
+	return net.UDPAddrFromAddrPort(netip.AddrPortFrom(addrs[0].Unmap(), port))
 }
 
 // discoverSelf 问一次「我从外面看是什么地址」：一次问遍清单，谁先答就用谁。
@@ -145,12 +167,12 @@ func discoverSelf(conn *net.UDPConn, servers []string, waiter *stunWaiter) (neti
 				resolved <- nil
 				return
 			}
-			addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-			if err != nil || len(addrs) == 0 {
+			addr := resolveStunAddr(ctx, net.DefaultResolver.LookupNetIP, host, uint16(number))
+			if addr == nil {
 				resolved <- nil
 				return
 			}
-			resolved <- net.UDPAddrFromAddrPort(netip.AddrPortFrom(addrs[0].Unmap(), uint16(number)))
+			resolved <- addr
 		}(server)
 	}
 resolve:
@@ -193,8 +215,8 @@ resolve:
 			select {
 			case <-budget.C:
 				return netip.AddrPort{}, errStunTimeout
-			case packet := <-inbox:
-				if mapped, err := parseStunResponse(packet); err == nil {
+			case reply := <-inbox:
+				if mapped, err := parseStunResponse(reply.data); err == nil {
 					return mapped, nil
 				}
 			}
@@ -231,6 +253,195 @@ resolve:
 			return mapped, nil
 		}
 	}
+}
+
+// stunReply 是一条 STUN 回包连同它的来源地址。
+//
+// discoverAll 要靠来源把不同服务器返回的映射地址分开记：两家返回不同端口正是对称 NAT
+// 的信号，「谁先答用谁」会把这个信号连同另一份可用候选一起丢掉。
+type stunReply struct {
+	from netip.AddrPort
+	data []byte
+}
+
+// stunCollection 按来源收集映射地址，同时给出去重后的候选顺序。
+type stunCollection struct {
+	bySource map[netip.AddrPort]netip.AddrPort
+	seen     map[netip.AddrPort]bool
+	order    []netip.AddrPort
+}
+
+func newStunCollection() *stunCollection {
+	return &stunCollection{
+		bySource: map[netip.AddrPort]netip.AddrPort{},
+		seen:     map[netip.AddrPort]bool{},
+	}
+}
+
+// add 记一家服务器的回包；一家只记第一条能解开的。回 true 表示这是新的一家。
+func (c *stunCollection) add(from netip.AddrPort, data []byte) bool {
+	if _, ok := c.bySource[from]; ok {
+		return false
+	}
+	mapped, err := parseStunResponse(data)
+	if err != nil || !mapped.IsValid() {
+		return false
+	}
+	c.bySource[from] = mapped
+	if !c.seen[mapped] {
+		c.seen[mapped] = true
+		c.order = append(c.order, mapped)
+	}
+	return true
+}
+
+// complete 报是不是清单里每一家都答了。
+func (c *stunCollection) complete(targets int) bool {
+	return len(c.bySource) >= targets
+}
+
+// addrs 出去重后的映射地址（按回包先后）。
+func (c *stunCollection) addrs() []netip.AddrPort {
+	return append([]netip.AddrPort(nil), c.order...)
+}
+
+// discoverAll 问遍清单，收集**所有**能答的服务器返回的映射地址，去重后一起返回。
+//
+// 「谁先答用谁」会把两家返回不同地址这个信号丢掉 —— 那正是对称 NAT（映射随目的 IP 变）
+// 的特征。这里把各家地址都留下来：多一份公网入口，对端就多一条能打的路；对称 NAT 的判断
+// 只在内部用于打洞策略，不进任何跨语言字段。仍然并发问、总时长一个 stunBudget 封顶
+// （手机侧这条调用同步阻塞，不能拉长），答齐了就提前收工。
+func discoverAll(conn *net.UDPConn, servers []string, waiter *stunWaiter) ([]netip.AddrPort, error) {
+	deadline := time.Now().Add(stunBudget)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	targets := make([]*net.UDPAddr, 0, len(servers))
+	resolved := make(chan *net.UDPAddr, len(servers))
+	for _, server := range servers {
+		go func(text string) {
+			host, port, err := net.SplitHostPort(text)
+			if err != nil {
+				resolved <- nil
+				return
+			}
+			number, err := net.DefaultResolver.LookupPort(ctx, "udp", port)
+			if err != nil {
+				resolved <- nil
+				return
+			}
+			addr := resolveStunAddr(ctx, net.DefaultResolver.LookupNetIP, host, uint16(number))
+			if addr == nil {
+				resolved <- nil
+				return
+			}
+			resolved <- addr
+		}(server)
+	}
+resolve:
+	for range servers {
+		select {
+		case <-ctx.Done():
+			break resolve
+		case addr := <-resolved:
+			if addr != nil {
+				targets = append(targets, addr)
+			}
+		}
+	}
+	if len(targets) == 0 {
+		return nil, errStunTimeout
+	}
+	req := make([]byte, stunHeaderLen)
+	binary.BigEndian.PutUint16(req[0:], stunBinding)
+	binary.BigEndian.PutUint32(req[4:], stunMagic)
+	if _, err := rand.Read(req[8:20]); err != nil {
+		return nil, err
+	}
+
+	collected := newStunCollection()
+	finish := func(err error) ([]netip.AddrPort, error) {
+		if len(collected.order) == 0 && err != nil {
+			return nil, err
+		}
+		return collected.addrs(), nil
+	}
+
+	if waiter != nil {
+		// 先登记再发：回包几乎立刻就到，先发后登记会把最早的答案漏在门外。
+		waiter.queryMu.Lock()
+		defer waiter.queryMu.Unlock()
+		inbox := waiter.open(targets)
+		defer waiter.close(inbox)
+		for _, target := range targets {
+			if _, err := conn.WriteToUDP(req, target); err != nil {
+				continue
+			}
+		}
+		budget := time.NewTimer(time.Until(deadline))
+		defer budget.Stop()
+		for {
+			select {
+			case <-budget.C:
+				return finish(errStunTimeout)
+			case reply := <-inbox:
+				collected.add(reply.from, reply.data)
+				if collected.complete(len(targets)) {
+					return finish(nil)
+				}
+			}
+		}
+	}
+
+	// 没有分流器：自己读，收尾清掉读 deadline（这块 socket 之后要长期交给 WireGuard）。
+	defer func() { _ = conn.SetReadDeadline(time.Time{}) }()
+	for _, target := range targets {
+		if _, err := conn.WriteToUDP(req, target); err != nil {
+			continue
+		}
+	}
+	buf := make([]byte, 1500)
+	for {
+		if err := conn.SetReadDeadline(deadline); err != nil {
+			return finish(err)
+		}
+		n, from, err := conn.ReadFromUDP(buf)
+		if err != nil {
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				return finish(errStunTimeout)
+			}
+			return finish(err)
+		}
+		if !knownStunSource(from, targets) {
+			continue
+		}
+		fromAddr, ok := netip.AddrFromSlice(from.IP)
+		if !ok {
+			continue
+		}
+		collected.add(netip.AddrPortFrom(fromAddr.Unmap(), uint16(from.Port)), buf[:n])
+		if collected.complete(len(targets)) {
+			return finish(nil)
+		}
+	}
+}
+
+// isSymmetricNat 从多家 STUN 返回的映射地址判断出口是不是对称 NAT。
+//
+// 对称 NAT 的映射随目的 IP 变：问不同服务器，回来的公网端口不一样。只有一家回时无从判断
+// （保守当非对称），两家以上端口不全相同才认。只用于内部打洞策略（对称 NAT 上 IPv4 打洞
+// 基本无解，别傻等），不新增任何跨语言字段。
+func isSymmetricNat(addrs []netip.AddrPort) bool {
+	if len(addrs) < 2 {
+		return false
+	}
+	port := addrs[0].Port()
+	for _, addr := range addrs[1:] {
+		if addr.Port() != port {
+			return true
+		}
+	}
+	return false
 }
 
 // knownStunSource 判断这一发是不是清单里某一家发来的。

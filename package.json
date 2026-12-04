@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.162",
+  "version": "0.5.163",
   "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
@@ -83,12 +83,12 @@
     "dsh-mobile-shell-linux-arm64": "0.1.3",
     "dsh-mobile-shell-linux-x64": "0.1.3",
     "dsh-mobile-shell-win32-x64": "0.1.3",
-    "dsh-mobile-tailcat-darwin-arm64": "1.1.8",
-    "dsh-mobile-tailcat-darwin-x64": "1.1.8",
-    "dsh-mobile-tailcat-linux-arm64": "1.1.8",
-    "dsh-mobile-tailcat-linux-x64": "1.1.8",
-    "dsh-mobile-tailcat-win32-x64": "1.1.8",
-    "dsh-mobile-tailcat-win32-arm64": "1.1.8"
+    "dsh-mobile-tailcat-darwin-arm64": "1.1.9",
+    "dsh-mobile-tailcat-darwin-x64": "1.1.9",
+    "dsh-mobile-tailcat-linux-arm64": "1.1.9",
+    "dsh-mobile-tailcat-linux-x64": "1.1.9",
+    "dsh-mobile-tailcat-win32-x64": "1.1.9",
+    "dsh-mobile-tailcat-win32-arm64": "1.1.9"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.1 || >=4.0.1-rc.1 <4.0.2-0 || >=4.0.5-alpha.1 <4.0.6-0 || >=4.0.6-alpha.1 <4.0.7-0 || >=4.2.0-alpha.1 <4.2.1-0",
@@ -117,22 +117,22 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.162",
+    "version": "0.5.163",
     "kinds": [
-      "fix"
+      "feat"
     ],
     "notes": {
-      "zh-Hans": "- 直连隧道的中继节点改为就近选择：在国内会连到更近的节点，不再一律绕到东京；首次启动也不再需要联网拉取节点清单，网络不好时更容易把隧道建起来。海外设备仍会挑离自己近的节点。",
-      "zh-Hant": "- 直連隧道的中繼節點改為就近選擇：在國內會連到更近的節點，不再一律繞到東京；首次啟動也不再需要連網拉取節點清單，網路不好時更容易把隧道建立起來。海外裝置仍會挑離自己近的節點。",
-      "en": "- The direct tunnel now picks a nearby relay: in China it connects to a closer node instead of always routing through Tokyo, and starting it no longer needs to download a relay list over the network, so it comes up more reliably on weak connections. Devices abroad still pick a node near them.",
-      "ja": "- ダイレクトトンネルが近傍の中継ノードを選ぶようになりました。中国国内では東京まで回り込まず近いノードに接続し、起動時に中継一覧をネットワークから取得する必要もなくなったため、回線が不安定でもトンネルが張りやすくなりました。海外の端末は引き続き自身に近いノードを選びます。",
-      "ko": "- 다이렉트 터널이 이제 가까운 중계 노드를 선택합니다. 중국 국내에서는 도쿄로 우회하지 않고 가까운 노드에 연결하며, 시작할 때 중계 목록을 네트워크에서 가져올 필요도 없어 불안정한 회선에서도 터널이 더 잘 연결됩니다. 해외 기기는 계속 자기 근처의 노드를 선택합니다.",
-      "de": "- Der direkte Tunnel wählt jetzt einen nahen Relay-Knoten: In China wird ein näherer Knoten statt des Umwegs über Tokio verwendet, und beim Start muss die Relay-Liste nicht mehr über das Netz geladen werden, sodass der Tunnel auch bei schwacher Verbindung zuverlässiger entsteht. Geräte im Ausland wählen weiterhin einen Knoten in ihrer Nähe.",
-      "es": "- El túnel directo ahora elige un relé cercano: en China se conecta a un nodo más próximo en lugar de pasar siempre por Tokio, y al iniciar ya no hace falta descargar la lista de relés por la red, así que el túnel se establece con más fiabilidad en conexiones débiles. Los dispositivos en el extranjero siguen eligiendo un nodo cercano.",
-      "fr": "- Le tunnel direct choisit désormais un relais proche : en Chine, il se connecte à un nœud plus proche au lieu de passer systématiquement par Tokyo, et le démarrage ne nécessite plus de télécharger la liste des relais, ce qui rend l'établissement du tunnel plus fiable sur une connexion faible. Les appareils à l'étranger choisissent toujours un nœud proche.",
-      "pt": "- O túnel direto agora escolhe um relay próximo: na China, conecta-se a um nó mais perto em vez de sempre passar por Tóquio, e ao iniciar não precisa mais baixar a lista de relays pela rede, então o túnel estabelece com mais confiabilidade em conexões fracas. Dispositivos no exterior continuam escolhendo um nó próximo.",
-      "ru": "- Прямой туннель теперь выбирает ближайший релейный узел: в Китае он подключается к более близкому узлу вместо обхода через Токио, а при запуске больше не нужно загружать список релеев по сети, поэтому туннель надёжнее поднимается при слабом соединении. Устройства за рубежом по-прежнему выбирают ближайший к ним узел.",
-      "tr": "- Doğrudan tünel artık yakın bir aktarım düğümü seçiyor: Çin'de her zaman Tokyo üzerinden gitmek yerine daha yakın bir düğüme bağlanıyor ve başlatma sırasında aktarım listesini ağdan indirmeye gerek kalmıyor; böylece zayıf bağlantılarda tünel daha güvenilir kuruluyor. Yurt dışındaki cihazlar kendi yakınlarındaki düğümü seçmeye devam ediyor."
+      "zh-Hans": "- P2P 直连更稳：除了多家测速，还会向路由器要端口映射、识别 IPv6 与 NAT64；UDP 打不通时多试一条加密的 TCP 直连；多条路同时测速，只走最快且稳定的那条。隧道助手升级到 1.1.9。",
+      "zh-Hant": "- P2P 直連更穩：除了多家測速，還會向路由器要連接埠對應、辨識 IPv6 與 NAT64；UDP 打不通時多試一條加密的 TCP 直連；多條路同時測速，只走最快且穩定的那條。隧道助手升級到 1.1.9。",
+      "en": "- P2P direct connections are more robust: in addition to multiple STUN checks, the app now asks the router for a port mapping and recognizes IPv6 and NAT64; when UDP hole punching fails it also tries an encrypted TCP direct path; several paths are measured at once and only the fastest stable one is used. Tunnel helper upgraded to 1.1.9.",
+      "ja": "- P2P ダイレクト接続がより安定しました。複数の STUN に加えてルーターへポート割り当てを要求し、IPv6 と NAT64 も認識します。UDP のホールパンチが失敗した場合は暗号化された TCP ダイレクトも試します。複数の経路を同時に計測し、最も速く安定した経路だけを使います。トンネルヘルパーは 1.1.9 に更新。",
+      "ko": "- P2P 직접 연결이 더 안정적입니다. 여러 STUN 확인 외에도 라우터에 포트 매핑을 요청하고 IPv6 및 NAT64를 인식합니다. UDP 홀 펀칭이 실패하면 암호화된 TCP 직접 경로도 시도합니다. 여러 경로를 동시에 측정해 가장 빠르고 안정적인 경로만 사용합니다. 터널 헬퍼가 1.1.9로 업그레이드되었습니다.",
+      "de": "- P2P-Directverbindungen sind stabiler: Neben mehreren STUN-Anfragen wird ein Port-Mapping vom Router angefordert und IPv6 sowie NAT64 erkannt. Wenn UDP-Hole-Punching scheitert, wird zusätzlich eine verschlüsselte TCP-Direktverbindung versucht. Mehrere Pfade werden gleichzeitig gemessen, genutzt wird nur der schnellste stabile. Tunnel-Helper auf 1.1.9 aktualisiert.",
+      "es": "- Las conexiones directas P2P son más robustas: además de varios STUN, se solicita una asignación de puerto al enrutador y se reconocen IPv6 y NAT64; cuando falla la perforación UDP también se prueba una ruta TCP directa cifrada; varias rutas se miden a la vez y solo se usa la más rápida y estable. Helper de túnel actualizado a 1.1.9.",
+      "fr": "- Les connexions directes P2P sont plus fiables : outre plusieurs STUN, le routeur est interrogé pour un mappage de port et IPv6/NAT64 sont reconnus ; si le perçage UDP échoue, une liaison TCP directe chiffrée est aussi tentée ; plusieurs chemins sont mesurés en parallèle et seul le plus rapide et stable est utilisé. Assistant de tunnel mis à jour en 1.1.9.",
+      "pt": "- As conexões diretas P2P ficaram mais robustas: além de vários STUN, o roteador é consultado por um mapeamento de porta e IPv6/NAT64 são reconhecidos; quando a perfuração UDP falha, uma conexão TCP direta criptografada também é tentada; vários caminhos são medidos ao mesmo tempo e apenas o mais rápido e estável é usado. Helper de túnel atualizado para 1.1.9.",
+      "ru": "- Прямые P2P-соединения стали надёжнее: помимо нескольких STUN запрашивается проброс порта на роутере и распознаются IPv6 и NAT64; если UDP-пробивание не удалось, дополнительно пробуется зашифрованное TCP-соединение; несколько маршрутов измеряются одновременно и используется только самый быстрый стабильный. Помощник туннеля обновлён до 1.1.9.",
+      "tr": "- P2P doğrudan bağlantılar daha sağlam: birkaç STUN sorgusuna ek olarak yönlendiriciden port eşlemesi istenir ve IPv6/NAT64 algılanır; UDP delme başarısız olursa şifreli bir TCP doğrudan yolu da denenir; birden çok yol aynı anda ölçülür ve yalnızca en hızlı kararlı olan kullanılır. Tünel yardımcısı 1.1.9'a yükseltildi."
     }
   }
 }

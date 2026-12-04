@@ -1,3 +1,4 @@
+// 2026-12-05：打洞改为后台无上限可取消重试（退避封顶），出口候选并入多家 STUN 与端口映射。
 // 装配 UDP 与 WireGuard；会合新目标取消旧轮并从同一 socket 继续有限打洞。
 //
 // 关键在于**只有一块 socket、一个读者**。NAT 上的洞是按本地端口开的，WireGuard 要是
@@ -22,7 +23,9 @@
 package p2p
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -108,6 +111,14 @@ func assemble(ctx context.Context, private, peerKey []byte, tunnel *Tunnel, serv
 	// **立刻登记**：握手观察协程下面就要起来，它每次都要读这台设备的配置回执。
 	tunnel.setDevice(dev)
 
+	// 路径级日志与 RTT 选路：日志走 stderr，不占助手 stdout 的协议行。
+	tunnel.setObservability(newP2PLogger(nil, nil), newPathSelector(nil))
+	// TCP 通路的 PSK：两端各自持有自己的私钥与对端公钥，拼起来哈希后两边相同。
+	sum := sha256.Sum256(append(append([]byte(nil), private...), peerKey...))
+	tunnel.psk = sum[:]
+	tunnel.peerKeyBytes = append([]byte(nil), peerKey...)
+	tunnel.tcpServer = bytes.Compare(private, peerKey) < 0
+
 	// 分流器要先起来：它是这块 socket 唯一的读者，也是唯一能把包交给 WireGuard 的人。
 	// 反过来的话（先 configure）`IpcSet` 里那一步 rebind 会把设备拉起来、接收协程随即
 	// 挂在这个队列上等包，而此刻还没有任何人从 socket 往队列里投递 —— 两边互相等，
@@ -119,13 +130,13 @@ func assemble(ctx context.Context, private, peerKey []byte, tunnel *Tunnel, serv
 	//
 	// 问不到不算错（对方也可能主动打过来），但总时长要封住：手机侧这条调用是同步阻塞的
 	// （`P2PModule.kt` 标了 `isBlockingSynchronousMethod`），几秒钟卡在那里就是卡界面。
-	// 现在一次问遍清单、第一个答出来就收工，最坏也就是一个 stunBudget。
+	// 现在一次问遍清单、把所有能答的都收下，最坏也就是一个 stunBudget。
 	//
 	// **结果必须留下**：这就是「我这边从外面看长什么样」，对端要拿它来打洞。早先这里
 	// 直接丢掉了返回值，于是两端永远互报空候选、谁也打不到谁 —— 那条通道一次都通不了。
 	if len(servers) > 0 {
-		if mapped, err := discoverSelf(socket, servers, tunnel.stun); err == nil {
-			tunnel.setLocalEndpoint(mapped)
+		if mapped, err := discoverAll(socket, servers, tunnel.stun); err == nil && len(mapped) > 0 {
+			tunnel.setLocalEndpoints(mapped)
 		}
 	}
 
@@ -251,13 +262,40 @@ func demux(socket *net.UDPConn, bind *punchedBind, dev *device.Device, peerKey [
 		}
 		switch text := string(buf[:n]); text {
 		case holePayload, livePayload:
-			// 洞开了：先把握手的目标地址改过去，然后**只记下洞开了** —— `direct` 得等
-			// 握手凭据（见 Tunnel.Path）。探测包只证明双方能互相发 UDP，与密钥无关。
-			if learned != from.String() {
+			// 洞开了：先记下这一事实，再按实测 RTT 决定要不要把 WireGuard 端点改过去。
+			// `direct` 仍要等握手凭据（见 Tunnel.Path），探测包只证明 UDP 双向能过。
+			tunnel.noteHoleOpen(from)
+			log := tunnel.logger()
+			log.HoleOpen(from)
+			tunnel.mu.Lock()
+			sent := tunnel.sentAt[from.String()]
+			selector := tunnel.selector
+			current := tunnel.currentPath
+			tunnel.mu.Unlock()
+			key := pathKeyFor(from)
+			if selector != nil {
+				var rtt time.Duration
+				if !sent.IsZero() {
+					rtt = time.Since(sent)
+				}
+				selector.Observe(key, rtt, true)
+				if !current.Addr.IsValid() || current != key {
+					if next, ok := selector.ShouldSwitch(current, time.Now()); ok && next == key {
+						tunnel.mu.Lock()
+						tunnel.currentPath = next
+						tunnel.lastRTT = rtt
+						tunnel.mu.Unlock()
+						if learned != from.String() {
+							learned = from.String()
+							updateEndpoint(dev, peerKey, from)
+							log.EndpointChanged(current.Addr.String(), from.String())
+						}
+					}
+				}
+			} else if learned != from.String() {
 				learned = from.String()
 				updateEndpoint(dev, peerKey, from)
 			}
-			tunnel.noteHoleOpen(from)
 			continue
 		}
 		bind.deliver(buf[:n], from)
@@ -272,7 +310,12 @@ func demux(socket *net.UDPConn, bind *punchedBind, dev *device.Device, peerKey [
 //
 // 一轮的结论只有两种：洞开了（还等握手）或者超时。
 func hole(ctx context.Context, socket *net.UDPConn, peers []netip.AddrPort, tunnel *Tunnel) {
-	deadline := time.Now().Add(holeRoundTimeout)
+	// 对称 NAT 上 IPv4 打洞基本无解：每轮不必等满预算，早点让候选更新 / 换网唤醒生效。
+	roundTimeout := holeRoundTimeout
+	if tunnel.isSymmetric() && roundTimeout > holeSymmetricTimeout {
+		roundTimeout = holeSymmetricTimeout
+	}
+	deadline := time.Now().Add(roundTimeout)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 
@@ -289,18 +332,24 @@ func hole(ctx context.Context, socket *net.UDPConn, peers []netip.AddrPort, tunn
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					if time.Now().After(deadline) {
+					if time.Now().After(deadline) || tunnel.isDirectFast() {
 						return
 					}
-					_, _ = socket.WriteToUDPAddrPort([]byte(holePayload), target)
+					if _, err := socket.WriteToUDPAddrPort([]byte(holePayload), target); err == nil {
+						tunnel.mu.Lock()
+						if tunnel.sentAt != nil {
+							tunnel.sentAt[target.String()] = time.Now()
+						}
+						tunnel.mu.Unlock()
+					}
 				}
 			}
 		}(peer)
 	}
 
-	// 等这一轮的结论：分流器收到对方的探测包就会标上「洞开了」。
+	// 等这一轮的结论：收到探测包（洞开）或握手落定（已通）都停手。
 	for time.Now().Before(deadline) && ctx.Err() == nil {
-		if tunnel.hasHole() {
+		if tunnel.hasHole() || tunnel.isDirectFast() {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -334,30 +383,35 @@ func maintainPath(ctx context.Context, socket *net.UDPConn, tunnel *Tunnel) {
 	}
 }
 
-// punch 是整条隧道级别的打洞：按退避打有限几轮，每一轮的结果如实上报。
+// punch 是整条隧道级别的打洞：后台持续按退避重试，每一轮的结果如实上报。
 //
 // 一轮没成**不是永久放弃**：网络刚切换、NAT 映射刚被回收这两种情况，下一轮往往就能通；
-// 早先八秒没成就把它钉成 failed，于是「刚才还在家里、现在到了外面」这种再普通不过的
-// 场景，这条通道要等到下次重开才肯再试一次。
+// 早先打有限几轮就钉成 failed，于是「刚才还在家里、现在到了外面」这种再普通不过的场景，
+// 这条通道要等到下次重开才肯再试一次。现在只要隧道还活着就一直打，退避逐轮翻倍、封顶
+// 60 秒 —— 既不密集重试，也不无限增长。
 //
-// 同时别把它做成密集重试：**第一次失败就退避**，而且轮数有上限 —— 打不通的 NAT 组合
-// 打一百轮也打不通。
+// 取消必须利落：隧道关闭、候选更新（replacePeerTargets 取消 round）、握手落定
+// （confirmDirect 取消 punchCancel）都会取消 ctx；退避等待和被包的 hole 立刻被打断，
+// 不会让 maintainPath 卡死，也不会在关闭后还往旧地址发包。
 //
 // 洞开了之后还要等数据面：`direct` 由 WireGuard 的握手凭据置上。等握手超时的话如实报
 // failed（`handshake-failed`，与 `nat-blocked` 分开 —— 前者多半是两端公钥配错了），
 // 绝不因为「收到过探测包」就说通了。
 func punch(ctx context.Context, socket *net.UDPConn, peers []netip.AddrPort, tunnel *Tunnel) {
-	for attempt := 1; attempt <= holeAttempts; attempt++ {
-		if ctx.Err() != nil {
-			return
-		}
+	backoff := holeRetryBackoff
+	for ctx.Err() == nil {
 		// 退避期间对方可能自己打过来了（握手已落定）：那就别再往旧地址白打一轮。
+		// 这里走 Path() 而非轻量判断，让它顺手读一次握手凭据，watchHandshake 之外也认得出。
 		if tunnel.Path() == "direct" {
 			return
 		}
 		tunnel.startAttempt()
+		tunnel.logger().PunchAttempt(tunnel.attemptCount(), len(peers))
 		hole(ctx, socket, peers, tunnel)
 		if ctx.Err() != nil {
+			return
+		}
+		if tunnel.isDirectFast() {
 			return
 		}
 		if tunnel.hasHole() {
@@ -377,19 +431,101 @@ func punch(ctx context.Context, socket *net.UDPConn, peers []netip.AddrPort, tun
 				return
 			}
 			tunnel.setFailure(ErrHandshake)
+			tunnel.logger().PunchFailed(ErrHandshake)
 		} else {
 			// 这一轮没打穿：如实说这一轮的结论是失败（不伪装成在打，也不伪装成通了）。
 			tunnel.setFailure(ErrNat)
+			tunnel.logger().PunchFailed(ErrNat)
+			// UDP 打不穿时再试客户端 TCP 直连；成功就把数据面切过去，由握手观察者置 direct。
+			if tryTCPPath(ctx, tunnel, peers) {
+				return
+			}
 		}
-		if attempt == holeAttempts {
-			return
-		}
+		// 退避可被 ctx.Done 立刻打断（关闭 / 候选更新 / 握手落定都取消了 round）。
+		timer := time.NewTimer(backoff)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(holeRetryBackoff):
+		case <-timer.C:
+		}
+		// 逐轮翻倍、封顶：不密集重试，也不无限增长。
+		if backoff < holeBackoffMax {
+			backoff *= 2
+			if backoff > holeBackoffMax {
+				backoff = holeBackoffMax
+			}
 		}
 	}
+}
+
+// tryTCPPath 在 UDP 打洞之外再试一条客户端 TCP 直连。两端用同一份密钥派生 PSK 做 TLS 双向
+// 认证，成功后把 WireGuard 的数据面切到分帧 TCP —— 不需要服务端中继，也不改对外契约。
+func tryTCPPath(ctx context.Context, tunnel *Tunnel, peers []netip.AddrPort) bool {
+	tunnel.mu.Lock()
+	if tunnel.tcpAttempted || tunnel.path == "direct" || len(peers) == 0 {
+		tunnel.mu.Unlock()
+		return false
+	}
+	tunnel.tcpAttempted = true
+	localPort, psk := tunnel.localPort, tunnel.psk
+	peerKey, serverSide := tunnel.peerKeyBytes, tunnel.tcpServer
+	dev, bind := tunnel.device, tunnel.bind
+	tunnel.mu.Unlock()
+	if localPort <= 0 || len(psk) == 0 || len(peerKey) == 0 || dev == nil || bind == nil {
+		return false
+	}
+
+	raw, err := tcpSimultaneousOpen(ctx, localPort, peers)
+	if err != nil {
+		return false
+	}
+	secure, err := newTLSConn(raw, psk, serverSide)
+	if err != nil {
+		_ = raw.Close()
+		return false
+	}
+	addr, err := netip.ParseAddrPort(secure.RemoteAddr().String())
+	if err != nil {
+		_ = secure.Close()
+		return false
+	}
+
+	wgDev, ok := dev.(*device.Device)
+	if !ok {
+		_ = secure.Close()
+		return false
+	}
+
+	framer := newTCPFramer(secure)
+	bind.attachTCPWriter(func(data []byte) error { return framer.WriteFrame(data) })
+	go func() {
+		for {
+			payload, err := framer.ReadFrame()
+			if err != nil {
+				bind.attachTCPWriter(nil)
+				tunnel.loseDirect(ErrClosed)
+				return
+			}
+			bind.deliver(payload, addr)
+		}
+	}()
+	updateEndpoint(wgDev, peerKey, addr)
+
+	key := pathKey{Addr: addr, Kind: "tcp"}
+	tunnel.mu.Lock()
+	tunnel.currentPath = key
+	if tunnel.sentAt != nil {
+		tunnel.sentAt[key.Addr.String()] = time.Now()
+	}
+	tunnel.mu.Unlock()
+	if tunnel.selector != nil {
+		tunnel.selector.Observe(key, 0, true)
+	}
+	log := tunnel.logger()
+	log.PathUp("tcp", addr.String(), 0)
+	log.EndpointChanged("", addr.String())
+	return true
 }
 
 // watchHandshake 是这条隧道唯一的「握手落定」观察者：洞一开就隔一会儿问一次 WireGuard，
@@ -433,21 +569,61 @@ func waitHandshake(ctx context.Context, tunnel *Tunnel) bool {
 //
 // 只更新候选，不动已经打通的路径：映射变了而洞还开着的情况很常见（同一张网内重连），
 // 这里改坏它才是真正的回归。
+//
+// 2026-12：除了 STUN 多家地址，还并进家用路由器的端口映射（NAT-PMP / PCP）。端口映射
+// 短超时、失败静默、在后台跑，不挡住起隧道；第一次刷新立刻做一次，不等 stunRefresh。
 func refreshSelf(ctx context.Context, socket *net.UDPConn, tunnel *Tunnel, servers []string) {
-	if len(servers) == 0 {
-		return
-	}
 	ticker := time.NewTicker(stunRefresh)
 	defer ticker.Stop()
 	for {
+		// 关闭后不再发起新一轮发现；正在进行的那一轮会自己跑完、结果无人使用。
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		var addrs []netip.AddrPort
+		if len(servers) > 0 {
+			if mapped, err := discoverAll(socket, servers, tunnel.stun); err == nil {
+				addrs = append(addrs, mapped...)
+				tunnel.logger().CandidateGathered("stun", len(mapped))
+			}
+		}
+		portMapped := discoverPortMappings(tunnel.localPort)
+		addrs = append(addrs, portMapped...)
+		tunnel.logger().CandidateGathered("portmap", len(portMapped))
+		// NAT64 / UPnP / TCP STUN 都带发现成本，一条隧道只做一次；任何一步失败都安静跳过。
+		tunnel.extraOnce.Do(func() {
+			if len(addrs) > 0 {
+				if mapped, err := DiscoverNAT64Endpoint(ctx, net.DefaultResolver, addrs[0]); err == nil && mapped.Addr().IsValid() {
+					addrs = append(addrs, mapped)
+					tunnel.logger().CandidateGathered("nat64", 1)
+				}
+			}
+			if mapped, ok := DiscoverUPnPMapping(tunnel.localPort); ok {
+				addrs = append(addrs, mapped)
+				tunnel.logger().CandidateGathered("upnp", 1)
+			}
+			if len(servers) > 0 {
+				if tx, err := NewStunTransactionID(); err == nil {
+					if conn, err := net.DialTimeout("tcp", servers[0], 800*time.Millisecond); err == nil {
+						if mapped, err := TcpStunBinding(conn, tx); err == nil && mapped.Addr().IsValid() {
+							addrs = append(addrs, mapped)
+							tunnel.logger().CandidateGathered("tcp-stun", 1)
+						}
+						_ = conn.Close()
+					}
+				}
+			}
+		})
+		if len(addrs) > 0 {
+			tunnel.setLocalEndpoints(addrs)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		case <-tunnel.refresh:
-		}
-		if mapped, err := discoverSelf(socket, servers, tunnel.stun); err == nil {
-			tunnel.setLocalEndpoint(mapped)
 		}
 	}
 }

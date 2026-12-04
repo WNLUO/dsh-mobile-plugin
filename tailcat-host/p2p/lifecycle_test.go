@@ -1,3 +1,4 @@
+// 2026-12-05：补「关闭 / 候选更新后后台重试立刻停」的生命周期守卫。
 // 隧道生命周期守卫：停止时收回回环监听、活动连接与打洞协程。
 //
 // 这些都不碰真网络对端：起一条隧道只要求本机有个能写 UDP 的 socket，打洞打不通是正常
@@ -186,5 +187,38 @@ func TestParseEndpointsKeepsOrder(t *testing.T) {
 	got := parseEndpoints([]string{"10.0.0.2:11010", "203.0.113.1:11010"})
 	if len(got) != 2 || got[0] != netip.MustParseAddrPort("10.0.0.2:11010") {
 		t.Fatalf("顺序不对：%v", got)
+	}
+}
+
+// 后台无上限重试也必须随隧道关闭停下：attempts 不再增长，收尾依旧利落。
+func TestStopEndsBackgroundRetry(t *testing.T) {
+	oldRound, oldBackoff := holeRoundTimeout, holeRetryBackoff
+	holeRoundTimeout = 100 * time.Millisecond
+	holeRetryBackoff = 200 * time.Millisecond
+	defer func() { holeRoundTimeout, holeRetryBackoff = oldRound, oldBackoff }()
+
+	handle := startLocalTunnel(t)
+	registryMu.Lock()
+	tunnel := running[handle]
+	registryMu.Unlock()
+	attemptsOf := func() int {
+		tunnel.mu.Lock()
+		defer tunnel.mu.Unlock()
+		return tunnel.attempts
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && attemptsOf() < 2 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := attemptsOf(); got < 2 {
+		t.Fatalf("只打了 %d 轮，没进入后台重试", got)
+	}
+	Stop(handle)
+	time.Sleep(200 * time.Millisecond) // 让退出中的那一轮落定
+	before := attemptsOf()
+	time.Sleep(500 * time.Millisecond)
+	if after := attemptsOf(); after > before {
+		t.Fatalf("关闭后还在往旧地址打：attempts %d → %d", before, after)
 	}
 }
