@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { handleDeepSeekAccount, readClientMetadata } = require('../lib/mobile/deepseek-account.js');
 
-const QUERY = '?version=0.2.117&locale=zh-CN&timezoneOffsetSeconds=28800';
+const QUERY = '?version=0.2.117&locale=zh-CN&timezoneOffsetSeconds=28800&timezone=Asia%2FShanghai';
 
 function response() {
   return {
@@ -26,9 +26,15 @@ async function run(ctx, url = `/api/mobile/v1/deepseek-account${QUERY}`) {
 function ok(value) { return { result: { ok: true, value } }; }
 function error(code) { return { result: { ok: false, error: { code, message: 'internal detail' } } }; }
 
-test('解析客户端元数据，拒绝缺失的时区参数', () => {
+test('解析客户端元数据，时区名为可选；缺偏移或版本语言仍拒绝', () => {
   assert.deepEqual(readClientMetadata({ url: `/account${QUERY}` }), {
-    version: '0.2.117', locale: 'zh-CN', timezoneOffsetSeconds: 28800,
+    version: '0.2.117', locale: 'zh-CN', timezoneOffsetSeconds: 28800, timezone: 'Asia/Shanghai',
+  });
+  assert.deepEqual(readClientMetadata({ url: '/account?version=1&locale=zh-CN&timezoneOffsetSeconds=28800' }), {
+    version: '1', locale: 'zh-CN', timezoneOffsetSeconds: 28800,
+  });
+  assert.deepEqual(readClientMetadata({ url: '/account?version=1&locale=zh-CN&timezoneOffsetSeconds=28800&timezone=%20%20' }), {
+    version: '1', locale: 'zh-CN', timezoneOffsetSeconds: 28800,
   });
   assert.equal(readClientMetadata({ url: '/account?version=1&locale=zh-CN' }), null);
   assert.equal(readClientMetadata({ url: '/account?version=1&locale=zh-CN&timezoneOffsetSeconds=' }), null);
@@ -56,7 +62,7 @@ test('未登录时只返回状态与链接，不读取资料或余额', async ()
 
 test('已登录时仅投影资料、钱包与用量链接，不回传账号内部字段', async () => {
   const calls = [];
-  const client = { version: '0.2.117', locale: 'zh-CN', timezoneOffsetSeconds: 28800 };
+  const client = { version: '0.2.117', locale: 'zh-CN', timezoneOffsetSeconds: 28800, timezone: 'Asia/Shanghai' };
   const result = await run({ apiProxy: { account: {
     getState: async () => ok({ status: 'credential-stored', token: 'never-forward', attempt: { authorizeUrl: 'private' }, links: {
       usageUrl: 'https://deepseek.com/usage', topUpUrl: 'https://deepseek.com/top-up',
