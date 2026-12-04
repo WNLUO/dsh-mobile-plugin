@@ -4,12 +4,12 @@
  * 入口用手机轮廓与下载箭头表达移动端下载，不依赖平台品牌标识。
  *
  * 按钮原来是一条直链，跳到官网首页再让人自己挑；现在点开就在面板里挑。弹窗按平台分组：
- * 安卓、苹果、鸿蒙三组，网格仍是两列，鸿蒙落在第二行。分组理由是**平台不能选错**：安卓的
+ * 安卓、苹果、鸿蒙三组，弹窗放宽后三列一行排开。分组理由是**平台不能选错**：安卓的
  * 包装不进 iPhone，鸿蒙也不走那两家的包，所以先报平台、再报渠道。组内顺序也不是随意的：
  * 分发平台那条与商店那条是绝大多数人要的，GitHub 与 TestFlight 是「想拿更早 / 更新的构建」
  * 才会走；鸿蒙目前只有邀请测试一条。
  *
- * 图标一律手写内联 SVG（Simple Icons 的 CC0 路径，Android / Apple / GitHub 三家）：
+ * 图标一律手写内联 SVG（Simple Icons 的 CC0 路径，Android / Apple / GitHub / HarmonyOS 四家）：
  * 插件产物是单文件内联，引不到仓外资源，也不值得为一个标多带一个图标库。App 自己的
  * logo 是 `assets/ai-hub-logo.png`（从官网那份 1254px 缩到 128px，`inline.mjs` 会把它
  * 连同图片一起塞进单文件）。
@@ -70,7 +70,7 @@ function ChannelCard({ channel }: { channel: DownloadChannel }) {
       </span>
       <span className="flex min-w-0 flex-col gap-0.5">
         <span className="text-sm text-foreground-intense">{channel.name ?? (channel.nameKey ? t(channel.nameKey) : '')}</span>
-        {/* 一行搞定：第二行那句是「这条渠道是什么」，换行会把卡片撑高一截、四张卡高度还参差。 */}
+        {/* 一行搞定：第二行那句是「这条渠道是什么」，换行会把卡片撑高一截、几张卡高度还参差。 */}
         <span className="truncate text-xs text-foreground-muted">{t(channel.hintKey)}</span>
       </span>
     </a>
@@ -78,7 +78,7 @@ function ChannelCard({ channel }: { channel: DownloadChannel }) {
 }
 
 /**
- * 渠道网格：两列按平台分（安卓 / 苹果 / 鸿蒙），鸿蒙落在第二行。
+ * 渠道网格：三列按平台分（安卓 / 苹果 / 鸿蒙），一行排开；窄屏叠成一列。
  *
  * 引导页右栏与「下载 APP」弹窗渲染的是同一份 —— 各写一份必然只改掉其中一处。
  * 这里是纯内容，不带弹窗外壳，谁要摆就直接摆。
@@ -86,7 +86,7 @@ function ChannelCard({ channel }: { channel: DownloadChannel }) {
 export function DownloadChannelsGrid() {
   const language = usePanelLanguage()
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
       {downloadChannels(language).map((group) => (
         <div key={group.platform} className="flex flex-col gap-2">
           <div className="flex items-center justify-center gap-1.5 pb-0.5 text-xs text-foreground-muted">
@@ -115,7 +115,7 @@ export function DownloadAppButton({ size = 'md', variant = 'outline', className 
       </Button>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-xl" closeLabel={t('panel.common.close')} initialFocus={dialogRef}>
+        <DialogContent className="max-w-4xl" closeLabel={t('panel.common.close')} initialFocus={dialogRef}>
           <DialogHeader>
             {/*
               标题必须能折行、必须让出右上角关闭按钮的位置：库给标题的是一行（`clip`），
@@ -128,7 +128,7 @@ export function DownloadAppButton({ size = 'md', variant = 'outline', className 
             </DialogTitle>
           </DialogHeader>
 
-          {/* 两列按平台分，窄屏（面板被夹在侧栏里时）自己叠成一列。 */}
+          {/* 三列按平台分，窄屏（面板被夹在侧栏里时）自己叠成一列。 */}
           <div ref={dialogRef} tabIndex={-1} className="outline-none">
             <DialogBody>
               <DownloadChannelsGrid />
@@ -167,11 +167,11 @@ function GithubMark() {
   )
 }
 
-/** 鸿蒙这一组没有现成的官方单色标，用一朵五瓣花表达 HarmonyOS，跟着主题色走。 */
+/** Simple Icons 的 `harmonyos`（CC0），官网按钮与下拉里用的是同一份路径。 */
 function HarmonyMark() {
   return (
     <svg viewBox="0 0 24 24" className="size-[18px] stroke-0" fill="currentColor" aria-hidden="true">
-      <path d="M12 2.5c1.7 0 3 1.3 3 3s-1.3 3-3 3-3-1.3-3-3 1.3-3 3-3Zm7.2 5.7c1.7 0 3 1.3 3 3s-1.3 3-3 3-3-1.3-3-3 1.3-3 3-3Zm0 9c1.7 0 3 1.3 3 3s-1.3 3-3 3-3-1.3-3-3 1.3-3 3-3ZM12 17.2c1.7 0 3 1.3 3 3s-1.3 3-3 3-3-1.3-3-3 1.3-3 3-3ZM4.8 12c1.7 0 3 1.3 3 3s-1.3 3-3 3-3-1.3-3-3 1.3-3 3-3ZM12 8.9c1.7 0 3 1.4 3 3.1s-1.3 3.1-3 3.1-3-1.4-3-3.1 1.3-3.1 3-3.1Z" />
+      <path d="M1.861 0H3.59v3.548h3.861V0H9.19v8.883H7.458V5.136H3.59v3.746H1.858Zm8.248 8.883ZM13.854 0h1.706l2.809 4.7h.1L21.278 0h1.719v8.883h-1.719v-4.38l.1-1.489h-.1l-2.334 3.983h-1.039l-2.347-3.983h-.1l.1 1.489v4.38h-1.706Zm4.702 21.648a4.082 4.082 0 0 1-1.154-.161 3.417 3.417 0 0 1-1.01-.484 3.5 3.5 0 0 1-.8-.782 3.817 3.817 0 0 1-.538-1.092l1.666-.62a2.411 2.411 0 0 0 .643 1.116 1.683 1.683 0 0 0 1.207.434 2.173 2.173 0 0 0 .524-.062 1.749 1.749 0 0 0 .459-.2 1.02 1.02 0 0 0 .328-.335.88.88 0 0 0 .118-.459 1.052 1.052 0 0 0-.092-.447 1.031 1.031 0 0 0-.315-.373 2.538 2.538 0 0 0-.564-.335 8.135 8.135 0 0 0-.852-.335l-.577-.2a4.753 4.753 0 0 1-.774-.335 3.44 3.44 0 0 1-.7-.509 2.662 2.662 0 0 1-.525-.695 2.093 2.093 0 0 1-.2-.918 2.248 2.248 0 0 1 .21-.968 2.433 2.433 0 0 1 .616-.794 2.87 2.87 0 0 1 .957-.533 3.726 3.726 0 0 1 1.246-.2 3.57 3.57 0 0 1 1.22.186 2.783 2.783 0 0 1 .879.459 2.468 2.468 0 0 1 .59.608 2.9 2.9 0 0 1 .328.633l-1.56.62a1.55 1.55 0 0 0-.485-.67 1.387 1.387 0 0 0-.944-.3 1.655 1.655 0 0 0-.957.261.754.754 0 0 0-.38.658.843.843 0 0 0 .367.682 4.232 4.232 0 0 0 1.167.534l.59.186a6.271 6.271 0 0 1 1.023.434 2.948 2.948 0 0 1 .8.57 2.191 2.191 0 0 1 .511.769 2.44 2.44 0 0 1 .183.98 2.317 2.317 0 0 1-.3 1.2 2.559 2.559 0 0 1-.747.819 3.361 3.361 0 0 1-1.036.484 4.184 4.184 0 0 1-1.128.161Zm-13.028 0a4.441 4.441 0 0 1-3.23-1.34 4.757 4.757 0 0 1-.956-1.476 4.912 4.912 0 0 1-.339-1.824 4.813 4.813 0 0 1 .339-1.811 4.569 4.569 0 0 1 .956-1.477 4.38 4.38 0 0 1 1.427-.992 4.5 4.5 0 0 1 1.8-.36 4.417 4.417 0 0 1 1.79.36 4.343 4.343 0 0 1 1.44.992 4.418 4.418 0 0 1 .944 1.477 4.67 4.67 0 0 1 .351 1.811 4.765 4.765 0 0 1-.351 1.824 4.589 4.589 0 0 1-.944 1.476 4.495 4.495 0 0 1-3.23 1.34Zm0-1.588a2.822 2.822 0 0 0 1.125-.223 2.761 2.761 0 0 0 .92-.621 2.723 2.723 0 0 0 .617-.955 3.321 3.321 0 0 0 .23-1.253 3.227 3.227 0 0 0-.23-1.24 2.7 2.7 0 0 0-.617-.968 2.759 2.759 0 0 0-.92-.62 2.821 2.821 0 0 0-1.125-.223 2.856 2.856 0 0 0-2.057.844 2.946 2.946 0 0 0-.617.968 3.388 3.388 0 0 0-.218 1.24 3.488 3.488 0 0 0 .218 1.253 2.972 2.972 0 0 0 .617.955 2.856 2.856 0 0 0 2.057.843Zm4.972 1.389Zm-8.269 1.039h6.5V24h-6.5Z" />
     </svg>
   )
 }
