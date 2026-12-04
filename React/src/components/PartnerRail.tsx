@@ -113,8 +113,6 @@ export function PartnerRail() {
                 </span>
               </a>
             </div>
-
-            <p className="mt-3 text-center text-xs text-foreground-muted">{t('panel.partnerRail.note')}</p>
           </section>
         </>
       ) : null}
