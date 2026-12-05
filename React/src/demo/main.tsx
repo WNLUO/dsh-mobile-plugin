@@ -12,7 +12,6 @@ import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../index.css'
 import { Console } from '../Console.tsx'
-import { Im } from '../Im.tsx'
 import { Onboarding } from '../Onboarding.tsx'
 import { Shell } from '../Shell.tsx'
 import { NoticeDialog } from '../components/NoticeDialog.tsx'
@@ -34,14 +33,13 @@ const sceneName = new URLSearchParams(window.location.search).get('scene')
  *   - `onboarding`：新用户第一次装的样子（假宿主初始状态就是「还没配过」）；
  *   - `console`：配过之后点手机图标进来的样子，数据与真机同形（假宿主 `?scene=settings` 那份）。
  *   - `bare`：远程开着、却一条线路都没配的样子。
+ * 2026-12-06：`?scene=im` 随自研 IM 一起下线（官方 IM 插件接管），对照稿移除。
  */
 const scene = sceneName
 
 function Scene() {
   if (scene === 'status') return <StatusPreview />
   if (scene === 'onboarding') return <OnboardingScene />
-  // IM 机器人配置页：独立一屏，与 Root 里那一条同组件，走同一套 i18n / 主题。
-  if (scene === 'im') return <ImScene />
   // 控制台那一幕要连**主题跟随**一起画：外壳在正式页里负责这件事（见 `Shell.tsx`），
   // 而演示版绕过了外壳直接渲染组件，所以自己补上 —— 否则日夜按钮「按了会变、刷新又回去」。
   // Star / 赞助两颗 2026-11-17 已进 Console 顶栏，这里不再单独挂。
@@ -63,12 +61,6 @@ function OnboardingScene() {
 function ConsoleScene() {
   useEffect(() => watchShellTheme(), [])
   return <Console />
-}
-
-/** IM 配置页那一幕：与 Root 的 `/im` 用同一个组件，演示页绕过外壳自己补主题跟随。 */
-function ImScene() {
-  useEffect(() => watchShellTheme(), [])
-  return <Im />
 }
 
 /**

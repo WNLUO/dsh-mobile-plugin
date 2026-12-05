@@ -29,10 +29,9 @@ import { NETWORK_PANEL } from './messages/network-panel.ts'
 import { PROVIDER_REGION } from './messages/provider-region.ts'
 import { AI_DIAGNOSIS } from './messages/ai-diagnosis.ts'
 import { ERRORS } from './messages/errors.ts'
-import { IM } from './messages/im.ts'
 
 /** 全部领域表。守卫按它逐门检查键集对齐与占位符一致。 */
-export const MESSAGE_TABLES = [COMMON, STATUS, SHELL, CONNECTION, PAIRING, ADDRESS, CHANNELS, INBOX, TAILCAT, P2P, ONBOARDING, UPDATE, DEVICES, SELFCHECK, CONSOLE, REMOTE_COMPUTERS, NOTICE, NOTICE_DIALOG, NETWORK_PANEL, PROVIDER_REGION, AI_DIAGNOSIS, ERRORS, IM]
+export const MESSAGE_TABLES = [COMMON, STATUS, SHELL, CONNECTION, PAIRING, ADDRESS, CHANNELS, INBOX, TAILCAT, P2P, ONBOARDING, UPDATE, DEVICES, SELFCHECK, CONSOLE, REMOTE_COMPUTERS, NOTICE, NOTICE_DIALOG, NETWORK_PANEL, PROVIDER_REGION, AI_DIAGNOSIS, ERRORS]
 
 /** 合并后的字典：语言 → 扁平表。 */
 export const MESSAGES: Record<PanelLanguage, Record<string, string>> = (() => {
