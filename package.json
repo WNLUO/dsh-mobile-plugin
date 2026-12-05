@@ -119,7 +119,8 @@
   "dshMobileReleaseNotes": {
     "version": "0.5.163",
     "kinds": [
-      "feat"
+      "feature",
+      "fix"
     ],
     "notes": {
       "zh-Hans": "- P2P 直连更稳：除了多家测速，还会向路由器要端口映射、识别 IPv6 与 NAT64；UDP 打不通时多试一条加密的 TCP 直连；多条路同时测速，只走最快且稳定的那条。隧道助手升级到 1.1.9。",
