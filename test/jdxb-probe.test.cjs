@@ -1,4 +1,4 @@
-// 节点小宝本地管理口探测：Windows 先问它的虚拟回环，装没装以探测为准（面板据此给安装按钮）。
+// 节点小宝本地管理口探测：Windows 先问它的虚拟回环、Linux 先 9118 再退 2080，装没装以探测为准（面板据此给安装按钮）。
 'use strict';
 
 const test = require('node:test');
@@ -19,9 +19,13 @@ function noBindResponse() {
   return { ok: true, status: 200, headers: { get: () => null } };
 }
 
-test('平台候选：macOS 2080、Linux 9118、Windows 虚拟回环 2080 再退回本地回环', () => {
+test('平台候选：macOS 2080、Linux 先 9118 再退 2080、Windows 虚拟回环 2080 再退回本地回环', () => {
   assert.deepEqual(probe.endpointsFor('darwin'), [{ host: '127.0.0.1', port: 2080 }]);
-  assert.deepEqual(probe.endpointsFor('linux'), [{ host: '127.0.0.1', port: 9118 }]);
+  assert.deepEqual(probe.endpointsFor('linux'), [
+    { host: '127.0.0.1', port: 9118 },
+    { host: '127.0.0.1', port: 2080 },
+  ]);
+  assert.deepEqual(probe.endpointsFor('linux').map((endpoint) => endpoint.port), [9118, 2080], 'Linux 先 9118 再退 2080，顺序不能反');
   assert.deepEqual(probe.endpointsFor('win32'), [
     { host: '127.66.36.18', port: 2080 },
     { host: '127.0.0.1', port: 2080 },
