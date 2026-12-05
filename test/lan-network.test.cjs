@@ -4,6 +4,7 @@
 // 反馈 1562：节点小宝 NodeBabyLink 是第三方穿透 VPN 虚拟网卡，按网卡名挡，不进局域网候选。
 // 反馈 2348：OpenWrt 的 br-lan 是真实 LAN 桥，不能再按 br- 前缀当 Docker 网桥滤掉。
 // 反馈 2609：Linux 有线网卡名不止 enp3s0，enp86s0 / enp0s31f6 / enx* 也要排在无线之前。
+// 反馈 2697：VMware 网卡 Windows 全名按虚拟网卡挡、不进局域网候选；原有短名 vmnet8 用例保留。
 'use strict'
 
 /**
@@ -237,6 +238,23 @@ test('容器 / WAF / 虚拟网桥一律排除', () => {
     'safeline-ce', 'cni0', 'cni-podman0', 'lxcbr0', 'podman0', 'flannel.1', 'cali9f2b1c3d4e5f', 'kube-ipvs0',
   ]
   for (const name of virtual) assert.equal(isVirtualInterface(name), true, name)
+})
+
+test('反馈 2697：VMware 网卡 Windows 全名按虚拟网卡挡，151/239 段的死地址不进候选', () => {
+  // Windows 上 os.networkInterfaces() 给的名字是 `VMware Network Adapter VMnet1` / `VMnet8`，
+  // 不以 vmnet 开头。旧正则整体 ^ 锚定漏掉它们，192.168.151.1 / 192.168.239.1 进了 lanUrls，
+  // 手机多拨两条永远连不上的地址。原有短名 vmnet8 的判据照旧保留。
+  for (const name of ['VMware Network Adapter VMnet1', 'VMware Network Adapter VMnet8', 'vmnet8']) {
+    assert.equal(isVirtualInterface(name), true, name)
+  }
+  const host = ifaces({
+    'VMware Network Adapter VMnet1': '192.168.151.1',
+    'VMware Network Adapter VMnet8': '192.168.239.1',
+    en0: '192.168.31.69',
+  })
+  assert.deepEqual(lanUrls(18787, host), ['http://192.168.31.69:18787'])
+  assert.equal(lanUrls(18787, host).includes('http://192.168.151.1:18787'), false)
+  assert.equal(lanUrls(18787, host).includes('http://192.168.239.1:18787'), false)
 })
 
 test('物理网卡（含 macOS 互联网共享、OpenWrt br-lan）不能被误杀', () => {

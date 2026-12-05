@@ -1,4 +1,4 @@
-// 2026-11-25：回环 health 探针守卫，端口被抢不再误报 ok。
+// 2026-11-25：回环 health 探针守卫，端口被抢不再误报 ok。2026-12-05：补 Windows 活跃档位防火墙开关守卫。
 'use strict';
 
 /**
@@ -223,6 +223,29 @@ test('Windows：放行规则只覆盖「专用网络」时，接到公用网络�
   assert.equal(report('Public', 'Private'), false, '在家能用、出门不能用，就是这一条');
   assert.equal(report('Public', 'Domain,Private,Public'), true);
   assert.equal(report('Public', 'Any'), true);
+});
+
+test('Windows：当前接入档位防火墙关着就不挡，不拿别的档位的开关冤枉人', () => {
+  const appPath = 'C:\\Program Files\\nodejs\\node.exe';
+  const profiles = [
+    { name: 'Domain', enabled: false },
+    { name: 'Private', enabled: false },
+    { name: 'Public', enabled: true },
+  ];
+  const publicRule = [{ program: appPath, action: 'Allow', enabled: true, profile: 'Public' }];
+  // 反馈 2697:7982：Xiaomi_7781 落在 Private 档，Private 自己的防火墙是关的；Public 开着、
+  // 规则也只有 Public，不能因此把这条连接报成 firewall-blocked。
+  assert.equal(decideWindowsAllows({ profiles, apps: publicRule, activeProfiles: ['Private'], appPath }), true,
+    '当前档位 Private 的防火墙关着，这条连接没被挡');
+  // 同一台机器切到 Public（它自己的防火墙开着），规则却不覆盖 Public —— 这是真挡，照旧判挡。
+  assert.equal(decideWindowsAllows({
+    profiles,
+    apps: [{ program: appPath, action: 'Allow', enabled: true, profile: 'Private' }],
+    activeProfiles: ['Public'],
+    appPath,
+  }), false, '活跃档位防火墙开着、规则不覆盖时仍要判挡');
+  // 读不到当前档位时保守按「任一档位开着」判：没规则就是被挡，别因为读不到就放行。
+  assert.equal(decideWindowsAllows({ profiles, apps: [], activeProfiles: [], appPath }), false);
 });
 
 test('Windows 探测：走 PowerShell 拿 JSON，进程路径大写小写都认', async () => {
