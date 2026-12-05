@@ -277,6 +277,19 @@ test('心跳里必须带「这台电脑装没装团队」那一格', () => {
   assert.match(body, /hasAgentTeams\(ctx\)/, '这一格要问宿主注册没注册 agentTeams，不要在路由里另猜');
 });
 
+test('心跳里必须带「自动上报网络地址」开关那一格（它是配置事实，不是线路结论）', () => {
+  // 手机网络页那一块要答的是「这台电脑让不让上报」，与手机此刻通不通哪条线路无关。
+  // 从前它只经 `/relay/config` 单独读一发，而那一发和业务请求共用选路 —— 候选逐条试、
+  // 每条吃满超时预算，最坏三十秒才回来；开关一直停在「正在读取」，看着像在等线路检测跑完。
+  // 挂在这条每台设备 30 秒必发的心跳上，手机打开页面第一帧读会话就有真值。
+  // 口径与 `configOf` / `configView` 一致：非 false 一律当开（老状态文件没这一格时默认开）。
+  const table = readRouteTable();
+  const statusBlock = table.slice(table.indexOf("path: '/api/mobile/v1/status'"));
+  const body = statusBlock.slice(0, statusBlock.indexOf('}) })'));
+  assert.match(body, /controlReportEnabled\s*:/, '/status 的回包里必须有 controlReportEnabled 这一格');
+  assert.match(body, /state\.controlReportEnabled !== false/, '非 false 一律当开，与 configOf 同一口径');
+});
+
 test('心跳不再下发设备权限档（权限档位已移除，所有设备一律全权）', () => {
   // 2026-11-20 需求变更：权限档位整体撤掉，所有设备一律全权，`/status` 不再带 `permissions`
   // 这一格。这条钉住「别把已撤的档位又加回来」——加回来手机侧就会按一个不存在的子集去限权。
