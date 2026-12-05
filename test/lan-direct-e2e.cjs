@@ -1,3 +1,4 @@
+// 2026-12-06：加「命名隧道配对走的 /api/mobile/v1/pair 须在鉴权前放行」回归（issue #82）。
 // 2026-11-30：需求变为不接老配对——六位码入口关掉，配对断言改走带票据的密文形状。
 'use strict'
 
@@ -145,6 +146,20 @@ const leaksIdentity = (res) => /dsh|token|授权|配对|插件|移动/i.test(res
     assert.equal(
       upstream.seen[healthMark]?.host, `127.0.0.1:${upstream.port}`,
       'health 转发给宿主的 Host 必须是本机上游，不能是手机的局域网 Host',
+    )
+
+    // 1c. 手机经 Cloudflare 命名隧道打进回环入口换凭据时走的是 POST /api/mobile/v1/pair。
+    //     配对前手机没有任何会话令牌，这条必须在鉴权之前放行并转发上游。漏放行时这里回
+    //     匿名 404，App 把「路径没通」读成「二维码已失效」（issue #82）。
+    const pairMark = upstream.seen.length
+    const pairNoAuth = await call(LAN_PORT, {
+      method: 'POST', path: '/api/mobile/v1/pair',
+      headers: { host: PHONE_LAN_HOST, 'content-type': 'application/json' }, body: '{}',
+    })
+    assert.ok(isProxied(pairNoAuth), '未鉴权的 /api/mobile/v1/pair 应直达宿主，不能被 404 拦下')
+    assert.equal(
+      upstream.seen[pairMark]?.url, '/api/mobile/v1/pair',
+      '放行后的配对请求必须原样转到上游的 /api/mobile/v1/pair',
     )
 
     // 2. 未出示凭据的 API 请求 → 不带身份信息的 404（**不能**是 200 + 任何网页，也不能是
