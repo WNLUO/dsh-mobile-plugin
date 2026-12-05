@@ -1,6 +1,7 @@
 // Cloudflare 快速隧道 runner：banner 地址解析、起停状态、崩溃退避重连与用户开关标记回归。
 // 钉住进程消失的清理契约：exit 单独到也清状态撤地址重连，exit+close 幂等，spawn error 后能重新起进程。
 // 反馈 2348：快隧道必须带独立空 --config，隔离用户本机 /etc/cloudflared/config.yml 的 ingress。
+// 反馈 2725：回打超时后日志归于安静也要按退避重探，探通才写回地址；停掉/换代不再重探。
 'use strict';
 
 /**
@@ -573,16 +574,20 @@ test('连上后掉线：先回到未连通，重连超时才撤回地址', async
 });
 
 test('回打不通就不写地址：连上边缘也不把死链交给总控', async () => {
+  const clock = retryClock();
   const published = [];
   const { runner, children } = harness({
     probeAddress: () => false,
     onAddress: (value, isCurrent) => { if (isCurrent()) published.push(value); },
+    clock: { probeTimerImpl: clock.setTimerImpl, clearProbeTimerImpl: clock.clearTimerImpl },
   });
   await runner.start();
   children[0].stderr.emit('data', `${BANNER}\n`);
   children[0].stderr.emit('data', `${REGISTERED}\n`);
   assert.equal(runner.status().running, true, '边缘确实连上了');
   assert.deepEqual(published, [], '公网域名没探通，地址不能写进状态');
+  assert.equal(clock.timers.size, 1, '没探通要自己排重探，不等新日志');
+  await runner.stop();
 });
 
 test('默认回打认服务身份：只有本插件的健康应答才算探通', async () => {
@@ -610,4 +615,103 @@ test('默认回打认服务身份：只有本插件的健康应答才算探通',
     assert.equal(published.length, expect, `服务名 ${service} 的判定`);
     await runner.dispose();
   }
+});
+
+const TUNNEL_URL = 'https://brave-lamp-trycloudflare.trycloudflare.com';
+
+function probeClock() {
+  const clock = retryClock();
+  return {
+    clock,
+    options: {
+      probeTimerImpl: clock.setTimerImpl,
+      clearProbeTimerImpl: clock.clearTimerImpl,
+      connectTimerImpl: () => 111,
+      clearConnectTimerImpl: () => {},
+    },
+  };
+}
+
+test('回打超时后日志归于安静也按退避重探，探通才写回地址', async () => {
+  const { clock, options } = probeClock();
+  let probeOk = false;
+  let probeCalls = 0;
+  const published = [];
+  const { runner, children } = harness({
+    clock: options,
+    probeAddress: () => { probeCalls += 1; return probeOk; },
+    onAddress: (value, isCurrent) => { if (isCurrent()) published.push(value); },
+  });
+  await runner.start();
+  children[0].stderr.emit('data', `${BANNER}\n`);
+  children[0].stderr.emit('data', `${REGISTERED}\n`);
+  assert.equal(runner.status().running, true, '边缘确实连上了');
+  assert.deepEqual(published, [], '首轮回打没通，地址先不写');
+  assert.equal(probeCalls, 1, '注册只回打一次，日志末尾不重复回打');
+  assert.equal(clock.timers.size, 1, '没探通就自己排重探，不靠新日志触发');
+
+  // 此后没有新日志行：只有重探定时器在推进。
+  await clock.tick();
+  assert.equal(probeCalls, 2, '退避到点自动重探');
+  assert.deepEqual(published, []);
+  assert.equal(clock.timers.size, 1, '还没探通就继续排下一次');
+  const secondMs = [...clock.timers.values()][0].ms;
+  assert.ok(secondMs > 2000, `退避间隔要拉长，实际 ${secondMs}`);
+
+  probeOk = true;
+  await clock.tick();
+  assert.equal(probeCalls, 3);
+  assert.deepEqual(published, [TUNNEL_URL], '探通后照常写回地址');
+  assert.equal(clock.timers.size, 0, '写回后不再重探');
+  await runner.stop();
+});
+
+test('stop 清掉重探定时器，停掉后不再回打也不写地址', async () => {
+  const { clock, options } = probeClock();
+  let probeCalls = 0;
+  const published = [];
+  const { runner, children } = harness({
+    clock: options,
+    probeAddress: () => { probeCalls += 1; return false; },
+    onAddress: (value, isCurrent) => { if (isCurrent()) published.push(value); },
+  });
+  await runner.start();
+  children[0].stderr.emit('data', `${BANNER}\n${REGISTERED}\n`);
+  assert.equal(clock.timers.size, 1);
+  await runner.stop();
+  assert.equal(clock.timers.size, 0, 'stop 必须清掉重探定时器');
+  await clock.tick();
+  assert.equal(probeCalls, 1, '停掉后定时器即便到点也不再回打');
+  assert.deepEqual(published, []);
+});
+
+test('换代和进程退出都清掉重探定时器，旧代不再回打或写地址', async () => {
+  const { clock, options } = probeClock();
+  let probeCalls = 0;
+  const published = [];
+  const { runner, children } = harness({
+    clock: options,
+    probeAddress: () => { probeCalls += 1; return false; },
+    onAddress: (value, isCurrent) => { if (isCurrent()) published.push(value); },
+  });
+  await runner.start();
+  children[0].stderr.emit('data', `${BANNER}\n${REGISTERED}\n`);
+  assert.equal(clock.timers.size, 1);
+
+  const oldRunId = runner.runId;
+  await runner.restartForPolicy();
+  assert.notEqual(runner.runId, oldRunId, '换代确实发生');
+  assert.equal(clock.timers.size, 0, '换代要清掉上一代的重探定时器');
+  await clock.tick();
+  assert.equal(probeCalls, 1, '旧代定时器到点也不再回打');
+  assert.deepEqual(published, []);
+
+  children.at(-1).stderr.emit('data', `${BANNER}\n${REGISTERED}\n`);
+  assert.equal(clock.timers.size, 1, '新进程回打失败同样排重探');
+  children.at(-1).emit('exit', 1, null);
+  assert.equal(clock.timers.size, 0, '进程掉线清理要走重探定时器');
+  await clock.tick();
+  assert.equal(probeCalls, 2, '进程没了不再回打');
+  assert.deepEqual(published, []);
+  await runner.stop();
 });
