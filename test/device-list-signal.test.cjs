@@ -1,3 +1,4 @@
+// 2026-12-07：工作区单独变化也要推 device/workspaces-changed，且在局域网（隧道断）下就成立。
 // 启动即广播清单首帧；后续tick保持同版去重，真正变更继续推送。
 'use strict';
 
@@ -117,7 +118,11 @@ function makeCtx(state, mux = async function* () { await new Promise(() => {}); 
         list: async () => ({
           result: {
             ok: true,
-            value: { items: [{ workspaceId: 'w1', path: '/ws/a', title: 'a', sessionIds: [] }], archivedSessionIds: [] },
+            // 工作区清单可被用例改写：桌面端新增工作区走的就是这份清单的变化。
+            value: {
+              items: state.workspaces || [{ workspaceId: 'w1', path: '/ws/a', title: 'a', sessionIds: [] }],
+              archivedSessionIds: [],
+            },
           },
         }),
       }),
@@ -245,6 +250,65 @@ test('会话清单变化经变更信号总线送到手机那条设备级 SSE 连
     const heartbeat = payloadsOf(res).find((payload) => payload.type === 'device/heartbeat');
     assert.ok(heartbeat, '设备级流必须发数据帧心跳，注释帧 App 看不见');
     assert.ok(Number.isFinite(heartbeat.at) && heartbeat.at > 0, '心跳必须带时间戳');
+  } finally {
+    stop();
+    h.restore();
+    ctl.release();
+    await flush();
+    if (pending && typeof pending.then === 'function') await pending.catch(() => {});
+    fs.rmSync(home, { recursive: true, force: true });
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+  }
+});
+
+test('工作区单独变化也推一帧 device/workspaces-changed（局域网直连，镜像不推）', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mobile-ws-signal-'));
+  const previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+
+  const h = harness();
+  const state = {
+    items: [mkItem({ sessionId: 'session-1', title: '没在跑', running: false, updatedAt: Date.now() })],
+    workspaces: [{ workspaceId: 'w1', path: '/ws/a', title: 'a', sessionIds: [] }],
+  };
+  const ctl = controllableMux();
+  const ctx = makeCtx(state, ctl.mux);
+  const pushed = [];
+  const pusher = createMirrorPusher({
+    ctx,
+    tunnelConnected: () => false,
+    getSidecar: () => ({ pushSync: async (payload) => { pushed.push(payload); } }),
+  });
+  const res = response();
+  const req = request();
+  const pending = handleDeviceStream(ctx, req, res);
+  await flush();
+  const stop = pusher.start();
+  const workspaceFrames = () => payloadsOf(res).filter((payload) => payload.type === 'device/workspaces-changed');
+  try {
+    await flush();
+    h.tick(500);
+    await flush();
+    const first = workspaceFrames();
+    assert.equal(first.length, 1, '连上后必须补一帧当前工作区 revision，否则断流窗口里的改动补不回来');
+    assert.ok(first[0].revision.length > 0);
+
+    // 桌面端在电脑上新增一个工作区：会话清单一个字没变，宿主只发一帧 host/workspace。
+    state.workspaces = [...state.workspaces, { workspaceId: 'w2', path: '/ws/a/sub', title: 'sub', sessionIds: [] }];
+    ctl.emit('host/workspace');
+    await flush();
+    h.tick(500);
+    await flush();
+    const frames = workspaceFrames();
+    assert.equal(frames.length, 2, '桌面端新增工作区必须落到手机上，不能只等兜底轮询');
+    assert.notEqual(frames[1].revision, frames[0].revision);
+    assert.equal(pushed.length, 0, '隧道断着（局域网直连）时不该往 sidecar 推镜像');
+
+    // 工作区再没变过：不许每 500ms 重发同一版（App 会当成一次新变更）。
+    h.tick(500);
+    await flush();
+    assert.equal(workspaceFrames().length, 2, '工作区没变却又广播了一次');
   } finally {
     stop();
     h.restore();
