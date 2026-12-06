@@ -429,3 +429,16 @@ test('右上角两颗按钮：同一处渲染，两个入口共用一份外壳',
   assert.match(menu, /LANGUAGE_LABELS\[/, '语言自称必须来自 LANGUAGE_LABELS');
   assert.match(menu, /setPanelLanguagePreference/, '选了要落到偏好上');
 });
+
+test('公告弹窗只对简体中文打开', () => {
+  const read = (...parts) => fs.readFileSync(path.join(SRC, ...parts), 'utf8');
+
+  // 2026-12-07 需求：那扇进门须知讲的是国内网络环境（自己解决连通、没有官方线路），
+  // 别的语言用户没有这个前提，整扇都不开。退化起来没有任何报错——界面照样能开，
+  // 只是又对全世界弹一次——所以把「订阅语言 + 非简体即不渲染」钉在源码上。
+  const dialog = read('components', 'NoticeDialog.tsx');
+  assert.match(dialog, /usePanelLanguage\(\)/, '要订阅面板语言，换语言时当场跟着收起来');
+  const gate = dialog.match(/if \(language !== 'zh-Hans'\)\s*return null/);
+  assert.ok(gate, '非简体中文必须整扇不开（return null），不是只藏一段');
+  assert.ok(gate.index < dialog.indexOf('<Dialog'), '这道判断要在渲染之前，别先画出来再藏');
+});

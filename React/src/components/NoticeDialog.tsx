@@ -1,6 +1,11 @@
 // 2026-12-03：全局公告弹窗——两个入口共用一份，进页面即弹、可关。
+// 2026-12-07：按用户要求收口到简体中文——别的语言用户不进这扇窗。
 /**
  * 全局公告弹窗：引导页与日后的控制台面板都要显示，所以在两个入口的顶层各挂一次引用。
+ *
+ * **只有简体中文会弹**（`zh-Hans`）。这窗讲的是国内网络环境的现实：远程连 DeepSeek Harness
+ * 要自己解决连通、没有官方线路。别的语言用户没有这个前提，弹出来只是噪音，所以整扇都不开
+ * —— 不是藏一段。判据读的是面板当前语言，切语言当场重绘，不用刷新。
  *
  * 这份是唯一实现；入口只引组件，不各自重写内容。文案（含标题、正文、推荐语、按钮）
  * 全走字典：简体是源语言，其余十门照实翻译。正文是一段带换行的长句，靠
@@ -21,6 +26,7 @@ import {
 import { useState } from 'react'
 
 import { t } from '../lib/i18n/index.ts'
+import { usePanelLanguage } from '../lib/i18n/use-language.ts'
 
 /** 两个都能在手机上独立跑 DeepSeek Harness 的产品，URL 不进字典。 */
 const RECOMMENDED_APPS = ['https://github.com/ccch1mneyyy/dsh-go', 'https://github.com/DSH-APP/DSHA']
@@ -35,7 +41,11 @@ function renderBody(text: string) {
 }
 
 export function NoticeDialog() {
+  const language = usePanelLanguage()
   const [open, setOpen] = useState(true)
+
+  // 只给简体中文看：判据与 `t()` 读的是同一份语言状态，换语言当场跟着收起来。
+  if (language !== 'zh-Hans') return null
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
