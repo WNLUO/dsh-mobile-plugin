@@ -1,4 +1,5 @@
 // 候选重排口径统一：装配层那份直连候选带着 preferred，三条下游都拿到已重排清单。
+// 2026-12-06（反馈 2832）：补手机侧公网 IPv4 兜底的接线回归——配对回包与连接信息都带着它。
 'use strict';
 
 /**
@@ -25,7 +26,7 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 
 const ROOT = path.join(__dirname, '..');
-const { phoneCandidates, orderCandidates } = require(path.join(ROOT, 'lib/relay/lan-network.cjs'));
+const { phoneCandidates, orderCandidates, withPublicIpv4Fallback } = require(path.join(ROOT, 'lib/relay/lan-network.cjs'));
 const { createSyncHandlers } = require(path.join(ROOT, 'lib/mobile/sync.js'));
 const { createPairHandler, resetPairLocks } = require(path.join(ROOT, 'lib/mobile/pairing.js'));
 const { registerMobileRoutes } = require(path.join(ROOT, 'lib/routes/mobile-api.js'));
@@ -59,13 +60,15 @@ const ADVERTISED = [
 ];
 
 /** 从装配层源码里取真正注入的箭头函数：测试自己复制一份就钉不住装配层的回归。 */
-function injectedSafeLanCandidates(state = {}) {
+function injectedSafeLanCandidates(state = {}, { advertised = ADVERTISED, interfaces = {} } = {}) {
   const source = fs.readFileSync(path.join(ROOT, 'lib/impl.js'), 'utf8');
   const match = source.match(/^ *safeLanCandidates:\s*(\(port\)[^\n]*),$/m);
   assert.ok(match, '装配层找不到 safeLanCandidates 注入');
-  return new Function('phoneCandidates', 'advertisedCandidates', 'state', `return (${match[1]})`)(
+  return new Function('phoneCandidates', 'advertisedCandidates', 'withPublicIpv4Fallback', 'state', `return (${match[1]})`)(
     phoneCandidates,
-    () => ADVERTISED.map(item => ({ ...item })),
+    () => advertised.map(item => ({ ...item })),
+    // 真实兜底函数，但网卡快照换成测试注入的那份；默认空快照 = 没公网地址，老用例行为不变。
+    (list, port) => withPublicIpv4Fallback(list, port, interfaces),
     state,
   );
 }
@@ -185,5 +188,73 @@ test('同一 preferred 重排两次无副作用：连接信息那层重排可以
   assert.deepEqual(res.body.lanCandidates.map(item => item.url), [
     `http://${PREFERRED}:${PORT}`,
     `http://${OTHER}:${PORT}`,
+  ]);
+});
+
+test('反馈 2832：手机侧合并点补公网 IPv4 兜底，LAN 在前，配对回包与连接信息都带着', async () => {
+  const hotspot = '本地连接* 1';
+  const publicIp = '210.16.177.228';
+  const lanOnly = [{ url: `http://192.168.137.1:${PORT}`, address: '192.168.137.1', interface: hotspot, family: 'IPv4' }];
+  const interfaces = {
+    [hotspot]: [{ address: '192.168.137.1', family: 'IPv4', internal: false }],
+    en0: [{ address: publicIp, family: 'IPv4', internal: false }],
+  };
+  const injected = injectedSafeLanCandidates(
+    { preferredLanAddress: '', manualLanUrl: '' },
+    { advertised: lanOnly, interfaces },
+  );
+  assert.deepEqual(injected(PORT).map(item => item.url), [
+    `http://192.168.137.1:${PORT}`,
+    `http://${publicIp}:${PORT}`,
+  ]);
+  assert.deepEqual(injected(PORT).map(item => item.interface), [hotspot, 'en0'], '热点 LAN 在前，公网兜底缀后');
+
+  // 配对回包走同一份注入函数：手输公网地址配对时也能拿到这条兜底。
+  resetPairLocks();
+  const pairHandler = createPairHandler({
+    state: {
+      instanceId: 'fallback-pair', pairingCode: '123456', pairingTicket: TICKET, lanSecret: 'x'.repeat(64),
+      pairingPolicy: 'code', lanEnabled: true, lanPort: PORT,
+    },
+    core,
+    credentials: { issue: () => ({ deviceId: 'dev-fallback', credential: 'cred-fallback', expiresAt: 1 }) },
+    pairingApproval,
+    lanCandidates: injected,
+    ipv6Candidates: () => [],
+    lanPort: () => PORT,
+    log: () => {},
+  });
+  const pairRes = fakeRes();
+  await pairHandler(fakeReq(sealedPairBody('fallback-pair', { deviceId: 'dev-fallback' })), pairRes);
+  assert.equal(pairRes.status, 200);
+  assert.deepEqual(openedPair(pairRes.body, 'fallback-pair').lanUrls, [
+    `http://192.168.137.1:${PORT}`,
+    `http://${publicIp}:${PORT}`,
+  ]);
+
+  // 连接信息同样带这一份：手机每次核对连接信息都重新拿到公网兜底。
+  const routes = [];
+  registerMobileRoutes({
+    registerRoute: (route) => routes.push(route),
+    registerUpgradeRoute: () => {},
+    guarded: (handler) => handler,
+    state: { enabled: true, lanEnabled: true, relayUrl: 'https://relay.example.com', preferredLanAddress: '', manualLanUrl: '' },
+    hostMetadata: () => ({}),
+    getSidecarSnapshot: () => ({ tunnel: { state: 'connected', relayUrl: 'https://relay.example.com' } }),
+    safeLanCandidates: injected,
+    safeIpv6Candidates: () => [],
+    lanPortInUse: () => PORT,
+    preview: { handleUpgrade() {} },
+    core: {},
+    pairingApproval: null,
+  });
+  const route = routes.find((item) => item.path === '/api/mobile/v1/connection-info');
+  assert.ok(route, '没装出 /api/mobile/v1/connection-info');
+  const infoRes = fakeRes();
+  await route.handler({}, fakeReq(undefined, { method: 'GET' }), infoRes);
+  assert.equal(infoRes.status, 200);
+  assert.deepEqual(infoRes.body.lanCandidates.map(item => item.url), [
+    `http://192.168.137.1:${PORT}`,
+    `http://${publicIp}:${PORT}`,
   ]);
 });

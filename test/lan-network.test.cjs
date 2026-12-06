@@ -1,3 +1,6 @@
+// 2026-12-06（反馈 2832）：热点私网 + 真公网时两份候选都在、LAN 在前，公网兜底不误标 lan。
+// 2026-12-06（反馈 2820）：ZodAccess-TUN 这类带厂商前缀的 TUN 网卡不进候选，物理网卡名不误伤。
+// 2026-12-06（反馈 2822）：Hyper-V 外部交换机按地址放行，Default Switch / WSL 纯 NAT 仍挡。
 // 2026-12-05：补手填 IPv6 去重回归——同址不同端口两条都留、同址同端口不同写法不重复。
 // 反馈 1569：容器里 eth0 是容器内网、手机拨不进来，按「进程在容器里」整条私网清单不产出。
 // 反馈 1012：172.16/12 整段都算局域网候选，容器 / 虚拟网卡靠网卡名黑名单挡；用户已确认需求变化，旧断言照此改。
@@ -38,6 +41,7 @@ const {
   lanUrls,
   lanCandidates,
   advertisedCandidates,
+  withPublicIpv4Fallback,
   ipv6Number,
   isGlobalUnicastV6,
   ipv6Interfaces,
@@ -230,6 +234,25 @@ test('VPN 网卡一律排除', () => {
   assert.equal(isVpnInterface('eth0'), false)
 })
 
+test('反馈 2820：带厂商前缀的 TUN/tap 网卡不进候选，物理网卡名一个都不误伤', () => {
+  // sing-box / ZodAccess 一类把 TUN 做成 `ZodAccess-TUN`（172.19.0.1）：fake-IP 私网地址落在
+  // 172.16/12 通过地址判据，混进了 lanCandidates 与二维码。按 tun/tap 是独立一段来认，
+  // 不放宽到裸子串，免得把名字里偶然带这几个字母的物理网卡一起挡掉。
+  for (const name of ['ZodAccess-TUN', 'sing-box-tun', 'TUN2Socks', 'TAP-Windows Adapter V9', 'Clash TUN 2']) {
+    assert.equal(isVpnInterface(name), true, name)
+  }
+  const host = ifaces({ 'ZodAccess-TUN': '172.19.0.1', en0: '192.168.31.69' })
+  assert.deepEqual(lanUrls(18787, host), ['http://192.168.31.69:18787'])
+  assert.deepEqual(lanCandidates(18787, host), [
+    { url: 'http://192.168.31.69:18787', interface: 'en0', family: 'IPv4', address: '192.168.31.69' },
+  ])
+  assert.equal(lanUrls(18787, host).includes('http://172.19.0.1:18787'), false)
+  // 物理网卡 / 互联网共享 / 真实 LAN 桥一个都不许被认成 TUN。
+  for (const name of ['en0', 'eth0', 'Ethernet', 'Wi-Fi', 'bridge100', 'ap1', 'br-lan', 'wlan0', 'enp3s0']) {
+    assert.equal(isVpnInterface(name), false, name)
+  }
+})
+
 test('容器 / WAF / 虚拟网桥一律排除', () => {
   const virtual = [
     'docker0', 'br-4fda23006641', 'veth1a2b3c', 'virbr0', 'vmnet8', 'vboxnet0',
@@ -255,6 +278,36 @@ test('反馈 2697：VMware 网卡 Windows 全名按虚拟网卡挡，151/239 段
   assert.deepEqual(lanUrls(18787, host), ['http://192.168.31.69:18787'])
   assert.equal(lanUrls(18787, host).includes('http://192.168.151.1:18787'), false)
   assert.equal(lanUrls(18787, host).includes('http://192.168.239.1:18787'), false)
+})
+
+test('反馈 2822：Hyper-V 外部交换机按地址放行，Default Switch / WSL 纯 NAT 仍挡', () => {
+  // Windows 现场：外部交换机桥到物理口，挂真实 RFC1918 + 全球单播 IPv6；同机的 Default
+  // Switch / WSL 只有 NAT 的 172.x、没有外联信号。旧实现按 vEthernet 名字整块跳过，
+  // lanUrls / ipv6Candidates 全空，二维码没有任何可用地址。
+  const ext = 'vEthernet (External Switch)'
+  const host = {
+    [ext]: [
+      { address: '192.168.1.50', family: 'IPv4', internal: false },
+      { address: '240e:1:2::50', family: 'IPv6', internal: false },
+    ],
+    'vEthernet (Default Switch)': [{ address: '172.29.15.1', family: 'IPv4', internal: false }],
+    'vEthernet (WSL)': [{ address: '172.29.31.1', family: 'IPv4', internal: false }],
+    'vEthernet (InternalSwitch)': [{ address: '172.19.0.1', family: 'IPv4', internal: false }],
+  }
+  // 名字仍在黑名单里（老判据不推翻），放行靠的是这块网卡实际挂着的地址事实。
+  assert.equal(isVirtualInterface(ext), true)
+  assert.deepEqual(lanUrls(18787, host), ['http://192.168.1.50:18787'])
+  assert.deepEqual(ipv6Urls(18787, host), ['http://[240e:1:2::50]:18787'])
+  for (const dead of ['172.29.15.1', '172.29.31.1', '172.19.0.1']) {
+    assert.equal(lanUrls(18787, host).includes(`http://${dead}:18787`), false, dead)
+  }
+  // 没有 IPv6、但真网卡直挂公网（走默认路由出网）的外部交换机同样放行。
+  const bridged = ifaces({ 'vEthernet (Bridged)': '192.168.1.60' })
+  bridged['vEthernet (Bridged)'].push({ address: '210.16.177.228', family: 'IPv4', internal: false })
+  assert.deepEqual(lanUrls(18787, bridged), ['http://192.168.1.60:18787'])
+  assert.deepEqual(publicUrls(18787, bridged), ['http://210.16.177.228:18787'])
+  // 只挂 NAT 私网、两样外联信号都没有的交换机仍整块挡掉。
+  assert.deepEqual(lanUrls(18787, ifaces({ 'vEthernet (Isolated)': '172.19.0.1' })), [])
 })
 
 test('物理网卡（含 macOS 互联网共享、OpenWrt br-lan）不能被误杀', () => {
@@ -720,6 +773,35 @@ test('容器里 advertisedCandidates 退到公网候选 + 手填地址，不是�
     withManualCandidate(lanInterfaces(18787, ifs, { inContainer: true }), 'https://my-host.example:8443').map((c) => c.url),
     ['https://my-host.example:8443'],
   )
+})
+
+test('反馈 2832：热点私网仍排前，公网 IPv4 兜底缀后且不误标成 lan', () => {
+  // Windows 移动热点 / ICS 虚拟网卡挂 192.168.137.1，是机器上唯一的 LAN 候选；真网卡直挂公网
+  // 的用户，旧口径「有私网就只给私网」把公网 IPv4 压住，二维码里只剩一条手机拨不通的死地址。
+  const host = ifaces({ '本地连接* 1': '192.168.137.1', en0: '210.16.177.228' })
+  // 热点网卡不是虚拟网卡：手机连电脑热点是合法局域网，macOS bridge100 / ap* 同理，不能按名字滤。
+  assert.equal(isVirtualInterface('本地连接* 1'), false)
+  assert.equal(isVirtualInterface('Local Area Connection* 1'), false)
+  // 总控上报那份只给私网 —— 公网地址绝不能被塞进去标成 kind:'lan'。
+  const advertised = advertisedCandidates(18787, host)
+  assert.deepEqual(advertised.map((c) => c.url), ['http://192.168.137.1:18787'])
+  // 手机侧合并点补公网兜底，LAN 仍排在最前。
+  const merged = withPublicIpv4Fallback(advertised, 18787, host)
+  assert.deepEqual(merged.map((c) => c.url), [
+    'http://192.168.137.1:18787',
+    'http://210.16.177.228:18787',
+  ])
+  assert.deepEqual(merged.map((c) => c.interface), ['本地连接* 1', 'en0'])
+  assert.deepEqual(advertised.map((c) => c.url), ['http://192.168.137.1:18787'], '原数组不许被就地改掉')
+  // 没有私网时 advertisedCandidates 自己已退到公网，兜底不许再加一条重复的。
+  const onlyPublic = ifaces({ en0: '210.16.177.228' })
+  assert.deepEqual(
+    withPublicIpv4Fallback(advertisedCandidates(18787, onlyPublic), 18787, onlyPublic).map((c) => c.url),
+    ['http://210.16.177.228:18787'],
+  )
+  // 异常入参不抛：它喂的是二维码与连接信息，不能把整条控制面拖下水。
+  assert.deepEqual(withPublicIpv4Fallback(null, 18787, host).map((c) => c.url), ['http://210.16.177.228:18787'])
+  assert.deepEqual(withPublicIpv4Fallback(advertised, 18787, null), advertised)
 })
 
 test('容器标记探测返回布尔，读不到标记时按不在容器处理', () => {
