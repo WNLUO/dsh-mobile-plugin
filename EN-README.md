@@ -1,3 +1,4 @@
+<!-- Mobile plugin README in English. 2026-12-07: add the Mozhenzhen partner banner and intro. -->
 <h3 align="center">AI-HUB mobile plugin</h3>
 
 <p align="center">
@@ -125,6 +126,25 @@ Privacy policy: [PRIVACY.md](PRIVACY.md). Support and FAQ: [SUPPORT.md](SUPPORT.
 ## Sponsorship & partnership
 
 Companies or products that want to support the project's long-term maintenance can see the [sponsorship & partnership page](https://ai-hub.wnluo.com/sponsor) — or email <admin@wnluo.com> about working together. Sponsorship funds ongoing maintenance and releases; it buys acknowledgement and a channel to talk, not feature unlocks and not special privileges, and it does not imply any affiliation with, or endorsement by, DeepSeek. Individuals who want to help can star the repository, use the "Donate" entry in the app's settings, or support via [Afdian](https://ifdian.net/a/AI-HUB) (WeChat Pay / Alipay).
+
+### Partner platforms
+
+<table>
+  <tr>
+    <td width="380" align="center">
+      <a href="https://mozhenzhen.com/go/dsh-mobile-plugin" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/mozhenzhen-en.jpg" width="360" alt="Mozhenzhen — check model authenticity and compare prices before you buy AI"></a>
+    </td>
+    <td>
+      <strong>Mozhenzhen × DSH Mobile｜Stop overpaying for AI — check before you buy</strong>
+      💡&nbsp;Price check: 2,000+ models and 350,000+ channels compared side by side — official subscriptions, pay-as-you-go APIs and plans in one view.
+      🔍&nbsp;Verification: 5,000+ relays and 100,000+ reports to spot fake or degraded models and read real user reviews.
+      🎁&nbsp;Accounts & top-ups: 1,200+ sellers and 20,000+ listings with upfront pricing, delivery and warranty; daily free credits and community hubs.
+      🆓&nbsp;Always free. Mozhenzhen sells no AI service itself and ranks on data only; see the details through our <a href="https://mozhenzhen.com/go/dsh-mobile-plugin" target="_blank" rel="noopener noreferrer">dedicated link</a>.
+    </td>
+  </tr>
+</table>
+
+This is a promotional partnership, not an endorsement of Mozhenzhen by this project; features are identical for everyone and no capability is unlocked or hidden through the partnership.
 
 ## Repository map
 

@@ -1,4 +1,4 @@
-<!-- 移动端插件功能、连接设置与开发说明。2026-12-04：合作方对外名称补上「 AI」。 -->
+<!-- 移动端插件功能、连接设置与开发说明。2026-12-07：合作平台加模真真横幅与介绍。2026-12-04：合作方对外名称补上「 AI」。 -->
 <h3 align="center">AI-HUB 移动端插件</h3>
 
 ![AI-HUB：手机和平板上的 DeepSeek Harness 会话界面](https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/banner.jpg)
@@ -133,7 +133,7 @@ DeepSeek Harness 跑在电脑上，但我不是一直坐在电脑前。出门、
 
 <table>
   <tr>
-    <td width="190" align="center">
+    <td width="380" align="center">
       <a href="https://www.infistar.cc/register?aff=KXHFFGTF&ref_source=link" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/infistar.png" width="163" alt="InfiStar 无限星河 AI"></a>
     </td>
     <td>
@@ -144,9 +144,21 @@ DeepSeek Harness 跑在电脑上，但我不是一直坐在电脑前。出门、
       🎁&nbsp;通过 <a href="https://www.infistar.cc/register?aff=KXHFFGTF&ref_source=link" target="_blank" rel="noopener noreferrer">专属链接</a> 注册，即支持本项目持续维护。
     </td>
   </tr>
+  <tr>
+    <td width="380" align="center">
+      <a href="https://mozhenzhen.com/go/dsh-mobile-plugin" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/mozhenzhen.jpg" width="360" alt="模真真：买 AI 前先查真假比价格"></a>
+    </td>
+    <td>
+      <strong>模真真 × DSH Mobile｜买 AI 前先查真假比价格</strong>
+      💡&nbsp;比价：2000+ 模型、35 万+ 渠道同台对比，官方订阅、按量 API 与套餐换算一屏看清。
+      🔍&nbsp;验真：5000+ 中转站、10 万份报告，查模型真假与真实口碑，避开套壳和降智。
+      🎁&nbsp;买号 / 充值与羊毛：号商与商品看清价格和售后，每天更新免费额度与公益站合集。
+      🆓&nbsp;全部免费，模真真自己不卖 AI 服务，排名只看数据；走 <a href="https://mozhenzhen.com/go/dsh-mobile-plugin" target="_blank" rel="noopener noreferrer">专属链接</a> 了解详情。
+    </td>
+  </tr>
 </table>
 
-这是推广合作关系，不构成项目对 InfiStar 无限星河 AI 的背书；功能对所有人一致，不会因合作解锁或隐藏能力。
+这是推广合作关系，不构成项目对 InfiStar 无限星河 AI、模真真的背书；功能对所有人一致，不会因合作解锁或隐藏能力。
 
 ## 仓库地图
 
