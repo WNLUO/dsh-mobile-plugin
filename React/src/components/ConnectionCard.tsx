@@ -64,10 +64,11 @@ type Props = {
 /**
  * 隧道此刻的状态 → 一行字的键。
  *
- * 这一行只在助手掌得到（`available`）时才画，所以这里没有「不可用」这一档：没装助手的机器
- * 整行不出现，一句「不可用」既不解释什么，也不指向动作。
+ * 助手找不到时也就一个短词「不可用」：长说明进标签旁的感叹号（2026-11-20 的口径 —— 正文只报
+ * 短状态，别把一段话铺进卡片）。这一行不能整条消失，它是这条通道唯一的入口。
  */
 function tailcatTextKey(tailcat: TailcatStatus): string {
+  if (!tailcat.available) return 'panel.tailcat.unavailableShort'
   if (!tailcat.enabled) return 'panel.tailcat.disabled'
   if (tailcat.error) return 'panel.tailcat.error'
   if (tailcat.ready) return 'panel.tailcat.ready'
@@ -102,6 +103,7 @@ function SettingsIcon() {
  * 与 Tailcat 一样，助手找不到时整行不画，这里的 `available` 不用再判。
  */
 function p2pTextKey(p2p: P2PStatus): string {
+  if (!p2p.available) return 'panel.p2p.unavailableShort'
   if (!p2p.enabled) return 'panel.p2p.disabled'
   if (p2p.path === 'direct' && p2p.active) return 'panel.p2p.open'
   if (p2p.error) return 'panel.p2p.error'
@@ -112,14 +114,14 @@ function p2pTextKey(p2p: P2PStatus): string {
 }
 
 function p2pTone(p2p: P2PStatus): Tone {
-  if (!p2p.enabled) return 'off'
+  if (!p2p.available || !p2p.enabled) return 'off'
   if (p2p.path === 'direct' && p2p.active) return 'ok'
   if (p2p.error || p2p.path === 'failed') return 'error'
   return 'warn'
 }
 
 function tailcatTone(tailcat: TailcatStatus): Tone {
-  if (!tailcat.enabled) return 'off'
+  if (!tailcat.available || !tailcat.enabled) return 'off'
   if (tailcat.error) return 'error'
   if (tailcat.ready) return 'ok'
   return 'warn'
@@ -128,19 +130,21 @@ function tailcatTone(tailcat: TailcatStatus): Tone {
 /**
  * Cloudflare 兜底那一行字。
  *
- * 这一行只在它真在动（或在报错）时才画，所以没有「可用 / 未启用」这类空档：没启动的兜底隧道
- * 不占位置，开关在国际线路 → Cloudflare 那页。
+ * 这一行只在它真在动、报错、或者**用户手动关掉**时才画（见 `cloudflareVisible`）：没起过的
+ * 兜底隧道不占位置，开关在国际线路 → Cloudflare 那页；关掉的那一档必须留着，不然无从开回。
  */
 function cloudflareTextKey(cf: CloudflareStatus): string {
   if (cf.error) return 'panel.cloudflare.error'
   if (cf.running) return 'panel.cloudflare.running'
   if (cf.starting || cf.retrying) return 'panel.cloudflare.retrying'
-  return 'panel.cloudflare.waitingForPort'
+  if (cf.waitingForPort) return 'panel.cloudflare.waitingForPort'
+  return 'panel.cloudflare.disabled'
 }
 
 function cloudflareTone(cf: CloudflareStatus): Tone {
   if (cf.error) return 'error'
   if (cf.running) return 'ok'
+  if (cf.enabled === false) return 'off'
   return 'warn'
 }
 
@@ -208,14 +212,17 @@ export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, 
   /**
    * 每条通道「要不要占一行」的判据（2026-12-07）：配过、或者此刻真在动才画。
    *
-   * 隧道助手在这台机器上根本没有时（可选依赖没装、平台没有对应包），整行不画：一句「不可用」
-   * 既解释不了什么，也不指向任何动作。Cloudflare 兜底同理 —— 它默认就是「开着」，但只有别的
-   * 公网线路都没有时才会自己起来；没起过的那些机器上，这一行永远是「可用」，白占地方。
+   * **内置、默认就开着的那几条例外**：Tailcat 与 P2P 的弹窗只从这一行进得去，关掉整行就等于
+   * 把开关一起收走 —— 用户关了它，行还得在（写「已关闭」），否则再也找不回来。所以这两条只要
+   * 宿主报了状态就画，助手没装时也画，一行短状态 + 感叹号里的长说明。
+   *
+   * Cloudflare 兜底另算：它的开关在「网络配置 → 服务商线路 → 国际」里还有一份，所以「开着但
+   * 从没起过」这种空状态不占位置；但**用户手动关掉**（`enabled === false`）必须留着这一行，
+   * 否则「我明明关了它，怎么不见了」。
    */
-  const tailcatVisible = Boolean(tailcat?.available)
-  const p2pVisible = Boolean(p2p?.available)
   const cloudflareVisible = Boolean(cloudflare
-    && (cloudflare.running || cloudflare.starting || cloudflare.retrying || cloudflare.waitingForPort || cloudflare.error))
+    && (cloudflare.enabled === false
+      || cloudflare.running || cloudflare.starting || cloudflare.retrying || cloudflare.waitingForPort || cloudflare.error))
   // ZeroNews：登录过、跑着、或者正在装 / 登录 / 连，都算「配过」；没装没登录时宿主报 off，不画。
   const zeroNewsVisible = Boolean(zeroNews
     && (zeroNews.configured || zeroNews.running || (zeroNews.phase && zeroNews.phase !== 'off')))
@@ -291,12 +298,12 @@ export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, 
         >
           <ToneValue tone={tunnelTone(tunnel.state)} text={tunnelText(tunnel.state)} />
         </InfoRow>
-        {tailcat && tailcatVisible ? (
+        {tailcat ? (
           <InfoRow
             label={t('panel.tailcat.title')}
             tone={tailcatTone(tailcat)}
-            labelExtra={tailcat.error
-              ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.tailcat.title'), detail: apiMessageText(tailcat.error) }} />
+            labelExtra={(!tailcat.available || tailcat.error)
+              ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.tailcat.title'), detail: !tailcat.available ? t('panel.tailcat.unavailable') : apiMessageText(tailcat.error) }} />
               : undefined}
           >
             <span className="inline-flex flex-wrap items-center justify-end gap-x-2">
@@ -307,12 +314,12 @@ export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, 
             </span>
           </InfoRow>
         ) : null}
-        {p2p && p2pVisible ? (
+        {p2p ? (
           <InfoRow
             label={t('panel.p2p.title')}
             tone={p2pTone(p2p)}
-            labelExtra={p2p.error
-              ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.p2p.title'), detail: apiMessageText(p2p.error) }} />
+            labelExtra={(!p2p.available || p2p.error)
+              ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.p2p.title'), detail: !p2p.available ? t('panel.p2p.unavailable') : apiMessageText(p2p.error) }} />
               : undefined}
           >
             <span className="inline-flex flex-wrap items-center justify-end gap-x-2">

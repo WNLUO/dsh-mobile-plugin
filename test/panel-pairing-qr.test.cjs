@@ -71,9 +71,8 @@ test('异常走红色感叹号弹窗可复制，更新卡逻辑仍挂在控制�
   assert.match(connection, /labelExtra=\{[^}]*IssueMark/, '连接状态各行把感叹号挂在标签旁');
   assert.match(connection, /status\.mirror\.ok === false \? <IssueMark/, '会话镜像只在真推送失败（ok===false）挂感叹号，良性跳过不挂');
   // 2026-11-20 用户要求：不可用的长说明不铺在正文，行里只报短状态词，长文进感叹号；复制文案就是「复制」。
-  // 2026-12-07 需求变更：助手找不到时整行不画（不再退成一句「不可用」的短状态词）。
-  assert.match(connection, /const tailcatVisible = Boolean\(tailcat\?\.available\)/, '没有助手就不画这一行');
-  assert.doesNotMatch(connection, /unavailableShort/, '短状态词那档已随整行一起撤掉');
+  // 2026-12-07：内置通道的行是唯一入口，助手没装也照画，所以仍是「短状态词 + 感叹号里的长文」。
+  assert.match(connection, /unavailableShort/, '不可用只显示短状态词');
   assert.match(mark, /t\('panel\.common\.copy'\)/, '复制按钮用通用「复制」文案，不借用「发给 AI」');
 });
 
