@@ -8,6 +8,9 @@
  * 部署级默认，不是「这个会话实际用的模型」；会话自己的选择记在 `session/projections`
  * 的 `modelSelection` 投影里（`next` 优先于 `lastUsed`）。这里直接驱动 shims.modelCatalog
  * 验证叠加逻辑，不经过 session-models.js 的 20 秒缓存层。
+ *
+ * 宿主 alpha.4 起模型目录搬到 models/catalog，旧名 session/modelCatalog 删除：这里钉住
+ * 新名命中、新名失败回退旧名、两者都失败报错三条路。
  */
 
 const test = require('node:test');
@@ -27,11 +30,16 @@ const CATALOG = {
   }],
 };
 
-function makeCtx({ modelCatalogValue, projectionValue, projectionError } = {}) {
+function makeCtx({ modelCatalogValue, projectionValue, projectionError, catalogValue, catalogError } = {}) {
   const calls = [];
   const gateway = {
     async invoke({ namespace, method, args }) {
       calls.push({ namespace, method, args });
+      if (namespace === 'models' && method === 'catalog') {
+        if (catalogError) throw catalogError;
+        if (catalogValue !== undefined) return catalogValue;
+        throw Object.assign(new Error('models/catalog 不可用'), { code: 'gateway/invocation-unavailable' });
+      }
       if (namespace === 'session' && method === 'modelCatalog') {
         if (modelCatalogValue instanceof Error) throw modelCatalogValue;
         return modelCatalogValue;
@@ -137,4 +145,37 @@ test('宿主没给默认模型时不下发 defaultModel（App 宁可显示「选
 
   assert.deepEqual(out.result.value.current, { provider: 'p', model: 'session-model' });
   assert.equal('defaultModel' in out.result.value, false);
+});
+
+test('alpha.4 命中的是 models/catalog：用它出目录，且不再调旧名', async () => {
+  const { ctx, calls } = makeCtx({ catalogValue: CATALOG, modelCatalogValue: { groups: ['旧目录'] } });
+  const out = await modelCatalog(ctx, {});
+
+  assert.equal(out.result.ok, true);
+  assert.deepEqual(out.result.value.groups, CATALOG.groups);
+  assert.equal(calls.some((c) => c.namespace === 'models' && c.method === 'catalog'), true);
+  assert.equal(calls.some((c) => c.namespace === 'session' && c.method === 'modelCatalog'), false);
+});
+
+test('新名失败时回退旧名：alpha.3 宿主照常出目录', async () => {
+  const { ctx, calls } = makeCtx({
+    catalogError: Object.assign(new Error('models/catalog 不存在'), { code: 'gateway/invocation-unavailable' }),
+    modelCatalogValue: CATALOG,
+  });
+  const out = await modelCatalog(ctx, {});
+
+  assert.equal(out.result.ok, true);
+  assert.deepEqual(out.result.value.groups, CATALOG.groups);
+  assert.equal(calls.some((c) => c.namespace === 'session' && c.method === 'modelCatalog'), true);
+});
+
+test('新旧名都失败时不谎报空目录，如实报错', async () => {
+  const { ctx } = makeCtx({
+    catalogError: Object.assign(new Error('models/catalog 不存在'), { code: 'gateway/invocation-unavailable' }),
+    modelCatalogValue: Object.assign(new Error('session/modelCatalog 也不存在'), { code: 'gateway/invocation-unavailable' }),
+  });
+  const out = await modelCatalog(ctx, {});
+
+  assert.equal(out.result.ok, false);
+  assert.ok(out.result.error);
 });
