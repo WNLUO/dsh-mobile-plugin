@@ -76,11 +76,14 @@ test('FRP 走「导入」弹窗：粘配置、保存并启动，父窗不再直�
   assert.equal(panel.split("'panel.frp.import':").length - 1, 11, '导入文案十一门齐');
 });
 
-test('连接状态卡里也有「TCP 直连」一行：配了显示已配置+地址，没配显示未配置', () => {
+test('连接状态卡里的「TCP 直连」行只在配了手填地址时才画', () => {
   const card = read('React', 'src', 'components', 'ConnectionCard.tsx');
-  assert.match(card, /panel\.connection\.tcp\b/, '连接状态卡要有 TCP 直连这一行');
-  assert.match(card, /panel\.connection\.tcpSet/, '配好了要有「已配置」');
-  assert.match(card, /panel\.connection\.tcpOff/, '没配要有「未配置」');
+  // 2026-12-07 需求变更：没填地址就整行不画。以前常驻一行「未配置」，占着位置又不指向任何动作；
+  // 这条线路的配置入口本来就在网络配置里。断言跟着改，行为不为老断言让步。
+  assert.match(card, /\{tcpTarget \? \(/, '整行按 tcpTarget 判，没配就不画');
+  assert.match(card, /label=\{t\('panel\.connection\.tcp'\)\}/, '配了要有「TCP 直连」这一行');
+  assert.match(card, /panel\.connection\.tcpManual/, '配好了显示「使用手填地址」');
+  assert.doesNotMatch(card, /panel\.connection\.tcpOff/, '不再有「未配置」这一档');
   assert.match(card, /addressBook\??\.manualTcp/, '从地址库的 manualTcp 读这条配置');
   const consoleSrc = read('React', 'src', 'Console.tsx');
   assert.match(consoleSrc, /<ConnectionCard[\s\S]*?addressBook=\{addresses\}/, '要把地址库传给连接状态卡');
@@ -89,16 +92,17 @@ test('连接状态卡里也有「TCP 直连」一行：配了显示已配置+地
 test('连接状态卡的手填地址行挂纯文案提示，引导用户自己清陈旧地址，无自动清理/跳转', () => {
   const card = read('React', 'src', 'components', 'ConnectionCard.tsx');
   // 提示挂在「使用手填地址」那行的 hint 上，且只在真有手填地址（tcpTarget）时才给。
-  assert.match(card, /<InfoRow label=\{t\('panel\.connection\.tcp'\)\}[\s\S]*?hint=\{tcpTarget \? t\('panel\.connection\.tcpManualHint'\) : undefined\}/,
-    '手填地址提示走 InfoRow 现成的 hint 气泡，只在配了手填地址时出现');
-  // 纯文案：不新增回调 prop、不写任何自动清理手填地址的逻辑。
+  // 这一行只在配了手填地址时才画（见上一条），提示跟着行一起出现，不必再自己判一次。
+  assert.match(card, /<InfoRow label=\{t\('panel\.connection\.tcp'\)\}[^>]*hint=\{t\('panel\.connection\.tcpManualHint'\)\}/,
+    '手填地址提示走 InfoRow 现成的 hint 气泡');
+  // 纯文案：不新增跳转回调、不写任何自动清理手填地址的逻辑。
   assert.ok(!/onOpenNetwork|onClearManual|clearManual|autoClear/.test(card), '不新增跳转回调，也不写自动清理');
   const panel = read('React', 'src', 'lib', 'i18n', 'messages', 'panel.ts');
   assert.equal(panel.split("'panel.connection.tcpManualHint':").length - 1, 11, '提示文案十一门齐');
   // 变异证明：摘掉 hint 那句后守卫必须转红。
-  const without = card.replace("hint={tcpTarget ? t('panel.connection.tcpManualHint') : undefined}", '');
+  const without = card.replace("hint={t('panel.connection.tcpManualHint')}", '');
   assert.notEqual(without, card, '变异点：手填地址提示');
-  assert.doesNotMatch(without, /hint=\{tcpTarget \? t\('panel\.connection\.tcpManualHint'\) : undefined\}/, '摘掉后不再有该提示');
+  assert.doesNotMatch(without, /hint=\{t\('panel\.connection\.tcpManualHint'\)\}/, '摘掉后不再有该提示');
 });
 
 test('TCP 那格只收「主机:端口」：带 scheme 的地址提示去直连地址并拦下保存', () => {

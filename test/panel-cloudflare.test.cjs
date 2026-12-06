@@ -32,7 +32,10 @@ test('ConnectionCard 在 TCP 行下面新起一行 Cloudflare 兜底，带「管
   assert.ok(cfAt > tcpAt, 'Cloudflare 兜底这一行要在 TCP 直连下面');
   assert.match(card, /onManageCloudflare/, '要接上打开 Cloudflare 弹窗的回调');
   assert.match(card, /cloudflareTextKey/, '状态字要走状态映射');
-  assert.match(card, /panel\.cloudflare\.disabled/, '未启用是一种状态');
+  // 2026-12-07 需求变更：「没配置就不占一行」。这一行只在兜底真在动（或报错）时才画，
+  // 「可用 / 未启用」这两档随之撤掉，开关留在国际线路 → Cloudflare 那页。断言跟着改。
+  assert.match(card, /const cloudflareVisible = Boolean\(cloudflare/, '整行按「在动 / 报错」判，没起过就不画');
+  assert.doesNotMatch(card, /panel\.cloudflare\.available|panel\.cloudflare\.disabled/, '不再拿「可用 / 未启用」占一行');
   assert.match(card, /panel\.cloudflare\.running/, '运行中是一种状态');
   assert.match(card, /ToneValue/, '状态值复用现有的状态点组件');
   assert.match(card, /t\('panel\.(cf|tailcat)\.manage'\)|panel\.cloudflare\.manage/, '「管理」按钮文案走字典');
@@ -65,7 +68,7 @@ test('CloudflarePanel 状态行复用 InfoRow / 状态点，从传入的 status.
 
 test('连接卡的 Cloudflare 行在等待端口时也带出局域网错误', () => {
   const card = read('React', 'src', 'components', 'ConnectionCard.tsx');
-  assert.match(card, /cloudflare\?\.waitingForPort && status\.lan\?\.error \? \{ detail: apiMessageText\(status\.lan\.error\) \}/);
+  assert.match(card, /cloudflare\.waitingForPort && status\.lan\?\.error \? \{ detail: apiMessageText\(status\.lan\.error\) \}/);
 });
 
 test('CloudflarePanel 失败按现有方式在行下给红字提示', () => {
@@ -122,7 +125,6 @@ test('Cloudflare 那批文案在十一门语言里都有', () => {
     'waitingForPort',
     'url',
     'error',
-    'disabled',
   ]) {
     const needle = `'panel.cloudflare.${key}':`;
     const count = panel.split(needle).length - 1;

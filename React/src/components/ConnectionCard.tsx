@@ -1,3 +1,5 @@
+// 2026-12-07：通道行改成「配过 / 真在跑」才画——没配置的通道不再拿「未配置 / 不可用 / 可用」
+// 占一行；配过的公网线路（ZeroNews、命名隧道）补上自己的行。
 // 2026-12-04：手填 TCP 地址那行挂纯文案提示，引导用户自己清陈旧地址（不自动清）。
 // 2026-11-29：局域网端口那行恢复一颗图标按钮，开端口设置弹窗（文字按钮挪到顶栏后改这里）。
 // 2026-11-29：端口设置图标按钮接入 onOpenPortSettings 回调。
@@ -17,7 +19,15 @@ import { t } from '../lib/i18n/index.ts'
 import { Button } from '@appica/ui-react/button'
 import { Card } from '@appica/ui-react/card'
 
-import type { AddressBook, CloudflareStatus, P2PStatus, StatusView, TailcatStatus } from '../lib/api.ts'
+import type {
+  AddressBook,
+  CloudflareNamedStatus,
+  CloudflareStatus,
+  P2PStatus,
+  StatusView,
+  TailcatStatus,
+  ZeroNewsStatus,
+} from '../lib/api.ts'
 import { apiMessageText } from '../lib/api.ts'
 import { sidecarText, timeText, tunnelText, tunnelTone, type Tone } from '../lib/format.ts'
 import { InfoList, InfoRow, ToneValue } from './InfoRow.tsx'
@@ -43,13 +53,21 @@ type Props = {
   onManageP2P: () => void
   /** 「管理」那颗：打开 Cloudflare 兜底隧道的弹窗（查看 / 开关）。 */
   onManageCloudflare: () => void
+  /** 「管理」那颗：命名隧道的配置在 Cloudflare 线路页上，跳过去。 */
+  onManageCloudflareNamed: () => void
+  /** 「管理」那颗：ZeroNews 的配置就在网络配置那张卡里，滚过去。 */
+  onManageZeroNews: () => void
   /** 上次重启 sidecar 的失败原因；并入「旁挂进程」那行显示，不单独铺一块告警。 */
   restartError: string | null
 }
 
-/** 隧道此刻的状态 → 一行字的键。老宿主没有这一格时整行不画（见下面 `status.tailcat`）。 */
+/**
+ * 隧道此刻的状态 → 一行字的键。
+ *
+ * 这一行只在助手掌得到（`available`）时才画，所以这里没有「不可用」这一档：没装助手的机器
+ * 整行不出现，一句「不可用」既不解释什么，也不指向动作。
+ */
 function tailcatTextKey(tailcat: TailcatStatus): string {
-  if (!tailcat.available) return 'panel.tailcat.unavailableShort'
   if (!tailcat.enabled) return 'panel.tailcat.disabled'
   if (tailcat.error) return 'panel.tailcat.error'
   if (tailcat.ready) return 'panel.tailcat.ready'
@@ -81,9 +99,9 @@ function SettingsIcon() {
  *
  * **先看通没通、再看起没起**：这条通道起来只代表本机这半边准备好了，通了才是通了。
  * 与上面 Tailcat 那条按 `ready` 说话的次序刻意不同 —— 那条起来了就基本等于能用。
+ * 与 Tailcat 一样，助手找不到时整行不画，这里的 `available` 不用再判。
  */
 function p2pTextKey(p2p: P2PStatus): string {
-  if (!p2p.available) return 'panel.p2p.unavailableShort'
   if (!p2p.enabled) return 'panel.p2p.disabled'
   if (p2p.path === 'direct' && p2p.active) return 'panel.p2p.open'
   if (p2p.error) return 'panel.p2p.error'
@@ -94,14 +112,14 @@ function p2pTextKey(p2p: P2PStatus): string {
 }
 
 function p2pTone(p2p: P2PStatus): Tone {
-  if (!p2p.available || !p2p.enabled) return 'off'
+  if (!p2p.enabled) return 'off'
   if (p2p.path === 'direct' && p2p.active) return 'ok'
   if (p2p.error || p2p.path === 'failed') return 'error'
   return 'warn'
 }
 
 function tailcatTone(tailcat: TailcatStatus): Tone {
-  if (!tailcat.available || !tailcat.enabled) return 'off'
+  if (!tailcat.enabled) return 'off'
   if (tailcat.error) return 'error'
   if (tailcat.ready) return 'ok'
   return 'warn'
@@ -110,28 +128,62 @@ function tailcatTone(tailcat: TailcatStatus): Tone {
 /**
  * Cloudflare 兜底那一行字。
  *
- * 顺序：先看可不可用，再看错没错，再看跑没跑、起来中，最后才落到「未启用 / 可用」。
- * 这条兜底没有中间态可以含糊：cloudflared 没装就是整条不可用，跑了就是运行中。
+ * 这一行只在它真在动（或在报错）时才画，所以没有「可用 / 未启用」这类空档：没启动的兜底隧道
+ * 不占位置，开关在国际线路 → Cloudflare 那页。
  */
-function cloudflareTextKey(cf: CloudflareStatus | null): string {
-  if (!cf || !cf.available) return 'panel.cloudflare.unavailable'
+function cloudflareTextKey(cf: CloudflareStatus): string {
   if (cf.error) return 'panel.cloudflare.error'
   if (cf.running) return 'panel.cloudflare.running'
-  if (cf.starting || cf.retrying || cf.waitingForPort) return 'panel.cloudflare.starting'
-  if (!cf.enabled) return 'panel.cloudflare.disabled'
-  return 'panel.cloudflare.available'
+  if (cf.starting || cf.retrying) return 'panel.cloudflare.retrying'
+  return 'panel.cloudflare.waitingForPort'
 }
 
-function cloudflareTone(cf: CloudflareStatus | null): Tone {
-  if (!cf || !cf.available) return 'off'
+function cloudflareTone(cf: CloudflareStatus): Tone {
   if (cf.error) return 'error'
   if (cf.running) return 'ok'
-  if (cf.starting || cf.retrying || cf.waitingForPort) return 'warn'
+  return 'warn'
+}
+
+/**
+ * ZeroNews 那一行字。
+ *
+ * 这一行只在「配过」时才画，所以没有「不可用 / 可用」那种空档：要么出错，要么在跑，要么在接入
+ * （装客户端、等登录、连云端），剩下就是配好了但此刻没跑。
+ */
+function zeroNewsTextKey(z: ZeroNewsStatus): string {
+  if (z.error || z.phase === 'error') return 'panel.connection.zeronewsError'
+  if (z.phase === 'connected' || z.running) return 'panel.connection.zeronewsRunning'
+  if (z.phase && z.phase !== 'off') return 'panel.connection.zeronewsConnecting'
+  return 'panel.connection.zeronewsIdle'
+}
+
+function zeroNewsTone(z: ZeroNewsStatus): Tone {
+  if (z.error || z.phase === 'error') return 'error'
+  if (z.phase === 'connected' || z.running) return 'ok'
+  if (z.phase && z.phase !== 'off') return 'warn'
+  return 'off'
+}
+
+/** 命名隧道那一行字：配了才有这一行，所以只有跑起来、正在起、出错三档。 */
+function cfNamedTextKey(cf: CloudflareNamedStatus): string {
+  if (cf.error) return 'panel.cfNamed.failed'
+  if (cf.running) return 'panel.cfNamed.running'
+  return 'panel.cfNamed.stopped'
+}
+
+function cfNamedTone(cf: CloudflareNamedStatus): Tone {
+  if (cf.error) return 'error'
+  if (cf.running) return 'ok'
+  if (cf.starting || cf.retrying) return 'warn'
   return 'off'
 }
 
 /**
  * 连接状态：把「概览」「连接状态」合成一张卡。
+ *
+ * **只画用户配过、或者真在跑的东西**（2026-12-07 用户要求）：这条通道没配、也不在动，就不
+ * 占一行，别拿「未配置 / 不可用 / 可用」这种空状态凑数。没配的通道它的配置入口在别处
+ * （网络配置、国际线路），这张卡不为它们留门。
  *
  * 「远程控制」那颗开关（这段隧道开不开）与「允许配对」都已搬到「配对与二维码」的右列，
  * 这里只剩此刻的只读事实（宿主给的字段，界面不改写）。隧道被中转拒绝时，把「为什么被拒、
@@ -146,11 +198,28 @@ function cloudflareTone(cf: CloudflareStatus | null): Tone {
  * 按钮顶下去，而左边的「配对与二维码」里本来就有同一个值 —— 两处摆同一个东西只是多一处
  * 会看错的地方。
  */
-export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, onOpenPortSettings, version, versionIssues, onStopFrp, onManageTailcat, onManageP2P, onManageCloudflare, restartError }: Props) {
+export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, onOpenPortSettings, version, versionIssues, onStopFrp, onManageTailcat, onManageP2P, onManageCloudflare, onManageCloudflareNamed, onManageZeroNews, restartError }: Props) {
   const tunnel = status.tunnel
   const tailcat = status.tailcat ?? null
   const p2p = status.p2p ?? null
   const cloudflare = status.cloudflare ?? null
+  const zeroNews = status.zeroNews ?? null
+  const cfNamed = status.cloudflareNamed ?? null
+  /**
+   * 每条通道「要不要占一行」的判据（2026-12-07）：配过、或者此刻真在动才画。
+   *
+   * 隧道助手在这台机器上根本没有时（可选依赖没装、平台没有对应包），整行不画：一句「不可用」
+   * 既解释不了什么，也不指向任何动作。Cloudflare 兜底同理 —— 它默认就是「开着」，但只有别的
+   * 公网线路都没有时才会自己起来；没起过的那些机器上，这一行永远是「可用」，白占地方。
+   */
+  const tailcatVisible = Boolean(tailcat?.available)
+  const p2pVisible = Boolean(p2p?.available)
+  const cloudflareVisible = Boolean(cloudflare
+    && (cloudflare.running || cloudflare.starting || cloudflare.retrying || cloudflare.waitingForPort || cloudflare.error))
+  // ZeroNews：登录过、跑着、或者正在装 / 登录 / 连，都算「配过」；没装没登录时宿主报 off，不画。
+  const zeroNewsVisible = Boolean(zeroNews
+    && (zeroNews.configured || zeroNews.running || (zeroNews.phase && zeroNews.phase !== 'off')))
+  const cfNamedVisible = Boolean(cfNamed?.configured)
   /** TCP 直连配没配、配的哪条：宿主把它放在地址库的 `manualTcp`（状态接口里没有这一格）。 */
   const tcpTarget = (addressBook?.manualTcp ?? '').trim()
   // 本地 frpc 进程跑没跑（宿主 status.frp）。配了地址不等于通了——只有进程真在跑才算这条活了。
@@ -161,8 +230,6 @@ export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, 
   // 这一行不摆地址（2026-11-20 用户要求删）：公网 IP 与端口在面板上念一遍没有用途，要查去网络配置里看。
   // 「TCP 直连」与 FRP 是两条不同的线路（2026-11-23 用户口径）：前者的地址是用户手填的，
   // 后者是本机 frpc 分到的公网地址，各自一行，不再合在一格里。
-  const tcpTone: Tone = tcpTarget ? 'ok' : 'off'
-  const tcpText = tcpTarget ? t('panel.connection.tcpManual') : t('panel.connection.tcpOff')
   let frpTone: Tone
   let frpText: string
   if (frp?.running) {
@@ -224,12 +291,12 @@ export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, 
         >
           <ToneValue tone={tunnelTone(tunnel.state)} text={tunnelText(tunnel.state)} />
         </InfoRow>
-        {tailcat ? (
+        {tailcat && tailcatVisible ? (
           <InfoRow
             label={t('panel.tailcat.title')}
             tone={tailcatTone(tailcat)}
-            labelExtra={(!tailcat.available || tailcat.error)
-              ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.tailcat.title'), detail: !tailcat.available ? t('panel.tailcat.unavailable') : apiMessageText(tailcat.error) }} />
+            labelExtra={tailcat.error
+              ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.tailcat.title'), detail: apiMessageText(tailcat.error) }} />
               : undefined}
           >
             <span className="inline-flex flex-wrap items-center justify-end gap-x-2">
@@ -240,12 +307,12 @@ export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, 
             </span>
           </InfoRow>
         ) : null}
-        {p2p ? (
+        {p2p && p2pVisible ? (
           <InfoRow
             label={t('panel.p2p.title')}
             tone={p2pTone(p2p)}
-            labelExtra={(!p2p.available || p2p.error)
-              ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.p2p.title'), detail: !p2p.available ? t('panel.p2p.unavailable') : apiMessageText(p2p.error) }} />
+            labelExtra={p2p.error
+              ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.p2p.title'), detail: apiMessageText(p2p.error) }} />
               : undefined}
           >
             <span className="inline-flex flex-wrap items-center justify-end gap-x-2">
@@ -256,9 +323,13 @@ export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, 
             </span>
           </InfoRow>
         ) : null}
-        <InfoRow label={t('panel.connection.tcp')} tone={tcpTone} hint={tcpTarget ? t('panel.connection.tcpManualHint') : undefined}>
-          <ToneValue tone={tcpTone} text={tcpText} />
-        </InfoRow>
+        {/* 2026-12-07：没填地址就整行不画。以前常驻一行「未配置」，既没有信息也不指向动作，
+            这条线路的配置入口本来就在网络配置里。 */}
+        {tcpTarget ? (
+          <InfoRow label={t('panel.connection.tcp')} tone="ok" hint={t('panel.connection.tcpManualHint')}>
+            <ToneValue tone="ok" text={t('panel.connection.tcpManual')} />
+          </InfoRow>
+        ) : null}
         {frpConfigured ? (
           <InfoRow
             label={t('panel.connection.frp')}
@@ -273,21 +344,56 @@ export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, 
             </span>
           </InfoRow>
         ) : null}
-        <InfoRow
-          label={t('panel.cloudflare.title')}
-          tone={cloudflareTone(cloudflare)}
-          labelExtra={cloudflare && (!cloudflare.available || cloudflare.error)
-            ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.cloudflare.title'), detail: !cloudflare.available ? t('panel.cloudflare.unavailable') : apiMessageText(cloudflare.error) }} />
-            : undefined}
-        >
-          <span className="inline-flex flex-wrap items-center justify-end gap-x-2">
-            <ToneValue tone={cloudflareTone(cloudflare)} text={t(cloudflareTextKey(cloudflare))}
-              {...(cloudflare?.waitingForPort && status.lan?.error ? { detail: apiMessageText(status.lan.error) } : {})} />
-            <Button variant="ghost" size="sm" onClick={onManageCloudflare}>
-              {t('panel.tailcat.manage')}
-            </Button>
-          </span>
-        </InfoRow>
+        {cloudflare && cloudflareVisible ? (
+          <InfoRow
+            label={t('panel.cloudflare.title')}
+            tone={cloudflareTone(cloudflare)}
+            labelExtra={cloudflare.error
+              ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.cloudflare.title'), detail: apiMessageText(cloudflare.error) }} />
+              : undefined}
+          >
+            <span className="inline-flex flex-wrap items-center justify-end gap-x-2">
+              <ToneValue tone={cloudflareTone(cloudflare)} text={t(cloudflareTextKey(cloudflare))}
+                {...(cloudflare.waitingForPort && status.lan?.error ? { detail: apiMessageText(status.lan.error) } : {})} />
+              <Button variant="ghost" size="sm" onClick={onManageCloudflare}>
+                {t('panel.tailcat.manage')}
+              </Button>
+            </span>
+          </InfoRow>
+        ) : null}
+        {/* 用户自己配过的两条公网线路（2026-12-07）：以前它们只活在网络配置里，这里一个字都没有。 */}
+        {zeroNews && zeroNewsVisible ? (
+          <InfoRow
+            label={t('panel.connection.zeronews')}
+            tone={zeroNewsTone(zeroNews)}
+            labelExtra={zeroNews.error || zeroNews.phase === 'error'
+              ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.connection.zeronews'), detail: zeroNews.error ? apiMessageText(zeroNews.error) : '' }} />
+              : undefined}
+          >
+            <span className="inline-flex flex-wrap items-center justify-end gap-x-2">
+              <ToneValue tone={zeroNewsTone(zeroNews)} text={t(zeroNewsTextKey(zeroNews))} />
+              <Button variant="ghost" size="sm" onClick={onManageZeroNews}>
+                {t('panel.tailcat.manage')}
+              </Button>
+            </span>
+          </InfoRow>
+        ) : null}
+        {cfNamed && cfNamedVisible ? (
+          <InfoRow
+            label={t('panel.cfNamed.title')}
+            tone={cfNamedTone(cfNamed)}
+            labelExtra={cfNamed.error
+              ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.cfNamed.title'), detail: apiMessageText(cfNamed.error) }} />
+              : undefined}
+          >
+            <span className="inline-flex flex-wrap items-center justify-end gap-x-2">
+              <ToneValue tone={cfNamedTone(cfNamed)} text={t(cfNamedTextKey(cfNamed))} />
+              <Button variant="ghost" size="sm" onClick={onManageCloudflareNamed}>
+                {t('panel.tailcat.manage')}
+              </Button>
+            </span>
+          </InfoRow>
+        ) : null}
         <InfoRow
           label={t('panel.connection.sidecar')}
           labelExtra={restartError ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.connection.sidecar'), detail: restartError }} /> : undefined}

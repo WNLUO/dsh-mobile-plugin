@@ -134,8 +134,9 @@ export function Console() {
     else if (hash) window.location.hash = hash
     else window.location.hash = ''
   }
-  /** 网络配置铺在首页；这一格留个锚点，方便以后从别处滚进来。 */
+  /** 网络配置铺在首页；这一格留个锚点，连接卡上 ZeroNews 那行的「管理」就滚到这里。 */
   const configRef = useRef<HTMLDivElement | null>(null)
+  const openNetworkConfig = () => configRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   /** 进地区子页：地址栏留一层历史，浏览器返回键就回首页（网络配置在首页）。 */
   const openRegion = (region: 'global') => showPage(region)
   const backToHome = () => showPage('home', true)
@@ -557,6 +558,8 @@ export function Console() {
               onManageTailcat={() => setTailcatOpen(true)}
               onManageP2P={() => setP2POpen(true)}
               onManageCloudflare={() => setCloudflareOpen(true)}
+              onManageCloudflareNamed={() => openProvider('cloudflare')}
+              onManageZeroNews={openNetworkConfig}
               restartError={status.sidecar.restartError}
             />
           </div>
