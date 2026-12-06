@@ -1,3 +1,4 @@
+// 2026-12-06：补环境代理回归——拨自己的地址不许跟着全局 fetch 走代理，外部线路照旧。
 // 2026-11-28：补服务商 TCP 线路（FRP 裸 host:port）的守卫：补前缀、幂等、端到端拨得通。
 // 2026-11-26：配对地址自检的守卫——码里每条地址真拨一次，拨自己的那条只算「本机回环」。
 'use strict'
@@ -168,4 +169,43 @@ test('拨自己：局域网地址算本机回环，外部地址不算', async (t
   assert.equal(result.targets[0].local, true)
   assert.equal(result.summary.localOk, true)
   assert.equal(result.summary.remoteOk, false, '自检不许把拨自己说成外部可达')
+})
+
+test('环境代理下：拨自己仍直连可达，外部线路照旧走 fetch', async (t) => {
+  const port = await startServer(t, (_req, res) => res.end('ok'))
+  const localUrl = `http://127.0.0.1:${port}`
+  const externalUrl = 'http://external.example.com:18787'
+
+  // 用假 fetch 复现 NODE_USE_ENV_PROXY=1 + HTTP_PROXY 的症状：全局 fetch 送进代理、回 502。
+  // 真开关只在进程启动时读，测试进程里改不了；自带 dispatcher 的请求本来就不走环境代理。
+  const savedProxy = process.env.HTTP_PROXY
+  const savedFetch = globalThis.fetch
+  process.env.HTTP_PROXY = 'http://127.0.0.1:9'
+  const routed = []
+  globalThis.fetch = async (url, options) => {
+    routed.push(typeof url === 'string' ? url : (url && url.url) || String(url))
+    if (options && options.dispatcher) return savedFetch(url, options)
+    return new Response(null, { status: 502 })
+  }
+  t.after(() => {
+    globalThis.fetch = savedFetch
+    if (savedProxy === undefined) delete process.env.HTTP_PROXY
+    else process.env.HTTP_PROXY = savedProxy
+  })
+
+  const result = await pairingCheck(stateOf({
+    lanEnabled: true,
+    manualLanUrl: externalUrl,
+    relayUrl: localUrl,
+  }), { timeoutMs: 2000 })
+
+  const localRow = result.targets.find((row) => row.url === localUrl)
+  const externalRow = result.targets.find((row) => row.url === externalUrl)
+  assert.ok(localRow, '本地目标进了自检清单')
+  assert.equal(localRow.local, true)
+  assert.equal(localRow.ok, true, '拨自己绕过环境代理，直连仍通')
+  assert.ok(externalRow, '外部目标进了自检清单')
+  assert.equal(externalRow.local, false)
+  assert.equal(externalRow.ok, false, '外部线路仍走 fetch，被代理回 502，行为不变')
+  assert.deepEqual(routed, [externalUrl], '只有外部目标经过全局 fetch')
 })
