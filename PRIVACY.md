@@ -19,12 +19,12 @@ AI-HUB 把手机连接到你配对的电脑上的 DeepSeek Harness。没有独�
 
 不读取广告标识或硬件序列号，不出售个人数据，不接第三方广告或分析 SDK。App 功能不申请定位、通讯录或健康权限。
 
-## 3. 购买与免费地区
+## 3. 购买与地区
 
 - App Store 的中国大陆、香港、澳门、台湾门店，以及符合条件的既有用户免费。
 - 其他 App Store 门店的新用户从第一次成功配对起有 App 内七天试用，到期后可按月订阅或一次买断。额外商店推介优惠以系统购买页及资格为准。
 - 支付由苹果完成。App 只接收商品、权益及订阅到期信息，并在手机缓存以便离线使用；我们不接收银行卡资料。
-- Android 直装版免费且没有内购。App 内价格来自商店的本地化价格，订阅管理和恢复购买使用系统能力。
+- 安卓直装版分两个包：官网与国内分发平台发布的是简繁中文版，没有内购；GitHub 发布的是全语言版，付款由 Creem 作为 merchant of record 处理，我们只拿到 Google 账号标识、商品与到期日，用来在换设备时恢复购买，不接收银行卡资料。
 
 ## 4. 权限与本地保存
 
@@ -50,6 +50,6 @@ AI-HUB connects a phone to a paired computer. The computer may send messages, fi
 
 Phone-to-computer encryption does not prevent onward AI processing. Relay retention depends on the deployment and operator; we do not promise memory-only storage for all relays. The distribution platform receives installation and update diagnostics. User-submitted feedback contains the material the user chooses to send.
 
-Mainland China, Hong Kong, Macao and Taiwan App Store storefronts and eligible existing users are free. Other new App Store users have a seven-day app trial from first pairing, then a monthly subscription or one-time purchase billed by Apple. Android direct builds are free with no in-app purchases.
+Mainland China, Hong Kong, Macao and Taiwan App Store storefronts and eligible existing users are free. Other new App Store users have a seven-day app trial from first pairing, then a monthly subscription or one-time purchase billed by Apple. Android is distributed as two direct builds: the Chinese-only build from our site and domestic platforms has no in-app purchases; the all-language build on GitHub is paid through Creem as merchant of record, and our entitlement service only receives the Google account identifier, plan and expiry date in order to restore the purchase on another device. We do not receive card details.
 
 Deleting phone copies does not delete computer, provider, feedback or server records. Some Keychain records can survive reinstalling. Contact admin@wnluo.com to request deletion of records held by our operated services. Full bilingual policy: <https://ai-hub.wnluo.com/privacy>.
