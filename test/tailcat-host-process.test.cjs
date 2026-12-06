@@ -1,5 +1,6 @@
 // 2026-11-30：需求变为不接外部组件老形状，助手事件缺 peerKey 丢弃、密钥不齐抛错。
 // 身份重启、空状态与单 peer 收尾的真实 IPC 守卫。
+// 2026-12-06：助手被系统安全策略拦下时 spawn 的异步 error 要记进状态并重试，不能卡在「正在启动」。
 'use strict';
 
 /**
@@ -137,6 +138,40 @@ function processFixture() {
   proc.stdin.on('finish', proc.kill);
   return proc;
 }
+
+test('助手被系统安全策略拦截：spawn 的异步 error 要记进状态、running 落回假并安排重试', async t => {
+  // Windows 智能应用控制 / AppLocker / Defender 拦 CreateProcess：spawn 不抛同步异常，
+  // 失败走 libuv 的 error 事件，Node 只发 error/close 不发 exit。早先这里挂的是空处理器，
+  // 失败句柄留在 child 上，既不报错也不重拉，面板于是永远停在「正在启动」。
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const children = [];
+  const host = createTailcatHost({
+    localPort: 12345,
+    resolve: () => 'helper',
+    onEvent: () => {},
+    spawn: () => {
+      const proc = processFixture();
+      proc.pid = 4242;
+      children.push(proc);
+      return proc;
+    },
+  });
+  host.start();
+  assert.equal(children.length, 1);
+  assert.equal(host.status().running, true, '前提：句柄还在且没收到 error 时算运行中');
+
+  children[0].emit('error', Object.assign(new Error('spawn EPERM'), { code: 'EPERM' }));
+  const failed = host.status();
+  assert.ok(failed.error, 'spawn 失败原因必须进状态，不能停在「正在启动」却没有任何报错');
+  assert.match(failed.error, /被系统安全策略拦截/, 'Windows 权限拦截要说成人话');
+  assert.equal(failed.running, false, '失败的句柄不能冒充运行中');
+  assert.equal(failed.restarts, 1, '失败路径必须安排重试');
+
+  t.mock.timers.tick(1000);
+  assert.equal(children.length, 2, '退避到点后要真的重新拉起');
+  children[1].exitCode = 1; // 假进程不必走 close 的 3 秒强杀定时器
+  await host.close();
+});
 
 test('重启使用存储当前身份和名单，单peer停止带公钥，老空状态被丢弃', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

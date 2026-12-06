@@ -1,6 +1,7 @@
 'use strict'
 
 // 直连隧道宿主侧守卫：配对等待逐次回收，重复取码仍能完成；身份落盘与吊销保持一致。
+// 2026-12-06：助手进程没起来时错误只在进程状态里，面板状态必须把这条原因透出去。
 //
 // 这些断言守的是三件「错了不会报错、只会悄悄不生效」的事：
 //   1. 助手的身份（私钥 / 预共享密钥 / 区域）必须真的写进 relay.json —— 不写，电脑一重启
@@ -185,6 +186,18 @@ test('status 报告这台机器上这条通道能不能用', () => {
   assert.equal(status.available, true)
   assert.equal(status.ready, true)
   assert.equal(status.address, 'tcpTEST')
+})
+
+test('助手根本没起来时，进程状态里的失败原因要透到面板', () => {
+  // 助手没起来就没有 stdout 的 error 事件，session 自己的 lastError 会是空的；
+  // 只认 lastError 的话面板按 error/ready 渲染时就永远卡在「正在启动」。
+  const message = '系统不允许运行助手：权限被拒，可能被系统安全策略拦截'
+  const host = fakeHost()
+  host.status = () => ({ running: false, ready: false, address: '', error: message })
+  const { session } = makeSession({ host })
+  session.start()
+  assert.equal(session.status().error, message)
+  assert.equal(session.status().running, false)
 })
 
 test('老设备报名：加进白名单之后回它该拨的地址', async () => {
