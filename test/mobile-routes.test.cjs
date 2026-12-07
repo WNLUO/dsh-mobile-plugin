@@ -1,3 +1,4 @@
+// 2026-12-08：新增 /device/permissions 的「宿主先行」豁免，App 接入后应删。
 'use strict';
 // 公开 health 仅含服务、API 代号与目标实例身份，不公开精确插件版本。
 // 电脑绑定是独立加密身份入口，移动路由表同步声明但不授予手机网页权限。
@@ -65,6 +66,11 @@ const RELAY_SERVED = new Map([
  * ③ 插件侧真的还注册着；④ App 侧真的不再声明。后三条由下面的「没腐化」测试钉住。
  * 哪天确认野外没有旧客户端了，就该把路由和这条豁免一起删掉，而不是让它长期挂着。
  */
+/** 宿主侧先提供、App 权限页还没接上的移动端路由：key → 为什么。 */
+const HOST_FIRST_ROUTES = new Map([
+  ['/device/permissions', '2026-12 宿主先落「配对默认完整档 / 设备页降档」的读与降档端点；App 的权限页随后接入。它不是老客户端遗留，接入后应删掉这条豁免'],
+]);
+
 const LEGACY_ROUTES = new Map([
   ['/session/search', '2026-10 App 侧整条下线「侧栏工作区」的会话搜索，但插件侧的正文检索透传对旧版 App 仍然有效；它的透传契约（500 码元截断、代理对不劈、宿主错误如实上报）由 test/session-search.test.cjs 完整覆盖，不是无主的死路由'],
 ]);
@@ -170,7 +176,11 @@ test('插件侧没有 App 从不打的移动端路由（死路由要么删要么
   const registered = [...pluginPaths()];
   // 只比 /api/mobile/v1 下的；control-plane 的 /api/relay/* 是桌面端用的，不在此表。
   // LEGACY_ROUTES 里的是「留给旧版 App 的」，它们有自己的契约测试，不算死路由。
-  const extra = registered.filter((p) => p.startsWith(API_BASE) && !known.has(p) && !LEGACY_ROUTES.has(p.slice(API_BASE.length)));
+  const extra = registered.filter((p) => {
+    if (!p.startsWith(API_BASE) || known.has(p)) return false;
+    const sub = p.slice(API_BASE.length);
+    return !LEGACY_ROUTES.has(sub) && !HOST_FIRST_ROUTES.has(sub);
+  });
   assert.deepEqual(extra, [], `插件注册了 App 从不请求的移动端路由：\n${extra.map((p) => `  ${p}`).join('\n')}`);
 });
 

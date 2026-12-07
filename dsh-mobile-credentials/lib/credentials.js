@@ -1,3 +1,4 @@
+// 2026-12-08：设备记录新增镜像信封能力位 mirrorEnv（只升不降），供宿主判断能否推信封。
 // 2026-12-03：新增 revokeDeviceUpTo，手机自助解绑只吊销不晚于出示凭据签发时刻的旧绑定，给重配后的新凭据留活路。
 // 2026-11-30：凭据记录新增 lastInteractionAt（按设备的最后一次真实操作），写盘沿用 touch 的节流。
 // 2026-11-30：需求变为不接老权限缺省——缺权限位的老记录加载时补成显式全权并落盘。
@@ -202,6 +203,9 @@ function deviceMeta(device) {
   if (buildNumber) meta.buildNumber = buildNumber;
   const channel = truncate(device?.channel, FIELD_MAX);
   if (channel) meta.channel = channel;
+  // 镜像信封能力位（2026-12-08）：布尔，只升不降；时间戳由 touch 首次写入时补，
+  // 避免每次请求都因为 Date.now() 不同而触发一次落盘。
+  if (device?.mirrorEnv === true) meta.mirrorEnv = true;
   return meta;
 }
 
@@ -397,6 +401,8 @@ function touch(record, info = {}) {
       metaChanged = true;
     }
   }
+  // 能力位第一次写入时补时间戳；之后每次请求都带这个头也不会再改记录。
+  if (meta.mirrorEnv === true && !record.mirrorEnvAt) record.mirrorEnvAt = now;
   if (readOnly) return true;
   // 身份变了必须落盘（那是面板唯一能看到的来源）；只刷新「刚连上过」才走老的一分钟节流。
   if (!metaChanged && now - lastTouchFlushAt < TOUCH_FLUSH_MS) return true;
@@ -716,6 +722,8 @@ function accumulateDevice(row, record, createdAt) {
   if (record.packageId && createdAt >= (row.packageIdAt || 0)) { row.packageId = record.packageId; row.packageIdAt = createdAt; }
   if (record.buildNumber && createdAt >= (row.buildNumberAt || 0)) { row.buildNumber = record.buildNumber; row.buildNumberAt = createdAt; }
   if (record.channel && createdAt >= (row.channelAt || 0)) { row.channel = record.channel; row.channelAt = createdAt; }
+  // 能力位只看「有没有任何一条记录声明过」：只升不降，不被后配的老记录冲掉。
+  if (record.mirrorEnv === true) { row.mirrorEnv = true; row.mirrorEnvAt = Math.max(row.mirrorEnvAt || 0, createdAt); }
   const seenAt = Number(record.lastSeenAt) || 0;
   if (seenAt >= row.lastSeenFrom) {
     row.lastSeenFrom = seenAt;
@@ -742,7 +750,7 @@ function activeOut(rows) {
   }
   const out = [];
   for (const row of rows.values()) {
-    const { modelAt, nameAt, platformAt, osVersionAt, appVersionAt, packageIdAt, buildNumberAt, channelAt, lastSeenFrom, permissionsAt, ...rest } = row;
+    const { modelAt, nameAt, platformAt, osVersionAt, appVersionAt, packageIdAt, buildNumberAt, channelAt, mirrorEnvAt, lastSeenFrom, permissionsAt, ...rest } = row;
     out.push(rest);
   }
   // 最近连着的排前面；从没连过的按绑定时间倒序垫后。
@@ -754,7 +762,7 @@ function historyOut(rows, living) {
   const out = [];
   for (const [key, row] of rows) {
     if (living.has(key)) continue;
-    const { modelAt, nameAt, platformAt, osVersionAt, appVersionAt, lastSeenFrom, ...rest } = row;
+    const { modelAt, nameAt, platformAt, osVersionAt, appVersionAt, mirrorEnvAt, lastSeenFrom, ...rest } = row;
     out.push(rest);
   }
   // 最近的结局排前面；同一刻按绑定时间倒序，同一台重配过几次的那条不至于跑到后面。

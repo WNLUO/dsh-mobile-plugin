@@ -1,3 +1,4 @@
+// 2026-12-08：在线推送出口可能先过封清单封装，仍须先推后广播。
 // 2026-12-04：陈旧清除纳入整个「未推送」家族，并钉住真推送成功闸门与真失败保留。
 // 清单独立推进后仍保持记账、离线短路与推送成功再广播的约束。
 // Source-contract tests for mirror push accounting and failure outcomes.
@@ -190,7 +191,8 @@ test('后台队列 tick 在「隧道未连接且没人在听变更信号」时�
   assert.equal((body.match(/announceSessionsRevision\(/g) || []).length, 1, '后台轮次只有离线分支可直接广播')
   const wrapper = SOURCE.indexOf('const pushMirrorPayload =')
   const sendBody = SOURCE.slice(wrapper, SOURCE.indexOf('\n  }', wrapper))
-  const send = sendBody.indexOf('await getSidecar().pushSync(payload)')
+  // 2026-12-08：出口可能先把 payload 过一遍 sealMirrorPayload，匹配调用本身即可。
+  const send = sendBody.search(/await getSidecar\(\)\.pushSync\(/)
   const announce = sendBody.lastIndexOf('announceSessionsRevision(')
   assert.ok(send !== -1 && announce > send, '在线路径必须先推镜像、后广播信号')
 })

@@ -1,3 +1,4 @@
+// 2026-12-08：配对按 state.pairingTier 发权限位（缺省全权）。
 // 2026-11-30：需求变为不接老配对——无 proto 的六位码入口不再受理，断言按新口径收紧。
 // 验证真实配对成功时间、配对凭据与独立 IPv6 候选契约。
 'use strict'
@@ -74,12 +75,12 @@ function fakeReq(payload, ip = '10.0.0.1') {
   return req
 }
 
-function makeHandler({ policy = 'code', lanEnabled = false, lan = [], v6 = [] } = {}) {
+function makeHandler({ policy = 'code', lanEnabled = false, lan = [], v6 = [], tier } = {}) {
   const issued = []
-  const state = { instanceId: INSTANCE, pairingCode: CODE, pairingTicket: TICKET, lanSecret: SECRET, pairingPolicy: policy, lanEnabled }
+  const state = { instanceId: INSTANCE, pairingCode: CODE, pairingTicket: TICKET, lanSecret: SECRET, pairingPolicy: policy, lanEnabled, ...(tier ? { pairingTier: tier } : {}) }
   const credentials = {
-    issue(instanceId, device, token) {
-      issued.push({ instanceId, device })
+    issue(instanceId, device, token, ttl, extra) {
+      issued.push({ instanceId, device, extra })
       return { deviceId: device.deviceId || 'dev-1', credential: 'dshc_test', expiresAt: 1 }
     },
   }
@@ -125,7 +126,17 @@ test('带票据的二维码配对成功时签发 token 与设备凭据', async (
   assert.equal(body.deviceId, 'dev-1')
   assert.equal(issued.length, 1, '凭据库应当被调用一次')
   assert.equal(issued[0].instanceId, INSTANCE)
+  assert.equal(issued[0].extra.permissions.length, 3 + 7, '没设档位时按完整档（全权）签发，老用户行为不变')
 })
+
+test('配对按 state.pairingTier 发权限位：只读档配出来的就是只读', async () => {
+  resetPairLocks()
+  const { handler, issued } = makeHandler({ tier: 'readonly' })
+  const res = fakeRes()
+  await handler(fakeReq(sealedBody({ deviceId: 'dev-readonly' })), res)
+  assert.equal(res.status, 200)
+  assert.deepEqual(issued[0].extra.permissions.sort(), ['files.read', 'view'].sort())
+});
 
 test('配对响应带回宿主的直连候选（手输公网地址时手机靠它回家）', async () => {
   resetPairLocks()

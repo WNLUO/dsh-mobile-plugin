@@ -1,3 +1,4 @@
+// 2026-12-08：补「中转代签已收口」与 pairConfirm 帧不含 token 的契约。
 // 2026-11-24：配对被拒要分得清「暂时没答上」和「真被策略拒」，别让内部抖动冒充「电脑拒绝新设备」。
 'use strict';
 
@@ -83,4 +84,27 @@ test('兜底撞上「浏览器访问被禁」时换成可区分结果，不冒�
   assert.match(body, /res\.writeHead\(503/, '不再是冒充策略拒绝的 403');
   const mutated = body.replace("code: 'approval-unavailable'", "code: 'rejected'");
   assert.doesNotMatch(mutated, /code: 'approval-unavailable'/, '抹掉可区分原因后这条守卫必须转红');
+});
+
+test('中转代签已收口：pairConfirm 不带 token，局域网那条也不再签 HMAC', () => {
+  const worker = read('lib', 'sidecar-facade-worker.cjs');
+  const tunnel = read('lib', 'relay', 'tunnel.js');
+  const proxy = read('lib', 'relay', 'lan-proxy.js');
+  // 中转 pairRequest 这条只剩决策 + 审计：不再用 lanSecret 签一年期通行证。
+  assert.doesNotMatch(worker, /sendPairConfirm\([\s\S]{0,200}signLanToken/, 'pairConfirm 不许再带签名 token');
+  assert.match(worker, /legacy-pair-issue/, '命中这条路径要留结构化审计日志');
+  assert.doesNotMatch(tunnel, /approved && token \? \{ token \}/, 'pairConfirm 帧里不再有 token 字段');
+  // 局域网那条返回的 token 本来就没人用；凭据走 issueCredential 返回的每设备凭据。
+  assert.doesNotMatch(proxy, /\.then\(\(\{ approved, token, platform \}\)/, 'onApprove 不再声明没人用的 token');
+  assert.doesNotMatch(proxy, /token: result\.approved \? .*signLanToken/, '局域网配对不再另签 HMAC');
+});
+
+test('pairConfirm 帧实参：只有 requestId / approved / hostPlatform，token 一格不存在', () => {
+  const { RelayTunnel } = require('../lib/relay/tunnel.js');
+  const frames = [];
+  const tunnel = Object.create(RelayTunnel.prototype);
+  tunnel.sendJson = (type, id, payload) => { frames.push({ type, id, payload }); return true; };
+  tunnel.sendPairConfirm('req-1', true, 'darwin');
+  assert.deepEqual(frames[0].payload, { requestId: 'req-1', approved: true, hostPlatform: 'darwin' });
+  assert.equal('token' in frames[0].payload, false);
 });

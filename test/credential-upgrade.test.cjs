@@ -1,3 +1,4 @@
+// 2026-12-08：旧协议记录不再回明文，改为 401 credential-unknown。
 'use strict';
 
 /**
@@ -157,13 +158,12 @@ test('明文请求（req.body 没被预解）：从流里读出密钥，照样�
   assert.equal(store.lookup(res.body.deviceCredential).deviceKey, phoneKey);
 });
 
-test('手机没带密钥：不升级，也不写任何记录', async () => {
+test('旧协议记录没带密钥：不再回明文，401 credential-unknown', async () => {
   const store = fakeStore();
   const res = await upgrade(reqWith('old-hmac-token', { device: { deviceId: 'dev-1' } }), store);
 
-  assert.equal(res.status, 200);
-  assert.equal(res.body.upgraded, false);
-  assert.equal(res.body.proto, 1, '没拿到密钥就别把会话标成加密');
+  assert.equal(res.status, 401);
+  assert.equal(res.body.error.code, 'credential-unknown');
   assert.equal(store.records.length, 0, '不许替手机生成一把它永远不会知道的钥匙');
 });
 
