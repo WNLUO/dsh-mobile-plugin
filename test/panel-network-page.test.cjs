@@ -1,3 +1,4 @@
+// 2026-12-07：未连接也要能看到并点「重置本机设置」——登录走不通时的兜底入口，不再只挂在已连接分支。
 // 2026-11-30 需求变更：ZeroNews 改原地一键接入，旧配置页 / 国内列表页 / AuthToken 兜底撤掉，相关断言随之收窄。
 // 2026-11-28 需求变更：「去订阅」改跳 ZeroNews 用户中心，不再去官网定价页；旧断言随之收窄。
 // 2026-11-28 需求变更：网络配置首页改两张大入口卡，点进去展开对应区域、顶部可返回。
@@ -341,7 +342,7 @@ test('服务商面板未接入时给「登录」按钮，原地一键接入，�
   assert.match(panels, /zeroNewsConnect\(\)/, '登录成功后自动连接');
   const chinaPart = panels.slice(panels.indexOf('function ChinaProviderPanel'), panels.indexOf('function GlobalProviderPanel'));
   assert.match(chinaPart, /const loginLabel = stage === 'preparing'[\s\S]*t\('panel\.providerRegion\.login'\)/, '未接入时按钮文案走登录，接入各阶段写在按钮里');
-  assert.match(chinaPart, /connected \? \([\s\S]*\) : \([\s\S]*loginLabel/, '登录按钮在「未接入」分支，已接入仍是停止/重置');
+  assert.match(chinaPart, /connected \? \([\s\S]*\) : \([\s\S]*loginLabel/, '登录按钮在「未接入」分支');
   assert.ok(!chinaPart.includes('onOpenProvider'), '国内面板不再接服务商跳转回调');
   const consoleSrc = read('React', 'src', 'Console.tsx');
   assert.ok(!consoleSrc.includes('ZeroNewsPage') && !consoleSrc.includes('ChinaLinesPage'), '控制台不再挂这两个旧页');
@@ -349,6 +350,28 @@ test('服务商面板未接入时给「登录」按钮，原地一键接入，�
 
   const dict = read('React', 'src', 'lib', 'i18n', 'messages', 'provider-region.ts');
   assert.equal((dict.match(/'panel\.providerRegion\.login':/g) || []).length, 11, '登录文案十一门齐全');
+});
+
+test('未连接也能看到并点「重置本机设置」：登录是常规路径，重置是兜底', () => {
+  // 2026-12-07 用户反馈：云端删了客户端 / 本机身份坏了时，面板只在「已连接」显示重置，
+  // 未连接只剩「登录」，用户只能去命令行绕。重置入口必须任何状态都在。
+  const panels = read('React', 'src', 'components', 'ProviderRegionPanel.tsx');
+  const chinaPart = panels.slice(panels.indexOf('function ChinaProviderPanel'), panels.indexOf('function GlobalProviderPanel'));
+  const actions = chinaPart.slice(chinaPart.indexOf('items-center justify-end gap-2 border-t'));
+  assert.match(actions, /connected \? \([\s\S]*\) : \([\s\S]*loginLabel/, '已连接给停止连接，未连接给登录');
+  // 登录 / 停止在条件分支里，重置接在分支之后：任何状态都渲染，且排在次要位置。
+  const branchEnd = actions.indexOf('\n          )}\n', actions.indexOf('loginLabel'));
+  const resetAt = actions.indexOf('onClick={() => void reset()}');
+  assert.ok(branchEnd > 0, '能定位到登录 / 停止分支的结尾');
+  assert.ok(resetAt > branchEnd, '重置按钮在条件分支之外，未连接 / 出错 / 未登录都显示');
+  const resetButton = actions.slice(actions.lastIndexOf('<Button', resetAt), actions.indexOf('</Button>', resetAt));
+  assert.match(resetButton, /disabled=\{busy\}/, '只在清理进行中禁用，不按连接状态禁用');
+  assert.ok(!resetButton.includes("stage !== 'idle'"), '接入流程进行中也允许重置');
+  assert.match(actions.slice(resetAt), /t\('panel\.providerRegion\.resetLocal'\)/, '文案沿用「重置本机设置」');
+  assert.match(chinaPart, /async function reset\(\)[\s\S]*?zeroNewsPurge\(\)/, '点击走的仍是同一个重置动作');
+  assert.match(chinaPart, /window\.confirm\(t\('panel\.zeronews\.purgeConfirm'\)\)/, '重置前二次确认不变');
+  const dict = read('React', 'src', 'lib', 'i18n', 'messages', 'provider-region.ts');
+  assert.equal((dict.match(/'panel\.providerRegion\.resetLocal':/g) || []).length, 11, '重置文案十一门齐全');
 });
 
 test('服务商线路标题带推荐语：推荐都用、按需选套餐、免费档可作备用避免失联，十一门齐全', () => {

@@ -1,3 +1,4 @@
+// 2026-12-07：重置本机设置任何状态都留着——客户端坏了 / 云端删了客户端时登录可能走不通，它是兜底。
 // 2026-11-30：首页「登录」改成胶囊按钮，原地走一键接入，安装 / 等待确认 / 连接三个阶段都写在按钮里。
 // 2026-11-30：国际（Cloudflare）面板补「我的账号」入口，点进命名隧道配置页（此前首页无入口可达）。
 // 2026-11-28：需求变更——「去订阅」改跳 ZeroNews 用户中心，不再去官网定价页。
@@ -11,8 +12,10 @@
  * ③ 四个关键指标（带宽 / 设备 / 在线 / 并发，不带「使用情况」标题，里面并不全是用量）；
  * ④ 三档套餐对照（当前档高亮，非当前档可点进用户中心订阅）。操作按钮放在同一张卡里：
  * 未接入时给一颗胶囊「登录」，点了原地走一键接入（装客户端 → 打开浏览器确认 → 建隧道），
- * 每一步的状态直接写在这颗按钮里，不再跳配置页；已接入后是「停止连接」与「重置本机设置」两颗
- * （重置是破坏性动作、带二次确认）；不再单列「打开控制台」——想看用量 / 升级都在套餐入口里完成。
+ * 每一步的状态直接写在这颗按钮里，不再跳配置页；已接入后是「停止连接」与「重置本机设置」两颗。
+ * 「重置本机设置」不跟状态走：无论已连接、未连接、出错还是没登录都显示（重置是破坏性动作、带
+ * 二次确认），客户端坏了或云端删了客户端时登录可能走不通，它是留在界面上的兜底入口；
+ * 不再单列「打开控制台」——想看用量 / 升级都在套餐入口里完成。
  *
  * 数据分两类绝不混：设备数 / 在线数 / 套餐名 / 地址 / 本月流量来自宿主账号快照与 status，是真实事实；
  * 套餐权益是公开固定信息，写死在下方一处常量表，只按精确识别到的套餐显示，认不出不显示。
@@ -359,6 +362,8 @@ function ChinaProviderPanel({ status, onChanged }: {
   /** 重置：破坏性动作，二次确认后清本机登录 / 配置 / 缓存，再让外层刷新 status。 */
   async function reset() {
     if (busy || !window.confirm(t('panel.zeronews.purgeConfirm'))) return
+    // 未连接时也可能正卡在接入流程里，先把流程收回 idle，别让等待轮询在清理后又把客户端拉起来。
+    setStage('idle')
     setBusy(true)
     setNote('')
     try {
@@ -417,14 +422,9 @@ function ChinaProviderPanel({ status, onChanged }: {
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-muted pt-3">
           {connected ? (
-            <>
-              <Button variant="ghost" size="sm" disabled={busy} onClick={() => void disconnect()}>
-                {t('panel.providerRegion.stopConnection')}
-              </Button>
-              <Button variant="ghost" size="sm" disabled={busy} onClick={() => void reset()}>
-                {t('panel.providerRegion.resetLocal')}
-              </Button>
-            </>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => void disconnect()}>
+              {t('panel.providerRegion.stopConnection')}
+            </Button>
           ) : (
             <Button
               variant="primary"
@@ -437,6 +437,10 @@ function ChinaProviderPanel({ status, onChanged }: {
               {loginLabel}
             </Button>
           )}
+          {/* 重置是兜底入口：登录走不通时（客户端坏了 / 云端删了客户端）仍要从这里清本机身份。 */}
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => void reset()}>
+            {t('panel.providerRegion.resetLocal')}
+          </Button>
         </div>
       </div>
     </Card>

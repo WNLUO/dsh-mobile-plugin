@@ -520,6 +520,73 @@ test('变异：同会话正文忙时跳过清单tick会被同一projection断言
   await assert.rejects(() => assertEventBeforeBody(create), { code: 'ERR_ASSERTION' });
 });
 
+/**
+ * 宿主清单请求的期限：把 15 秒换成 30ms 跑真实现（不真等 15 秒），
+ * noDeadline 用来做变异 —— 去掉 Promise.race 后，卡住的宿主 RPC 应该把同一条断言跑红。
+ */
+function pusherWithHostDeadline(timeoutMs) {
+  const filename = path.join(PLUGIN_ROOT, 'lib', 'mirror', 'pusher.cjs');
+  let source = fs.readFileSync(filename, 'utf8');
+  assert.equal(source.split('const HOST_LIST_BUILD_TIMEOUT_MS = 15_000;').length, 2, '期限常量必须唯一');
+  source = source.replace('const HOST_LIST_BUILD_TIMEOUT_MS = 15_000;', `const HOST_LIST_BUILD_TIMEOUT_MS = ${timeoutMs};`);
+  const instance = new Module(filename, module);
+  instance.filename = filename;
+  instance.paths = module.paths;
+  instance._compile(source, filename);
+  return instance.exports.createMirrorPusher;
+}
+
+async function assertHostStallRecovers(create) {
+  await withPusher(async ({ h, pushed, state }) => {
+    const original = mobileSessions.buildSessionsResponse;
+    const stuck = gate();
+    let builds = 0;
+    mobileSessions.buildSessionsResponse = async (...args) => {
+      builds += 1;
+      await stuck.pending;
+      return original(...args);
+    };
+    try {
+      // 启动时 pushMirror() 已跑过首轮、缓存是新的；按现有测试的手法把时钟推过兜底窗，
+      // 这一 tick 才会真去问宿主。
+      await withClockOffset(10_200, async () => { h.tick(); await flush(); });
+      assert.equal(builds, 1, '这一 tick 必须真的挂住宿主清单');
+      // 期限之后队列要自己收口：底层还挂着，但忙标志已释放，下一 tick 能再问一次宿主。
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      await withClockOffset(10_200, async () => { h.tick(); await flush(); });
+      assert.ok(builds >= 2, '宿主卡住后下一 tick 必须重新去问，不能被上一发的忙标志永久挡住');
+      stuck.release();
+      state.items = [...state.items, mkItem({ sessionId: 'after-stall', title: '卡过之后新增', running: true, updatedAt: Date.now() })];
+      await withClockOffset(10_200, async () => { h.tick(); await flush(24); });
+      assert.ok(pushed.at(-1)?.sessions.items.some(row => row.sessionId === 'after-stall'), '恢复后新增的会话必须推上去');
+    } finally {
+      stuck.release();
+      mobileSessions.buildSessionsResponse = original;
+      await flush();
+    }
+  }, { createMirrorPusher: create });
+}
+
+test('宿主清单卡住时后台队列在期限后收口，下一 tick 继续推送', async () => {
+  await assertHostStallRecovers(pusherWithHostDeadline(30));
+});
+
+test('变异：去掉宿主清单期限会被同一恢复断言拒绝', async () => {
+  // 10 分钟等于事实上没有期限：同一条挂住的宿主请求会让下一 tick 始终进不去，断言必红。
+  await assert.rejects(() => assertHostStallRecovers(pusherWithHostDeadline(600_000)), { code: 'ERR_ASSERTION' });
+});
+
+test('宿主会话清单与三处工作区请求都套了期限', () => {
+  const src = fs.readFileSync(path.join(PLUGIN_ROOT, 'lib', 'mirror', 'pusher.cjs'), 'utf8');
+  assert.ok(/const HOST_LIST_BUILD_TIMEOUT_MS = 15_000;/.test(src), '缺少宿主清单期限常量');
+  assert.ok(/const task = withinHostListDeadline\(\s*sessions\.buildSessionsResponse/.test(src), '会话清单没套期限');
+  assert.equal(
+    (src.match(/withinHostListDeadline\(workspaces\.buildWorkspacesBody\(ctx\)/g) || []).length,
+    3,
+    '三处工作区请求（两条立即推送 + 兜底加载）都要套期限',
+  );
+});
+
 test('轮转间隔必须明显小于 sidecar 镜像快照的 TTL，且不能压到等于没节流', () => {
   const pusherSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'lib', 'mirror', 'pusher.cjs'), 'utf8');
   const raw = (pusherSrc.match(/const BG_COLD_ROTATE_MIN_INTERVAL_MS = ([\d_]+)/) || [])[1];

@@ -1,3 +1,4 @@
+// 2026-12-07：客户端没在跑时彻底清理仍要成功、不因「没进程可停」抛错（未连接也能重置本机设置）。
 // 2026-12-07：落盘身份两格都空时接管本机客户端，即使没拿到地址也要把身份 + 绑定标记补落盘（notify:false）。
 // 2026-12-07：线路观察器随连接起停的守卫（连上才轮询、停用/断开/卸载即停、只写地址、不叠加定时器）。
 // 2026-12-07：面板断开要把 attach 来的客户端交给官方 shutdown 停掉（kill 碰不到外部进程）。
@@ -161,6 +162,31 @@ test('彻底清理：停进程、跑 reset、三格状态一次清掉（与断�
       && p.zeroNewsClientId === '' && p.zeroNewsNode === ''),
     '地址、开关、已绑定标记、客户端身份一次清掉',
   );
+  env.cleanup();
+});
+
+test('客户端没在跑时彻底清理照样成功，不因「没进程可停」报错', async () => {
+  // 2026-12-07：未连接状态也能点重置，purge 不能依赖客户端正在运行。
+  let spawned = 0;
+  const runner = createZeroNewsRunner({
+    ensure: async () => ({ ok: true, path: '/x' }),
+    spawnImpl: () => { spawned += 1; throw new Error('清理不该拉起客户端'); },
+    runImpl: async () => { throw new Error('清理不该跑客户端命令'); },
+    fetchImpl: async () => { throw new Error('清理不该发网络请求'); },
+  });
+  let purged = 0;
+  const env = mountWith(runner, {
+    state: { zeroNewsEnabled: false },
+    purgeLocal: async () => {
+      purged += 1;
+      return { ok: true, reset: { attempted: true, ok: true, error: '' }, cacheRemoved: true, error: '' };
+    },
+  });
+  const result = await env.facade.purge();
+  assert.equal(result.ok, true, '没在跑也要成功，不能抛');
+  assert.equal(result.stopped.phase, 'off');
+  assert.equal(purged, 1, '没在跑也照样跑 reset 与清缓存');
+  assert.equal(spawned, 0, '清理不会顺手把客户端拉起来');
   env.cleanup();
 });
 
