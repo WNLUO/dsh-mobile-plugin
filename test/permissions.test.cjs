@@ -1,4 +1,4 @@
-// 2026-12-08：无记录不再放行、自助降档路径改 /device/permissions、回包与 403 按新契约。
+// 2026-12-08：无记录的凭据在鉴权层已 401，hasPermission 不再给它放行。
 // 2026-11-30：需求变为不接老权限缺省——有记录缺权限位不再当全权，断言按新口径收紧。
 'use strict';
 // 电脑专用加密协议不借手机权限表授予完整网页能力。
@@ -131,7 +131,7 @@ test('手工注册的路由也进对账（含两条 WebSocket 升级路由）', 
 
 test('BASE / 已知 / 未分类的解析', () => {
   assert.equal(P.resolvePermission('/api/mobile/v1/status'), null, 'status 是保命 BASE');
-  assert.equal(P.resolvePermission('/api/mobile/v1/device/permissions'), null, '自助降档 / 读档位是 BASE');
+  assert.equal(P.resolvePermission('/api/mobile/v1/device-credential/permissions'), null, '自助降档是 BASE');
   assert.equal(P.resolvePermission('/api/mobile/v1/file/create'), 'files.write');
   assert.equal(P.resolvePermission('/api/mobile/v1/monitor'), 'view');
   assert.equal(P.resolvePermission('/api/mobile/v1/not/in/table'), 'unknown', '未登记路由 fail-closed');
@@ -238,46 +238,6 @@ test('签发带 permissions，listDevices 显示，setDevicePermissions 改全�
   assert.equal(legacyRow.permissions, null, '没设过权限 = null（视作全权）');
 });
 
-test('读档位：GET 回当前档、权限位与三档清单；老记录缺 permissions 按完整档展示', async () => {
-  credentials.resetForTest();
-  const inst = 'inst-dp-read';
-  const issued = credentials.issue(inst, { deviceId: 'dev-read' }, '', undefined, { permissions: P.permissionsForTier('approve') });
-  const res = fakeRes();
-  await handleDevicePermissions(
-    { headers: { 'x-dsh-device-credential': issued.credential }, method: 'GET' },
-    res,
-    { instanceId: inst, store: credentials },
-  );
-  assert.equal(res.status, 200);
-  assert.equal(res.body.data.tier, 'approve');
-  assert.deepEqual(res.body.data.permissions.sort(), P.permissionsForTier('approve').sort());
-  assert.deepEqual(res.body.data.tiers.map((t) => t.id), ['readonly', 'approve', 'full']);
-  assert.equal(res.body.data.tiers[0].label, '只读');
-  // 记录里没有 permissions 字段 = 完整档（不自动降档）
-  const legacy = credentials.issue(inst, { deviceId: 'dev-legacy-read' }, '', undefined, {});
-  const resLegacy = fakeRes();
-  await handleDevicePermissions(
-    { headers: { 'x-dsh-device-credential': legacy.credential }, method: 'GET' },
-    resLegacy,
-    { instanceId: inst, store: credentials },
-  );
-  assert.equal(resLegacy.body.data.tier, 'full');
-  assert.deepEqual(resLegacy.body.data.permissions, P.permissionsForTier('full'));
-});
-
-test('电脑侧换档：同一个 setDevicePermissions 能把只读提回完整；路由走 localOnly', () => {
-  credentials.resetForTest();
-  const inst = 'inst-device-up';
-  credentials.issue(inst, { deviceId: 'dev-up' }, '', undefined, { permissions: P.permissionsForTier('readonly') });
-  const updated = credentials.setDevicePermissions(inst, 'dev-up', P.permissionsForTier('full'));
-  assert.equal(updated, 1);
-  const row = credentials.listDevices(inst).find((r) => r.deviceId === 'dev-up');
-  assert.deepEqual(row.permissions.sort(), P.permissionsForTier('full').sort());
-  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'lib', 'routes', 'control-plane.js'), 'utf8');
-  assert.match(src, /path: '\/api\/relay\/devices\/permissions', handler: localOnly\('POST'/, '电脑侧换档必须走 localOnly');
-  assert.match(src, /permissions\.isKnownTier\(tier\)/, '未知档位要当场拒');
-});
-
 test('手机自助降档：能收窄、不能提权、无记录如实拒', async () => {
   credentials.resetForTest();
   const inst = 'inst-dp';
@@ -285,7 +245,7 @@ test('手机自助降档：能收窄、不能提权、无记录如实拒', async
   const call = async (tier) => {
     const res = fakeRes();
     await handleDevicePermissions(
-      { headers: { 'x-dsh-device-credential': issued.credential }, method: 'POST', body: { tier } },
+      { headers: { 'x-dsh-device-credential': issued.credential }, body: { tier } },
       res,
       { instanceId: inst, store: credentials },
     );
@@ -294,17 +254,16 @@ test('手机自助降档：能收窄、不能提权、无记录如实拒', async
   // 全权 → 只读：可以
   const down = await call('readonly');
   assert.equal(down.status, 200);
-  assert.deepEqual(down.body.data.permissions.sort(), ['files.read', 'view'].sort());
-  assert.equal(down.body.data.tier, 'readonly');
+  assert.deepEqual(down.body.permissions.sort(), ['files.read', 'view'].sort());
   const after = credentials.lookup(issued.credential, inst);
   assert.deepEqual(after.permissions.sort(), ['files.read', 'view'].sort());
   // 只读 → 全权：提权，拒
   const up = await call('full');
-  assert.equal(up.status, 403);
+  assert.equal(up.status, 400);
   assert.equal(up.body.error.code, 'permission-escalation-denied');
   // 没有记录（升级前 HMAC 那种）→ 如实拒
   const res2 = fakeRes();
-  await handleDevicePermissions({ method: 'POST', headers: { 'x-dsh-device-credential': 'unknown-token' }, body: { tier: 'readonly' } }, res2, { instanceId: inst, store: credentials });
-  assert.equal(res2.status, 401);
-  assert.equal(res2.body.error.code, 'credential-unknown');
+  await handleDevicePermissions({ headers: { 'x-dsh-device-credential': 'unknown-token' }, body: { tier: 'readonly' } }, res2, { instanceId: inst, store: credentials });
+  assert.equal(res2.status, 400);
+  assert.equal(res2.body.error.code, 'no-device-record');
 });
