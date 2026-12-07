@@ -1,6 +1,7 @@
 // Cloudflare 命名隧道核心守卫：两种凭证模式、凭据隔离、API 路径约束、runner 不泄 token。
 // 不真起进程、不联网：fetch/spawn/二进制都注入假体。
 // 另钉两件事：tunnel 层 flag 必须在 run 子命令之前；退出/Usage 错误要进 error 且 token 脱敏。
+// 2026-12-07：新增命名隧道 EFTYPE spawn 错误必须说成人话的断言。
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -238,6 +239,25 @@ test('runner：命名隧道不传 --url，token 在 --token 参数，日志里�
   assert.match(st.error, /something \[redacted\] leaked/, '原有 ERR 日志捕获路径不能被替换掉');
   assert.ok(!JSON.stringify(st).includes('SUPER_SECRET_TOKEN'));
   assert.equal(st.localPort, 51887);
+  runner.dispose();
+});
+
+test('runner：spawn EFTYPE 说成人话，不给原始 errno', async () => {
+  const children = [];
+  const runner = createNamedRunner({
+    tokenOf: () => 'TOKEN',
+    hostnameOf: () => 't.example.com',
+    portOf: () => 51887,
+    ensureBin: async () => ({ path: '/bin/cloudflared', version: null, source: 'cache' }),
+    spawnImpl: () => { const child = fakeChild(); children.push(child); return child; },
+    ipVersionPolicy: () => 'auto',
+  });
+  await runner.start();
+  children[0].emit('error', Object.assign(new Error('spawn EFTYPE'), { code: 'EFTYPE' }));
+  const st = runner.status();
+  assert.match(st.error, /系统版本|架构/, '要点明是系统版本或架构不支持');
+  assert.match(st.error, /Win10/, '要给「Win10+ 才能跑」这种能照着判断的例子');
+  assert.doesNotMatch(st.error, /^启动 cloudflared 失败：spawn EFTYPE$/, '不能只剩原始报错');
   runner.dispose();
 });
 

@@ -2,6 +2,7 @@
 // 钉住进程消失的清理契约：exit 单独到也清状态撤地址重连，exit+close 幂等，spawn error 后能重新起进程。
 // 反馈 2348：快隧道必须带独立空 --config，隔离用户本机 /etc/cloudflared/config.yml 的 ingress。
 // 反馈 2725：回打超时后日志归于安静也要按退避重探，探通才写回地址；停掉/换代不再重探。
+// 2026-12-07：钉住已发布地址连败撤址重建、重探用尽兜底自愈，以及 EFTYPE 的人话提示。
 'use strict';
 
 /**
@@ -294,6 +295,20 @@ test('spawn error 后清掉僵住的 child，再 start 能起新进程', async (
   const st = await runner.start();
   assert.equal(children.length, 2, '再次 start 真的起了新进程');
   assert.equal(st.pid, 4242);
+  await runner.stop();
+});
+
+test('spawn EFTYPE：旧系统不支持二进制格式要说成人话，不给原始 errno', async () => {
+  const gone = [];
+  const { runner, children } = harness({ port: 18789, onAddressGone: () => gone.push(1) });
+  await runner.start();
+  children[0].stderr.emit('data', `${BANNER}\n${REGISTERED}\n`);
+  children[0].emit('error', Object.assign(new Error('spawn EFTYPE'), { code: 'EFTYPE' }));
+  const failed = runner.status();
+  assert.match(failed.error, /系统版本|架构/, '要点明是系统版本或架构不支持');
+  assert.match(failed.error, /Win10/, '要给「Win10+ 才能跑」这种能照着判断的例子');
+  assert.doesNotMatch(failed.error, /^启动 cloudflared 失败：spawn EFTYPE$/, '不能只剩原始报错');
+  assert.deepEqual(gone, [1], 'EFTYPE 同样要撤回上报过的地址');
   await runner.stop();
 });
 
@@ -662,7 +677,9 @@ test('回打超时后日志归于安静也按退避重探，探通才写回地�
   await clock.tick();
   assert.equal(probeCalls, 3);
   assert.deepEqual(published, [TUNNEL_URL], '探通后照常写回地址');
-  assert.equal(clock.timers.size, 0, '写回后不再重探');
+  // 需求变更（已发布地址变死仍继续下发）：写回后要留一条低频巡检，不再是不重探。
+  assert.equal(clock.timers.size, 1, '写回后排低频巡检，确认地址还活着');
+  assert.equal([...clock.timers.values()][0].ms, 30_000, '巡检间隔固定在 30s');
   await runner.stop();
 });
 
@@ -713,5 +730,89 @@ test('换代和进程退出都清掉重探定时器，旧代不再回打或写�
   await clock.tick();
   assert.equal(probeCalls, 2, '进程没了不再回打');
   assert.deepEqual(published, []);
+  await runner.stop();
+});
+
+test('已发布地址变死：低频巡检连续失败才撤址重建，单次抖动不撤', async () => {
+  const clock = retryClock();
+  const options = {
+    probeTimerImpl: clock.setTimerImpl,
+    clearProbeTimerImpl: clock.clearTimerImpl,
+    setTimerImpl: clock.setTimerImpl,
+    clearTimerImpl: clock.clearTimerImpl,
+    connectTimerImpl: () => 111,
+    clearConnectTimerImpl: () => {},
+  };
+  let probeOk = true;
+  let probeCalls = 0;
+  const published = [];
+  const gone = [];
+  const { runner, children } = harness({
+    clock: options,
+    probeAddress: () => { probeCalls += 1; return probeOk; },
+    onAddress: (value, isCurrent) => { if (isCurrent()) published.push(value); },
+    onAddressGone: () => gone.push(1),
+  });
+  await runner.start();
+  children[0].stderr.emit('data', `${BANNER}\n${REGISTERED}\n`);
+  assert.deepEqual(published, [TUNNEL_URL], '前提：地址已写进状态');
+  assert.equal(runner.status().running, true);
+  assert.equal(clock.timers.size, 1, '发布后要排低频巡检');
+  assert.equal([...clock.timers.values()][0].ms, 30_000, '巡检低频，不跟着日志走');
+
+  // 地址已经死了，但 ha_connections=1 时没有掉线日志：只靠巡检发现。
+  probeOk = false;
+  await clock.tick();
+  assert.equal(probeCalls, 2, '巡检多打一次');
+  assert.deepEqual(gone, [], '一次失败是抖动，不能撤地址');
+  assert.equal(runner.status().running, true, '单次失败不翻状态');
+  await clock.tick();
+  assert.deepEqual(gone, [], '两次失败仍不撤');
+  assert.equal(runner.status().running, true);
+  await clock.tick();
+  assert.deepEqual(gone, [1], '连续三次回打不通才撤地址');
+  assert.equal(runner.status().running, false, '地址判死就不能再报运行中');
+  assert.match(runner.status().error, /重建隧道/, '状态要说清为什么在重建');
+  assert.equal(runner.status().retrying, true, '撤址后走既有退避重连');
+  assert.equal(clock.timers.size, 1, '退避重连定时器已排上');
+
+  await clock.tick();
+  assert.equal(children.length, 2, '退避到点真起了新隧道');
+  probeOk = true;
+  children.at(-1).stderr.emit('data', `${BANNER}\n${REGISTERED}\n`);
+  assert.deepEqual(published, [TUNNEL_URL, TUNNEL_URL], '新隧道恢复后把地址写回去');
+  assert.equal(runner.status().running, true);
+  await runner.stop();
+});
+
+test('重探次数用尽仍注册着：保留低频兜底回打，网络恢复后自愈写回地址', async () => {
+  const { clock, options } = probeClock();
+  let probeOk = false;
+  let probeCalls = 0;
+  const published = [];
+  const { runner, children } = harness({
+    clock: options,
+    probeAddress: () => { probeCalls += 1; return probeOk; },
+    onAddress: (value, isCurrent) => { if (isCurrent()) published.push(value); },
+  });
+  await runner.start();
+  children[0].stderr.emit('data', `${BANNER}\n${REGISTERED}\n`);
+  assert.equal(runner.status().running, true, '边缘一直连着');
+
+  for (let i = 0; i < 8; i += 1) {
+    assert.equal(clock.timers.size, 1, `第 ${i + 1} 次重探排着`);
+    await clock.tick();
+  }
+  assert.equal(probeCalls, 9, '首探加八次退避重探全部用尽');
+  assert.equal(clock.timers.size, 1, '次数用尽也不能停，低频兜底接着探');
+  assert.equal([...clock.timers.values()][0].ms, 30_000, '兜底固定 30s，不再加码');
+  assert.deepEqual(published, [], '一直没探通就不写地址');
+  assert.equal(runner.status().url, TUNNEL_URL, 'banner 地址还在，不是彻底没隧道');
+
+  probeOk = true;
+  await clock.tick();
+  assert.equal(probeCalls, 10);
+  assert.deepEqual(published, [TUNNEL_URL], '网络恢复后把地址写回去，自己好起来');
+  assert.equal(runner.status().running, true);
   await runner.stop();
 });

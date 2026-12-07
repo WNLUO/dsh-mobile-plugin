@@ -1,6 +1,7 @@
 // 2026-11-30：需求变为不接外部组件老形状，老 INI / 下划线字段改断言为拒绝并提示换格式。
 // FRP 真实端口等待与运行跟随、JSON 配置、有限重试及主动停止取消回归。
 // 2026-12-04：反馈 #72 —— 钉住域名型代理上报地址转 https 域名，且 TCP 线路不受影响。
+// 2026-12-07：新增 EFTYPE spawn 错误必须说成人话的断言。
 'use strict';
 
 // 2026-11-19：补一条断言——启动同步抛 UNKNOWN 时要翻译成能照着排查的提示，而不是原始 errno。
@@ -230,6 +231,24 @@ test('spawn 同步抛 UNKNOWN：换成能照着排查的话，不把原始 errno
   assert.match(st.error, /安全软件/, '要点明多半是安全软件拦截');
   assert.match(st.error, /信任名单|放行|匹配/, '要给出接下来能做的动作');
   assert.doesNotMatch(st.error, /^启动 frpc 失败：spawn UNKNOWN$/, '不该只剩原始报错');
+});
+
+test('spawn EFTYPE：旧系统不支持二进制格式要说成人话，不给原始 errno', async () => {
+  const root = tempDir();
+  const err = new Error('spawn EFTYPE');
+  err.code = 'EFTYPE';
+  const runner = createFrpcRunner({
+    root,
+    portOf: () => 49906,
+    ensure: async () => ({ ok: true, path: 'C:\\Users\\x\\.dsh\\frpc\\frpc.exe' }),
+    spawnImpl: () => { throw err; },
+  });
+  runner.saveConfig(CONFIG);
+  const st = await runner.start();
+  assert.equal(st.running, false);
+  assert.match(st.error, /系统版本|架构/, '要点明是系统版本或架构不支持');
+  assert.match(st.error, /Win10/, '要给「Win10+ 才能跑」这种能照着判断的例子');
+  assert.doesNotMatch(st.error, /^启动 frpc 失败：spawn EFTYPE$/, '不能只剩原始报错');
 });
 
 test('withAdminPort 在 [[proxies]] 前补本机管理接口，已有就不动', () => {

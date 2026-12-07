@@ -1,6 +1,7 @@
 // 2026-11-30：需求变为不接外部组件老形状，助手事件缺 peerKey 丢弃、密钥不齐抛错。
 // 身份重启、空状态与单 peer 收尾的真实 IPC 守卫。
 // 2026-12-06：助手被系统安全策略拦下时 spawn 的异步 error 要记进状态并重试，不能卡在「正在启动」。
+// 2026-12-07：新增助手 EFTYPE spawn 错误必须说成人话的断言。
 'use strict';
 
 /**
@@ -170,6 +171,31 @@ test('助手被系统安全策略拦截：spawn 的异步 error 要记进状态�
   t.mock.timers.tick(1000);
   assert.equal(children.length, 2, '退避到点后要真的重新拉起');
   children[1].exitCode = 1; // 假进程不必走 close 的 3 秒强杀定时器
+  await host.close();
+});
+
+test('助手 EFTYPE：旧系统不支持二进制格式要说成人话，不给原始 errno', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const children = [];
+  const host = createTailcatHost({
+    localPort: 12345,
+    resolve: () => 'helper',
+    onEvent: () => {},
+    spawn: () => {
+      const proc = processFixture();
+      proc.pid = 4242;
+      children.push(proc);
+      return proc;
+    },
+  });
+  host.start();
+  children[0].emit('error', Object.assign(new Error('spawn EFTYPE'), { code: 'EFTYPE' }));
+  const failed = host.status();
+  assert.match(failed.error, /系统版本|架构/, '要点明是系统版本或架构不支持');
+  assert.match(failed.error, /Win10/, '要给「Win10+ 才能跑」这种能照着判断的例子');
+  assert.doesNotMatch(failed.error, /^启动助手失败：spawn EFTYPE$/, '不能只剩原始报错');
+  assert.equal(failed.running, false);
+  children[0].exitCode = 1;
   await host.close();
 });
 
