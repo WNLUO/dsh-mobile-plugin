@@ -51,9 +51,10 @@ function status() {
   };
 }
 
-test('连接诊断保留版本、域名和线路状态，只投影固定字段并脱敏错误', () => {
+test('连接诊断保留版本和线路状态，只投影固定字段并脱敏错误', () => {
   const facts = load('feedback-diagnostics').api.connectionFeedbackFacts(status());
-  assert.equal(facts.relay_host, 'relay.example.com:8443');
+  // 中转域名不再上报：自建中转的主机名属于用户自己的信息，诊断只用线路状态就够定位。
+  assert.equal(facts.relay_host, undefined, '中转主机名不进诊断');
   assert.equal(facts.tunnel_state, 'error');
   assert.equal(facts.lan_state, 'listening');
   assert.equal(facts.discovery_error, '发布超时');

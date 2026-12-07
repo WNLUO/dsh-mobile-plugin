@@ -711,9 +711,18 @@ test('语音流用显式传入的 ctx，而不是最近 HTTP 记下的那个', {
   let ws = null;
   runtime.resetForTests();
   process.env.DSH_HOME = home;
+  // 凭据只认设备库里的记录（无状态 HMAC 那条已在 2026-12-08 撤掉），所以这里签发一枚真凭据，
+  // 而不是自己拼一个令牌 —— 后者在真链路上一定会被 401。
+  const credentials = require('../dsh-mobile-credentials/lib/credentials.js');
+  const credentialsFile = path.join(home, 'relay-device-credentials.json');
+  const previousCredentialsFile = process.env.DEVICE_CREDENTIALS_FILE;
+  process.env.DEVICE_CREDENTIALS_FILE = credentialsFile;
+  let token = '';
   try {
     fs.writeFileSync(path.join(home, 'relay.json'), JSON.stringify({ instanceId, lanSecret: 'voice-ctx-secret' }));
-    const token = signLanToken('voice-ctx-secret', instanceId, 3600);
+    credentials.resetForTest();
+    token = credentials.issue(instanceId, { deviceId: 'voice-ctx-phone' }, '', undefined,
+      { permissions: require('../lib/mobile/permissions.js').permissionsForTier('full') }).credential;
 
     // App 开麦前一定会先调 capabilities：这次 HTTP 请求让运行时记下 httpCtx（兜底路径有值）。
     const res = fakeRes();
@@ -756,6 +765,8 @@ test('语音流用显式传入的 ctx，而不是最近 HTTP 记下的那个', {
     try { ws?.close(); } catch { /* 已断 */ }
     if (server) await new Promise((resolve) => server.close(resolve));
     process.env.DSH_HOME = previousHome;
+    if (previousCredentialsFile === undefined) delete process.env.DEVICE_CREDENTIALS_FILE;
+    else process.env.DEVICE_CREDENTIALS_FILE = previousCredentialsFile;
     runtime.resetForTests();
     cleanup(home);
   }

@@ -105,11 +105,14 @@ test('当前装配authorizer使仍存活的旧mux同样拒绝空权限', () => {
 });
 function assertRotatedPreviewPermission(permissionApi) {
   const { createPreviewService } = require('../lib/relay/preview.js');
-  const currentRecord = { deviceId: 'phone', instanceId: 'current', permissions: [] };
-  const credentials = { lookup(_token, instance) { return instance === 'current' ? currentRecord : null; } };
-  const service = createPreviewService({ authorized(req) { req.__dshRecord = credentials.lookup('token', 'current'); return true; },
-    protectedPorts: () => new Set(), permission: permissionApi.createUpgradePermission({ credentials,
-      instanceId: 'previous', presentedCredential: () => 'token' }) });
+  // 这枚凭据挂在旧号下，按当前号查是空的 —— 换号后「查不到记录」就是这里的现场。
+  const credentials = { lookup(_token, instance) { return instance === 'previous' ? { deviceId: 'phone', permissions: ['view'] } : null; } };
+  const service = createPreviewService({
+    // 不挂请求记录：判定只能走权限表自己查凭据那条路，正好暴露「查空怎么算」。
+    authorized() { return true; },
+    protectedPorts: () => new Set(),
+    permission: permissionApi.createUpgradePermission({ credentials, instanceId: 'current', presentedCredential: () => 'token' }),
+  });
   const writes = [];
   const socket = new EventEmitter();
   socket.write = value => { writes.push(String(value)); };
@@ -117,16 +120,18 @@ function assertRotatedPreviewPermission(permissionApi) {
   socket.destroy = () => {};
   try {
     service.handleUpgrade({ method: 'GET', url: '/api/mobile/v1/preview?port=12345', headers: {} }, socket, Buffer.alloc(0));
-    assert.match(writes[0], /403 Forbidden/, '换号后预览仍按当前空权限记录拒绝');
+    assert.match(writes[0], /403 Forbidden/, '换号后按当前号查空 → 没权限，必须拒');
   } finally { service.close(); }
 }
-test('换号后预览不把旧实例查空误判为legacy全权，变异必须拒绝', () => {
+test('换号后预览把「查不到记录」当没权限，变异成全权必须被拒', () => {
   const file = path.join(__dirname, '../lib/mobile/permissions.js');
   assertRotatedPreviewPermission(require(file));
   const source = fs.readFileSync(file, 'utf8');
-  const marker = "if (req && req.__dshRecord && typeof req.__dshRecord === 'object') return req.__dshRecord;";
-  assert.ok(source.includes(marker));
+  // 变异点：把「查不到记录 = 没权限」改回「查不到记录 = 全权」。
+  const marker = "  if (!record || typeof record !== 'object') return false;";
+  assert.ok(source.includes(marker), '无记录不放行的判据不见了');
   const loaded = { exports: {} };
-  new Function('require', 'module', 'exports', source.replace(marker, ''))(createRequire(file), loaded, loaded.exports);
+  new Function('require', 'module', 'exports', source.replace(marker, "  if (!record || typeof record !== 'object') return true;"))(createRequire(file), loaded, loaded.exports);
   assert.throws(() => assertRotatedPreviewPermission(loaded.exports), assert.AssertionError);
 });
+
