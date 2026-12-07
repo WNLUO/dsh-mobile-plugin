@@ -1,5 +1,5 @@
+// 2026-12-07：安卓新装改走分发平台的自动选版入口，不再按界面语言给两条渠道排序。
 // 2026-12-02：撤掉爱发电入口（赞助窗改放微信赞赏码图），删掉不再用的链接常量。
-// 2026-11-28：下载渠道按界面语言排序，海外界面把 GitHub 放前面。
 /**
  * 面板里指向站外的固定链接。
  *
@@ -49,8 +49,6 @@ export type DownloadChannel = {
   /** 只写「怎么来的、适合谁」，别写安装步骤——面板不是手册。这一格是字典键。 */
   hintKey: string
   url: string
-  /** 只在这条渠道明确适合某一边时填；排序把匹配的那条提前，没填的保持原顺序。 */
-  preferredRegion?: 'cn' | 'global'
 }
 
 /**
@@ -65,24 +63,26 @@ export type DownloadPlatform = 'android' | 'apple' | 'harmony'
  * 「下载 APP」弹窗里的五条渠道，按平台分三组。
  *
  * 分组不能省：安卓包装不进 iPhone，鸿蒙也不走前两家的包，先报平台再报来源才不会让人点错。
- * 组内顺序按「多数人要走的那条」排前面 —— 安卓是分发平台、苹果是 App Store，后面那条是给
- * 「想拿更早 / 更新的构建」的人的备用来源；鸿蒙目前只有邀请测试这一条。
+ * 组内顺序也不是随意的：
+ * 安卓是自动选版那条、GitHub 是手动换全语言版的备用来源；苹果是 App Store，
+ * TestFlight 给「想拿更早 / 更新的构建」的人；鸿蒙目前只有邀请测试这一条。
+ * 安卓的版本判定由分发平台按访问者 IP 做，面板不看界面语言、不猜地区。
  */
 export const DOWNLOAD_CHANNELS: { platform: DownloadPlatform; channels: DownloadChannel[] }[] = [
   {
     platform: 'android',
     channels: [
       {
-        nameKey: 'panel.links.distPlatform',
-        hintKey: 'panel.links.domesticRecommended',
-        url: 'https://app.wnluo.com/api/public/apps/14/download-latest',
-        preferredRegion: 'cn',
+        nameKey: 'panel.links.autoDownload',
+        hintKey: 'panel.links.autoRecommended',
+        // 分发平台按访问者 IP 选包：大陆与港澳台、判不准 => 免费版；明确境外 => GitHub 收费版。
+        url: 'https://app.wnluo.com/api/public/apps/14/download-auto',
       },
       {
         name: 'GitHub',
         hintKey: 'panel.links.overseasRecommended',
+        // 手动换全语言版的备用来源；自动入口判错时用户自己点这条。
         url: 'https://github.com/WNLUO/dsh-mobile-plugin/releases/latest/download/ai-hub-android.apk',
-        preferredRegion: 'global',
       },
     ],
   },
@@ -116,14 +116,3 @@ export const DOWNLOAD_CHANNELS: { platform: DownloadPlatform; channels: Download
   },
 ]
 
-/**
- * 按界面语言排渠道：中文把国内分发平台放前，其余语言把 GitHub 放前。
- * 五条都照常显示，苹果与鸿蒙的顺序不动 —— 只改真正有地区偏好的那两条。
- */
-export function downloadChannels(language: string): typeof DOWNLOAD_CHANNELS {
-  const preferred: DownloadChannel['preferredRegion'] = language === 'zh-Hans' || language === 'zh-Hant' ? 'cn' : 'global'
-  return DOWNLOAD_CHANNELS.map((group) => ({
-    ...group,
-    channels: [...group.channels].sort((a, b) => Number(b.preferredRegion === preferred) - Number(a.preferredRegion === preferred)),
-  }))
-}

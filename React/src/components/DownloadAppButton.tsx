@@ -1,4 +1,4 @@
-// 2026-11-28：下载渠道按顺序随界面语言走，海外界面 GitHub 在前。
+// 2026-12-07：安卓新装改走分发平台的自动选版入口，渠道不再按界面语言排序。
 /**
  * 「下载 APP」按钮 + 它点开的渠道弹窗。
  * 入口用手机轮廓与下载箭头表达移动端下载，不依赖平台品牌标识。
@@ -6,8 +6,9 @@
  * 按钮原来是一条直链，跳到官网首页再让人自己挑；现在点开就在面板里挑。弹窗按平台分组：
  * 安卓、苹果、鸿蒙三组，弹窗放宽后三列一行排开。分组理由是**平台不能选错**：安卓的
  * 包装不进 iPhone，鸿蒙也不走那两家的包，所以先报平台、再报渠道。组内顺序也不是随意的：
- * 分发平台那条与商店那条是绝大多数人要的，GitHub 与 TestFlight 是「想拿更早 / 更新的构建」
- * 才会走；鸿蒙目前只有邀请测试一条。
+ * 分发平台那条与商店那条是绝大多数人要的，GitHub 与 TestFlight 是手动换全语言版或
+ * 「想拿更早 / 更新的构建」才会走；鸿蒙目前只有邀请测试一条。安卓自动入口的版本
+ * 由分发平台按访问者 IP 判定，面板不按界面语言猜地区。
  *
  * 图标一律手写内联 SVG（Android / Apple / GitHub 用 Simple Icons 的 CC0 路径，鸿蒙用华为花瓣标）：
  * 插件产物是单文件内联，引不到仓外资源，也不值得为一个标多带一个图标库。App 自己的
@@ -28,9 +29,8 @@ import {
 import { useRef, useState } from 'react'
 
 import appLogo from '../assets/ai-hub-logo.png'
-import { downloadChannels, type DownloadChannel } from '../lib/links.ts'
+import { DOWNLOAD_CHANNELS, type DownloadChannel } from '../lib/links.ts'
 import { t } from '../lib/i18n/index.ts'
-import { usePanelLanguage } from '../lib/i18n/use-language.ts'
 
 type Props = {
   /** 对齐旁边那排按钮的尺寸；引导页底部那一排是默认的 md，标题栏里用 sm。 */
@@ -84,10 +84,9 @@ function ChannelCard({ channel }: { channel: DownloadChannel }) {
  * 这里是纯内容，不带弹窗外壳，谁要摆就直接摆。
  */
 export function DownloadChannelsGrid() {
-  const language = usePanelLanguage()
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-      {downloadChannels(language).map((group) => (
+      {DOWNLOAD_CHANNELS.map((group) => (
         <div key={group.platform} className="flex flex-col gap-2">
           <div className="flex items-center justify-center gap-1.5 pb-0.5 text-xs text-foreground-muted">
             {platformGlyph(group.platform)}
