@@ -146,7 +146,8 @@ test('面板反馈同源转发：Node 侧发 multipart，字段与插件自报�
   assert.equal(fields.source, 'plugin');
   assert.equal(fields.product_slug, 'dsh-mobile');
   assert.equal(fields.component_id, 'dsh-mobile-plugin');
-  assert.equal(fields.component_version, '0.5.127');
+  // 需求变更（2026-12-08）：版本不再采信请求体，一律用插件包版本，防止本机页面冒充任意版本。
+  assert.equal(fields.component_version, require('../package.json').version);
   assert.equal(fields.device_id, 'install-1');
   assert.equal(fields.submission_id, 'sub-1');
   const context = JSON.parse(fields.context);

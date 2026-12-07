@@ -16,7 +16,7 @@ import { CopyButton } from '@appica/ui-react/copy-button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@appica/ui-react/dialog'
 import { useState } from 'react'
 
-import { ApiError, apiGet, apiPost } from '../lib/api.ts'
+import { ApiError, apiPost } from '../lib/api.ts'
 import { t } from '../lib/i18n/index.ts'
 import { useNotify } from '../lib/notify.ts'
 import { InfoMark } from './InfoMark.tsx'
@@ -51,16 +51,6 @@ function submissionIdOf(text: string): string {
   return submissionIds.get(text) as string
 }
 
-/** 插件版本由宿主的状态口给出；读不到就交空串，不编一个版本出来。 */
-async function componentVersion(): Promise<string> {
-  try {
-    const status = await apiGet<{ appVersion?: string }>('/api/relay/status')
-    return status.appVersion || ''
-  } catch {
-    return ''
-  }
-}
-
 export type FeedbackDraft = {
   /** 已脱敏的摘要：标题 + 详情，或一处报错的来龙去脉。 */
   summary: string
@@ -68,8 +58,6 @@ export type FeedbackDraft = {
   detail: string
   /** JSON 诊断摘要里的额外几格。 */
   context?: Record<string, unknown>
-  /** 调用方已经读到版本时直接带上，省一次状态读取。 */
-  version?: string
 }
 
 export type FeedbackResult = { threadKey: string; submissionId: string }
@@ -80,14 +68,12 @@ export type FeedbackResult = { threadKey: string; submissionId: string }
  * 响应却读不到，只抛一句 Failed to fetch —— 用户看到假失败还会重发。
  */
 export async function submitDirectFeedback(draft: FeedbackDraft): Promise<FeedbackResult> {
-  const version = draft.version ?? (await componentVersion())
   const submissionId = submissionIdOf(draft.summary)
   try {
     const result = await apiPost<FeedbackResult>(FEEDBACK_PATH, {
       summary: draft.summary,
       detail: draft.detail,
       context: draft.context || {},
-      version,
       deviceId: localDeviceId(),
       submissionId,
     }, { timeoutMs: SUBMIT_TIMEOUT_MS })

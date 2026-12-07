@@ -12,14 +12,11 @@ function safeError(value: string | null | undefined): string {
 
 export function connectionFeedbackFacts(status: StatusView | null): Record<string, string> {
   if (!status) return {}
-  let relayHost = ''
-  try { relayHost = new URL(status.relayUrl).host } catch { /* 未配置中转时留空 */ }
   return {
     observed_at: new Date().toISOString(),
     plugin_version: status.appVersion || '',
     platform: status.platform || '',
     system_version: status.osVersion || '',
-    relay_host: relayHost,
     tunnel_state: status.tunnel.state,
     tunnel_error: safeError(status.tunnel.error),
     lan_state: status.lan.state,

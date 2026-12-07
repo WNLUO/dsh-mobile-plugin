@@ -458,14 +458,7 @@ export function Onboarding({ onDone }: Props) {
       const result = await submitDirectFeedback({
         summary: `${title}\n${message}`,
         detail,
-        context: {
-          ...connectionFeedbackFacts(status),
-          title,
-          lan: status?.lan.state ?? '',
-          tunnel: status?.tunnel.state ?? '',
-          tailcat: tailcatText,
-        },
-        version: status?.appVersion,
+        context: connectionFeedbackFacts(status),
       })
       setFeedbackKeys((prev) => ({ ...prev, [slot]: result.threadKey }))
     } catch (error) {
