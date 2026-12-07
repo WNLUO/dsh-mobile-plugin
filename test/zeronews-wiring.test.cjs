@@ -1,3 +1,4 @@
+// 2026-12-07：落盘身份两格都空时接管本机客户端，即使没拿到地址也要把身份 + 绑定标记补落盘（notify:false）。
 // 2026-12-07：线路观察器随连接起停的守卫（连上才轮询、停用/断开/卸载即停、只写地址、不叠加定时器）。
 // 2026-12-07：面板断开要把 attach 来的客户端交给官方 shutdown 停掉（kill 碰不到外部进程）。
 // 2026-12-05：2603 守卫——建隧道瞬时失败接线层排一次自愈重连；真配额原文仍停手。
@@ -930,6 +931,45 @@ test('连上后把客户端身份落盘，复用本机客户端前交给 runner 
     '连上后把 identity 落盘，重载后才知道哪个客户端是自己的');
   assert.deepEqual(runnerOpts.identityOf(), { clientId: 'cid-own', node: 'zns.example:7000' },
     'runner 复用前读到的期望身份就是落盘那份');
+});
+
+test('真 runner 经接线层：落盘身份缺失时接管本机客户端，没拿到地址也把身份补落盘', async () => {
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: '', zeroNewsClientId: '', zeroNewsNode: '', zeroNewsBound: false };
+  const writes = [];
+  let spawned = 0;
+  const runImpl = async (_bin, args) => {
+    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({
+      login: true, connected: true, client_id: 'cid-own', cloud_server_addr: 'zns.example:7000',
+    }), stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const facade = mountZeroNews({
+    mount: (_name, run) => { run(); return () => {}; },
+    settings: { update: async (patch, options) => { writes.push({ patch, options }); Object.assign(state, patch); } },
+    getState: () => state,
+    control: {}, warn: () => {},
+    ctx: { effect: () => () => {} },
+    name: 'test-identity-adopted',
+    portOf: () => 18787,
+    // 本机 healthz / endpoints 都读不到：接管成功但拿不到地址，正是不能只靠「连上才写身份」的那条路。
+    runnerFactory: (opts) => createZeroNewsRunner({ ...opts, runImpl,
+      fetchImpl: async () => ({ ok: false }),
+      spawnImpl: () => { spawned += 1; return { on() {}, unref() {}, kill() {} }; },
+      sleepImpl: () => Promise.resolve() }),
+    ensure: async () => ({ ok: true, path: '/x' }),
+    retryBaseMs: 100000,
+  });
+  const result = await facade.start();
+  assert.equal(result.phase, 'error', '这一拍确实没拿到地址');
+  assert.equal(result.clientId, 'cid-own');
+  assert.equal(spawned, 0, '接管已跑的客户端，不再起第二个');
+  const written = writes.find((w) => w.patch.zeroNewsClientId === 'cid-own');
+  assert.ok(written, '接管后身份必须落盘，否则下次启动仍是空身份');
+  assert.equal(written.patch.zeroNewsNode, 'zns.example:7000');
+  assert.equal(written.patch.zeroNewsBound, true);
+  assert.equal(written.options.notify, false, '只落盘改内存，不触发一轮重配');
+  assert.equal(state.zeroNewsClientId, 'cid-own');
+  assert.equal(state.zeroNewsBound, true);
 });
 
 test('真 runner 经接线层：另一个身份占端口时不写回地址、不认已连接', async () => {

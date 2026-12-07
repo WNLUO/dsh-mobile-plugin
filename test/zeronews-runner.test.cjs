@@ -1,3 +1,4 @@
+// 2026-12-07：落盘身份两格都空时接管本机正在跑的客户端（不再抛 identity-mismatch），并标记给接线层补身份；expected 有值时仍按原判据比对。
 // 2026-12-07：配置被换过身份时 attach 前先比磁盘 config.yml，不同就 shutdown 旧进程再 start；断开时 attach 来的客户端走官方 shutdown。
 // 2026-12-07：2938 需求变更——帮助文本退出 0 分不清「客户端太旧」与「本机没身份」，不再一律报升级 4.1.1；断言同步更新（不是放宽实现：帮助文本仍判失败）。
 // 2026-12-05：2603 守卫——建隧道瞬时失败可重试且文案不带额度/名额/配额，接线层排重连；真配额原文仍停手。
@@ -610,6 +611,32 @@ test('另一个身份的客户端占了本机端口：不 attach、明确报错�
   assert.ok(!fetchCalls.some((u) => u.includes('/api/v1/endpoints')), '不读别人的隧道、不建隧道');
 });
 
+test('落盘身份两格都空：接管本机正在跑的客户端，不报 identity-mismatch', async (t) => {
+  const { runner, events, logs } = attachHarness(t, { identity: { clientId: '', node: '' } });
+  const s = await runner.start();
+  assert.equal(s.phase, 'connected', '身份没落上也照常连上，不再卡在身份冲突');
+  assert.equal(s.running, true);
+  assert.equal(s.errorReason, '', '不报 identity-mismatch');
+  assert.equal(s.identityAdopted, true, '标记这次是接管来的，接线层据此补落盘');
+  assert.equal(s.clientId, OWN_IDENTITY.clientId, '把本机客户端的身份交出去');
+  assert.equal(s.node, OWN_IDENTITY.node);
+  assert.ok(!events.includes('spawn:start'), '接管已跑的客户端，不再起第二个');
+  assert.ok(logs.some((m) => /绑定身份缺失.*接管/.test(m)), '日志要说清是身份缺失触发的接管');
+});
+
+test('expected 只有一边为空、另一边不同：仍按原判据报 identity-mismatch', async (t) => {
+  for (const identity of [
+    { clientId: '', node: 'zns-other.example:7000' },
+    { clientId: 'cid-other', node: '' },
+  ]) {
+    const { runner } = attachHarness(t, { identity });
+    const s = await runner.start();
+    assert.equal(s.phase, 'error', `${JSON.stringify(identity)} 不能当自己人`);
+    assert.equal(s.errorReason, 'identity-mismatch');
+    assert.equal(s.identityAdopted, false, '只有两格都空才接管');
+  }
+});
+
 test('运行中客户端身份读不出来：明确报错，不静默 attach', async () => {
   const runImpl = async (bin, args) => {
     if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: true }), stderr: '' };
@@ -629,7 +656,11 @@ test('运行中客户端身份读不出来：明确报错，不静默 attach', a
 
 test('变异证明：attach 前必须比身份，错配报 identity-mismatch 且不 attach', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'runner.cjs'), 'utf8');
-  assert.match(source, /if \(externalRunning && !sameIdentity\(/, '复用分支前要有身份校验');
+  // 需求变了：expected 两格都空时由「报错」改为「接管并标记」（2026-12-07 身份死锁自愈），
+  // 所以这里钉接管分支；只要 expected 有一边读得到就必须继续走 sameIdentity 比对。
+  assert.match(source, /if \(externalRunning && !wantId && !wantNode\)/, '两格都空时走接管分支');
+  assert.match(source, /identityAdopted = true/, '接管要标记出来，接线层才知道补落盘');
+  assert.match(source, /else if \(externalRunning && !sameIdentity\(/, 'expected 有值时仍按身份比对');
   assert.match(source, /identity-mismatch/, '错配要打可识别 reason');
   assert.match(source, /clientId: typeof obj\.client_id/, 'CLI status 的身份字段要解析进来');
 });
@@ -642,6 +673,7 @@ function attachHarness(t, { disk = '', processStatus = runningStatus(), identity
   fs.writeFileSync(binary, 'fake-binary');
   if (disk !== null) fs.writeFileSync(path.join(dir, 'config.yml'), disk);
   const events = [];
+  const logs = [];
   const runImpl = async (_bin, args) => {
     events.push(args[0]);
     if (args[0] === 'status') return { code: 0, stdout: processStatus, stderr: '' };
@@ -657,9 +689,10 @@ function attachHarness(t, { disk = '', processStatus = runningStatus(), identity
   const runner = createZeroNewsRunner({
     ensure: async () => ({ ok: true, path: binary }),
     portOf: () => 49906, identityOf: () => identity, fetchImpl, runImpl, spawnImpl,
+    log: (message) => logs.push(String(message)),
     sleepImpl: () => Promise.resolve(),
   });
-  return { runner, events, binary, dir };
+  return { runner, events, binary, dir, logs };
 }
 
 test('配置被换过身份：attach 前发现磁盘与进程身份不同，先 shutdown 再重新 start', async (t) => {
