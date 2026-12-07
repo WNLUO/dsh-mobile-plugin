@@ -1149,6 +1149,7 @@ func TestConfirmDirectCancelsPunch(t *testing.T) {
 	}
 }
 
+// 2026-12-07：PCP 报文按 RFC 6887 摆正字段偏移，守卫跟着改成钉 60 字节与正确布局。
 // NAT-PMP 的请求布局与响应解析（WAN IP + 外部端口），失败结果码必须被拒。
 func TestNatPMPProtocolRoundTrip(t *testing.T) {
 	port := uint16(49521)
@@ -1188,37 +1189,48 @@ func TestNatPMPProtocolRoundTrip(t *testing.T) {
 	}
 }
 
-// PCP 的请求布局与响应解析：标准 IPv4-mapped IPv6 写法与裸 v4 写法都要认。
+// PCP 的请求布局与响应解析：公共头 24 + MAP 段 36 = 60 字节，字段在各段正确偏移。
+// 标准 IPv4-mapped IPv6 写法与裸 v4 写法都要认；结果码非 0 必须被拒。
 func TestPCPProtocolRoundTrip(t *testing.T) {
 	port := uint16(49521)
 	req := buildPCPMapRequest(port)
-	if len(req) != 58 || req[0] != 2 || req[1] != 1 || req[30] != 17 {
-		t.Fatalf("PCP MAP 请求头不对：%v", req)
+	if len(req) != 60 || len(req)%4 != 0 || req[0] != 2 || req[1] != 1 {
+		t.Fatalf("PCP MAP 请求必须是 60 字节（4 的倍数）、版本 2、opcode 1：%v", req)
 	}
-	if binary.BigEndian.Uint16(req[34:36]) != port || binary.BigEndian.Uint32(req[54:58]) != portMapLifetime {
-		t.Fatal("PCP 端口 / 租期不对")
+	if binary.BigEndian.Uint32(req[4:8]) != portMapLifetime {
+		t.Fatal("PCP 公共头寿命不在偏移 4:8")
+	}
+	if req[36] != 17 {
+		t.Fatal("PCP 协议不在 MAP 段偏移 36（UDP=17）")
+	}
+	if binary.BigEndian.Uint16(req[40:42]) != port || binary.BigEndian.Uint16(req[42:44]) != port {
+		t.Fatal("PCP 内部 / 建议外部端口不在偏移 40:42 与 42:44")
 	}
 
 	want := netip.MustParseAddrPort("203.0.113.40:51001")
 	ip := want.Addr().As4()
-	mapped := make([]byte, 42)
+	mapped := make([]byte, 60)
 	mapped[0], mapped[1] = 2, 0x81
-	mapped[34], mapped[35] = 0xff, 0xff // [24:40] 里的 ::ffff:203.0.113.40
-	copy(mapped[36:40], ip[:])
-	binary.BigEndian.PutUint16(mapped[40:42], want.Port())
+	mapped[54], mapped[55] = 0xff, 0xff // [44:60] 里的 ::ffff:203.0.113.40
+	copy(mapped[56:60], ip[:])
+	binary.BigEndian.PutUint16(mapped[42:44], want.Port())
 	if got, ok := parsePCPMapping(mapped); !ok || got != want {
 		t.Fatalf("PCP 映射解错：%v %v，期望 %v", got, ok, want)
 	}
 
-	plain := make([]byte, 42)
+	plain := make([]byte, 60)
 	plain[0], plain[1] = 2, 0x81
-	copy(plain[24:28], ip[:])
-	binary.BigEndian.PutUint16(plain[40:42], want.Port())
+	copy(plain[44:48], ip[:])
+	binary.BigEndian.PutUint16(plain[42:44], want.Port())
 	if got, ok := parsePCPMapping(plain); !ok || got != want {
 		t.Fatalf("PCP 的裸 v4 写法没认出来：%v %v", got, ok)
 	}
-	plain[2] = 1
+	plain[3] = 1 // result code 在响应头偏移 3，非 0 必须拒
 	if _, ok := parsePCPMapping(plain); ok {
 		t.Fatal("result != 0 的响应不该被当成成功")
+	}
+	short := make([]byte, 58) // 旧的畸形长度不能再被当成有效响应
+	if _, ok := parsePCPMapping(short); ok {
+		t.Fatal("不足 60 字节的响应不该被当成成功")
 	}
 }

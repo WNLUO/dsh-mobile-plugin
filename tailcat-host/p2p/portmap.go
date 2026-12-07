@@ -1,4 +1,8 @@
 // 2026-12-05：新建。标准库手写 NAT-PMP / PCP 客户端，给候选补一条家用路由器的端口映射。
+// 2026-12-07：重写 PCP 报文，按 RFC 6887 §7.1/§11.1 摆正公共头与 MAP 段的字段偏移。
+// 原实现把 nonce/寿命/端口塞错位置，造出 58 字节（非 4 倍数）的畸形包，被 miniupnpd 拒收。
+// 公共头 24 字节：版本/R+操作码/保留/寿命/客户端 IP；MAP 段 36 字节：nonce/协议/保留/内端口/外端口/外部 IP。
+// 解析侧同样按响应头 24 字节 + MAP 段 36 字节取字段，result code 在偏移 3。
 //
 // 只做这两家：它们是无状态的 UDP 请求/响应，几十字节问完，用 net 包直接发即可。UPnP 需要
 // SSDP 多播发现 + SOAP/XML 会话，标准库没有对应的轻量助手，拼出来是一大坨平台相关代码，
@@ -155,39 +159,48 @@ func natPMPMapping(gateway netip.Addr, port uint16) (netip.AddrPort, bool) {
 	return parseNatPMPMapping(buf[:n], wan)
 }
 
-// buildPCPMapRequest 拼 PCP 的 MAP 请求（RFC 6887 §7.1）。client IP 与建议外部 IP 留零，
-// 由网关从请求来源填；请求 nonce 随机，避免把昨天的响应认成今天的。
+// buildPCPMapRequest 拼 PCP 的 MAP 请求（RFC 6887 §7.1 + §11.1）。
+//
+// 公共头 24 字节：版本=2、R=0+opcode=1、保留 2 字节、寿命 4 字节、客户端 IP 16 字节（留零，
+// 由网关从请求来源填）。MAP 段 36 字节：nonce 12 字节、协议 1、保留 3、内端口 2、
+// 建议外端口 2、建议外部 IP 16（留零）。合计 60 字节，是 4 的倍数。
+//
+// client IP 与建议外部 IP 留零、nonce 随机：前者由网关按来源填，后者避免把昨天的响应认成今天的。
 func buildPCPMapRequest(port uint16) []byte {
-	req := make([]byte, 58)
-	req[0] = 2 // version
-	req[1] = 1 // opcode MAP
-	_, _ = rand.Read(req[2:14])
-	req[30] = 17 // protocol UDP
-	binary.BigEndian.PutUint16(req[34:36], port)
-	binary.BigEndian.PutUint16(req[36:38], port)
-	binary.BigEndian.PutUint32(req[54:58], portMapLifetime)
+	req := make([]byte, 60)
+	req[0] = 2                                            // version
+	req[1] = 1                                            // R=0, opcode MAP=1
+	binary.BigEndian.PutUint32(req[4:8], portMapLifetime) // 公共头·请求寿命
+	_, _ = rand.Read(req[24:36])                          // MAP 段·12 字节 nonce
+	req[36] = 17                                          // MAP 段·协议 UDP
+	binary.BigEndian.PutUint16(req[40:42], port)          // MAP 段·内部端口
+	binary.BigEndian.PutUint16(req[42:44], port)          // MAP 段·建议外部端口
+	// req[44:60] 建议外部 IP 留零。
 	return req
 }
 
-// parsePCPMapping 解 PCP MAP 响应（opcode 0x81）的外部 IP 与端口。外部 IP 按 RFC 用 16 字节
-// 的 IPv4-mapped IPv6 表示；少数实现把 v4 直接放在前 4 字节，这里一并认。
+// parsePCPMapping 解 PCP MAP 响应（opcode 0x81）的外部 IP 与端口（RFC 6887 §7.2 + §11.1）。
+//
+// 响应头 24 字节：版本、R=1+opcode、保留、result code（偏移 3）、寿命、epoch、保留。
+// MAP 段 36 字节：nonce 12、协议 1、保留 3、内端口 2、外部端口 2（偏移 42）、外部 IP 16（偏移 44）。
+// 外部 IP 按 RFC 用 16 字节 IPv4-mapped IPv6 表示；少数实现把 v4 直接放在段首 4 字节，一并认。
 func parsePCPMapping(data []byte) (netip.AddrPort, bool) {
-	if len(data) < 42 || data[0] != 2 || data[1] != 0x81 || data[2] != 0 {
+	if len(data) < 60 || data[0] != 2 || data[1] != 0x81 || data[3] != 0 {
 		return netip.AddrPort{}, false
 	}
-	addr, ok := netip.AddrFromSlice(data[24:40])
+	addr, ok := netip.AddrFromSlice(data[44:60])
 	if !ok {
 		return netip.AddrPort{}, false
 	}
 	addr = addr.Unmap()
 	if !addr.Is4() {
-		addr, ok = netip.AddrFromSlice(data[24:28])
+		addr, ok = netip.AddrFromSlice(data[44:48])
 		if !ok {
 			return netip.AddrPort{}, false
 		}
 		addr = addr.Unmap()
 	}
-	port := binary.BigEndian.Uint16(data[40:42])
+	port := binary.BigEndian.Uint16(data[42:44])
 	if !addr.Is4() || !addr.IsValid() || port == 0 {
 		return netip.AddrPort{}, false
 	}
