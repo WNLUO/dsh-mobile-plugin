@@ -1,3 +1,4 @@
+// 2026-12-07：回环探针契约加 browser-disabled（宿主禁止浏览器访问），与端口被抢分开。
 // 2026-12-01：中文界面优先显示宿主给的具体原因，不再一律收成「请求参数不对」。
 // 2026-11-30：二维码勾选预览的五类 token 与 URL 收在这里，放大弹窗与宿主 ?include= 同一套词。
 // 2026-11-28：报错按错误码/中文原文取词，外文界面不再冒宿主给的中文。
@@ -783,9 +784,10 @@ export type SelfCheck = {
     portAdjusted: boolean
     /**
      * 回环 health 探针：端口在听不代表 127.0.0.1 上答的是本插件。老宿主没这一格，
-     * 所以可选；`blocked` 要复用直连那一行的错误档把原因带出来。
+     * 所以可选；`blocked` 要复用直连那一行的错误档把原因带出来，
+     * `browser-disabled` 是宿主把「允许在浏览器中打开」关了，走自己的文案键。
      */
-    loopback?: { state: 'ok' | 'blocked' | 'unknown'; reason: string } | null
+    loopback?: { state: 'ok' | 'blocked' | 'unknown' | 'browser-disabled'; reason: string } | null
   }
   tunnel: {
     state: 'connected' | 'off' | 'error'

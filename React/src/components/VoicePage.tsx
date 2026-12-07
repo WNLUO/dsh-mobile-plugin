@@ -1,4 +1,5 @@
 // 2026-11-29：语音输入独立页——从顶栏文字按钮进来，只放语音这一件事的配置。
+// 2026-12-07：一家可用都没有时在服务卡前明说「手机不会出语音按钮」；宿主缺识别与已装分开说；未配置行补缺的必填项。
 /**
  * 「语音输入」页。
  *
@@ -15,6 +16,7 @@
  * 保存仍然是一次一个动作（切开关 / 选默认 / 存某一家），每次以宿主回的最新视图重画，
  * 不做乐观更新。
  */
+import { Alert, AlertDescription, AlertIcon, AlertTitle } from '@appica/ui-react/alert'
 import { Badge } from '@appica/ui-react/badge'
 import { Button } from '@appica/ui-react/button'
 import { Card } from '@appica/ui-react/card'
@@ -46,6 +48,20 @@ function providerSummary(copy: ReturnType<typeof voiceCopy>, provider: VoiceProv
   const mode = provider.batch && provider.streaming ? `${copy.batch} + ${copy.streaming}`
     : provider.streaming ? copy.streamOnly : copy.batchOnly
   return `${mode} · ${provider.hotwords ? copy.hotwordsOn : copy.hotwordsOff} · ${provider.maxSeconds}s / ${formatBytes(provider.maxBytes)}`
+}
+
+/** 必填但还没值的字段：secret 只看「设没设」，其余看值是不是空。 */
+function isEmptyField(field: VoiceField): boolean {
+  if (field.secret) return field.set !== true
+  return field.value === undefined || field.value === null || field.value === ''
+}
+
+/** 未配置的一家还差哪些必填项（按这一门语言的分隔符连起来）。 */
+function missingRequired(provider: VoiceProvider, copy: ReturnType<typeof voiceCopy>): string {
+  return provider.fields
+    .filter((field) => field.required === true && isEmptyField(field))
+    .map((field) => field.label)
+    .join(copy.listSeparator)
 }
 
 export function VoicePage({ open, onOpenChange }: Props) {
@@ -148,6 +164,15 @@ export function VoicePage({ open, onOpenChange }: Props) {
         </Card>
       ) : null}
 
+      {/* 一家 available 都没有：App 不会画麦克风，这里把结论和下一步说在前面。 */}
+      {view && !providers.some((provider) => provider.status === 'available') ? (
+        <Alert variant="warning">
+          <AlertIcon />
+          <AlertTitle>{copy.noServiceTitle}</AlertTitle>
+          <AlertDescription>{copy.noServiceBody}</AlertDescription>
+        </Alert>
+      ) : null}
+
       <Card frame="solid">
         <div className="grid gap-3 p-4">
           <div className="flex items-center justify-between">
@@ -173,7 +198,18 @@ export function VoicePage({ open, onOpenChange }: Props) {
                   <span className="ml-auto text-xs text-foreground-muted">{providerSummary(copy, provider)}</span>
                 </div>
 
-                {isHost ? <p className="text-xs leading-5 text-foreground-muted">{copy.hostHint}</p> : null}
+                {isHost ? (
+                  <p className="text-xs leading-5 text-foreground-muted">
+                    {provider.status === 'available' ? copy.hostHint : copy.hostMissing}
+                  </p>
+                ) : null}
+
+                {provider.status === 'unconfigured'
+                  && provider.fields.some((field) => field.required === true && isEmptyField(field)) ? (
+                    <p className="text-xs leading-5 text-foreground-muted">
+                      {fill(copy.missingFields, { fields: missingRequired(provider, copy) })}
+                    </p>
+                  ) : null}
 
                 {provider.fields.length > 0 ? (
                   <div className="grid gap-3 sm:grid-cols-2">

@@ -1,3 +1,4 @@
+// 2026-12-07：回环被宿主 403 拒绝时单独说「电脑端没允许浏览器访问」，不再显示端口被抢占。
 // 2026-11-28：宿主状态里的错误文案不再原样塞进提示，外文界面收成通用失败。
 // 2026-11-27：修引导页第三页「下一步」误留在第三页（setStep(3)），小白走到配网络就再也到不了扫码页；改为进第四页。
 // 2026-11-27：引导页加一页「选个方式」插在装 App 之后，原配网络/扫码顺延成第三/四页。
@@ -819,7 +820,7 @@ export function Onboarding({ onDone }: Props) {
                     <ToneValue
                       tone={lanTone(lanState, true)}
                       text={lanText(lanState, true)}
-                      detail={loopbackInfo?.state === 'blocked' ? loopbackInfo.reason : undefined}
+                      detail={loopbackInfo?.state === 'blocked' ? loopbackInfo.reason : loopbackInfo?.state === 'browser-disabled' ? t('panel.onboarding.check.browserDisabled') : undefined}
                     />
                   </InfoRow>
                 )}
@@ -858,7 +859,7 @@ export function Onboarding({ onDone }: Props) {
               ) : null}
               {loopbackInfo ? (
                 <p className={`mt-2 text-sm leading-relaxed break-words ${toneText[loopbackInfo.state === 'ok' ? 'ok' : loopbackInfo.state === 'blocked' ? 'error' : 'warn']}`}>
-                  {t('panel.onboarding.check.loopback')}：{t(loopbackInfo.state === 'ok' ? 'panel.onboarding.check.reachable' : loopbackInfo.state === 'blocked' ? 'panel.onboarding.check.unreachable' : 'panel.selfcheck.notChecked')}{loopbackInfo.reason ? ` · ${loopbackInfo.reason}` : ''}
+                  {t('panel.onboarding.check.loopback')}：{t(loopbackInfo.state === 'ok' ? 'panel.onboarding.check.reachable' : loopbackInfo.state === 'blocked' ? 'panel.onboarding.check.unreachable' : loopbackInfo.state === 'browser-disabled' ? 'panel.onboarding.check.browserDisabled' : 'panel.selfcheck.notChecked')}{loopbackInfo.state === 'browser-disabled' || !loopbackInfo.reason ? '' : ` · ${loopbackInfo.reason}`}
                 </p>
               ) : null}
 

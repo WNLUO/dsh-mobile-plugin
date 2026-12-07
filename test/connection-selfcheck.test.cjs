@@ -1,3 +1,4 @@
+// 2026-12-07：回环判据改吃 { status, body, text }；补宿主 403「Browser access is disabled」新档的回归。
 // 2026-11-25：回环 health 探针守卫，端口被抢不再误报 ok。2026-12-05：补 Windows 活跃档位防火墙开关守卫。
 'use strict';
 
@@ -528,16 +529,27 @@ test('直连隧道：自检真去拨下游端口，ready 但下游没人听要�
 
 test('回环 health 判据：只认本插件形状，403/异 service/没报 ok 都算被抢', () => {
   assert.deepEqual(
-    loopbackVerdictOf({ ok: true, service: 'dsh-mobile-plugin' }),
+    loopbackVerdictOf({ status: 200, body: { ok: true, service: 'dsh-mobile-plugin' } }),
     { state: 'ok', reason: '' },
   );
   // 代理客户端回 403 页面时裸 TCP 探针解不出 JSON，body 是 null。
-  assert.equal(loopbackVerdictOf(null).state, 'blocked');
-  assert.match(loopbackVerdictOf(null).reason, /被抢占/);
+  assert.equal(loopbackVerdictOf({ status: 403, body: null, text: '403 Request not allowed' }).state, 'blocked');
+  assert.match(loopbackVerdictOf({ status: 403, body: null, text: '403 Request not allowed' }).reason, /被抢占/);
   // 别的服务占着回环，TCP 也照通，但 service 不是我们。
-  assert.equal(loopbackVerdictOf({ ok: true, service: 'dsh-mobile-relay' }).state, 'blocked');
-  assert.match(loopbackVerdictOf({ ok: true, service: 'dsh-mobile-relay' }).reason, /别的程序/);
-  assert.equal(loopbackVerdictOf({ ok: false, service: 'dsh-mobile-plugin' }).state, 'blocked');
+  assert.equal(loopbackVerdictOf({ status: 200, body: { ok: true, service: 'dsh-mobile-relay' } }).state, 'blocked');
+  assert.match(loopbackVerdictOf({ status: 200, body: { ok: true, service: 'dsh-mobile-relay' } }).reason, /别的程序/);
+  assert.equal(loopbackVerdictOf({ status: 200, body: { ok: false, service: 'dsh-mobile-plugin' } }).state, 'blocked');
+});
+
+test('回环 health 判据：宿主 403 那句「Browser access is disabled」是设置没开，不是端口被抢', () => {
+  const disabled = loopbackVerdictOf({ status: 403, body: null, text: 'Browser access is disabled' });
+  assert.equal(disabled.state, 'browser-disabled');
+  assert.match(disabled.reason, /允许在浏览器中打开/);
+  assert.doesNotMatch(disabled.reason, /抢占/);
+  // 只有状态码、没有那句话，仍按原口径算被抢。
+  assert.equal(loopbackVerdictOf({ status: 403, body: null, text: 'Forbidden' }).state, 'blocked');
+  // 有那句话但状态码不是 403，不改判据。
+  assert.equal(loopbackVerdictOf({ status: 200, body: null, text: 'Browser access is disabled' }).state, 'blocked');
 });
 
 /** 回环探针假体：只关心 lan 那一格，其余取值都给确定值。 */
@@ -557,17 +569,23 @@ test('自检载荷：回环被抢报出来，正常插件形状不报，0 端口
   const normal = await loopbackCheck({
     probeLoopback: async (port) => {
       assert.equal(port, 18787, '探的是当前直连端口的回环');
-      return { ok: true, service: 'dsh-mobile-plugin' };
+      return { status: 200, body: { ok: true, service: 'dsh-mobile-plugin' } };
     },
   }).run();
   assert.deepEqual(normal.listening.loopback, { state: 'ok', reason: '' });
   assert.equal(normal.verdict, 'unknown', 'ok 的语义不动：手机没来过就不许说 ok');
 
   const hijacked = await loopbackCheck({
-    probeLoopback: async () => ({ ok: true, service: 'other-proxy' }),
+    probeLoopback: async () => ({ status: 200, body: { ok: true, service: 'other-proxy' } }),
   }).run();
   assert.equal(hijacked.listening.loopback.state, 'blocked');
   assert.match(hijacked.listening.loopback.reason, /别的程序.*被抢占/);
+
+  const disabled = await loopbackCheck({
+    probeLoopback: async () => ({ status: 403, body: null, text: 'Browser access is disabled' }),
+  }).run();
+  assert.equal(disabled.listening.loopback.state, 'browser-disabled');
+  assert.match(disabled.listening.loopback.reason, /允许在浏览器中打开/);
 
   let dialed = 0;
   const count = async () => { dialed += 1; return null; };

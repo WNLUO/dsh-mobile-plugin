@@ -1,3 +1,4 @@
+// 2026-12-07：补 start 幂等（重复 start 不叠加定时器）与写回只带 zeroNewsUrl 的守卫。
 // ZeroNews 线路观察器：插件自己读本机隧道，变了才写状态；读失败保留现有线路。
 'use strict';
 
@@ -95,4 +96,39 @@ test('读取 endpoints 期间关闭，不写回迟到的 URL、不通知线路�
   await refreshing;
   assert.deepEqual(writes, []);
   assert.equal(changes, 0);
+});
+
+test('写回只带 zeroNewsUrl：启用开关、绑定标记等字段一个都不动', async () => {
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: '', zeroNewsBound: true };
+  const writes = [];
+  const watcher = createZeroNewsWatcher({
+    getState: () => state,
+    settings: { update: async (patch, options) => { writes.push({ patch, options }); Object.assign(state, patch); } },
+    readEndpoints: async () => ({ ok: true, urls: ['https://new.takin.cc'], available: true, error: '' }),
+  });
+  await watcher.refresh();
+  assert.deepEqual(writes, [{ patch: { zeroNewsUrl: 'https://new.takin.cc' }, options: { notify: false } }]);
+  assert.deepEqual(state, { zeroNewsEnabled: true, zeroNewsUrl: 'https://new.takin.cc', zeroNewsBound: true });
+});
+
+test('重复 start 不叠加定时器：一个间隔只读一次，stop 后不再读', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let reads = 0;
+  const watcher = createZeroNewsWatcher({
+    getState: () => ({ zeroNewsEnabled: true, zeroNewsUrl: '' }),
+    settings: { update: async () => {} },
+    readEndpoints: async () => { reads += 1; return { ok: true, urls: [] }; },
+    intervalMs: 1000,
+  });
+  watcher.start();
+  await new Promise(setImmediate);
+  assert.equal(reads, 1, 'start 立刻读一次');
+  watcher.start();
+  t.mock.timers.tick(1000);
+  await new Promise(setImmediate);
+  assert.equal(reads, 2, '重复 start 只保留一个定时器，不会一个间隔读两次');
+  watcher.stop();
+  t.mock.timers.tick(5000);
+  await new Promise(setImmediate);
+  assert.equal(reads, 2, 'stop 之后不再续拍');
 });

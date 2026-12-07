@@ -1,3 +1,5 @@
+// 2026-12-07：线路观察器随连接起停的守卫（连上才轮询、停用/断开/卸载即停、只写地址、不叠加定时器）。
+// 2026-12-07：面板断开要把 attach 来的客户端交给官方 shutdown 停掉（kill 碰不到外部进程）。
 // 2026-12-05：2603 守卫——建隧道瞬时失败接线层排一次自愈重连；真配额原文仍停手。
 // 2026-11-30：连接前主动探目标回环端口、记判据后原地纠偏（老隧道空判据不再等二次重连）的守卫。
 // 2026-11-29：登录 CLI 显式带可写 --workdir 的守卫；clientLabel / NO_TTY / 链接提取照旧。
@@ -964,6 +966,42 @@ test('真 runner 经接线层：另一个身份占端口时不写回地址、不
   assert.ok(!cmds.some((c) => c.startsWith('add ')), '不删不建云端隧道');
 });
 
+test('面板断开：attach 来的客户端经接线层走官方 shutdown 停掉', async () => {
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: 'https://ok.example.com', zeroNewsClientId: 'cid-own', zeroNewsNode: 'zns.example:7000' };
+  const cmds = [];
+  let spawned = 0;
+  const runImpl = async (_bin, args) => {
+    cmds.push(args[0]);
+    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: true, client_id: 'cid-own', cloud_server_addr: 'zns.example:7000' }), stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const fetchImpl = async (url) => {
+    const key = url.replace(/^https?:\/\/[^/]+/, '');
+    if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [{ type: 'HTTPS', domain: 'ok.example.com', status: 'active' }] } }) };
+    if (key === '/healthz') return { ok: true, json: async () => ({}) };
+    return { ok: false };
+  };
+  const facade = mountZeroNews({
+    mount: (_name, run) => { run(); return () => {}; },
+    settings: { update: async (patch) => { Object.assign(state, patch); } },
+    getState: () => state,
+    control: {}, warn: () => {},
+    ctx: { effect: () => () => {} },
+    name: 'test-stop-attached',
+    portOf: () => 18787,
+    runnerFactory: (opts) => createZeroNewsRunner({ ...opts, runImpl, fetchImpl,
+      spawnImpl: () => { spawned += 1; return { on() {}, unref() {}, kill() {} }; },
+      sleepImpl: () => Promise.resolve() }),
+    ensure: async () => ({ ok: true, path: '/x' }),
+  });
+  const connected = await facade.start();
+  assert.equal(connected.phase, 'connected', '本机客户端在跑且身份一致：复用');
+  assert.equal(spawned, 0, 'attach 场景没有本次拉起的子进程');
+  await facade.stop();
+  await tick(10);
+  assert.ok(cmds.includes('shutdown'), '断开必须让官方 shutdown 停掉 attach 来的客户端，不能是空操作');
+});
+
 test('重载窗口：客户端静默退出没人读快照，本地定时器也要发现并重连（attach 无子进程 exit）', async (t) => {
   const state = { zeroNewsEnabled: true, zeroNewsUrl: 'https://ok.example.com' };
   let starts = 0;
@@ -1135,8 +1173,8 @@ test('变异证明：本地判活定时器只问本机 healthz，断开要撤掉
     '默认间隔是本地探活，不是 15 秒官方 CLI 查询');
   assert.match(source, /runner\.checkLocalAlive\(\)/, '定时器只调本地判活');
   assert.doesNotMatch(source, /runner\.checkAlive\(\)/, '定时器不能走会跑官方 CLI 的判活入口');
-  assert.match(source, /return \(\) => \{ clearRetry\(\); clearLocalProbe\(\); clearDeadRecoveryTimer\(\); killLogin\(\); runner\.stop\(\); \}/,
-    '卸载要撤掉本地定时器');
+  assert.match(source, /return \(\) => \{ clearRetry\(\); clearLocalProbe\(\); clearDeadRecoveryTimer\(\); stopWatcher\(\); killLogin\(\); runner\.stop\(\); \}/,
+    '卸载要撤掉本地判活与线路观察器');
   const stripped = source.replace("if (result && result.phase === 'connected') { retryMs = retryBaseMs; deadRecoveryLeft = deadRecoveryMax; startLocalProbe(); }", "if (result && result.phase === 'connected') { retryMs = retryBaseMs; }");
   assert.match(source, /phase === 'connected'\) \{ retryMs = retryBaseMs; deadRecoveryLeft = deadRecoveryMax; startLocalProbe\(\); \}/, '连上后要挂本地判活定时器');
   assert.doesNotMatch(stripped, /phase === 'connected'\) \{ retryMs = retryBaseMs; deadRecoveryLeft = deadRecoveryMax; startLocalProbe\(\); \}/, '抹掉挂定时器那行守卫必须转红');
@@ -1252,4 +1290,179 @@ test('2603c2 建隧道真配额失败：接线层不排自愈重连，只尝试�
   await facade.start();
   await tick(80);
   assert.equal(starts, 1, '真配额错误重试也没用，不该无限退避重连');
+});
+
+// ── 线路观察器：连上才轮询，停用 / 断开 / 卸载即停，写回只动地址 ──────────────────────
+
+/** 观察器接线的最小装配：settings 同步写回 state，便于断言只动了哪些字段。 */
+function mountWatcher({ state, runner, watcherFactory, readEndpoints, watcherIntervalMs = 10, control } = {}) {
+  const writes = [];
+  let cleanup = null;
+  const ctx = { effect: (fn) => { cleanup = fn(); return () => {}; } };
+  const facade = mountZeroNews({
+    mount: (_name, run) => run(),
+    settings: {
+      update: async (patch, options) => { writes.push({ patch, options }); Object.assign(state, patch); },
+    },
+    getState: () => state,
+    control: control || {},
+    warn: () => {},
+    ctx,
+    name: 'test-watcher',
+    portOf: () => 18787,
+    watcherIntervalMs,
+    ...(typeof watcherFactory === 'function' ? { watcherFactory } : {}),
+    ...(typeof readEndpoints === 'function' ? { readEndpoints } : {}),
+    runnerFactory: () => runner,
+    ensure: async () => ({ ok: true, path: '/x' }),
+    retryBaseMs: 5,
+  });
+  return { facade, writes, cleanup: () => { if (cleanup) cleanup(); } };
+}
+
+test('连上后观察器开始读 endpoints：换隧道后写回新地址，只动 zeroNewsUrl 并显式推总控', async (t) => {
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: 'https://old.example.com' };
+  let reads = 0;
+  let syncs = 0;
+  const runner = {
+    start: async () => ({ phase: 'connected', url: 'https://old.example.com' }),
+    stop: () => ({ phase: 'off' }),
+    status: () => ({ phase: 'connected' }),
+  };
+  const env = mountWatcher({
+    state, runner,
+    control: { sync: () => { syncs += 1; } },
+    readEndpoints: async () => { reads += 1; return { ok: true, urls: ['https://new.example.com'], available: true, error: '' }; },
+  });
+  t.after(env.cleanup);
+  await tick(50);
+  assert.ok(reads >= 1, '用户启用且连上后才开始读本机 endpoints');
+  assert.equal(state.zeroNewsUrl, 'https://new.example.com', '客户端换域名后要把新地址写回，旧值不该一直留着');
+  const write = env.writes.find((w) => w.patch.zeroNewsUrl === 'https://new.example.com');
+  assert.deepEqual(write.patch, { zeroNewsUrl: 'https://new.example.com' }, '只写地址，不碰启用开关等字段');
+  assert.deepEqual(write.options, { notify: false }, '只落盘，不触发 sidecar 重配');
+  assert.equal(state.zeroNewsEnabled, true, '不会把启用开关带偏');
+  assert.ok(syncs >= 1, 'notify:false 不走 watch，写回后要显式推一次总控，手机才拿得到新域名');
+  const afterWrite = env.writes.length;
+  await tick(40);
+  assert.equal(env.writes.length, afterWrite, '地址没变不重复写');
+});
+
+test('面板断开（停用）后观察器停下，不再读 endpoints、不再写回', async (t) => {
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: '' };
+  let reads = 0;
+  const runner = {
+    start: async () => ({ phase: 'connected', url: '', running: true }),
+    stop: () => ({ phase: 'off' }),
+    status: () => ({ phase: 'connected' }),
+  };
+  const env = mountWatcher({
+    state, runner,
+    readEndpoints: async () => { reads += 1; return { ok: true, urls: ['https://still.example.com'], available: true, error: '' }; },
+  });
+  t.after(env.cleanup);
+  await tick(30);
+  assert.ok(reads >= 1, '断开前观察器在跑');
+  await env.facade.stop();
+  const writesAtStop = env.writes.length;
+  assert.equal(state.zeroNewsEnabled, false);
+  // 模拟之后面板把开关拨回开启：已撤掉的定时器不该因为状态变回来又自己续上。
+  state.zeroNewsEnabled = true;
+  const readsAtStop = reads;
+  await tick(50);
+  assert.equal(reads, readsAtStop, '停用后观察器定时器已撤掉，仪表盘再打开也不续拍');
+  assert.equal(env.writes.length, writesAtStop, '停用后不再写回地址');
+});
+
+test('卸载（effect 清理）后观察器停下，不再轮询', async (t) => {
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: '' };
+  let reads = 0;
+  const runner = {
+    start: async () => ({ phase: 'connected', url: '', running: true }),
+    stop: () => ({ phase: 'off' }),
+    status: () => ({ phase: 'connected' }),
+  };
+  const env = mountWatcher({
+    state, runner,
+    readEndpoints: async () => { reads += 1; return { ok: true, urls: ['https://still.example.com'], available: true, error: '' }; },
+  });
+  t.after(env.cleanup);
+  await tick(30);
+  assert.ok(reads >= 1, '卸载前观察器在跑');
+  env.cleanup();
+  const readsAtUnmount = reads;
+  await tick(50);
+  assert.equal(reads, readsAtUnmount, '卸载后不该再有定时器读 endpoints');
+});
+
+test('用户没启用 ZeroNews 时不轮询 endpoints', async (t) => {
+  const state = { zeroNewsEnabled: false, zeroNewsUrl: 'https://old.example.com' };
+  let reads = 0;
+  const runner = {
+    start: async () => { throw new Error('不该自动连接'); },
+    stop: () => ({ phase: 'off' }),
+    status: () => ({ phase: 'off' }),
+  };
+  const env = mountWatcher({
+    state, runner,
+    readEndpoints: async () => { reads += 1; return { ok: true, urls: ['https://new.example.com'], available: true, error: '' }; },
+  });
+  t.after(env.cleanup);
+  await tick(50);
+  assert.equal(reads, 0, '没启用就不该读 endpoints');
+  assert.equal(state.zeroNewsUrl, 'https://old.example.com');
+});
+
+test('重复 start 只建一个观察器，不叠加定时器', async (t) => {
+  const box = { created: 0, starts: 0, stops: 0 };
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: '' };
+  const runner = {
+    start: async () => ({ phase: 'connected', url: 'https://ok.example.com' }),
+    stop: () => ({ phase: 'off' }),
+    status: () => ({ phase: 'connected' }),
+  };
+  const env = mountWatcher({
+    state, runner,
+    watcherFactory: () => {
+      box.created += 1;
+      return {
+        start: () => { box.starts += 1; },
+        stop: () => { box.stops += 1; },
+        refresh: async () => {},
+      };
+    },
+  });
+  t.after(env.cleanup);
+  await tick(20);
+  await env.facade.start();
+  await env.facade.start();
+  await tick(20);
+  assert.equal(box.created, 1, '观察器随 mount 只建一个，重复 start 不能各起一份');
+});
+
+test('端口失配清掉旧地址后观察器停下，不会把失效域名写回来', async (t) => {
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: 'https://old.example.com' };
+  let phase = 'connected';
+  let reads = 0;
+  const runner = {
+    start: async () => (phase === 'connected'
+      ? { phase: 'connected', url: 'https://old.example.com' }
+      : { phase: 'error', errorReason: 'port-mismatch', retryable: false, error: '旧隧道指向旧端口' }),
+    stop: () => ({ phase: 'off' }),
+    status: () => ({ phase }),
+  };
+  const env = mountWatcher({
+    state, runner,
+    readEndpoints: async () => { reads += 1; return { ok: true, urls: ['https://old.example.com'], available: true, error: '' }; },
+  });
+  t.after(env.cleanup);
+  await tick(30);
+  assert.ok(reads >= 1, '挂载自动连上后观察器在跑');
+  phase = 'error';
+  await env.facade.start();
+  assert.equal(state.zeroNewsUrl, '', '失配后清掉旧地址');
+  const readsAtMismatch = reads;
+  await tick(50);
+  assert.equal(state.zeroNewsUrl, '', '观察器不能把刚清掉的失效域名写回来');
+  assert.equal(reads, readsAtMismatch, '失配后不再轮询');
 });

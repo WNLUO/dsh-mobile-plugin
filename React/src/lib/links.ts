@@ -33,12 +33,12 @@ export const PLUGIN_REPO_URL = 'https://github.com/WNLUO/dsh-mobile-plugin'
 export const TESTFLIGHT_URL = 'https://testflight.apple.com/join/4fn5PCMD'
 
 /**
- * 鸿蒙内测邀请链接（华为应用市场邀请测试）。
+ * 鸿蒙下载入口（分发平台的固定跳转，指向华为应用市场当前正在测试的邀请测试版本）。
  *
- * 唯一消费：下载渠道弹窗里的「HarmonyOS」那条。当前是邀请测试，不是公开商店版；
- * 换链接只改这一行。
+ * 唯一消费：下载渠道弹窗里的「HarmonyOS」那条。别换成 AGC 的版本分享链接——那条一个
+ * 测试版本一个 taskId，写死就会永远停在旧版本；固定入口每次点开现查在架版本。
  */
-export const HARMONY_URL = 'https://appgallery.huawei.com/link/invite-test-wap?taskId=371936300fc7185be83bf080ea61686e&invitationCode=2WDC2a4eFG5'
+export const HARMONY_URL = 'https://app.wnluo.com/api/public/harmony/download-latest'
 
 /** 一个下载渠道：名字 + 一句话说明它是什么，`url` 是直链。 */
 export type DownloadChannel = {

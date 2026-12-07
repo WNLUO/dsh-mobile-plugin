@@ -1,5 +1,6 @@
 // 2026-11-28：语音面板的文案表（字典文件由别的对话维护，这一页先用自有词表，见文件头）。
 // 2026-11-28：只读能力条目（端侧）的「仅手机本地」徽标与说明。
+// 2026-12-07：加「一家可用都没有」的总体结论、宿主缺语音识别时的说明、未配置行缺哪些必填项。
 /**
  * 「语音」页的文案。
  *
@@ -27,6 +28,10 @@ type Copy = {
   unconfigured: string
   unavailable: string
   configure: string
+  /** 未配置那一行补的汇总：还差哪些必填项。`{fields}` 用 `listSeparator` 连起来。 */
+  missingFields: string
+  /** 连字段标签的分隔符（中文顿号，其余逗号加空格）。 */
+  listSeparator: string
   secretSet: string
   secretUnset: string
   save: string
@@ -34,7 +39,13 @@ type Copy = {
   saved: string
   saveFailed: string
   noProviders: string
+  /** 一家可用的都没有时的结论标题。 */
+  noServiceTitle: string
+  /** 结论正文：说清手机上没有语音按钮，以及下一步。 */
+  noServiceBody: string
   hostHint: string
+  /** 宿主没装语音识别时的说明（`hostHint` 只在 available 时说）。 */
+  hostMissing: string
   localOnly: string
   localOnlyHint: string
   limits: string
@@ -63,6 +74,8 @@ const ZH: Copy = {
   unconfigured: '未配置',
   unavailable: '不可用',
   configure: '配置',
+  missingFields: '还差：{fields}',
+  listSeparator: '、',
   secretSet: '已设置（不回显，重填即覆盖）',
   secretUnset: '未设置',
   save: '保存',
@@ -70,7 +83,10 @@ const ZH: Copy = {
   saved: '已保存',
   saveFailed: '保存失败：{message}',
   noProviders: '没有可用的语音服务，先在下面把某一家配置好。',
+  noServiceTitle: '现在没有一家能用的语音服务',
+  noServiceBody: '手机上的语音按钮不会出现。在下面配好任意一家，回来手机就能用。',
   hostHint: '宿主已装语音识别，零配置可用（登录 DeepSeek 或本地 SenseVoice）。',
+  hostMissing: '这台电脑的宿主还没装语音识别（新版 DSH 才有）。先在下面选一家云服务填好密钥，或者升级 DSH。',
   localOnly: '仅手机本地',
   localOnlyHint: '识别在手机上执行，音频不出手机；不需要密钥，也不需要在电脑上配置。',
   limits: '限额与用量',
@@ -100,6 +116,8 @@ const ZH_HANT: Copy = {
   unconfigured: '未設定',
   unavailable: '不可用',
   configure: '設定',
+  missingFields: '還差：{fields}',
+  listSeparator: '、',
   secretSet: '已設定（不回顯，重填即覆蓋）',
   secretUnset: '未設定',
   save: '儲存',
@@ -107,7 +125,10 @@ const ZH_HANT: Copy = {
   saved: '已儲存',
   saveFailed: '儲存失敗：{message}',
   noProviders: '沒有可用的語音服務，先在下面把某一家設定好。',
+  noServiceTitle: '現在沒有一家能用的語音服務',
+  noServiceBody: '手機上的語音按鈕不會出現。在下面設定好任意一家，回來手機就能用。',
   hostHint: '宿主已裝語音辨識，零設定可用（登入 DeepSeek 或本地 SenseVoice）。',
+  hostMissing: '這台電腦的宿主還沒裝語音辨識（新版 DSH 才有）。先在下面選一家雲端服務填好金鑰，或者升級 DSH。',
   localOnly: '僅手機本地',
   localOnlyHint: '辨識在手機上執行，音訊不出手機；不需要金鑰，也不需要在電腦上設定。',
   limits: '限額與用量',
@@ -136,6 +157,8 @@ const EN: Copy = {
   unconfigured: 'Not configured',
   unavailable: 'Unavailable',
   configure: 'Configure',
+  missingFields: 'Still missing: {fields}',
+  listSeparator: ', ',
   secretSet: 'Set (hidden; enter again to replace)',
   secretUnset: 'Not set',
   save: 'Save',
@@ -143,7 +166,10 @@ const EN: Copy = {
   saved: 'Saved',
   saveFailed: 'Save failed: {message}',
   noProviders: 'No speech service is available yet. Configure one below.',
+  noServiceTitle: 'No speech service is available right now',
+  noServiceBody: "The voice button won't appear on the phone. Configure any service below and it will work when you come back.",
   hostHint: 'The host has speech recognition installed; no configuration needed (DeepSeek login or local SenseVoice).',
+  hostMissing: "This computer's host does not have speech recognition installed yet (only newer DSH versions include it). Pick a cloud service below and enter its key, or upgrade DSH.",
   localOnly: 'On-device only',
   localOnlyHint: 'Recognition runs on the phone and audio never leaves it; no API key or computer-side setup needed.',
   limits: 'Limits and usage',
@@ -173,6 +199,8 @@ const JA: Copy = {
   unconfigured: '未設定',
   unavailable: '利用不可',
   configure: '設定',
+  missingFields: '不足：{fields}',
+  listSeparator: '、',
   secretSet: '設定済み（再入力で上書き）',
   secretUnset: '未設定',
   save: '保存',
@@ -180,7 +208,10 @@ const JA: Copy = {
   saved: '保存しました',
   saveFailed: '保存に失敗しました：{message}',
   noProviders: '利用できる音声サービスがありません。下で設定してください。',
+  noServiceTitle: '現在利用できる音声サービスがありません',
+  noServiceBody: 'スマホに音声ボタンは表示されません。下でどれか一つを設定すれば、戻ってすぐ使えます。',
   hostHint: 'ホストに音声認識が入っています。設定不要で利用できます（DeepSeek ログインまたはローカル SenseVoice）。',
+  hostMissing: 'このパソコンのホストには音声認識がまだ入っていません（新しい DSH にのみ含まれます）。下でクラウドサービスを一つ選んでキーを入力するか、DSH をアップグレードしてください。',
   localOnly: 'スマホ内のみ',
   localOnlyHint: '認識はスマホ側で行い、音声はスマホの外に出ません。API キーもパソコン側の設定も不要です。',
   limits: '上限と使用量',
@@ -210,6 +241,8 @@ const KO: Copy = {
   unconfigured: '설정 안 됨',
   unavailable: '사용 불가',
   configure: '설정',
+  missingFields: '부족: {fields}',
+  listSeparator: ', ',
   secretSet: '설정됨(다시 입력하면 덮어씀)',
   secretUnset: '설정 안 됨',
   save: '저장',
@@ -217,7 +250,10 @@ const KO: Copy = {
   saved: '저장했습니다',
   saveFailed: '저장 실패: {message}',
   noProviders: '사용할 수 있는 음성 서비스가 없습니다. 아래에서 설정하세요.',
+  noServiceTitle: '지금 사용할 수 있는 음성 서비스가 없습니다',
+  noServiceBody: '휴대폰에 음성 버튼이 나타나지 않습니다. 아래에서 아무거나 하나 설정하면 다시 왔을 때 바로 쓸 수 있습니다.',
   hostHint: '호스트에 음성 인식이 설치되어 있어 설정 없이 사용할 수 있습니다(DeepSeek 로그인 또는 로컬 SenseVoice).',
+  hostMissing: '이 컴퓨터의 호스트에는 아직 음성 인식이 설치되어 있지 않습니다(새 DSH에만 포함). 아래에서 클라우드 서비스 하나를 골라 키를 입력하거나 DSH를 업그레이드하세요.',
   localOnly: '휴대폰 내에서만',
   localOnlyHint: '인식은 휴대폰에서 실행되며 오디오는 휴대폰 밖으로 나가지 않습니다. API 키나 컴퓨터 쪽 설정이 필요 없습니다.',
   limits: '한도 및 사용량',
@@ -247,6 +283,8 @@ const DE: Copy = {
   unconfigured: 'Nicht konfiguriert',
   unavailable: 'Nicht verfügbar',
   configure: 'Konfigurieren',
+  missingFields: 'Fehlt noch: {fields}',
+  listSeparator: ', ',
   secretSet: 'Gesetzt (verborgen; erneut eingeben zum Ersetzen)',
   secretUnset: 'Nicht gesetzt',
   save: 'Speichern',
@@ -254,7 +292,10 @@ const DE: Copy = {
   saved: 'Gespeichert',
   saveFailed: 'Speichern fehlgeschlagen: {message}',
   noProviders: 'Noch kein Sprachdienst verfügbar. Konfigurieren Sie unten einen.',
+  noServiceTitle: 'Derzeit ist kein Sprachdienst verfügbar',
+  noServiceBody: 'Die Sprachtaste erscheint nicht auf dem Telefon. Konfigurieren Sie unten einen Dienst, dann funktioniert sie beim nächsten Mal.',
   hostHint: 'Auf dem Host ist Spracherkennung installiert; keine Konfiguration nötig (DeepSeek-Login oder lokales SenseVoice).',
+  hostMissing: 'Auf dem Host dieses Computers ist noch keine Spracherkennung installiert (nur neuere DSH-Versionen enthalten sie). Wählen Sie unten einen Cloud-Dienst und tragen Sie den Schlüssel ein, oder aktualisieren Sie DSH.',
   limits: 'Limits und Nutzung',
   singleMax: 'Pro Anfrage: {seconds} s / {bytes}',
   dailyUsage: 'Heute {usedSeconds}/{limitSeconds} s · {usedRequests}/{limitRequests} Anfragen',
@@ -282,6 +323,8 @@ const ES: Copy = {
   unconfigured: 'Sin configurar',
   unavailable: 'No disponible',
   configure: 'Configurar',
+  missingFields: 'Falta: {fields}',
+  listSeparator: ', ',
   secretSet: 'Configurado (oculto; vuelve a escribir para reemplazar)',
   secretUnset: 'Sin configurar',
   save: 'Guardar',
@@ -289,7 +332,10 @@ const ES: Copy = {
   saved: 'Guardado',
   saveFailed: 'No se pudo guardar: {message}',
   noProviders: 'Aún no hay ningún servicio de voz disponible. Configura uno abajo.',
+  noServiceTitle: 'Ahora mismo no hay ningún servicio de voz disponible',
+  noServiceBody: 'El botón de voz no aparecerá en el teléfono. Configura cualquiera de abajo y funcionará al volver.',
   hostHint: 'El host tiene reconocimiento de voz instalado; no hace falta configurar nada (sesión de DeepSeek o SenseVoice local).',
+  hostMissing: 'El host de este ordenador aún no tiene reconocimiento de voz instalado (solo las versiones nuevas de DSH lo incluyen). Elige abajo un servicio en la nube y escribe la clave, o actualiza DSH.',
   limits: 'Límites y uso',
   singleMax: 'Por petición: {seconds} s / {bytes}',
   dailyUsage: 'Hoy {usedSeconds}/{limitSeconds} s · {usedRequests}/{limitRequests} peticiones',
@@ -317,6 +363,8 @@ const FR: Copy = {
   unconfigured: 'Non configuré',
   unavailable: 'Indisponible',
   configure: 'Configurer',
+  missingFields: 'Manque : {fields}',
+  listSeparator: ', ',
   secretSet: 'Défini (masqué ; saisir à nouveau pour remplacer)',
   secretUnset: 'Non défini',
   save: 'Enregistrer',
@@ -324,7 +372,10 @@ const FR: Copy = {
   saved: 'Enregistré',
   saveFailed: "Échec de l'enregistrement : {message}",
   noProviders: "Aucun service vocal disponible. Configurez-en un ci-dessous.",
+  noServiceTitle: 'Aucun service vocal disponible pour le moment',
+  noServiceBody: "Le bouton vocal n'apparaîtra pas sur le téléphone. Configurez n'importe lequel des services ci-dessous et il fonctionnera dès votre retour.",
   hostHint: "L'hôte dispose de la reconnaissance vocale ; aucune configuration nécessaire (connexion DeepSeek ou SenseVoice local).",
+  hostMissing: "L'hôte de cet ordinateur n'a pas encore la reconnaissance vocale (seules les versions récentes de DSH l'incluent). Choisissez un service cloud ci-dessous et saisissez la clé, ou mettez DSH à jour.",
   limits: 'Limites et utilisation',
   singleMax: 'Par requête : {seconds} s / {bytes}',
   dailyUsage: "Aujourd'hui {usedSeconds}/{limitSeconds} s · {usedRequests}/{limitRequests} requêtes",
@@ -352,6 +403,8 @@ const PT: Copy = {
   unconfigured: 'Não configurado',
   unavailable: 'Indisponível',
   configure: 'Configurar',
+  missingFields: 'Falta: {fields}',
+  listSeparator: ', ',
   secretSet: 'Definido (oculto; escreva de novo para substituir)',
   secretUnset: 'Não definido',
   save: 'Guardar',
@@ -359,7 +412,10 @@ const PT: Copy = {
   saved: 'Guardado',
   saveFailed: 'Falha ao guardar: {message}',
   noProviders: 'Ainda não há nenhum serviço de voz disponível. Configure um abaixo.',
+  noServiceTitle: 'Agora não há nenhum serviço de voz disponível',
+  noServiceBody: 'O botão de voz não vai aparecer no telefone. Configure qualquer um abaixo e ele funciona quando voltar.',
   hostHint: 'O anfitrião tem reconhecimento de voz instalado; não é preciso configurar (sessão DeepSeek ou SenseVoice local).',
+  hostMissing: 'O anfitrião deste computador ainda não tem reconhecimento de voz instalado (só as versões novas do DSH o incluem). Escolha abaixo um serviço na nuvem e introduza a chave, ou atualize o DSH.',
   limits: 'Limites e utilização',
   singleMax: 'Por pedido: {seconds} s / {bytes}',
   dailyUsage: 'Hoje {usedSeconds}/{limitSeconds} s · {usedRequests}/{limitRequests} pedidos',
@@ -387,6 +443,8 @@ const RU: Copy = {
   unconfigured: 'Не настроен',
   unavailable: 'Недоступен',
   configure: 'Настроить',
+  missingFields: 'Не хватает: {fields}',
+  listSeparator: ', ',
   secretSet: 'Задан (скрыт; введите снова, чтобы заменить)',
   secretUnset: 'Не задан',
   save: 'Сохранить',
@@ -394,7 +452,10 @@ const RU: Copy = {
   saved: 'Сохранено',
   saveFailed: 'Не удалось сохранить: {message}',
   noProviders: 'Пока нет доступных сервисов распознавания. Настройте один ниже.',
+  noServiceTitle: 'Сейчас нет ни одного доступного сервиса распознавания',
+  noServiceBody: 'Кнопка голоса на телефоне не появится. Настройте любой сервис ниже — и она заработает, когда вернётесь.',
   hostHint: 'На хосте установлено распознавание речи; настройка не нужна (вход DeepSeek или локальный SenseVoice).',
+  hostMissing: 'На хосте этого компьютера распознавание речи ещё не установлено (оно есть только в новых версиях DSH). Выберите ниже облачный сервис и введите ключ или обновите DSH.',
   limits: 'Лимиты и использование',
   singleMax: 'За запрос: {seconds} с / {bytes}',
   dailyUsage: 'Сегодня {usedSeconds}/{limitSeconds} с · {usedRequests}/{limitRequests} запросов',
@@ -422,6 +483,8 @@ const TR: Copy = {
   unconfigured: 'Yapılandırılmadı',
   unavailable: 'Kullanılamıyor',
   configure: 'Yapılandır',
+  missingFields: 'Eksik: {fields}',
+  listSeparator: ', ',
   secretSet: 'Ayarlı (gizli; değiştirmek için yeniden girin)',
   secretUnset: 'Ayarlı değil',
   save: 'Kaydet',
@@ -429,7 +492,10 @@ const TR: Copy = {
   saved: 'Kaydedildi',
   saveFailed: 'Kaydedilemedi: {message}',
   noProviders: 'Henüz kullanılabilir ses hizmeti yok. Aşağıdan birini yapılandırın.',
+  noServiceTitle: 'Şu anda kullanılabilir bir ses hizmeti yok',
+  noServiceBody: 'Telefonda ses düğmesi görünmez. Aşağıdan herhangi birini yapılandırın, geri döndüğünüzde çalışır.',
   hostHint: 'Ana makinede ses tanıma kurulu; yapılandırma gerekmez (DeepSeek oturumu veya yerel SenseVoice).',
+  hostMissing: 'Bu bilgisayarın ana makinesinde ses tanıma henüz kurulu değil (yalnızca yeni DSH sürümlerinde var). Aşağıdan bir bulut hizmeti seçip anahtarı girin ya da DSH’yi güncelleyin.',
   limits: 'Sınırlar ve kullanım',
   singleMax: 'İstek başına: {seconds} sn / {bytes}',
   dailyUsage: 'Bugün {usedSeconds}/{limitSeconds} sn · {usedRequests}/{limitRequests} istek',

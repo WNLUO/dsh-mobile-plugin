@@ -1,3 +1,4 @@
+// 2026-12-07：回环多一档 browser-disabled：面板走自己的文案键，不并进端口被抢。
 // 2026-11-25：回环被抢复用直连那一行的错误档与现成文案键。
 'use strict';
 
@@ -64,12 +65,24 @@ test('「没开」那句文案说清它不拦，不只是干巴巴一句「防�
 test('回环被抢：复用直连那一行的错误档与现成文案键，原因走 detail', () => {
   const source = read('Onboarding.tsx');
   assert.match(source, /loopbackInfo\?\.state === 'blocked' \? 'error'/, '被抢就落到已有的 error 档');
-  assert.match(source, /detail=\{loopbackInfo\?\.state === 'blocked' \? loopbackInfo\.reason : undefined\}/, '失败原因走现成的 detail');
+  assert.match(source, /detail=\{loopbackInfo\?\.state === 'blocked' \? loopbackInfo\.reason : loopbackInfo\?\.state === 'browser-disabled' \? t\('panel\.onboarding\.check\.browserDisabled'\) : undefined\}/, '被抢的原因走 detail，宿主拒绝走自己的文案键');
   assert.match(source, /lanText\(lanState, true\)/, '文案仍走直连那一行，不另起一套');
   assert.doesNotMatch(source, /loopbackInfo\?\.state === 'blocked' \? 'warn'/, '不新增黄档');
 
   const api = read('lib', 'api.ts');
-  assert.match(api, /loopback\?: \{ state: 'ok' \| 'blocked' \| 'unknown'; reason: string \} \| null/, '契约里带这一格，老宿主可缺');
+  assert.match(api, /loopback\?: \{ state: 'ok' \| 'blocked' \| 'unknown' \| 'browser-disabled'; reason: string \} \| null/, '契约里带这一格，老宿主可缺');
   const format = read('lib', 'format.ts');
   assert.match(format, /if \(state === 'error'\) return t\('panel\.lan\.error'\)/, '错误档用的是现成文案键');
+});
+
+test('宿主禁止浏览器访问：面板用独立文案键，十一门语言都有，且不把宿主中文原因拼上去', () => {
+  const page = read('Onboarding.tsx');
+  assert.match(page, /loopbackInfo\.state === 'browser-disabled' \? 'panel\.onboarding\.check\.browserDisabled'/, '新档走自己的文案键');
+  assert.match(page, /loopbackInfo\.state === 'browser-disabled' \|\| !loopbackInfo\.reason \? '' : /, '新档不再拼宿主给的中文原因');
+  const dict = read('lib', 'i18n', 'messages', 'onboarding.ts');
+  const zh = dict.match(/'panel\.onboarding\.check\.browserDisabled': '([^']*)'/);
+  assert.ok(zh, '字典里要有 browserDisabled 这条');
+  assert.ok(/允许在浏览器中打开/.test(zh[1]), '简中要指向电脑端那个开关');
+  const rows = dict.split("'panel.onboarding.check.browserDisabled'").length - 1;
+  assert.equal(rows, 11, `browserDisabled 只落在 ${rows} 门语言里，十一门都要有`);
 });

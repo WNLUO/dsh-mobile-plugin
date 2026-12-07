@@ -1,3 +1,4 @@
+// 2026-12-07：判据状态加 browser-disabled，落盘白名单与新鲜度断言跟着覆盖。
 // 2026-11-29：回环判据落盘守卫：形状只认 ok / blocked，新鲜度按十分钟算。
 // 2026-11-29：两处变异证明钉住 TTL 上限与状态白名单，改坏实现必须转红。
 'use strict';
@@ -29,9 +30,9 @@ function loadMutated(mutate) {
   return loaded.exports;
 }
 
-test('normalize 只认 ok / blocked 的普通对象，形状坏了返回 null', () => {
+test('normalize 只认 ok / blocked / browser-disabled 的普通对象，形状坏了返回 null', () => {
   assert.equal(store.FIELD, 'loopbackVerdict');
-  for (const state of ['ok', 'blocked']) {
+  for (const state of ['ok', 'blocked', 'browser-disabled']) {
     const raw = { state, reason: '回环被别的程序占用', at: 12345 };
     const out = store.normalize(raw);
     assert.deepEqual(out, { state, reason: '回环被别的程序占用', at: 12345 });
@@ -62,6 +63,7 @@ test('fresh 只认十分钟内的证据，多一毫秒就陈旧', () => {
   assert.equal(store.fresh({ state: 'blocked', at }, at + store.FRESH_MS - 1), true);
   assert.equal(store.fresh({ state: 'ok', at }, at + store.FRESH_MS), true, '正好 FRESH_MS 算新鲜');
   assert.equal(store.fresh({ state: 'ok', at }, at + store.FRESH_MS + 1), false, '多一毫秒算陈旧');
+  assert.equal(store.fresh({ state: 'browser-disabled', at }, at), true, '宿主禁止访问也是有效判据');
   assert.equal(store.fresh({ state: 'ok', at: 0 }, at), false, 'at=0 没有时间戳不算新鲜');
   assert.equal(store.fresh({ state: 'ok', at }, at - 1), false, 'now 早于 at 不算新鲜');
   for (const badNow of [NaN, Infinity, -Infinity, undefined, null, '1000000']) {
@@ -128,7 +130,7 @@ test('变异证明一：去掉 TTL 上限，陈旧判据被当成新鲜，同一
 test('变异证明二：状态白名单放宽成布尔真值，伪造状态混进来，同一断言转红', () => {
   assert.throws(() => {
     const mutated = loadMutated(src => replaceOnce(src,
-      "if (raw.state !== 'ok' && raw.state !== 'blocked') return null;",
+      "if (raw.state !== 'ok' && raw.state !== 'blocked' && raw.state !== 'browser-disabled') return null;",
       'if (!Boolean(raw.state)) return null;'));
     assert.equal(mutated.normalize({ state: 'made-up', reason: '', at: 1 }), null,
       '伪造状态必须拒绝');

@@ -1,3 +1,4 @@
+// 2026-12-07：shutdown 抽成模块级函数后仍带 --workdir，失败回原因不抛；updater.shutdown 返回值不变。
 // 2026-11-29：换代检查改由面板读账号快照那一拍驱动，不再靠 15 秒体检定时器。
 // 2026-11-28：客户端换代守卫：新版预热、验版本、空档切换、起不来换回旧版。
 // ZeroNews 客户端换代：下载 / 校验 / 原子换 / 回滚 / 断点收尾，用注入假体走完整条分支。
@@ -10,7 +11,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const {
-  parseVersion, compareVersions, pathsOf, createClientUpdater,
+  parseVersion, compareVersions, pathsOf, shutdownClient, createClientUpdater,
 } = require('../lib/zeronews/upgrade.cjs');
 const { mountZeroNews } = require('../lib/zeronews/wiring.cjs');
 
@@ -303,4 +304,22 @@ test('客户端装在只读位置：新版装到插件目录、配置搬过去�
   assert.equal(fs.readFileSync(path.join(root, 'config.yml'), 'utf8'), config, '身份跟着配置搬过去，用户不用重新登录');
   assert.equal(fs.readFileSync(marker, 'utf8'), own, '之后一律跑这一份');
   assert.ok(events.includes('stageInto'), '走的是「装到插件目录」那条路');
+});
+
+test('shutdownClient：官方 shutdown 带 --workdir，失败不抛只回原因', async () => {
+  const { binary } = sandbox();
+  const calls = [];
+  const ok = await shutdownClient(binary, async (_bin, args) => { calls.push(args); return { code: 0, stdout: '', stderr: '' }; });
+  assert.equal(calls[0][0], 'shutdown');
+  assert.equal(calls[0][calls[0].indexOf('--workdir') + 1], path.dirname(binary));
+  assert.equal(ok.ok, true);
+  assert.deepEqual(await shutdownClient(binary, async () => { throw new Error('timeout'); }),
+    { ok: false, detail: 'timeout' });
+  assert.deepEqual(await shutdownClient('', async () => ({ code: 0 })), { ok: false, detail: '没有可执行文件路径' });
+});
+
+test('updater.shutdown 仍返回命令原文，换代路径的返回值不变', async () => {
+  const { binary } = sandbox();
+  const updater = createClientUpdater({ run: async () => ({ code: 0, stdout: '', stderr: 'stopped' }) });
+  assert.equal(await updater.shutdown(binary), 'stopped');
 });

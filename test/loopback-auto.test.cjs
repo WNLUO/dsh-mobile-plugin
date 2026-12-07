@@ -1,3 +1,4 @@
+// 2026-12-07：browser-disabled（宿主禁止浏览器访问）也算有效判据，不再被每轮清掉。
 // 回环自动体检调度：只验调度与判据交接，假定时器 + 假时钟，外加变异证明。
 'use strict';
 
@@ -151,8 +152,8 @@ test('status 非 listening 或端口非法时不探测也不落判据', async ()
   assert.deepEqual(empty.applied, []);
 });
 
-test('ok / blocked 原样交给 apply；unknown / 空值 / 异常一律 apply(null)', async () => {
-  for (const verdict of [{ state: 'ok', reason: 'healthy' }, { state: 'blocked', reason: 'shadowed' }]) {
+test('ok / blocked / browser-disabled 原样交给 apply；unknown / 空值 / 异常一律 apply(null)', async () => {
+  for (const verdict of [{ state: 'ok', reason: 'healthy' }, { state: 'blocked', reason: 'shadowed' }, { state: 'browser-disabled', reason: 'host denies' }]) {
     const f = boot();
     f.queued.push(verdict);
     f.api.start();
@@ -274,7 +275,7 @@ test('变异证明①：去掉 listening 门禁，同一非监听断言转红', 
 });
 
 test('变异证明②：unknown 改成交给 apply，同一失败断言转红', async () => {
-  const before = 'apply(verdict && (verdict.state === \'ok\' || verdict.state === \'blocked\') ? verdict : null);';
+  const before = 'apply(verdict && (verdict.state === \'ok\' || verdict.state === \'blocked\' || verdict.state === \'browser-disabled\') ? verdict : null);';
   assert.ok(SOURCE.includes(before), '变异点必须命中源码的 verdict 落点');
   const mutant = load(SOURCE.replace(before, 'apply(verdict);'));
   await assert.rejects(exerciseUnknown(mutant), { name: 'AssertionError' });

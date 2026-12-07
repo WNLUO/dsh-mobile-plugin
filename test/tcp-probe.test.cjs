@@ -1,3 +1,4 @@
+// 2026-12-07：回环探针解析状态码；宿主「禁止浏览器访问」的 403 单独一档，不再当端口被抢。
 // 2026-11-30：补回归——对端回 chunked 应答后 stall 不关连接，自动体检要判被抢而非 unknown。
 // 2026-11-25：回环 health 守卫：403 页面与异 service 都不算本插件。
 // TCP 直连检测读的是 HTTP 响应正文：chunked 与 content-length 两种分帧都要认，非 JSON 一律当没通。
@@ -74,7 +75,20 @@ test('回环 health：代理回 403 页面时裸 TCP 通也得报被抢', async 
   })
   const body = await probeTcpHealth('127.0.0.1', port, 2000)
   assert.equal(body, null, '403 不是 health JSON')
-  assert.equal(loopbackVerdictOf(body).state, 'blocked')
+  assert.equal(loopbackVerdictOf({ status: 403, body, text: '' }).state, 'blocked')
+  assert.equal((await probeLoopbackVerdict(port, 2000)).state, 'blocked', '无关的 403 仍按端口被抢')
+})
+
+test('回环 health：宿主没允许浏览器访问的 403 单独一档，不说端口被抢', async (t) => {
+  // 桌面 DSH「允许在浏览器中打开」关着时对一切非渲染进程请求回这句 403 纯文本。
+  const port = await startServer(t, (_req, res) => {
+    res.writeHead(403, { 'content-type': 'text/plain' })
+    res.end('Browser access is disabled')
+  })
+  const verdict = await probeLoopbackVerdict(port, 2000)
+  assert.equal(verdict.state, 'browser-disabled')
+  assert.match(verdict.reason, /允许在浏览器中打开/)
+  assert.doesNotMatch(verdict.reason, /抢占/)
 })
 
 test('回环 health：异 service 报被抢，插件形状才算通', async (t) => {
@@ -86,8 +100,8 @@ test('回环 health：异 service 报被抢，插件形状才算通', async (t) 
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify(HEALTH))
   })
-  assert.equal(loopbackVerdictOf(await probeTcpHealth('127.0.0.1', wrongPort, 2000)).state, 'blocked')
-  assert.deepEqual(loopbackVerdictOf(await probeTcpHealth('127.0.0.1', rightPort, 2000)), { state: 'ok', reason: '' })
+  assert.equal((await probeLoopbackVerdict(wrongPort, 2000)).state, 'blocked')
+  assert.deepEqual(loopbackVerdictOf({ status: 200, body: await probeTcpHealth('127.0.0.1', rightPort, 2000) }), { state: 'ok', reason: '' })
 })
 
 test('回环自动体检：超时只是没证据，收到别人的 403/异服务才算被抢', async (t) => {
@@ -129,6 +143,6 @@ test('回环自动体检：对端回了 chunked 应答却拖着不关连接，�
 
 test('接线：自检用 control-plane 的裸 TCP 探针打回环 health', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'routes', 'control-plane.js'), 'utf8')
-  assert.match(source, /probeLoopback: \(port\) => probeTcpHealth\('127\.0\.0\.1', port, LOOPBACK_PROBE_TIMEOUT_MS\)/)
+  assert.match(source, /probeLoopback: \(port\) => probeTcpResponse\('127\.0\.0\.1', port, LOOPBACK_PROBE_TIMEOUT_MS\)/)
   assert.match(source, /LOOPBACK_PROBE_TIMEOUT_MS = 1500/, '本机回环 1~2 秒超时')
 })

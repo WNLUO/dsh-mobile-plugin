@@ -1,3 +1,4 @@
+// 2026-12-07：配置被换过身份时 attach 前先比磁盘 config.yml，不同就 shutdown 旧进程再 start；断开时 attach 来的客户端走官方 shutdown。
 // 2026-12-07：2938 需求变更——帮助文本退出 0 分不清「客户端太旧」与「本机没身份」，不再一律报升级 4.1.1；断言同步更新（不是放宽实现：帮助文本仍判失败）。
 // 2026-12-05：2603 守卫——建隧道瞬时失败可重试且文案不带额度/名额/配额，接线层排重连；真配额原文仍停手。
 // 2026-12-01：withWorkDir 对 shebang 脚本不追加 --workdir，普通二进制仍追加（feedback 2179:6212）。
@@ -22,7 +23,7 @@ const {
   platformId, downloadUrlOf, runDir, extractFromTar, ensureZeroNews, withWorkDir,
 } = require('../lib/zeronews/provision.cjs');
 const {
-  endpointUrl, pickEndpoint, createZeroNewsRunner,
+  endpointUrl, pickEndpoint, parseConfigIdentity, createZeroNewsRunner,
 } = require('../lib/zeronews/runner.cjs');
 
 /** 运行中客户端与当前配置共用的身份：status --json 的 client_id / cloud_server_addr（account.cjs 同名字段）。 */
@@ -631,6 +632,159 @@ test('变异证明：attach 前必须比身份，错配报 identity-mismatch 且
   assert.match(source, /if \(externalRunning && !sameIdentity\(/, '复用分支前要有身份校验');
   assert.match(source, /identity-mismatch/, '错配要打可识别 reason');
   assert.match(source, /clientId: typeof obj\.client_id/, 'CLI status 的身份字段要解析进来');
+});
+
+/** attach 场景的假体：可执行文件与 config.yml 落在临时目录里，磁盘身份用真实文件读。 */
+function attachHarness(t, { disk = '', processStatus = runningStatus(), identity = OWN_IDENTITY } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zn-attach-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const binary = path.join(dir, 'zeronews');
+  fs.writeFileSync(binary, 'fake-binary');
+  if (disk !== null) fs.writeFileSync(path.join(dir, 'config.yml'), disk);
+  const events = [];
+  const runImpl = async (_bin, args) => {
+    events.push(args[0]);
+    if (args[0] === 'status') return { code: 0, stdout: processStatus, stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const fetchImpl = async (url) => {
+    const key = url.replace(/^https?:\/\/[^/]+/, '');
+    if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [{ type: 'HTTPS', domain: 'reuse.example.com', status: 'active' }] } }) };
+    if (key === '/healthz') return { ok: true, json: async () => ({}) };
+    return { ok: false };
+  };
+  const spawnImpl = (_bin, args) => { events.push(`spawn:${args[0]}`); return { on() {}, unref() {}, kill() {} }; };
+  const runner = createZeroNewsRunner({
+    ensure: async () => ({ ok: true, path: binary }),
+    portOf: () => 49906, identityOf: () => identity, fetchImpl, runImpl, spawnImpl,
+    sleepImpl: () => Promise.resolve(),
+  });
+  return { runner, events, binary, dir };
+}
+
+test('配置被换过身份：attach 前发现磁盘与进程身份不同，先 shutdown 再重新 start', async (t) => {
+  const { runner, events } = attachHarness(t, {
+    disk: 'authtoken: tok-new\nclient_id: cid-new\ncloud_server_addr: zns-new.example:7000\n',
+  });
+  const s = await runner.start();
+  assert.equal(s.phase, 'connected');
+  assert.deepEqual(events.filter((e) => e === 'shutdown' || e === 'spawn:start'), ['shutdown', 'spawn:start'],
+    '旧进程先按官方 shutdown 停掉，再按磁盘里的新配置 start');
+  assert.equal(events.filter((e) => e === 'shutdown').length, 1, '只停一次');
+  assert.equal(events.filter((e) => e === 'spawn:start').length, 1, '重新拉起一次客户端');
+  assert.equal(s.running, true);
+});
+
+test('刚写完 token 且本机已有客户端在跑：按新配置停掉旧进程再重新启动', async (t) => {
+  const { runner, events } = attachHarness(t, {
+    disk: 'authtoken: tok-new\nclient_id: cid-new\ncloud_server_addr: zns-new.example:7000\n',
+  });
+  const s = await runner.start({ token: 'tok-new' });
+  assert.equal(s.phase, 'connected');
+  assert.deepEqual(events.filter((e) => e === 'authtoken' || e === 'shutdown' || e === 'spawn:start'),
+    ['authtoken', 'shutdown', 'spawn:start'],
+    'token 写进 config.yml 之后旧进程还挂着旧身份：先写入、再 shutdown、再 start');
+});
+
+test('磁盘身份与进程一致：保持 attach，不重启客户端', async (t) => {
+  const disk = `client_id: ${OWN_IDENTITY.clientId}\ncloud_server_addr: ${OWN_IDENTITY.node}\n`;
+  const { runner, events } = attachHarness(t, { disk });
+  const s = await runner.start();
+  assert.equal(s.phase, 'connected');
+  assert.ok(!events.includes('shutdown'), '身份一致就不该重启用户正在用的客户端');
+  assert.ok(!events.includes('spawn:start'), '身份一致继续复用，不再拉第二个');
+});
+
+test('磁盘 config.yml 读不到 / 坏 YAML / 缺字段：一律按一致处理，不重启', async (t) => {
+  // 最后一条是「字段缺失」：磁盘只有 client_id 且与进程一致，节点读不到也要按一致处理。
+  for (const disk of [null, 'client_id: [\n:::not yaml\n', 'authtoken: tok\n', `client_id: ${OWN_IDENTITY.clientId}\n`]) {
+    const { runner, events } = attachHarness(t, { disk });
+    const s = await runner.start();
+    assert.equal(s.phase, 'connected', `disk=${JSON.stringify(disk)} 时仍要能 attach`);
+    assert.ok(!events.includes('shutdown'), `disk=${JSON.stringify(disk)} 读不出身份时绝不重启`);
+    assert.ok(!events.includes('spawn:start'), `disk=${JSON.stringify(disk)} 不重新拉起`);
+  }
+});
+
+test('config.yml 身份只认 client_id / cloud_server_addr 两个顶层键，引号与行内注释都认', () => {
+  assert.deepEqual(parseConfigIdentity(`authtoken: "tok"\nclient_id: 'cid-1' # 本机\ncloud_server_addr: zns.example:7000\n`),
+    { clientId: 'cid-1', node: 'zns.example:7000' });
+  assert.deepEqual(parseConfigIdentity('nonsense'), { clientId: '', node: '' });
+});
+
+test('断开：attach 来的客户端不是我们的子进程，走官方 shutdown 停掉', async (t) => {
+  const disk = `client_id: ${OWN_IDENTITY.clientId}\ncloud_server_addr: ${OWN_IDENTITY.node}\n`;
+  const { runner, events } = attachHarness(t, { disk });
+  const connected = await runner.start();
+  assert.equal(connected.phase, 'connected');
+  events.length = 0;
+  const s = runner.stop();
+  assert.equal(s.phase, 'off');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(events, ['shutdown'], '停止 attach 来的客户端只走官方 shutdown，没有子进程可 kill');
+});
+
+test('断开：自己 spawn 的客户端仍按原样 kill，不再额外跑 shutdown', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zn-own-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const binary = path.join(dir, 'zeronews');
+  fs.writeFileSync(binary, 'fake-binary');
+  const events = [];
+  let killed = 0;
+  const runImpl = async (_bin, args) => {
+    events.push(args[0]);
+    // 本机没有已在跑的客户端：走自己 spawn 那条路。
+    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const runner = createZeroNewsRunner({
+    ensure: async () => ({ ok: true, path: binary }), portOf: () => 49906, runImpl,
+    fetchImpl: async (url) => (url.endsWith('/healthz') || url.endsWith('/api/v1/endpoints')
+      ? (url.endsWith('/api/v1/endpoints')
+        ? { ok: true, json: async () => ({ data: { items: [{ type: 'HTTPS', domain: 'x.example.com', status: 'active' }] } }) }
+        : { ok: true, json: async () => ({}) })
+      : { ok: false }),
+    spawnImpl: () => ({ on() {}, unref() {}, kill() { killed += 1; } }),
+    sleepImpl: () => Promise.resolve(),
+  });
+  await runner.start();
+  events.length = 0;
+  runner.stop();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(killed, 1, '自己拉起的子进程照旧 kill');
+  assert.ok(!events.includes('shutdown'), '自己 spawn 的不用官方 shutdown');
+});
+
+test('断开时 shutdown 失败不抛给调用方，只记一行原因', async (t) => {
+  const disk = `client_id: ${OWN_IDENTITY.clientId}\ncloud_server_addr: ${OWN_IDENTITY.node}\n`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zn-fail-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const binary = path.join(dir, 'zeronews');
+  fs.writeFileSync(binary, 'fake-binary');
+  fs.writeFileSync(path.join(dir, 'config.yml'), disk);
+  const logs = [];
+  const runImpl = async (_bin, args) => {
+    if (args[0] === 'shutdown') throw new Error('shutdown 超时');
+    if (args[0] === 'status') return { code: 0, stdout: runningStatus(), stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const fetchImpl = async (url) => {
+    const key = url.replace(/^https?:\/\/[^/]+/, '');
+    if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [{ type: 'HTTPS', domain: 'x.example.com', status: 'active' }] } }) };
+    if (key === '/healthz') return { ok: true, json: async () => ({}) };
+    return { ok: false };
+  };
+  const runner = createZeroNewsRunner({
+    ensure: async () => ({ ok: true, path: binary }), portOf: () => 49906, runImpl, fetchImpl,
+    identityOf: () => OWN_IDENTITY, log: (message) => logs.push(message),
+    spawnImpl: () => ({ on() {}, unref() {}, kill() {} }), sleepImpl: () => Promise.resolve(),
+  });
+  await runner.start();
+  let s;
+  assert.doesNotThrow(() => { s = runner.stop(); }, '停不下来也不能把异常甩给面板');
+  assert.equal(s.phase, 'off');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(logs.some((line) => /停止本机 ZeroNews 客户端失败/.test(line)), '失败要留一句可查的原因');
 });
 
 test('连上后客户端意外退出：状态转 error 并回调交接线层自愈', async () => {

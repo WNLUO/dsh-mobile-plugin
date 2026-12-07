@@ -1,3 +1,4 @@
+// 2026-12-07：补 browser-disabled 档：宿主禁止浏览器访问能记下，但不触发绕路与 port-conflict。
 // 2026-11-27：补回归：配了外部转发的健康线路不弹端口冲突，真绕开时提示仍保留。
 // 2026-11-27：线路级问题码也归这一处守卫，搬出装配层后逐条钉住。
 // 2026-11-25：回环入口判据守卫：每条判据都配一次变异，旧实现必须转红。
@@ -204,4 +205,17 @@ test('自检回环判据记进来，状态能读到；没探测就当没证据',
     const mutated = loadMutated(src => replaceOnce(src, "KNOWN_STATES.has(verdict.state) ? verdict.state : 'unknown'", 'verdict.state'));
     assert.equal(mutated.noteLoopback({ state: 'made-up' }).state, 'unknown');
   }, assert.AssertionError, '任意状态混进判据必须转红');
+});
+
+test('宿主禁止浏览器访问：判据能记下，但不算遮蔽、不绕路、不报 port-conflict', () => {
+  const verdict = { state: 'browser-disabled', reason: '电脑端「允许在浏览器中打开」没开' };
+  guard.noteLoopback(verdict);
+  assert.equal(guard.snapshot().state, 'browser-disabled', '新档不能被白名单吞成 unknown');
+  const signals = guard.signalsOf({ requestedPort: 18787, boundPort: 18787, loopbackBlocked: guard.snapshot().state === 'blocked' });
+  assert.deepEqual(signals, { drifted: false, shadowed: false, needsBypass: false, conflict: '' },
+    '宿主拒绝不是端口被抢：换落点也解决不了，不能推着线路绕路');
+  const route = guard.routeIssueOf({ requestedPort: 18787, boundPort: 18787, signals, ingressPort: 41081 });
+  assert.equal(route.fallbackReason, '');
+  assert.equal(route.routeIssue, '');
+  guard.noteLoopback(null);
 });

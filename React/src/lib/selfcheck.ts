@@ -1,3 +1,4 @@
+// 2026-12-07：回环探针契约加 browser-disabled，宿主禁止浏览器访问与端口被抢分开。
 /**
  * 连接自检（`GET /api/relay/selfcheck`）的取数层：什么时候发、发几次、结论怎么读。
  *
@@ -9,6 +10,7 @@
  *
  * 结论照宿主给的 `verdict` 说，**不自己另判一套**；`unknown` 就是查不到，界面不许把它写成正常。
  * 「手机三十分钟没来过」由 `status.lastMobileAt` 判，老宿主没有这个字段时不猜、也不自动请求。
+ * 回环那格多一档 `browser-disabled`：宿主禁止浏览器访问，不是端口被抢，文案走自己的键。
  *
  * **连接状态变了要重查一次**（2026-11-01 修）：传进来的 `revision`（由页面按 `status` 的几个
  * 关键字段拼）一变就补一发 `?force=1`。不补的话，引导页点完「打开直连」、或者刚把防火墙的
@@ -166,7 +168,7 @@ export type LoopbackProbeView = {
   ok: true
   at: number
   port: number
-  state: 'ok' | 'blocked' | 'unknown'
+  state: 'ok' | 'blocked' | 'unknown' | 'browser-disabled'
   reason: string
 }
 
