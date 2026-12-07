@@ -1,3 +1,4 @@
+// 2026-12-08：TCP 兜底的 PSK 改用 X25519 共享秘密，两端算出的值才一致。
 // 2026-12-05：打洞改为后台无上限可取消重试（退避封顶），出口候选并入多家 STUN 与端口映射。
 // 装配 UDP 与 WireGuard；会合新目标取消旧轮并从同一 socket 继续有限打洞。
 //
@@ -35,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/crypto/curve25519"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun/netstack"
 )
@@ -113,8 +115,21 @@ func assemble(ctx context.Context, private, peerKey []byte, tunnel *Tunnel, serv
 
 	// 路径级日志与 RTT 选路：日志走 stderr，不占助手 stdout 的协议行。
 	tunnel.setObservability(newP2PLogger(nil, nil), newPathSelector(nil))
-	// TCP 通路的 PSK：两端各自持有自己的私钥与对端公钥，拼起来哈希后两边相同。
-	sum := sha256.Sum256(append(append([]byte(nil), private...), peerKey...))
+	// TCP 通路的 PSK：两端各用自己的私钥与对端公钥做 X25519，拿到同一个共享秘密再摘要。
+	// 以前哈希「本机私钥‖对端公钥」，两端私钥不同，算出的 PSK 永远不相等，这条路一次都没通。
+	var privateScalar, peerPublic [32]byte
+	copy(privateScalar[:], private)
+	copy(peerPublic[:], peerKey)
+	privateScalar[0] &= 248
+	privateScalar[31] &= 127
+	privateScalar[31] |= 64
+	shared, err := curve25519.X25519(privateScalar[:], peerPublic[:])
+	if err != nil {
+		dev.Close()
+		_ = socket.Close()
+		return nil, nil, "", fmt.Errorf("psk: %w", err)
+	}
+	sum := sha256.Sum256(shared)
 	tunnel.psk = sum[:]
 	tunnel.peerKeyBytes = append([]byte(nil), peerKey...)
 	tunnel.tcpServer = bytes.Compare(private, peerKey) < 0

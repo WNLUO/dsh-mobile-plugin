@@ -1,4 +1,5 @@
 // 目录末尾空格回归：经过真实移动路由及宿主桥，浏览、建子目录和工作区登记保持原路径。
+// 允许区与 /file/read 同源：假 ctx 登记工作区根，目录列表在无 sessionId 时也能落在区内。
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,10 +14,19 @@ const workspaces = require('../lib/mobile/workspaces.js');
 const { localListDirectory } = require('../lib/mobile/host-bridge/endpoints.js');
 const { handleDirectoryListing } = require('../lib/mobile/directory-listing.js');
 
-function makeContext(kind) {
+function makeContext(kind, workspaces = []) {
   const calls = [];
   const ctx = { calls, logger: { warn() {} }, get: (key) => {
     if (key === 'directoryPicker') return { capability: () => ({ kind }) };
+    if (key === 'workspaceRegistry') {
+      return {
+        list: () => workspaces.map((dir, i) => ({
+          id: `w${i}`, path: dir, title: dir, sessionIds: [], createdAt: 0, updatedAt: 0,
+        })),
+        archivedSessionIds: [],
+        pinnedSessionIds: [],
+      };
+    }
     if (key !== 'typertGateway') return undefined;
     return { async invoke({ namespace, method, args, signal }) {
       calls.push({ namespace, method, args });
@@ -64,7 +74,7 @@ for (const kind of ['native', 'browse']) {
     try {
       const target = path.join(root, ' 项目 ');
       fs.mkdirSync(target);
-      const ctx = makeContext(kind);
+      const ctx = makeContext(kind, [root]);
       const table = routes();
       const handler = (name) => {
         const route = table.find((row) => row.path === `/api/mobile/v1/${name}`);
@@ -112,7 +122,7 @@ test('变异：任一路径处理重新删尾空格，真实目录判据均失�
     const target = path.join(root, '项目 ');
     fs.mkdirSync(target);
     const query = `/?path=${encodeURIComponent(target)}`;
-    const ctx = makeContext('native');
+    const ctx = makeContext('native', [root]);
     const trimmedList = compile('lib/mobile/workspaces.js', '{ path } : {};', '{ path: path.trim() } : {};');
     assert.equal((await request(workspaces.handleListDirectory, ctx, query)).status, 200);
     assert.equal((await request(trimmedList.handleListDirectory, ctx, query)).status, 400);

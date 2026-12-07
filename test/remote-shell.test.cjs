@@ -12,11 +12,13 @@ const { PLATFORM_IDS, SHELL_UNAVAILABLE, platformId, binaryPath, resolveShell, b
 const LOCAL_URL = 'http://127.0.0.1:49152/?ticket=once';
 const BINARY = '/fake/dsh-mobile-shell';
 
-/** 只记录调用，不起真进程；子进程句柄也给齐，unref 那条路能走完。 */
+/** 只记录调用，不起真进程；子进程句柄也给齐，unref 那条路能走完，stdin 写入可回放。 */
 function fakeSpawn(calls) {
   return (binary, args, options) => {
-    calls.push({ binary, args, options });
-    return { on() {}, unref() {} };
+    const stdinWrites = [];
+    const stdin = { on() {}, end(chunk) { stdinWrites.push(chunk); } };
+    calls.push({ binary, args, options, stdinWrites });
+    return { stdin, on() {}, unref() {} };
   };
 }
 
@@ -83,7 +85,8 @@ test('launchShell 只把两个固定参数交给可执行文件，不经 shell',
   assert.equal(calls[0].args.length, 2);
   assert.ok(!calls[0].options.shell);
   assert.equal(calls[0].options.detached, true);
-  assert.equal(calls[0].options.stdio, 'ignore');
+  assert.deepEqual(calls[0].options.stdio, ['pipe', 'ignore', 'ignore']);
+  assert.equal(String(calls[0].stdinWrites[0]).split('\n')[0], LOCAL_URL);
 });
 
 test('平台包不可用或进程起不来时报 SHELL_UNAVAILABLE，不启动别的进程', () => {

@@ -1,3 +1,4 @@
+// 2026-12-08：发现名片只带一次性随机标签，服务名 / 主机名 / TXT 共用，实例号不上广播。
 // 2026-12-01：主端口被占 / 权限不足 / 系统策略拒绝都换号，只有固定端口才保留。
 // 2026-11-29：端口被占即换号，只有固定端口才保留。
 // 发现名片不含凭据；发布、退订和底层错误决定入口迁移事实。
@@ -20,7 +21,7 @@ function mutate(before, after) {
   return loaded.exports;
 }
 
-test('发布当前端口和实例标识，关闭后清理服务与 socket', async () => {
+test('发布当前端口和一次性随机标签，关闭后清理服务与 socket', async () => {
   let options; let stopped = 0; let destroyed = 0;
   const service = new EventEmitter(); service.stop = done => { stopped += 1; done(); };
   const discovery = createLanDiscovery({ instanceId: 'paired-host', makeBonjour: () => ({
@@ -28,7 +29,11 @@ test('发布当前端口和实例标识，关闭后清理服务与 socket', asyn
     destroy: () => { destroyed += 1; },
   }) });
   assert.equal(await discovery.publish(23456), true);
-  assert.deepEqual(options.txt, { id: 'paired-host', v: '1' });
+  assert.equal(options.txt.id.length, 12, '发现名片只带一次性随机标签');
+  assert.notEqual(options.txt.id, 'paired-host', '实例号不进局域网广播');
+  assert.equal(options.name, `DSH-${options.txt.id}`);
+  assert.equal(options.host, `dsh-${options.txt.id}.local`);
+  assert.equal(options.txt.v, '1');
   assert.equal(options.type, 'dsh-mobile'); assert.equal(options.port, 23456);
   assert.equal(discovery.snapshot().state, 'ready');
   await discovery.stop();

@@ -1,4 +1,4 @@
-// 2026-11-29：配对回包只把总控订阅凭据放进密文，明文邀请与原始 HTTP 响应都不泄露。
+// 2026-12-08：配对回包不再带总控主凭据，明文邀请与原始 HTTP 响应也不泄露。
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -29,7 +29,7 @@ function postPair(url, body) {
   });
 }
 
-test('总控凭据只进配对密文：邀请串和原始回包都不含令牌与历史密钥', deadline, async () => {
+test('配对回包不再带总控主凭据：邀请串和原始回包都不含令牌与历史密钥', deadline, async () => {
   const f = await fixture({ directoryCredentials: DIRECTORY });
   try {
     const minted = await f.host.mintInvite();
@@ -39,7 +39,7 @@ test('总控凭据只进配对密文：邀请串和原始回包都不含令牌�
     assert.equal(invitationText.includes('directory'), false);
 
     const binding = await pairComputer(minted.invite, { deviceId: 'launcher-1' });
-    assert.deepEqual(binding.directory, DIRECTORY);
+    assert.equal(binding.directory, undefined);
 
     const invite = await f.invite();
     const raw = await postPair(`${f.route.url}/api/mobile/v1/remote-computers/pair`, { ticketId: invite.ticketId, instanceId: invite.instanceId, v: 1, sealed: 'x' });

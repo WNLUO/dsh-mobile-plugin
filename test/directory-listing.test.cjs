@@ -3,6 +3,9 @@
 /**
  * 手机端右栏文件浏览器的目录列表：`GET /api/mobile/v1/directory/listing`。
  *
+ * 允许区与 /file/read 同源：请求侧的假 ctx 登记工作区根，无 sessionId 也按工作区口径放行，
+ * 越界回 403 outside-allowed。
+ *
  * 与 `/directory/list` 的分工、以及为什么这条走宿主自己的文件系统而不经 directoryPicker
  * 网关，见 lib/mobile/directory-listing.js 的文件头。这里只钉契约，且**整条经真路由表驱动**：
  * 造的是真临时目录树（多文件、隐藏项、指向目录的软链、断链），打的是注册进
@@ -68,8 +71,9 @@ function mountRoutes() {
   return routes;
 }
 
-/** 发一次列表请求（query 原样拼在路径后，含前导 `?`），回状态码与解析后的 body。 */
-async function listing(query = '') {
+/** 发一次列表请求（query 原样拼在路径后，含前导 `?`），回状态码与解析后的 body。
+ *  假 ctx 的 workspace.list 与 /file/read 的假宿主同形状，给出这一次请求登记的工作区根。 */
+async function listing(query = '', workspaces = [os.homedir(), os.tmpdir()]) {
   const routes = mountRoutes();
   const route = routes.find((item) => item.path === LISTING);
   assert.ok(route, `路由表里没有 ${LISTING}`);
@@ -80,7 +84,19 @@ async function listing(query = '') {
     headers: {},
     socket: { remoteAddress: '127.0.0.1' },
   };
-  await route.handler({}, req, res);
+  const ctx = {
+    apiProxy: {
+      workspace: {
+        list: async () => ({
+          result: {
+            ok: true,
+            value: { items: workspaces.map((dir) => ({ workspaceId: 'w1', path: dir })) },
+          },
+        }),
+      },
+    },
+  };
+  await route.handler(ctx, req, res);
   return { status: res.status, body: JSON.parse(res.raw) };
 }
 
@@ -226,6 +242,33 @@ test('相对路径 400 bad-request（不拿宿主进程的当前目录去猜）'
     assert.equal(typeof body.error.message, 'string');
     assert.deepEqual(Object.keys(body).sort(), ['error', 'ok']);
     assert.deepEqual(Object.keys(body.error).sort(), ['code', 'message']);
+  }
+});
+
+test('无 sessionId、path 在已登记工作区内 → 200', async () => {
+  const root = makeTree();
+  try {
+    const { status, body } = await listing(`?path=${encodeURIComponent(root)}`, [root]);
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal(body.listing.path, path.resolve(root));
+    assert.equal(rowOf(body, 'Bravo.txt').kind, 'file');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('无 sessionId、path 在工作区外 → 403 outside-allowed（一次盘都不碰）', async () => {
+  const root = makeTree();
+  const outside = makeTree();
+  try {
+    const { status, body } = await listing(`?path=${encodeURIComponent(outside)}`, [root]);
+    assert.equal(status, 403);
+    assert.equal(body.ok, false);
+    assert.equal(body.error.code, 'outside-allowed', JSON.stringify(body.error));
+    assert.equal(body.listing, undefined, '越界不回任何目录名');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
   }
 });
 

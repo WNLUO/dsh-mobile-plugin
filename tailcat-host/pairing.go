@@ -1,3 +1,4 @@
+// 2026-12-08：配对成功后立即作废窗口，同一张码只能加一把公钥。
 // 配对窗口：两分钟的一次性小节点，只放行一把当场生成的钥匙。
 //
 // 手机扫码拿到的就是这个小节点：地址、那把一次性私钥、一个证明串。连上去只做一件事——
@@ -262,6 +263,9 @@ func (r *runtime) authorizePairing(ctx context.Context, phoneKey string, expires
 	if err := r.emit(map[string]any{"event": "paired", "address": r.normalAddress(), "client": phone}); err != nil {
 		return fail(pairUnavailable)
 	}
+	// 成功 emit 后立刻作废：同一张码的第二次 POST 走 pairExpired，临时节点由插件的
+	// cancelPairing 收掉（这里不 close，免得掐断正在回给手机的这份响应）。
+	r.pairing = nil
 	return pairingReply{V: 1, Address: r.normalAddress(), Port: virtualPort, Name: r.cfg.Name}
 }
 

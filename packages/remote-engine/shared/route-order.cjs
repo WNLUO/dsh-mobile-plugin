@@ -1,3 +1,4 @@
+// 2026-12-08：与 lib/shared/route-order.cjs 是同一份策略，改任一份都要同步另一份（除文件头）。
 // 用途：按延迟、失败、退避与证据新鲜度给远程线路候选排序的纯策略。
 'use strict';
 // 由 App 自动选路规则同步；运行 scripts/sync-route-policy.mjs 更新。
@@ -17,6 +18,7 @@ function createRoutePolicy() {
   exports.freshRouteLatencyOf = freshRouteLatencyOf;
   exports.routeCostOf = routeCostOf;
   exports.forgetRouteFacts = forgetRouteFacts;
+  exports.urlsForWrite = urlsForWrite;
   exports.orderRouteCandidates = orderRouteCandidates;
   const LOSS_PENALTY_MAX = 4;
   const FAILURE_PENALTY_STEP = 1.5;
@@ -190,6 +192,10 @@ function createRoutePolicy() {
           return 0;
       const stable = sorted.length >= 4 ? sorted.slice(1, -1) : sorted;
       return (stable[stable.length - 1] - stable[0]) / 2 * penaltyFor(facts, key);
+  }
+  function urlsForWrite(routes, avoidUnproven, suspect) {
+      const usable = !avoidUnproven ? routes : routes.filter((route) => (route.channel !== 'lan' && route.channel !== 'ipv6') || !suspect(route.channel, route.url));
+      return (usable.length > 0 ? usable : routes).map((route) => route.url);
   }
   function orderRouteCandidates(routes, currentUrl = '', suspended = [], scope = '') {
       const facts = factsOf(scope);

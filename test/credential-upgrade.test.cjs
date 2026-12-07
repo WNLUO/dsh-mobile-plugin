@@ -1,3 +1,4 @@
+// 2026-12-08：出示凭据已有记录时设备号只认记录，没有记录的老凭据才取请求体。
 // 2026-12-08：旧协议记录不再回明文，改为 401 credential-unknown。
 'use strict';
 
@@ -259,4 +260,32 @@ test('升级写进来的记录带上手机自报的身份（不再是「未知�
   assert.equal(stored.appVersion, '0.3.24');
   assert.equal(stored.platform, 'android');
   assert.equal(stored.osVersion, '34');
+});
+
+test('出示凭据已有记录：请求体改报别人的 deviceId，也只认记录上那台', async () => {
+  const store = fakeStore([{ credential: 'old-hmac-token', instanceId: INSTANCE, deviceId: 'dev-1' }]);
+
+  const res = await upgrade(reqWith('old-hmac-token', {
+    device: { deviceId: 'someone-else', id: 'someone-else' },
+    deviceKey: Buffer.alloc(32, 2).toString('base64url'),
+    keyId: 'aabbccddeeff0011',
+  }), store);
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body.deviceId, 'dev-1');
+  const stored = store.lookup(res.body.deviceCredential);
+  assert.equal(stored.deviceId, 'dev-1', '新签的凭据必须仍绑在出示凭据那一台名下');
+});
+
+test('升级前没有记录：设备号才取请求体', async () => {
+  const store = fakeStore();
+
+  const res = await upgrade(reqWith('stateless-pass', {
+    device: { deviceId: 'brand-new' },
+    deviceKey: Buffer.alloc(32, 4).toString('base64url'),
+    keyId: '00112233aabbccdd',
+  }), store);
+
+  assert.equal(res.status, 200);
+  assert.equal(store.lookup(res.body.deviceCredential).deviceId, 'brand-new');
 });
