@@ -46,3 +46,16 @@
 - insert:
     - id: directory-picker-browse
       name: '@deepseek-ai/dsh-host-directory-picker-browse'
+
+# 会话续跑：宿主重启（机器休眠、发版重载、进程被带走）之后，把被打断的那一轮接上。
+# 用户自己按过停止的会话官方那半不接，所以不会替人把「我让它停」变成又跑一遍。
+#
+# 这是官方实验性 bundle，`dsh` 自己的依赖里就带着它，但默认关着 —— 只有打开它的 profile
+# 才挂。无头宿主没有插件页可点，所以在这里显式挂一行。
+#
+# 名字按裸名写、由 host.js 换成运行时那棵树里的入口；**解析不到时 host.js 会把这一行整条
+# 摘掉**（见 lib/host-compat.cjs 的 AUTO_RESUME_ROW）：裸名解析失败不是一条警告，是整棵树
+# 装载失败。用户在同一个 profile 里自己装过这个 bundle 时也让路，同一份服务挂两次会起不来。
+- insert:
+    - id: session-auto-resume
+      name: '@deepseek-ai/dsh-session-auto-resume'

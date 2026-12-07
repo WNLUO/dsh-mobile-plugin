@@ -18,7 +18,15 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import { installProcessGuard } from './lib/host-guard.cjs'
-import { DIRECTORY_PICKER_ROW, TOOL_ROWS, pinInsertedRows, syncPresetDir } from './lib/host-compat.cjs'
+import {
+  AUTO_RESUME_ROW,
+  DIRECTORY_PICKER_ROW,
+  TOOL_ROWS,
+  dropInsertRows,
+  hasInsertRow,
+  pinInsertedRows,
+  syncPresetDir,
+} from './lib/host-compat.cjs'
 import { setCapabilityReport } from './lib/host-capabilities.cjs'
 import { dropBareNameSelfMounts } from './lib/host-patches.cjs'
 import { mobilePresetPatches } from './lib/host-preset-patches.cjs'
@@ -162,6 +170,17 @@ try {
     )
   }
 
+  // 会话续跑：宿主重启后把被打断的那一轮接上（用户自己按过停止的不接，官方那半自己判）。
+  // 它不在这几行「缺了就没能力」的名单里 —— 缺了只是会话停在半路、等人再说一句。所以
+  // 解析不到就整行摘掉，而不是留个裸名让 Loader 把整棵树带下去。
+  const autoResume = resolveGeneration('运行时', runtimeRequire, AUTO_RESUME_ROW.name)
+    ?? resolveGeneration('本包自带', bundledRequire, AUTO_RESUME_ROW.name)
+  const dropInsertIds = []
+  if (!autoResume) {
+    dropInsertIds.push(AUTO_RESUME_ROW.id)
+    process.stderr.write(`${BIN_NAME}: 这一代运行时里没有 ${AUTO_RESUME_ROW.name}，重启后不自动续跑被打断的会话\n`)
+  }
+
   // 预设里「列子代理」那一行挂的是 `dsh-tool-subagent-control` 的一个子入口。
   // 0.2.2 把那个工具并进了主包，子路径没有了 —— 留着它，每建一个会话都会有一行
   // 起不来，而能力本身还在。判据是**这一代运行时认不认这个子路径**，不按版本号猜。
@@ -196,22 +215,36 @@ try {
     )
     : join(PACKAGE_DIR, 'config', 'agent-presets')
 
-  // patch 层里的 insert 行按包名写（`cordis.mobile-host.yml` 的目录浏览器），
+  // patch 层里的 insert 行按包名写（`cordis.mobile-host.yml` 的目录浏览器、会话续跑），
   // 同样换成解析到的那份入口。只改 insert：patch 里其它形态的 name 是断言，
   // 改它会让整条 patch 被静默跳过。
-  const entryByName = {}
-  for (const hit of pinnedRows.values()) entryByName[hit.name] = hit.entry
-
   const webLayer = profile.layers.find(layer => layer.packageName === '@deepseek-ai/dsh-web-app')
   const presetPatches = mobilePresetPatches(webLayer?.patches ?? [], presetDir)
-  const patches = [
+  // 更早的层（profile 自己声明的东西）先拼出来：会话续跑那一行要看它是不是已经挂上了。
+  // 用户自己在同一个 profile 里装过这个 bundle 时，我们再插一行就是同一份服务、同一份存储
+  // 域挂两次 —— 官方明说两个只能留一个。我们是后加的那层，撞上了就让路。
+  const earlierLayers = [
     ...profile.layers.flatMap(layer => layer.patches),
     ...profile.patches,
     ...dropBareNameSelfMounts(selfPatches, BIN_NAME),
-    // 宿主专属的层（不开浏览器、目录选择器钉成 browse）。刻意不放进
+  ]
+  if (autoResume) {
+    if (hasInsertRow(earlierLayers, AUTO_RESUME_ROW.id)) {
+      dropInsertIds.push(AUTO_RESUME_ROW.id)
+      process.stderr.write(`${BIN_NAME}: profile 里已经挂过 ${AUTO_RESUME_ROW.id}，这一行让给它\n`)
+    } else {
+      pinnedRows.set(AUTO_RESUME_ROW.id, autoResume)
+      process.stderr.write(`${BIN_NAME}: ${AUTO_RESUME_ROW.name} → 用${autoResume.scope}的 ${autoResume.version}\n`)
+    }
+  }
+  const entryByName = {}
+  for (const hit of pinnedRows.values()) entryByName[hit.name] = hit.entry
+  const patches = [
+    ...earlierLayers,
+    // 宿主专属的层（不开浏览器、目录选择器钉成 browse、重启后续跑）。刻意不放进
     // cordis.patch.yml：那一层桌面 GUI 也会加载，而桌面操作者就坐在机器前，
     // 不需要把原生目录选择器换成远程用的 browse 交互。
-    ...loadOverlayPatches(BIN_NAME, join(PACKAGE_DIR, 'cordis.mobile-host.yml')),
+    ...dropInsertRows(loadOverlayPatches(BIN_NAME, join(PACKAGE_DIR, 'cordis.mobile-host.yml')), dropInsertIds),
     // The mobile API is this very package. The Loader imports an entry by bare
     // name from its own location, and that location has no `dsh-mobile-plugin`,
     // so the row names the entry module by absolute path — profile 里装了就挂

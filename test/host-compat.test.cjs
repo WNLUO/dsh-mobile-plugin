@@ -130,3 +130,25 @@ test('dropRows 保留紧跟其后的同级行，只吃掉更深的那一段', ()
   ].join('\n')
   assert.equal(dropRows(source, ['gone']), ['      - id: kept', "        name: 'y'", ''].join('\n'))
 })
+
+test('会话续跑那一行按「有就挂、没有就摘」处理', () => {
+  const { AUTO_RESUME_ROW, dropInsertRows, hasInsertRow } = require('../lib/host-compat.cjs')
+  assert.equal(AUTO_RESUME_ROW.id, 'session-auto-resume')
+  assert.equal(AUTO_RESUME_ROW.name, '@deepseek-ai/dsh-session-auto-resume')
+
+  const layer = [{ insert: [{ id: 'mobile-api', name: '/x/lib/index.js' }, { id: AUTO_RESUME_ROW.id, name: AUTO_RESUME_ROW.name }] }]
+  const dropped = dropInsertRows(layer, [AUTO_RESUME_ROW.id])
+  assert.deepEqual(dropped[0].insert.map((row) => row.id), ['mobile-api'], '只摘点名那一行')
+  assert.equal(dropInsertRows(layer, []), layer, '没点名时原样返回')
+  // 摘完不能动原对象：这一层还会被别的用途读。
+  assert.equal(layer[0].insert.length, 2)
+
+  assert.equal(hasInsertRow(layer, AUTO_RESUME_ROW.id), true)
+  assert.equal(hasInsertRow(layer, 'mobile-api'), true)
+  assert.equal(hasInsertRow(layer, 'not-there'), false)
+  assert.equal(hasInsertRow([], 'mobile-api'), false)
+  // 嵌套 insert 也要认出与摘掉：patch 允许行里再嵌一层。
+  const nested = [{ insert: [{ id: 'group', insert: [{ id: 'inner', name: 'y' }] }] }]
+  assert.equal(hasInsertRow(nested, 'inner'), true)
+  assert.deepEqual(dropInsertRows(nested, ['inner'])[0].insert[0].insert, [], '里层摘掉后留空数组')
+})

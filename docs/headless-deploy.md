@@ -5,7 +5,9 @@
 
 ## 无头 Host（Linux）
 
-需要 Node.js、pnpm，以及可用的 DSH 插件宿主依赖。仓库里的 `host.js` 就是独立入口：
+需要 Node.js、pnpm，以及可用的 DSH 插件宿主依赖。**Node 要 24.22.3 以上的 24.x，或 26.13.1
+以上**：DSH 0.2.3 起按这条卡版本，低一档的表现是宿主安静地起不来，日志里只会说版本不够。
+老机器先升 Node 再装，别在这一条上绕。仓库里的 `host.js` 就是独立入口：
 
 ```sh
 pnpm install --frozen-lockfile

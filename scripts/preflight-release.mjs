@@ -14,14 +14,17 @@
  *   1. 在哪个检出里跑：必须有主仓的 `app/`，否则跨仓对账这一层查不了
  *   2. 版本号与 tag：三段都在 `0..999`、这个 tag 没打过、不比上一版低
  *   3. 工作区干净：发出去的必须是提交里的那一份，不能是测完又改过的工作区
- *   4. 作者文档/样例跟来源仓库一致：唯一来源是本仓顶层的 dsh-mobile-extensions，
+ *   4. 插件更新说明：这一版必须有说明、格式对、版本号与包一致
+ *   5. 作者文档/样例跟来源仓库一致：唯一来源是本仓顶层的 dsh-mobile-extensions，
  *      本机没有那个检出时跳过（公开仓库单独检出与跨仓对账同一口径）
- *   5. 面板产物跟得上源码：拿当前源码真重建一次，与盘上那份对不上就停在这一步
- *   6. 整套测试（在主仓里跑才包含跨仓对账）
- *   7. 真打一次包：关键产物在不在、有没有把源码和测试带出去、版本号对不对；
+ *   6. 面板产物跟得上源码：拿当前源码真重建一次，与盘上那份对不上就停在这一步
+ *   7. 整套测试（在主仓里跑才包含跨仓对账）
+ *   8. 真打一次包：关键产物在不在、有没有把源码和测试带出去、版本号对不对；
  *      随包的扩展清单里每个登记包有没有 manifest.json 与 index.html（入口页固定叫这个，
  *      缺了的话包装到用户手机上能装却打不开）
- *   8. 公开仓库的 issue：列出来给人看（只提醒，连不上就跳过，不挡发版）
+ *   9. 宿主兼容范围：现在 npm 上能装到的 DSH，我们声明的 peer 还接不接得住
+ *      （接不住的后果是插件在用户那儿装不上或整行被禁用，不是我们这边报错）
+ *   10. 公开仓库的 issue：列出来给人看（只提醒，连不上就跳过，不挡发版）
  *
  * 跑完打印接下来那三步。README 的发版流程第一步就是它。
  */
@@ -32,6 +35,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { peerRanges, runHostRangeCheck } from './host-range-check.mjs';
 import {
   notesFilePath,
   readNotesFile,
@@ -68,7 +72,7 @@ const FORBIDDEN_PREFIXES = ['React/', 'test/', 'scripts/', 'node_modules/'];
 /** 用户提 issue 的地方：插件在 npm 上的公开仓库。 */
 const PUBLIC_REPO = 'WNLUO/dsh-mobile-plugin';
 
-const TOTAL = 9;
+const TOTAL = 10;
 
 class Stop extends Error {
   constructor(reason, hint) {
@@ -359,8 +363,40 @@ function fetchOpenIssues() {
   }
 }
 
+/**
+ * 宿主兼容范围：npm 上现在能装到的 DSH，我们声明的 peer 还接不接得住。
+ *
+ * 这一条查的是**用户的装载期**，不是我们这边的运行期：范围漏一代时，宿主自己会按
+ * 兼容性判掉那几行，现象是「模型说没有这个工具」或者插件装不上，而我们本地一切正常。
+ * 判据交给 npm 自己解析，见 `scripts/host-range-check.mjs`。
+ *
+ * 拿不到网络就跳过：发版被网络抖一下拦下来比漏检更亏，下次联网跑预检会补上。
+ */
+function checkHostRange() {
+  step(`9/${TOTAL} 宿主兼容范围`);
+  const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN, 'package.json'), 'utf8'));
+  const peers = peerRanges(manifest);
+  if (peers.length === 0) {
+    throw new Stop('package.json 里一个 @deepseek-ai/* 的 peer 都没有');
+  }
+  const result = runHostRangeCheck(peers, (line) => process.stdout.write(`  ${line}\n`));
+  if (result.skipped) {
+    process.stdout.write(`  · ${result.skipped}，跳过这一条\n`);
+    return;
+  }
+  if (result.misses.length > 0) {
+    const first = result.misses[0];
+    throw new Stop(
+      `${first.name} 的 ${first.range} 接不住 ${first.tag} ${first.version}`,
+      '照上一条预发布线在 package.json 的 peerDependencies 里补一段，'
+      + '再把 test/compat-range.test.cjs 的 REQUIRED_TRACK 抬到这一代；两处一起改完重跑预检。',
+    );
+  }
+  ok(`${peers.length} 个 peer 都接纳现在的宿主`);
+}
+
 function checkPublicIssues() {
-  step(`9/${TOTAL} 公开仓库的 issue（只提醒，不挡发版）`);
+  step(`10/${TOTAL} 公开仓库的 issue（只提醒，不挡发版）`);
   const issues = fetchOpenIssues();
   if (issues === null) {
     process.stdout.write('  · 连不上 GitHub 或本机没有 gh，跳过这一条\n');
@@ -397,6 +433,7 @@ function main() {
   checkPanelArtifact();
   runTests();
   checkPackage(version);
+  checkHostRange();
   const waiting = checkPublicIssues();
   process.stdout.write(
     `\n全绿：${version} 可以发。接下来三步：\n`

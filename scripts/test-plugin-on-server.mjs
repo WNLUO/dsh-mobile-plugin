@@ -141,7 +141,9 @@ function main() {
   const probe = sshScript([
     `test -d ${REMOTE_ROOT}/dsh-mobile-plugin`,
     `test -d ${REMOTE_ROOT}/dsh-mobile-plugin/dsh-mobile-credentials`,
-    `node -e "const [a,b]=process.versions.node.split('.').map(Number); if (a<22) { console.error('node too old: '+process.versions.node); process.exit(1) }"`,
+    // DSH 0.2.3 起要求 Node 24.22.3+（或 26.13.1+）。低于它的机器上宿主直接起不来，而这一条
+    // 是一台真服务器的部署预检：拦在这里，比让它同步完再死在「宿主没起来」的日志里省事。
+    `node -e "const [a,b,c]=process.versions.node.split('.').map(Number); const ok=(a===24&&(b>22||(b===22&&c>=3)))||(a>26||(a===26&&(b>13||(b===13&&c>=1)))); if(!ok){console.error('远端 node '+process.versions.node+' 低于 DSH 0.2.3 的要求（^24.22.3 || >=26.13.1），先把这台机器的 node 升上去'); process.exit(1)}"`,
     'node -v',
     `systemctl is-active ${SERVICE} || true`,
     `wc -l < ${HOST_LOG} 2>/dev/null || echo 0`,
