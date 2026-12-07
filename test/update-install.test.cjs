@@ -1,3 +1,4 @@
+/** 2026-12-07：装载补登记——市场/手工装的版本不走自更新，也要把本体和平台包写进白名单。 */
 /** 覆盖排除清单被 pnpm 折行时的合并与插入位置。 */
 /** 覆盖更新半途改盘、依赖缺失与旧版重新安装的恢复结果。 */
 /** 文件被占用那一条也要给出能照着做的提示，不只是一段原始日志。 */
@@ -40,7 +41,7 @@ const test = require('node:test');
 const PLUGIN = 'dsh-mobile-plugin';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mobile-install-'));
 
-const { installLatest, installLatestIfNeeded, declaredSource, toolSearchDirs, normalizeInvocation, runningAgentIds, profileRegistry, cmdInvocation, runCommand, withProfileLock, DEFAULT_NAME, appendUpdateLog, readUpdateLog, UPDATE_LOG_KEEP_DAYS } = require('../lib/update-install.cjs');
+const { installLatest, installLatestIfNeeded, declaredSource, toolSearchDirs, normalizeInvocation, runningAgentIds, profileRegistry, recordInstalledExclusions, cmdInvocation, runCommand, withProfileLock, DEFAULT_NAME, appendUpdateLog, readUpdateLog, UPDATE_LOG_KEEP_DAYS } = require('../lib/update-install.cjs');
 
 /** 造一个假 profile：`<tmp>/profiles/desktop/node_modules/<插件>` 里放一个版本号。 */
 function makeProfile(label, version) {
@@ -1360,4 +1361,49 @@ test('安装时全程握着 profile 写锁，装完立即放掉', async () => {
   assert.equal(result.installed, true);
   assert.equal(fs.readFileSync(marker, 'utf8').trim(), 'yes', 'pnpm 真正跑那一刻必须已经握着锁');
   assert.equal(fs.existsSync(path.join(profile.profileDir, 'package.json.lock')), false, '装完要把锁放掉');
+});
+
+test('装载补登记：市场装的版本没走自更新，也要把本体和全部平台包写进排除清单', () => {
+  const profile = makeProfile('register-on-load', '0.5.166');
+  // 市场装进来的这一版：清单里声明了各平台包，lockfile 里它们的条目照样参与校验。
+  const pkg = JSON.parse(fs.readFileSync(path.join(profile.nodeModules, PLUGIN, 'package.json'), 'utf8'));
+  pkg.optionalDependencies = {
+    'dsh-mobile-tailcat-darwin-arm64': '1.1.10',
+    'dsh-mobile-tailcat-win32-x64': '1.1.10',
+    'dsh-mobile-tailcat-linux-arm64': '1.1.10',
+  };
+  fs.writeFileSync(path.join(profile.nodeModules, PLUGIN, 'package.json'), JSON.stringify(pkg));
+  fs.writeFileSync(path.join(profile.profileDir, 'pnpm-workspace.yaml'), 'packages:\n  - .\nminimumReleaseAge: 1440\n');
+  const recorded = recordInstalledExclusions(profile.nodeModules);
+  assert.equal(recorded, true);
+  const yaml = fs.readFileSync(path.join(profile.profileDir, 'pnpm-workspace.yaml'), 'utf8');
+  assert.match(yaml, /^\s+- dsh-mobile-plugin@0\.5\.166$/m);
+  for (const name of ['dsh-mobile-tailcat-darwin-arm64', 'dsh-mobile-tailcat-win32-x64', 'dsh-mobile-tailcat-linux-arm64']) {
+    assert.match(yaml, new RegExp(`^\\s+- ${name}@1\\.1\\.10$`, 'm'), `${name} 没装到本机也要登记`);
+  }
+  // 再装载一次是幂等的：同一个包只登记一次。
+  recordInstalledExclusions(profile.nodeModules);
+  const again = fs.readFileSync(path.join(profile.profileDir, 'pnpm-workspace.yaml'), 'utf8');
+  assert.equal((again.match(/dsh-mobile-plugin/g) || []).length, 1);
+});
+
+test('装载补登记：拿不到 profile 路径或盘上没装就不写，也不许抛', () => {
+  assert.equal(recordInstalledExclusions(null), null, '没有 profile 路径就跳过');
+  const profile = makeProfile('register-on-load-empty', '0.5.166');
+  fs.rmSync(path.join(profile.nodeModules, PLUGIN, 'package.json'));
+  assert.equal(recordInstalledExclusions(profile.nodeModules), null, '盘上没有这一版就跳过');
+  const workspace = path.join(profile.profileDir, 'pnpm-workspace.yaml');
+  assert.equal(fs.existsSync(workspace), false, '跳过时不该替人发明一个 workspace 文件');
+});
+
+test('装载补登记：写不进的条目只跳过，不影响其余条目，也不反噬调用方', () => {
+  const profile = makeProfile('register-on-load-fail', '0.5.166');
+  const pkg = JSON.parse(fs.readFileSync(path.join(profile.nodeModules, PLUGIN, 'package.json'), 'utf8'));
+  pkg.optionalDependencies = { 'dsh-mobile-tailcat-darwin-arm64': '1.1.10' };
+  fs.writeFileSync(path.join(profile.nodeModules, PLUGIN, 'package.json'), JSON.stringify(pkg));
+  // 一份正常的排除清单，但把清单设成只读，让 fs.writeFileSync 抛 —— 补登记必须吞掉。
+  const workspace = path.join(profile.profileDir, 'pnpm-workspace.yaml');
+  fs.writeFileSync(workspace, 'packages:\n  - .\nminimumReleaseAge: 1440\n');
+  fs.chmodSync(workspace, 0o400);
+  assert.doesNotThrow(() => recordInstalledExclusions(profile.nodeModules));
 });

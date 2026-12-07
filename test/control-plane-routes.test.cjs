@@ -1,3 +1,4 @@
+// 2026-12-07：钉住每次装载都补登记冷静期排除项——市场/手工装的版本也要把本体和平台包写进白名单。
 // 2026-11-30：桌面 config 收 ipVersionPolicy，三档枚举拒非法值，status 回显已存值。
 // 2026-11-27：二维码回归一次性门票——隧道段只在唯一通路进码、点对点只带身份，并守住最坏载荷仍能出码。
 // 2026-11-25：面板保存「手机优先用这条」与手机端同一道校验，存了不生效的地址当场拒。
@@ -26,6 +27,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
@@ -1330,4 +1332,25 @@ test('最坏载荷下仍能出码：二维码不会被重复投递的地址撑�
   await table.get('/api/relay/pairing')({ method: 'GET', url: '/api/relay/pairing' }, res);
   assert.equal(res.status, 200, JSON.stringify(res.body).slice(0, 300));
   assert.match(res.body.svg, /<svg/, '最坏载荷也要真的画出码，不能回 500');
+});
+
+test('每次装载都补登记冷静期排除项：市场装进来的版本不会挡住别插件的安装', () => {
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-cp-exclude-'));
+  const nodeModules = path.join(profileDir, 'node_modules');
+  const pkgDir = path.join(nodeModules, 'dsh-mobile-plugin');
+  fs.mkdirSync(pkgDir, { recursive: true });
+  fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({
+    name: 'dsh-mobile-plugin', version: '0.5.166',
+    optionalDependencies: { 'dsh-mobile-tailcat-linux-x64': '1.1.10', 'dsh-mobile-tailcat-win32-x64': '1.1.10' },
+  }));
+  const workspace = path.join(profileDir, 'pnpm-workspace.yaml');
+  fs.writeFileSync(workspace, 'packages:\n  - .\nminimumReleaseAge: 1440\n');
+  controlRoutes({ state: {}, getPluginRuntime: () => ({ status: () => ({ profileNodeModules: nodeModules }) }) });
+  const yaml = fs.readFileSync(workspace, 'utf8');
+  assert.match(yaml, /^\s+- dsh-mobile-plugin@0\.5\.166$/m, '本体要登记');
+  assert.match(yaml, /^\s+- dsh-mobile-tailcat-linux-x64@1\.1\.10$/m, '本机平台包要登记');
+  assert.match(yaml, /^\s+- dsh-mobile-tailcat-win32-x64@1\.1\.10$/m, '没装到本机的平台变体也要登记');
+
+  // 没有外壳 / 拿不到 profile 路径：整张控制面照常挂起来，补登记失败不许拖垮装载。
+  assert.doesNotThrow(() => controlRoutes({ state: {} }));
 });
