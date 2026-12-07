@@ -62,23 +62,23 @@ importers:
         specifier: 0.1.3
         version: 0.1.3
       dsh-mobile-tailcat-darwin-arm64:
-        specifier: 1.1.10
-        version: 1.1.10
+        specifier: 1.1.11
+        version: 1.1.11
       dsh-mobile-tailcat-darwin-x64:
-        specifier: 1.1.10
-        version: 1.1.10
+        specifier: 1.1.11
+        version: 1.1.11
       dsh-mobile-tailcat-linux-arm64:
-        specifier: 1.1.10
-        version: 1.1.10
+        specifier: 1.1.11
+        version: 1.1.11
       dsh-mobile-tailcat-linux-x64:
-        specifier: 1.1.10
-        version: 1.1.10
+        specifier: 1.1.11
+        version: 1.1.11
       dsh-mobile-tailcat-win32-arm64:
-        specifier: 1.1.10
-        version: 1.1.10
+        specifier: 1.1.11
+        version: 1.1.11
       dsh-mobile-tailcat-win32-x64:
-        specifier: 1.1.10
-        version: 1.1.10
+        specifier: 1.1.11
+        version: 1.1.11
 
 packages:
 
@@ -819,33 +819,33 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  dsh-mobile-tailcat-darwin-arm64@1.1.10:
-    resolution: {integrity: sha512-qsPGk1gZxXTPjIwNR562XPWfcaICHeotv0VALhQ0R51zJoknOjj1aa+9xRrWcBZqjCSjaveKjeE4XMQIfwhQ2g==}
+  dsh-mobile-tailcat-darwin-arm64@1.1.11:
+    resolution: {integrity: sha512-N46wLpKtYwvBY9YAdessb5Gevch1k8jwRJwDb6GD9yPQseV5N/2dAu9CB/hl/2FJmopAslIwXDh5kD0BdQvvLw==}
     cpu: [arm64]
     os: [darwin]
 
-  dsh-mobile-tailcat-darwin-x64@1.1.10:
-    resolution: {integrity: sha512-EVeeTBss6ztxW4wsLyMttu2Omhw3HV3Rj6jDt26xrgrycjRhj2G5YGl5U04lbkF4GbIQ2wJX4oNOC+sMPoVwnw==}
+  dsh-mobile-tailcat-darwin-x64@1.1.11:
+    resolution: {integrity: sha512-ftBAWxJtQZx4px0PV64Sbmd/nl0s0q+EyK/7ZZXiMLs2JtP3qweK+ix2BZ6nJ5LuM8NzCNEoFlBFT7jR0+Szww==}
     cpu: [x64]
     os: [darwin]
 
-  dsh-mobile-tailcat-linux-arm64@1.1.10:
-    resolution: {integrity: sha512-IkqxS3+mE91q3FzSGlFL26eAg1xpETaGumzp3StDcoj0txH6ITYvwvsFwPuFRjFK/iy5rxJ7YM1NUvD4vHmktw==}
+  dsh-mobile-tailcat-linux-arm64@1.1.11:
+    resolution: {integrity: sha512-ZP0bb5fSPD0XXEUnZTxTG9MDLfgF4iRUtllgMQIdMRiDqZDDtpCnBMi2oh4pfnO08B278ne8IjNiJZGCPi0CJQ==}
     cpu: [arm64]
     os: [linux]
 
-  dsh-mobile-tailcat-linux-x64@1.1.10:
-    resolution: {integrity: sha512-WGsMJPnnFgNM6y4GdA07pSTabYvdmioz3lYzpacWx+kjsR1KVQBAhqtbv/6J689cwK1CRFN9JXhMTo77ub3cfg==}
+  dsh-mobile-tailcat-linux-x64@1.1.11:
+    resolution: {integrity: sha512-d2Wcl+KZkDORNQShAPPLHW1bJr/g2OczEuxc6633gBlkW+1NPtAF8zfvgjD4ymAJ7pmeAOaIsvoIoZzWW+GurA==}
     cpu: [x64]
     os: [linux]
 
-  dsh-mobile-tailcat-win32-arm64@1.1.10:
-    resolution: {integrity: sha512-4nBJax4f72usrHvjGB2C0rDwufREpj+swejNexkUiXufentOp2z65kP26VyjJbxIsh88hDv56R3/Yv733dFHdQ==}
+  dsh-mobile-tailcat-win32-arm64@1.1.11:
+    resolution: {integrity: sha512-pnQwmc9K9Wa67OZZW+xJJbcP3FalT4wzSWRdvsn5Em9O9S39pTv66XTydWf+8RzVuopSyIe+a3KTWDBgQxQMMA==}
     cpu: [arm64]
     os: [win32]
 
-  dsh-mobile-tailcat-win32-x64@1.1.10:
-    resolution: {integrity: sha512-oiM0AwG42GFfi6M8wOYHWZSSqN7Q+4C96vkIMs5pycBUxTtpOGFTSTpb4Q+op6RhtYLfrQmIuHX2bRBsSFs+lw==}
+  dsh-mobile-tailcat-win32-x64@1.1.11:
+    resolution: {integrity: sha512-dAnXUKfUAuCVLbUHcbPYiaJFwodLtmC820kT3aR0sXNFAGxcL++mZSbWuz6/aJPljdH8TlJeT8snSmD/WeJQVw==}
     cpu: [x64]
     os: [win32]
 
@@ -1780,22 +1780,22 @@ snapshots:
   dsh-mobile-shell-win32-x64@0.1.3:
     optional: true
 
-  dsh-mobile-tailcat-darwin-arm64@1.1.10:
+  dsh-mobile-tailcat-darwin-arm64@1.1.11:
     optional: true
 
-  dsh-mobile-tailcat-darwin-x64@1.1.10:
+  dsh-mobile-tailcat-darwin-x64@1.1.11:
     optional: true
 
-  dsh-mobile-tailcat-linux-arm64@1.1.10:
+  dsh-mobile-tailcat-linux-arm64@1.1.11:
     optional: true
 
-  dsh-mobile-tailcat-linux-x64@1.1.10:
+  dsh-mobile-tailcat-linux-x64@1.1.11:
     optional: true
 
-  dsh-mobile-tailcat-win32-arm64@1.1.10:
+  dsh-mobile-tailcat-win32-arm64@1.1.11:
     optional: true
 
-  dsh-mobile-tailcat-win32-x64@1.1.10:
+  dsh-mobile-tailcat-win32-x64@1.1.11:
     optional: true
 
   emoji-regex@8.0.0: {}

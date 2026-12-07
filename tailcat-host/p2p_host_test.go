@@ -208,8 +208,9 @@ func TestHostUnderstandsP2PCommands(t *testing.T) {
 	host.send(t, map[string]any{
 		"command":       "p2pStart",
 		"p2pPrivateKey": keys["private"],
-		// 对端公钥是配出来的：随便造一个 32 字节的 base64 即可，这里只验「这条命令认得、能起」。
-		"p2pPeerKey":    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		// 对端公钥必须是真正的曲线点：全零那类低阶点会被 X25519 拒掉，隧道起不来。
+		// 这里拿刚生成的那把公钥顶上，本用例只验「这条命令认得、能起」。
+		"p2pPeerKey":    keys["public"],
 		"p2pPeerPublic": []string{},
 		"p2pPeerLocal":  []string{},
 		"p2pListenPort": p2pPort,
