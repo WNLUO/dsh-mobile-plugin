@@ -1,3 +1,5 @@
+// 2026-12-08：无记录的凭据在鉴权层已 401，假体 authorize 必须像真鉴权那样给出记录，
+//            否则 mux 升级会被权限判定挡成 403（真链路上这种请求走不到这里）。
 // 2026-11-30：需求变为不接老权限缺省——测试里的凭据记录显式带全权，缺位不再当全权。
 // 验证多路移动请求、可信连接头、路径边界与设备吊销。
 'use strict';
@@ -42,6 +44,12 @@ async function startUpstream() {
   return { server, port };
 }
 
+/** 与真鉴权同形状的放行：交出这条请求的设备记录（全权），mux 的权限判定才过得去。 */
+function allowAll(req) {
+  req.__dshRecord = { deviceId: String(req.headers['x-dsh-device'] || 'test-device'), permissions: permissionsForTier('full') };
+  return true;
+}
+
 async function startMux(upstreamPort, authorize) {
   const svc = createMuxService({ upstream: { host: '127.0.0.1', port: upstreamPort }, authorize });
   const server = http.createServer();
@@ -75,7 +83,7 @@ async function connect(port, headers = {}) {
 
 test('mux: GET 请求 → resp/chunk/end 回显', async () => {
   const up = await startUpstream();
-  const mux = await startMux(up.port, () => true);
+  const mux = await startMux(up.port, allowAll);
   const { ws, waitFor, textOf } = await connect(mux.port);
   try {
     ws.send(JSON.stringify({ t: 'req', id: 1, method: 'GET', path: '/api/mobile/v1/echo?a=1', headers: {} }));
@@ -93,7 +101,7 @@ test('mux: GET 请求 → resp/chunk/end 回显', async () => {
 
 test('mux: POST 请求体分片转发', async () => {
   const up = await startUpstream();
-  const mux = await startMux(up.port, () => true);
+  const mux = await startMux(up.port, allowAll);
   const { ws, waitFor, textOf } = await connect(mux.port);
   try {
     ws.send(JSON.stringify({ t: 'req', id: 7, method: 'POST', path: '/api/mobile/v1/echo', headers: { 'content-type': 'text/plain' } }));
@@ -109,7 +117,7 @@ test('mux: POST 请求体分片转发', async () => {
 
 test('mux: 响应体跨块的多字节字符不被切坏', async () => {
   const up = await startUpstream();
-  const mux = await startMux(up.port, () => true);
+  const mux = await startMux(up.port, allowAll);
   const { ws, waitFor, textOf } = await connect(mux.port);
   try {
     ws.send(JSON.stringify({ t: 'req', id: 9, method: 'GET', path: '/api/mobile/v1/stream', headers: {} }));
@@ -123,7 +131,7 @@ test('mux: 响应体跨块的多字节字符不被切坏', async () => {
 
 test('mux: ping → pong', async () => {
   const up = await startUpstream();
-  const mux = await startMux(up.port, () => true);
+  const mux = await startMux(up.port, allowAll);
   const { ws, waitFor } = await connect(mux.port);
   try {
     ws.send(JSON.stringify({ t: 'ping' }));
@@ -135,7 +143,7 @@ test('mux: ping → pong', async () => {
 
 test('mux: 同一 id 重复 → err', async () => {
   const up = await startUpstream();
-  const mux = await startMux(up.port, () => true);
+  const mux = await startMux(up.port, allowAll);
   const { ws, waitFor } = await connect(mux.port);
   try {
     ws.send(JSON.stringify({ t: 'req', id: 3, method: 'GET', path: '/api/mobile/v1/stream', headers: {} }));
@@ -162,7 +170,7 @@ test('mux: 未鉴权 → 连接被拒', async () => {
 
 test('mux: 两条逻辑流并行互不串台', async () => {
   const up = await startUpstream();
-  const mux = await startMux(up.port, () => true);
+  const mux = await startMux(up.port, allowAll);
   const { ws, waitFor, textOf } = await connect(mux.port);
   try {
     ws.send(JSON.stringify({ t: 'req', id: 10, method: 'GET', path: '/api/mobile/v1/echo?x=10', headers: {} }));
@@ -181,7 +189,7 @@ test('mux: 两条逻辑流并行互不串台', async () => {
 
 test('mux: 控制面、绝对URL、路径穿越与空路径都不转发；合法query仍可用', async () => {
   const up = await startUpstream();
-  const mux = await startMux(up.port, () => true);
+  const mux = await startMux(up.port, allowAll);
   const { ws, frames, waitFor } = await connect(mux.port);
   try {
     const forbidden = ['/api/relay/config', '/', 'http://localhost/api/mobile/v1/status', '/api/mobile/v1/../relay/config', '/api/mobile/v1/%2e%2e/relay/config', '/api/mobile/v1/status#fragment', ''];
@@ -199,7 +207,7 @@ test('mux: 控制面、绝对URL、路径穿越与空路径都不转发；合法
 
 test('mux: 逻辑帧不能覆盖握手身份、设备元信息与via', async () => {
   const up = await startUpstream();
-  const mux = await startMux(up.port, () => true);
+  const mux = await startMux(up.port, allowAll);
   const { ws, waitFor, textOf } = await connect(mux.port, { authorization: 'Bearer trusted', 'x-dsh-device-model': 'trusted-model' });
   try {
     ws.send(JSON.stringify({ t: 'req', id: 130, path: '/api/mobile/v1/echo', headers: {
@@ -258,7 +266,7 @@ for (const [bodyInRequest, method] of [[true, 'POST'], [false, 'POST'], [true, '
       });
     });
     const port = await listen(upstream);
-    const mux = await startMux(port, () => true);
+    const mux = await startMux(port, allowAll);
     const phone = await connect(mux.port);
     const injected = 'POST /api/relay/config HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n';
     try {
