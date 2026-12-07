@@ -1,3 +1,4 @@
+// 2026-12-07：2938 需求变更——帮助文本退出 0 分不清「客户端太旧」与「本机没身份」，不再一律报升级 4.1.1；断言同步更新（不是放宽实现：帮助文本仍判失败）。
 // 2026-12-05：2603 守卫——建隧道瞬时失败可重试且文案不带额度/名额/配额，接线层排重连；真配额原文仍停手。
 // 2026-12-01：withWorkDir 对 shebang 脚本不追加 --workdir，普通二进制仍追加（feedback 2179:6212）。
 // 2026-11-30：需求变为不接外部组件老形状，status 假体只报 connected，老 running 字段单独测拒绝。
@@ -472,17 +473,18 @@ test('旧隧道指向旧端口：用官方 set-local 原地改到当前端口，
   assert.ok(!calls.some((c) => c.startsWith('add ')), '改端口不是新建隧道（免费档只有一条额度）');
 });
 
-test('老客户端没有 set-local：只打帮助、退出码仍是 0，也不能当成功', async () => {
+test('set-local 只打帮助、退出码仍是 0：不当成功，也不再武断让用户升级 4.1.1', async () => {
   const { runner } = tunnelHarness({
     localPort: 18787, tunnelId: 'tid-1',
-    // 4.1.0 实测就是这个形状：不认识的子命令打帮助，退出码 0。
+    // 4.1.0 老客户端不认识子命令会这样；本机没身份/连不上云、子命令没办成也是同一形状。
     setLocal: async () => ({ code: 0, stdout: 'Manage account tunnels on the control plane\n\nUsage:\n  zeronews tunnel [flags]', stderr: '' }),
   });
   const s = await runner.start();
   assert.equal(s.phase, 'error', '帮助文本不是成功回执');
   assert.equal(s.errorReason, 'port-mismatch');
-  assert.match(s.error, /不支持自动改端口/);
-  assert.match(s.error, /4\.1\.1/, '告诉用户升级客户端，或去控制台改');
+  assert.match(s.error, /确认本机身份|重置本机设置/, '两种成因都覆盖：先引导查本机身份/接入');
+  assert.match(s.error, /4\.1\.1/, '升级仍是备选，不是唯一结论');
+  assert.doesNotMatch(s.error, /不支持自动改端口|请把 ZeroNews 客户端升级到 4\.1\.1 后重试/, '不再武断断成客户端太旧');
 });
 
 test('账号侧拒绝改端口：把原文透出来，别假装改好了', async () => {
