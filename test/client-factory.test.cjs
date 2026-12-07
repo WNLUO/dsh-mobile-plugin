@@ -1,5 +1,6 @@
 /** 客户端服务、界面与嵌入声明的生命周期行为测试；图标物化时把 inject 的 tf 一并传给组件。 */
 // 2026-11-24：反馈附件补 plugin_source / activated_at / shell_changed，并加对应变异。
+// 2026-12-07：网页里设置卡片 / 电脑图标的链接改走同源地址，宿主地址仅桌面壳用；补反馈 2917 回归。
 'use strict';
 
 /**
@@ -696,6 +697,14 @@ function readyStatus(overrides = {}) {
   };
 }
 
+/**
+ * 配置页：按页面自身的同源地址推（`panelPageUrlOf()` 用 `baseURI` 算，就是这条）。
+ * harness 的 baseURI 是 `http://127.0.0.1:56495/`，宿主报的是 `127.0.0.1:19387`。
+ */
+function panelPageOf() {
+  return 'http://127.0.0.1:56495/api/relay/panel';
+}
+
 /* ── 1. 形状：这个文件为什么拆不开 ─────────────────────────────────────── */
 
 test('工厂只注册一个惰性工厂，且只 require react', () => {
@@ -1266,7 +1275,8 @@ test('设置项：读状态失败时，点它补读一次再取地址', async ()
   assert.equal(button.props.href, undefined, '宿主没给地址：不挂死链');
   await button.props.onClick({ preventDefault() {} });
   await settle(12);
-  assert.equal(env.openedWindows[0].location.href, readyStatus().panelUrl, '补读拿到地址后把它导航过去');
+  // 网页环境补读后也走同源：宿主按 Host 头拼的地址是回环，导航过去打不开。
+  assert.equal(env.openedWindows[0].location.href, panelPageOf(), '补读拿到地址后导航到同源配置页');
 });
 
 test('设置项：读到地址后按钮指向配置页，点击就是普通链接', async () => {
@@ -1274,7 +1284,8 @@ test('设置项：读到地址后按钮指向配置页，点击就是普通链�
   env.renderSettings();
   await env.hooks.flush();
   const button = findByClass(env.renderSettings(), 'dshm_btnPrimary');
-  assert.equal(button.props.href, readyStatus().panelUrl);
+  // 网页环境走同源地址：宿主地址是 Host 头拼出的回环，点开就打不开（反馈 2917）。
+  assert.equal(button.props.href, panelPageOf());
   assert.equal(button.props['aria-disabled'], 'false');
   let prevented = false;
   await button.props.onClick({ preventDefault() { prevented = true; } });
@@ -1296,7 +1307,32 @@ test('设置项：公网地址也直接打开，不再弹确认也不开窗口',
   assert.equal(prevented, false, '公网地址同样是普通链接');
   assert.equal(env.confirms.length, 0, '不再为公网弹确认');
   assert.deepEqual(env.openedWindows, []);
-  assert.equal(button.props.href, readyStatus().panelUrl);
+  // 公网同理：网页里链接只认同源配置页，宿主回环地址仅桌面壳用（反馈 2917）。
+  assert.equal(button.props.href, panelPageOf());
+});
+
+test('设置项：网页里宿主报回环地址时，链接指向同源而非宿主地址（反馈 2917）', async () => {
+  // 两层反代下宿主按改写后的 Host 头拼出 127.0.0.1:3080；网页用户点过去必然打不开。
+  const loopback = 'http://127.0.0.1:3080/api/relay/panel';
+  const env = materialize({
+    fetch: async () => ({ ok: true, status: 200, json: async () => readyStatus({ panelUrl: loopback }) }),
+  });
+  env.renderSettings();
+  await env.hooks.flush();
+  const button = findByClass(env.renderSettings(), 'dshm_btnPrimary');
+  assert.equal(button.props.href, panelPageOf(), '网页环境改走同源配置页');
+  assert.notEqual(button.props.href, loopback, '宿主报的回环地址不能再挂到链接上');
+});
+
+test('设置项：桌面壳仍用宿主报的绝对地址（同源地址是 dsh-app://，浏览器不认）', async () => {
+  const env = materialize({
+    pageProtocol: 'dsh-app:',
+    fetch: async () => ({ ok: true, status: 200, json: async () => readyStatus() }),
+  });
+  env.renderSettings();
+  await env.hooks.flush();
+  const button = findByClass(env.renderSettings(), 'dshm_btnPrimary');
+  assert.equal(button.props.href, readyStatus().panelUrl, '桌面壳沿用宿主地址，行为不变');
 });
 
 /* ── 5. 侧边栏底部那颗手机图标（唯一的入口）─────────────────────────────
@@ -1451,7 +1487,8 @@ test('电脑图标插在设置那一行、手机图标右边，显示器图形�
   assert.equal(remote.children[0].children.length, 3, '显示器图形：屏幕 + 底座 + 中柱');
   assert.match(remote.children[0].children[0].attrs.d, /^M4\.5 3\.5h15/);
   assert.equal(remote.attrs['aria-label'], '打开远程电脑');
-  assert.equal(remote.attrs.href, readyStatus().panelUrl);
+  // 网页环境电脑图标同样走同源：宿主地址是 Host 头拼出的回环，挂到 href 上点开打不开（反馈 2917）。
+  assert.equal(remote.attrs.href, panelPageOf());
   assert.equal(remote.attrs.target, '_blank');
   // 展开态下电脑图标不该同时在自己那一行里画第二颗。
   assert.equal(env.renderRemoteFooter(), null);
