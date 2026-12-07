@@ -1,4 +1,4 @@
-// 2026-12-07：安卓新装改走分发平台的自动选版入口，不再按界面语言给两条渠道排序。
+// 2026-12-07：安卓渠道按界面语言给——中文给国内版 + GitHub 中文版，非中文只给 GitHub 全语言版。
 // 2026-12-02：撤掉爱发电入口（赞助窗改放微信赞赏码图），删掉不再用的链接常量。
 /**
  * 面板里指向站外的固定链接。
@@ -63,28 +63,37 @@ export type DownloadPlatform = 'android' | 'apple' | 'harmony'
  * 「下载 APP」弹窗里的五条渠道，按平台分三组。
  *
  * 分组不能省：安卓包装不进 iPhone，鸿蒙也不走前两家的包，先报平台再报来源才不会让人点错。
- * 组内顺序也不是随意的：
- * 安卓是自动选版那条、GitHub 是手动换全语言版的备用来源；苹果是 App Store，
+ * 安卓两条按界面语言二选一 `downloadChannels()`：中文给国内版 + GitHub 中文版（港澳台备用），
+ * 非中文只给 GitHub 全语言版、国内渠道根本不出现。苹果是 App Store，
  * TestFlight 给「想拿更早 / 更新的构建」的人；鸿蒙目前只有邀请测试这一条。
- * 安卓的版本判定由分发平台按访问者 IP 做，面板不看界面语言、不猜地区。
  */
+/** 中文界面看到的安卓渠道：国内免费版 + GitHub 上同一份中文版（港澳台访问国内不方便时用）。 */
+const ANDROID_ZH_CHANNELS: DownloadChannel[] = [
+  {
+    nameKey: 'panel.links.distPlatform',
+    hintKey: 'panel.links.domesticRecommended',
+    url: 'https://app.wnluo.com/api/public/apps/14/download-latest',
+  },
+  {
+    name: 'GitHub',
+    hintKey: 'panel.links.overseasRecommended',
+    url: 'https://github.com/WNLUO/dsh-mobile-plugin/releases/latest/download/ai-hub-android-cn.apk',
+  },
+]
+
+/** 非中文界面只露 GitHub 全语言版；国内渠道不出现。 */
+const ANDROID_GLOBAL_CHANNELS: DownloadChannel[] = [
+  {
+    name: 'GitHub',
+    hintKey: 'panel.links.overseasRecommended',
+    url: 'https://github.com/WNLUO/dsh-mobile-plugin/releases/latest/download/ai-hub-android.apk',
+  },
+]
+
 export const DOWNLOAD_CHANNELS: { platform: DownloadPlatform; channels: DownloadChannel[] }[] = [
   {
     platform: 'android',
-    channels: [
-      {
-        nameKey: 'panel.links.autoDownload',
-        hintKey: 'panel.links.autoRecommended',
-        // 分发平台按访问者 IP 选包：大陆与港澳台、判不准 => 免费版；明确境外 => GitHub 收费版。
-        url: 'https://app.wnluo.com/api/public/apps/14/download-auto',
-      },
-      {
-        name: 'GitHub',
-        hintKey: 'panel.links.overseasRecommended',
-        // 手动换全语言版的备用来源；自动入口判错时用户自己点这条。
-        url: 'https://github.com/WNLUO/dsh-mobile-plugin/releases/latest/download/ai-hub-android.apk',
-      },
-    ],
+    channels: ANDROID_ZH_CHANNELS,
   },
   {
     platform: 'apple',
@@ -116,3 +125,15 @@ export const DOWNLOAD_CHANNELS: { platform: DownloadPlatform; channels: Download
   },
 ]
 
+/**
+ * 按界面语言决定安卓露哪几条：简繁中文给国内版 + GitHub 中文版，其余语言只给 GitHub 全语言版。
+ * 苹果与鸿蒙两组不受语言影响，原样返回；这里不按 IP 或地区猜，语言就是用户看得见的选择。
+ */
+export function downloadChannels(language: string): typeof DOWNLOAD_CHANNELS {
+  const chinese = language === 'zh-Hans' || language === 'zh-Hant'
+  return DOWNLOAD_CHANNELS.map((group) =>
+    group.platform === 'android'
+      ? { ...group, channels: chinese ? ANDROID_ZH_CHANNELS : ANDROID_GLOBAL_CHANNELS }
+      : group,
+  )
+}
