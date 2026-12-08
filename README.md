@@ -1,4 +1,4 @@
-<!-- 移动端插件功能、连接设置与开发说明。2026-12-07：安卓下载按语言给渠道，中文版徽章指向 GitHub 上的简繁中文包。2026-12-07：合作平台加模真真横幅与介绍。2026-12-04：合作方对外名称补上「 AI」。 -->
+<!-- 移动端插件功能、连接设置与开发说明。2026-12-07：安卓下载统一为全语言包。2026-12-07：合作平台加模真真横幅与介绍。2026-12-04：合作方对外名称补上「 AI」。 -->
 <h3 align="center">AI-HUB 移动端插件</h3>
 
 ![AI-HUB：手机和平板上的 DeepSeek Harness 会话界面](https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/banner.jpg)

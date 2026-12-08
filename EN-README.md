@@ -1,4 +1,4 @@
-<!-- Mobile plugin README in English. 2026-12-07: Android download shows only the GitHub build for non-Chinese readers. 2026-12-07: add the Mozhenzhen partner banner and intro. -->
+<!-- Mobile plugin README in English. 2026-12-07: Android download points to one all-language build. 2026-12-07: add the Mozhenzhen partner banner and intro. -->
 <h3 align="center">AI-HUB mobile plugin</h3>
 
 <p align="center">
