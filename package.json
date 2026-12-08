@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.171",
+  "version": "0.5.172",
   "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
@@ -117,9 +117,10 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.171",
+    "version": "0.5.172",
     "kinds": [
-      "other"
+      "other",
+      "fix"
     ],
     "notes": {
       "zh-Hans": "- 插件不再向地址目录服务（总控）上报电脑的网络地址，也不再从配对或心跳里下发总控令牌；手机与电脑之间只走配对、心跳和各线路自己的地址。\n- iOS / 鸿蒙的离线推送随总控一起停用；电脑在线时，任务完成与交互卡提醒仍正常送到手机。局域网、直连、自建中转、Cloudflare、frp 和 ZeroNews 的用法不变。\n- 面板里「自动上报网络地址」开关和「立即同步」入口已移除，不需要重启 DSH。",
