@@ -1386,10 +1386,9 @@ function mountWatcher({ state, runner, watcherFactory, readEndpoints, watcherInt
   return { facade, writes, cleanup: () => { if (cleanup) cleanup(); } };
 }
 
-test('连上后观察器开始读 endpoints：换隧道后写回新地址，只动 zeroNewsUrl 并显式推总控', async (t) => {
+test('连上后观察器开始读 endpoints：换隧道后写回新地址，只动 zeroNewsUrl', async (t) => {
   const state = { zeroNewsEnabled: true, zeroNewsUrl: 'https://old.example.com' };
   let reads = 0;
-  let syncs = 0;
   const runner = {
     start: async () => ({ phase: 'connected', url: 'https://old.example.com' }),
     stop: () => ({ phase: 'off' }),
@@ -1397,7 +1396,6 @@ test('连上后观察器开始读 endpoints：换隧道后写回新地址，只�
   };
   const env = mountWatcher({
     state, runner,
-    control: { sync: () => { syncs += 1; } },
     readEndpoints: async () => { reads += 1; return { ok: true, urls: ['https://new.example.com'], available: true, error: '' }; },
   });
   t.after(env.cleanup);
@@ -1408,7 +1406,6 @@ test('连上后观察器开始读 endpoints：换隧道后写回新地址，只�
   assert.deepEqual(write.patch, { zeroNewsUrl: 'https://new.example.com' }, '只写地址，不碰启用开关等字段');
   assert.deepEqual(write.options, { notify: false }, '只落盘，不触发 sidecar 重配');
   assert.equal(state.zeroNewsEnabled, true, '不会把启用开关带偏');
-  assert.ok(syncs >= 1, 'notify:false 不走 watch，写回后要显式推一次总控，手机才拿得到新域名');
   const afterWrite = env.writes.length;
   await tick(40);
   assert.equal(env.writes.length, afterWrite, '地址没变不重复写');

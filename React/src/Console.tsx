@@ -371,9 +371,6 @@ export function Console() {
   const savePolicy = (pairingPolicy: PairingPolicy) =>
     postConfig({ pairingPolicy }, pairingPolicy === 'code' ? 'panel.shell.deviceAllowed' : 'panel.shell.deviceDenied')
 
-  const saveControlReport = (enabled: boolean) =>
-    postConfig({ controlReportEnabled: enabled }, 'panel.shell.configSaved')
-
   const saveLanPort = (port: number, lanPortFixed: boolean, ingressPort: number) =>
     act('lan', async () => {
       setStatus(await apiPost<StatusView>('/api/relay/config', { lanPort: port, lanPortFixed, tunnelIngressPort: ingressPort }))
@@ -502,7 +499,6 @@ export function Console() {
                 onRefreshQr={() => void refreshQr()}
                 onChangePolicy={(policy) => void savePolicy(policy)}
                 onToggleRemote={(enabled) => void toggle(enabled)}
-                onChangeControlReport={(enabled) => void saveControlReport(enabled)}
               />
             </div>
             {/*

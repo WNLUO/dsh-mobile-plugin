@@ -163,17 +163,6 @@ test('PLUG-34 地址失败单独显示并复用重试，成功空清单清错误
   assert.equal(nodes(tree, 'RelayConfigDialog')[0].props.addressBook.public.length, 0);
 });
 
-test('PLUG-31 实际目的地、自建说明和默认开关均来自现有状态', runtimeOptions, () => {
-  const env = component('components/PairingCard.tsx', 'PairingPolicyRows');
-  const props = { status: { ...STATUS, relayUrl: 'https://private.example', controlReportTargetUrl: 'https://directory.example/findme' }, busy: '' };
-  let tree = env.render(props);
-  assert.equal(nodes(tree, 'Switch').at(-1).props.checked, true);
-  assert.match(JSON.stringify(tree), /https:\/\/directory.example\/findme/);
-  assert.match(JSON.stringify(tree), /panel.pairing.controlReportSelfHosted/);
-  tree = env.render({ ...props, status: { ...props.status, controlReportEnabled: false } });
-  assert.equal(nodes(tree, 'Switch').at(-1).props.checked, false);
-});
-
 test('PLUG-33/34 NAT 只是谨慎建议，错误、未读取、空地址与IPv6分开', runtimeOptions, () => {
   let retries = 0;
   const env = component('components/AddressPicker.tsx', 'AddressPicker');
@@ -221,13 +210,12 @@ function routes(frp = {}, mutate) {
     localOnly: (_method, handler) => handler, trustedLocalUi: () => true,
     readJson: async (req) => req.body || {}, sendJson: (res, code, body) => Object.assign(res, { code, body }),
     state, settings: { update: async (patch) => { calls.push(patch); Object.assign(state, patch); } },
-    status: () => ({ controlReportEnabled: true }), syncSidecar: async () => {}, frp,
-    getControlTargetUrl: () => 'https://directory.example/findme',
+    status: () => ({}), syncSidecar: async () => {}, frp,
     credentials: { listDevices: () => [] }, lanPortInUse: () => 18787,
   });
   return { table, state, calls };
 }
-test('PLUG-25/29 控制面 INI 零保存启动；停止只清 FRP 这条线路，目的地只回字符串', async () => {
+test('PLUG-25/29 控制面 INI 零保存启动；停止只清 FRP 这条线路', async () => {
   const touched = [];
   const env = routes({ start: async () => touched.push('start'), saveConfig: () => touched.push('save'), clear: async () => ({ enabled: false, running: false }) });
   const response = {};
@@ -239,8 +227,6 @@ test('PLUG-25/29 控制面 INI 零保存启动；停止只清 FRP 这条线路�
   assert.equal(env.state.manualTcpUrl, 'example.com:22', '用户手填的 TCP 直连不归 FRP 管');
   const status = {};
   await env.table.get('/api/relay/status')({ headers: { host: 'localhost:18787' }, socket: { localAddress: '127.0.0.1', remoteAddress: '127.0.0.1' } }, status);
-  assert.equal(status.body.controlReportTargetUrl, 'https://directory.example/findme');
-  assert.equal(typeof status.body.controlReportTargetUrl, 'string');
   assert.equal(Object.hasOwn(status.body, 'token'), false);
   assert.equal(Object.hasOwn(status.body, 'controlSnapshot'), false);
 });

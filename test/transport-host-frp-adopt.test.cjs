@@ -205,15 +205,6 @@ test('mux：提交时才换服务；换代期 authorize 暂存、commit 落新�
   assert.equal(made.length, 2, '回滚丢待建')
 })
 
-test('三个主链路实现指纹：稳定、16 位十六进制、互不相同', () => {
-  const sidecar = require('../lib/sidecar-lifecycle.cjs')
-  const control = require('../lib/relay/control.js')
-  const mux = require('../lib/mobile/mux.js')
-  const fps = [sidecar.sidecarFingerprint(), control.controlFingerprint(), mux.muxFingerprint()]
-  for (const fp of fps) assert.match(fp, /^[0-9a-f]{16}$/)
-  assert.equal(new Set(fps).size, 3, '三条指纹不应相同')
-})
-
 test('sidecar 实现指纹覆盖 worker 的依赖闭包（改 relay/* 会触发提交时重建）', () => {
   const { sidecarFingerprintFiles } = require('../lib/sidecar-lifecycle.cjs')
   const files = sidecarFingerprintFiles().map(f => f.split('/lib/')[1])
@@ -226,14 +217,6 @@ test('sidecar 实现指纹覆盖 worker 的依赖闭包（改 relay/* 会触发�
     raw.some(f => f.endsWith('/dsh-mobile-credentials/lib/credentials.js')),
     'sidecar 指纹没覆盖凭据包的 credentials.js；只改凭据实现就不会重建，worker 会一直跑旧凭据代码',
   )
-})
-
-test('control 实现指纹覆盖 e2ee 传递依赖（改 shared/e2ee.js 会触发提交时重建）', () => {
-  const { controlFingerprintFiles } = require('../lib/relay/control.js')
-  const base = path.join(__dirname, '..', 'lib', 'relay')
-  const rels = controlFingerprintFiles()
-  assert.ok(rels.includes('../shared/e2ee.js'), 'control 指纹没覆盖 shared/e2ee.js：密封用到它，改了却不换客户端就新旧混跑')
-  for (const rel of rels) assert.ok(fs.existsSync(path.join(base, rel)), `control 指纹列了不存在的文件：${rel}`)
 })
 
 test('同指纹就地热重载：隧道连上 / 线路回写的订阅随代退订，反复热重载不累积泄漏', async () => {

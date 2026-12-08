@@ -31,7 +31,7 @@ import qr2 from './qr-2.svg?raw'
 import qr3 from './qr-3.svg?raw'
 
 /** 画面上报的那个版本。必须跟插件包一致，否则演示里会出现一个不存在的版本号（守卫钉着）。 */
-export const DEMO_VERSION = '0.5.170'
+export const DEMO_VERSION = '0.5.171'
 
 /** 固定的演示身份。名字走真机也会有的那种，不写「演示」二字。 */
 const DEMO_NAME = 'Studio-Mac'
@@ -67,8 +67,6 @@ type DemoState = {
   manualLanUrl: string
   /** 手填的 IPv6 直连地址（`manualIpv6Url`），与宿主同名设置项。 */
   manualIpv6Url: string
-  /** 「自动上报网络地址」（总控上报）开关，与宿主同名设置项。 */
-  controlReportEnabled: boolean
   /** 演示里 Cloudflare 快隧道开着没有、拿到的地址（引导页「国际」那条靠它判就绪）。 */
   cfRunning: boolean
   cfUrl: string
@@ -112,7 +110,6 @@ function initial(): DemoState {
     preferredLanAddress: '',
     manualLanUrl: '',
     manualIpv6Url: '',
-    controlReportEnabled: true,
     // 服务商默认都没接：引导页先摆出「配好网络再出码」，点进卡片接上才出码。
     cfRunning: false,
     cfUrl: '',
@@ -259,7 +256,6 @@ function statusView(): StatusView {
     relayUrl: state.relayUrl,
     name: state.name,
     pairingPolicy: state.pairingPolicy,
-    controlReportEnabled: state.controlReportEnabled,
     lanPortFixed: state.lanPortFixed,
     lanPortLockReason: state.lanPortFixed ? 'fixed' : '',
     os: 'macOS',
@@ -474,7 +470,6 @@ function applyConfig(patch: ConfigPatch) {
   if (typeof patch.preferredLanAddress === 'string') state.preferredLanAddress = patch.preferredLanAddress.trim()
   if (typeof patch.manualLanUrl === 'string') state.manualLanUrl = patch.manualLanUrl.trim().replace(/\/+$/, '')
   if (typeof patch.manualIpv6Url === 'string') state.manualIpv6Url = patch.manualIpv6Url.trim().replace(/\/+$/, '')
-  if (typeof patch.controlReportEnabled === 'boolean') state.controlReportEnabled = patch.controlReportEnabled
   return statusView()
 }
 

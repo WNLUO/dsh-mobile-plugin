@@ -262,29 +262,17 @@ test('解不开的票据与策略拒绝回同一个响应，真假不可探测',
   assert.deepEqual(wrong.body, denied.body, '两种失败的响应体必须一致')
 })
 
-test('配对回包带总控地址与令牌（补「配过但没连过一次」的盲区）；没令牌就不带', async () => {
+test('配对回包不再带总控地址与令牌', async () => {
   resetPairLocks()
-  function handlerWith(getControl) {
-    const state = { instanceId: INSTANCE, pairingCode: CODE, pairingTicket: TICKET, lanSecret: SECRET, pairingPolicy: 'code', lanEnabled: false }
-    const credentials = { issue: () => ({ deviceId: 'dev-1', credential: 'cred', expiresAt: 1 }) }
-    return createPairHandler({
-      state, core, credentials, pairingApproval,
-      lanCandidates: () => [], ipv6Candidates: () => [], lanPort: () => 18787,
-      getControl, log: () => {},
-    })
-  }
-  const reqBody = sealedBody({ deviceId: 'dev-1', name: 'iPhone', platform: 'ios' })
-
-  const withToken = fakeRes()
-  await handlerWith(() => ({ url: 'https://control.example/findme', connected: true, token: 'tok-abc' }))(fakeReq(reqBody), withToken)
-  assert.equal(withToken.status, 200)
-  const withTokenBody = openedBody(withToken)
-  assert.deepEqual(withTokenBody.control, { url: 'https://control.example/findme', token: 'tok-abc' }, '配对回包要带总控地址与令牌')
-
-  resetPairLocks()
-  const noToken = fakeRes()
-  await handlerWith(() => ({ url: 'https://control.example/findme', connected: false, token: null }))(fakeReq(reqBody), noToken)
-  assert.equal(noToken.status, 200)
-  const noTokenBody = openedBody(noToken)
-  assert.equal(noTokenBody.control, undefined, '没令牌（还没向总控注册）就不带这一格')
+  const state = { instanceId: INSTANCE, pairingCode: CODE, pairingTicket: TICKET, lanSecret: SECRET, pairingPolicy: 'code', lanEnabled: false }
+  const credentials = { issue: () => ({ deviceId: 'dev-1', credential: 'cred', expiresAt: 1 }) }
+  const handler = createPairHandler({
+    state, core, credentials, pairingApproval,
+    lanCandidates: () => [], ipv6Candidates: () => [], lanPort: () => 18787,
+    log: () => {},
+  })
+  const res = fakeRes()
+  await handler(fakeReq(sealedBody({ deviceId: 'dev-1', name: 'iPhone', platform: 'ios' })), res)
+  assert.equal(res.status, 200)
+  assert.equal(openedBody(res).control, undefined, '总控已下线，配对回包不该再带令牌')
 })

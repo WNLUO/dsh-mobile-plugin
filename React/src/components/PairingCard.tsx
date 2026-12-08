@@ -11,7 +11,7 @@
  * 但用户仍可在放大弹窗里手动「刷新」换一张新码——那颗按钮跟着大图走，卡片入口不再多摆控件。
  *
  * 2026-11-23 用户要求：端口与运行中版本两行搬到下方连接状态卡；原来在 Console 右列的
- * 四个控件（允许配对 / 远程控制 / 自动上报 / 自动更新）挪到二维码旁边，右列留空。
+ * 三个控件（允许配对 / 远程控制 / 自动更新）挪到二维码旁边，右列留空。
  * 二维码尺寸继续量右邻那一列的实测高度（见下面的 ResizeObserver）。
  */
 import { t } from '../lib/i18n/index.ts'
@@ -42,7 +42,6 @@ import { usePairingCompletion } from '../lib/usePairingCompletion.ts'
 import { AutoUpdateSection } from './AutoUpdateSection.tsx'
 import { DevicesCard } from './DevicesCard.tsx'
 import { ALIGNED_ROWS, InfoList, InfoRow } from './InfoRow.tsx'
-import { InfoMark } from './InfoMark.tsx'
 
 type Props = {
   status: StatusView
@@ -53,10 +52,9 @@ type Props = {
   onRetryPairing: () => void
   /** 「刷新二维码」：作废当前这张码、换一张新的（放大弹窗底部那颗）。 */
   onRefreshQr: () => void
-  /** 三个开关从 Console 右列挪来，紧挨二维码：允许配对、远程控制、自动上报。 */
+  /** 两个开关从 Console 右列挪来，紧挨二维码：允许配对、远程控制。 */
   onChangePolicy: (policy: PairingPolicy) => void
   onToggleRemote: (enabled: boolean) => void
-  onChangeControlReport: (enabled: boolean) => void
   /** 只输出正文与动作，外壳由控制台那张合并卡提供。 */
   bare?: boolean
 }
@@ -115,7 +113,6 @@ export function PairingCard({
   onRefreshQr,
   onChangePolicy,
   onToggleRemote,
-  onChangeControlReport,
   bare = false,
 }: Props) {
   const idle = busy !== ''
@@ -250,7 +247,6 @@ export function PairingCard({
               busy={busy}
               onChangePolicy={onChangePolicy}
               onToggleRemote={onToggleRemote}
-              onChangeControlReport={onChangeControlReport}
             />
           </InfoList>
           <AutoUpdateSection />
@@ -338,27 +334,21 @@ export function PairingCard({
 }
 
 /**
- * 整卡右列的控件：按用户要求自上而下是配对策略、自动上报网络地址。
- * 自动上报的说明弹窗也跟着搬到这里，两项改的都是 `/api/relay/config` 上各自的字段。
+ * 整卡右列的控件：按用户要求自上而下是配对策略、远程控制。
  */
 export function PairingPolicyRows({
   status,
   busy,
   onChangePolicy,
   onToggleRemote,
-  onChangeControlReport,
 }: {
   status: StatusView
   busy: string
   onChangePolicy: (policy: PairingPolicy) => void
   onToggleRemote: (enabled: boolean) => void
-  onChangeControlReport: (enabled: boolean) => void
 }) {
   const idle = busy !== ''
   const pairingAllowed = status.pairingPolicy === 'code'
-  // 老宿主没这个字段时按开（与宿主历史行为一致）。
-  const controlReport = status.controlReportEnabled !== false
-  const [controlReportInfoOpen, setControlReportInfoOpen] = React.useState(false)
   return (
     <>
       <InfoRow label={t('panel.pairing.policy')}>
@@ -379,49 +369,6 @@ export function PairingPolicyRows({
           aria-label={t('panel.connection.remoteControl')}
         />
       </InfoRow>
-      <InfoRow
-        label={t('panel.pairing.controlReport')}
-        nowrap
-        labelExtra={
-          <button
-            type="button"
-            aria-label={t('panel.pairing.controlReportInfo')}
-            title={t('panel.pairing.controlReportInfo')}
-            className="-m-1 inline-flex shrink-0 cursor-pointer items-center justify-center rounded p-1 text-foreground-muted transition-colors duration-200 hover:text-foreground-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
-            onClick={() => setControlReportInfoOpen(true)}
-          >
-            <InfoMark />
-          </button>
-        }
-      >
-        <Switch
-          size="md"
-          checked={controlReport}
-          disabled={idle}
-          aria-label={t('panel.pairing.controlReport')}
-          onCheckedChange={(next) => {
-            if (next !== controlReport) onChangeControlReport(next)
-          }}
-        />
-      </InfoRow>
-      {/* 「总控」说明：点标签旁那颗感叹号才开，平时不占地方。 */}
-      <Dialog open={controlReportInfoOpen} onOpenChange={setControlReportInfoOpen}>
-        <DialogContent className="max-w-md" closeLabel={t('panel.common.close')}>
-          <DialogHeader>
-            <DialogTitle>{t('panel.pairing.controlReport')}</DialogTitle>
-          </DialogHeader>
-          <DialogBody className="whitespace-pre-line text-sm leading-6 text-foreground-muted">
-            {t('panel.pairing.controlReportDetail')}
-            {'\n\n'}{t('panel.pairing.controlReportTarget', { target: status.controlReportTargetUrl || t('panel.pairing.controlReportUnknown') })}
-            {status.relayUrl ? `\n\n${t('panel.pairing.controlReportSelfHosted')}` : ''}
-          </DialogBody>
-          <DialogFooter className="flex justify-end">
-            <Button variant="outline" onClick={() => setControlReportInfoOpen(false)}>
-              {t('panel.common.close')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </>
   )
 }
