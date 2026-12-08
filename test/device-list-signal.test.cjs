@@ -29,7 +29,7 @@ const { createMirrorPusher } = require('../lib/mirror/pusher.cjs');
 const { listSignal: sharedListSignal } = require('../lib/shared/list-signal.js');
 const { handleDeviceStream } = require('../lib/mobile/events.js');
 
-const flush = async (turns = 12) => {
+const flush = async (turns = 64) => {
   for (let i = 0; i < turns; i += 1) await new Promise((resolve) => setImmediate(resolve));
 };
 
