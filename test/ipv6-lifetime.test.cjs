@@ -1,6 +1,7 @@
 'use strict'
 // IPv6 退休地址探测：解析 Mac / Linux / Windows 网卡输出、缓存、读不到时安全退化。
 // 反馈修复：新增 win32 netsh 用例，覆盖 Deprecated 与 0 首选生命周期，并钉住解析失败退化为空。
+// 反馈修复（issue #90）：钉住 Windows 下探测子进程带 windowsHide，避免后台每 5 秒闪一次黑窗。
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const lifetime = require('../lib/relay/ipv6-lifetime.cjs')
@@ -95,6 +96,20 @@ test('retiredAddresses 在 win32 上跑 netsh 并按退休地址过滤', () => {
   }
   assert.deepEqual(lifetime.retiredAddresses({ platform: 'win32', execFileSync: exec }), ['240e::2'])
   assert.deepEqual(seen, ['netsh', ['interface', 'ipv6', 'show', 'addresses']])
+  lifetime.reset()
+})
+
+test('Windows 下 netsh 探测必须隐藏控制台窗口，别让后台每 5 秒闪黑框', () => {
+  lifetime.reset()
+  let opts = null
+  const exec = (cmd, args, options) => {
+    opts = options
+    return 'Public     Preferred   infinite     infinite     240e::1'
+  }
+  lifetime.retiredAddresses({ platform: 'win32', execFileSync: exec })
+  assert.equal(opts.windowsHide, true, 'netsh 默认会弹控制台窗口，必须隐藏')
+  assert.equal(opts.encoding, 'utf8')
+  assert.equal(opts.timeout, 3_000)
   lifetime.reset()
 })
 
