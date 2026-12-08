@@ -117,23 +117,22 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.173",
+    "version": "0.5.174",
     "kinds": [
-      "fix",
-      "other"
+      "fix"
     ],
     "notes": {
-      "zh-Hans": "- 安卓下载渠道统一：免费版和收费版合并为同一个全语言安装包，平台高速入口与 GitHub 官方源对所有语言一致；装好后仍可在 App 里选界面语言。\n- 修复 Windows 上探测 IPv6 地址时反复闪出黑窗的问题。\n- 更新内置的模型参数信息，NextSeat 扩展升级到 0.12.5。",
-      "zh-Hant": "- 安卓下載管道統一：免費版和付費版合併為同一個全語言安裝包，平台高速入口與 GitHub 官方來源對所有語言一致；裝好後仍可在 App 裡選介面語言。\n- 修復 Windows 上探測 IPv6 位址時反覆閃出黑窗的問題。\n- 更新內建的模型參數資訊，NextSeat 擴充套件升級到 0.12.5。",
-      "en": "- Android download channels are now unified: the free and paid builds are one all-language package, with the same platform fast mirror and official GitHub source for every language. You can still choose the interface language inside the app after installing.\n- Fixed a black console window repeatedly flashing during IPv6 address probing on Windows.\n- Updated the built-in model parameter info and bumped the NextSeat extension to 0.12.5.",
-      "ja": "- Android のダウンロード元を統一しました。無料版と有料版が一つの全言語パッケージに統合され、プラットフォームの高速入口と GitHub 公式ソースはすべての言語で同じです。インストール後もアプリ内で表示言語を選べます。\n- Windows で IPv6 アドレスを探測する際に黒いコンソールウィンドウが繰り返し一瞬表示される問題を修正しました。\n- 内蔵のモデルパラメータ情報を更新し、NextSeat 拡張を 0.12.5 にアップデートしました。",
-      "ko": "- Android 다운로드 채널이 통합되었습니다. 무료판과 유료판이 하나의 전체 언어 설치 패키지로 합쳐졌고, 플랫폼 고속 경로와 GitHub 공식 소스는 모든 언어에서 동일합니다. 설치 후에도 앱에서 인터페이스 언어를 선택할 수 있습니다.\n- Windows에서 IPv6 주소를 탐지할 때 검은 콘솔 창이 반복적으로 잠깐 뜨던 문제를 수정했습니다.\n- 내장 모델 파라미터 정보를 업데이트하고 NextSeat 확장을 0.12.5로 올렸습니다.",
-      "de": "- Die Android-Downloadkanäle sind vereinheitlicht: Die kostenlose und die kostenpflichtige Variante sind jetzt ein gemeinsames Paket für alle Sprachen, mit demselben schnellen Plattformspiegel und derselben offiziellen GitHub-Quelle für jede Sprache. Die Oberflächensprache lässt sich nach der Installation weiterhin in der App wählen.\n- Behoben: Beim Erkennen von IPv6-Adressen unter Windows blinkte wiederholt ein schwarzes Konsolenfenster auf.\n- Die eingebauten Modellparameter wurden aktualisiert und die NextSeat-Erweiterung auf 0.12.5 angehoben.",
-      "es": "- Los canales de descarga de Android se han unificado: las versiones gratuita y de pago son ahora un único paquete multilingüe, con el mismo espejo rápido de la plataforma y la misma fuente oficial de GitHub para todos los idiomas. Tras instalar, puedes seguir eligiendo el idioma de la interfaz en la app.\n- Se corrigió una ventana de consola negra que aparecía una y otra vez al detectar direcciones IPv6 en Windows.\n- Se actualizó la información integrada de parámetros de modelos y la extensión NextSeat a 0.12.5.",
-      "fr": "- Les canaux de téléchargement Android sont unifiés : les versions gratuite et payante forment désormais un seul paquet multilingue, avec le même miroir rapide de la plateforme et la même source GitHub officielle pour toutes les langues. Après l’installation, vous pouvez toujours choisir la langue de l’interface dans l’application.\n- Correction d’une fenêtre de console noire qui apparaissait à répétition lors de la détection d’adresses IPv6 sous Windows.\n- Mise à jour des paramètres de modèles intégrés et de l’extension NextSeat vers la version 0.12.5.",
-      "pt": "- Os canais de transferência para Android foram unificados: as versões gratuita e paga passaram a ser um único pacote multilingue, com o mesmo espelho rápido da plataforma e a mesma fonte oficial do GitHub para todos os idiomas. Após instalar, continua a ser possível escolher o idioma da interface na aplicação.\n- Corrigida uma janela de consola negra que aparecia repetidamente ao detetar endereços IPv6 no Windows.\n- Atualizados os parâmetros de modelos integrados e a extensão NextSeat para 0.12.5.",
-      "ru": "- Каналы загрузки для Android объединены: бесплатная и платная сборки теперь представляют собой один многоязычный пакет, с одним и тем же быстрым зеркалом платформы и официальным источником GitHub для всех языков. После установки язык интерфейса по-прежнему можно выбрать в приложении.\n- Исправлено многократное появление чёрного окна консоли при определении адресов IPv6 в Windows.\n- Обновлены встроенные параметры моделей, расширение NextSeat обновлено до 0.12.5.",
-      "tr": "- Android indirme kanalları birleştirildi: ücretsiz ve ücretli sürümler artık tek bir çok dilli paket; platform hızlı aynası ve resmi GitHub kaynağı tüm dillerde aynı. Kurulumdan sonra arayüz dilini uygulama içinde seçmeye devam edebilirsiniz.\n- Windows'ta IPv6 adreslerini algılarken tekrar tekrar siyah bir konsol penceresi çıkması düzeltildi.\n- Yerleşik model parametreleri güncellendi ve NextSeat eklentisi 0.12.5'e yükseltildi."
+      "zh-Hans": "- 修复统计采集在宿主每次重启后重读整个会话库日志、长时间占满内存的问题：日志版本号现在随账本一起保存，没动过的会话不再重新解压。",
+      "zh-Hant": "- 修復統計收集在主機每次重新啟動後重讀整個工作階段資料庫日誌、長時間佔滿記憶體的問題：日誌版本號現在隨帳本一起保存，沒有變動的工作階段不再重新解壓縮。",
+      "en": "- Fixed the stats collector re-reading the entire session log library after every host restart and holding memory for minutes: the log revision is now saved with the ledger, so sessions that did not change are no longer decompressed again.",
+      "ja": "- ホストを再起動するたびに統計収集がセッションログ全体を読み直し、長時間メモリを占有する問題を修正しました。ログのリビジョンを台帳と一緒に保存するようになり、変更のないセッションは再展開されません。",
+      "ko": "- 호스트를 다시 시작할 때마다 통계 수집이 전체 세션 로그를 다시 읽어 오랫동안 메모리를 차지하던 문제를 수정했습니다. 이제 로그 리비전이 장부와 함께 저장되어, 변경되지 않은 세션은 다시 압축 해제하지 않습니다.",
+      "de": "- Behoben: Die Statistik-Erfassung las nach jedem Neustart des Hosts die gesamten Sitzungsprotokolle erneut und belegte minutenlang Speicher. Die Protokollrevision wird jetzt mit dem Ledger gespeichert, sodass unveränderte Sitzungen nicht mehr erneut entpackt werden.",
+      "es": "- Se corrigió que la recopilación de estadísticas volviera a leer todos los registros de sesión tras cada reinicio del host y ocupara memoria durante minutos: la revisión del registro ahora se guarda con el libro de cuentas, así que las sesiones sin cambios ya no se descomprimen de nuevo.",
+      "fr": "- Correction : la collecte de statistiques relisait l’ensemble des journaux de session après chaque redémarrage de l’hôte et occupait la mémoire pendant plusieurs minutes. La révision du journal est désormais enregistrée avec le registre, donc les sessions inchangées ne sont plus décompressées.",
+      "pt": "- Corrigido: a recolha de estatísticas voltava a ler todos os registos de sessão após cada reinício do anfitrião e ocupava memória durante vários minutos. A revisão do registo passa a ser guardada com o livro de contas, pelo que as sessões sem alterações deixam de ser descomprimidas novamente.",
+      "ru": "- Исправлено: сбор статистики заново читал все журналы сессий после каждого перезапуска хоста и на несколько минут занимал память. Теперь ревизия журнала сохраняется вместе с книгой учёта, поэтому неизменившиеся сессии больше не распаковываются повторно.",
+      "tr": "- Ana bilgisayar her yeniden başlatıldığında istatistik toplamanın tüm oturum günlüklerini yeniden okuyup belleği dakikalarca doldurması düzeltildi. Günlük revizyonu artık defterle birlikte kaydediliyor; değişmeyen oturumlar yeniden açılmıyor."
     }
   }
 }
