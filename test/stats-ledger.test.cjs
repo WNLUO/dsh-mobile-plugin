@@ -64,8 +64,8 @@ function modelCatalog(provider, model, providerName, modelName) {
 }
 
 /** 一个只回会话清单、投影、当前模型与历史事件的假 ctx（够采集跑完一轮）。 */
-function fakeCtx({ items, projectionsById = {}, workspaces = [], archivedSessionIds = [], modelsById = {}, historyById = {} }) {
-  return {
+function fakeCtx({ items, projectionsById = {}, workspaces = [], archivedSessionIds = [], modelsById = {}, historyById = {}, storage = null }) {
+  const ctx = {
     apiProxy: {
       sessions: {
         list: () => ({ result: { ok: true, value: { items } } }),
@@ -91,6 +91,10 @@ function fakeCtx({ items, projectionsById = {}, workspaces = [], archivedSession
       },
     },
   };
+  // 挂上持久化服务就等于宿主走了 SQLite / 逻辑日志那一路：没有文件指纹可看，跳过判据只能
+  // 看它给的日志版本号（见 stats-collect 的 `seenRevision`）。
+  if (storage) ctx.get = (name) => (name === 'sessionPersistence' ? storage : undefined);
+  return ctx;
 }
 
 /* --------------------------------------------------------------------------------------------
@@ -1574,6 +1578,60 @@ test('跳过采集的判据必须看磁盘：摘要与游标都停在旧值、�
   });
 });
 
+test('持久化服务那一路：日志版本号跟着账本落盘，宿主重启后不再重读整库日志', async () => {
+  // 2026-12-09（issue #12 的补充报告）：跳过判据以前把「这条日志的版本号」只记在进程内存里，
+  // 宿主一重启就全部作废，于是启动 30 秒后的第一轮把整库日志重解一遍 —— 197 条会话、
+  // 解压后 1.7G 的机器上那一次全解顶到 4G 上下。版本号挪进账本之后重启照样能跳过。
+  await withHome(async () => {
+    const start = Date.now() - 200_000;
+    const log = eventLog(start);
+    log.turn(1).step({ turn: 1, step: 1, input: 10, output: 1 });
+    const items = [{ sessionId: 's1', cwd: '/tmp/proj', updatedAt: start }];
+    const snapshot = { header: { id: 's1' }, revision: '4096:1700000000000', eventCount: log.events.length };
+    const storage = { identity: {}, list: async () => [snapshot] };
+
+    let reads = 0;
+    // 每建一个新 ctx 就等于宿主重启一次：进程内存是干净的，只剩账本里的字。
+    const boot = () => {
+      const ctx = fakeCtx({
+        items,
+        projectionsById: { s1: projectionOf(log.events) },
+        historyById: { s1: historyOf(log.events) },
+        storage,
+      });
+      const history = ctx.apiProxy.sessions.history;
+      ctx.apiProxy.sessions.history = (request) => { reads += 1; return history(request); };
+      return ctx;
+    };
+    // 把上一轮的时间拨老：真实场景里两轮之间隔了几分钟，这里测的是跳过判据本身。
+    const ageOut = () => {
+      const current = ledger.readLedger();
+      current.sessions.s1.collectedAt = Date.now() - 120_000;
+      ledger.saveLedger(current);
+    };
+
+    await collectStats(boot(), { periodic: true, budgetMs: 25_000 });
+    assert.ok(reads > 0, '第一轮真读一遍');
+    assert.equal(
+      ledger.readLedger().sessions.s1.seenRevision,
+      snapshot.revision,
+      '版本号与事件游标同一次落盘',
+    );
+
+    reads = 0;
+    ageOut();
+    await collectStats(boot(), { periodic: true, budgetMs: 25_000 });
+    assert.equal(reads, 0, '重启后日志没动过：一次历史读都不许有（那一次就是整库解压的来源）');
+
+    // 宿主的版本号换了 = 日志真写了：必须重新读，把新事件折进来。
+    snapshot.revision = '5000:1700000999000';
+    reads = 0;
+    ageOut();
+    await collectStats(boot(), { periodic: true, budgetMs: 25_000 });
+    assert.ok(reads > 0, '版本号变了就必须重读');
+  });
+});
+
 test('定期采集一轮只翻有限页，有人打开统计页那一轮才翻到底', async () => {
   // 600 个 step × 4 条事件 = 2400 条，按 400 一页要翻 6 页才到底。首采（没有游标）才会往旧翻，
   // 所以两条路各用一个干净的账本跑一遍。
@@ -1668,8 +1726,8 @@ test('SQLite统计：权威revision增长、服务换代与故障都不会冻结
 test('变异证明：改回静态JSONL跳过会被SQLite增长断言抓住', async () => {
   const file = require.resolve('../lib/mobile/stats-collect.cjs');
   const source = fs.readFileSync(file, 'utf8');
-  const from = 'const logUnchanged = storage\n        ? !!(snapshot && observed && observed.revision === snapshot.revision';
-  const to = 'const logUnchanged = storage\n        ? !!(snapshot && observed && true';
+  const from = 'const logUnchanged = storage\n        ? !!(snapshot && revisionMatches';
+  const to = 'const logUnchanged = storage\n        ? !!(snapshot && true';
   assert.ok(source.includes(from), '变异必须命中权威修订比较');
   const mutant = new Module(file, module);
   mutant.filename = file;
