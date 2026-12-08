@@ -21,7 +21,7 @@
   "category": "tools",
   "icon": "https://raw.githubusercontent.com/Azhu9701/dsh-nearby/main/assets/icon-180.png",
   "capabilities": ["host.data", "file.pick", "file.save", "storage"],
-  "version": "0.11.0",
+  "version": "0.12.5",
   "added": "2026-11-30",
   "extensions": [
     {
