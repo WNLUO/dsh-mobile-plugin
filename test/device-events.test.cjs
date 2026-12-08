@@ -121,13 +121,22 @@ test('变异：只认 type 会被同一 data.type 形状断言拒绝', async () 
   await assert.rejects(eventShapeContract(broken, 'data.type'), { code: 'ERR_ASSERTION', message: /data.type 形状的 turn\/start 必须转发/ });
 });
 
-test('drops assistant/message session events from the device-wide stream', async () => {
+// 2026-12-08 需求变更：设备流不再丢落定消息正文，改以 session/body 轻量帧带给手机暖本地缓存。
+// 旧断言钉的是「丢掉 assistant/message」，已不成立；改断言而非放宽实现，仍守住 turn/end 清单信号。
+test('carries assistant/message as a session/body frame and keeps turn/end signal', async () => {
   const result = await streamWith([
-    { payload: { type: 'session/event', sessionId: 's-1', event: { type: 'assistant/message', seq: 1, data: { content: 'big' } } } },
+    { payload: { type: 'session/event', sessionId: 's-1', event: { type: 'assistant/message', seq: 1, time: 100, data: { message: { id: 'm1', role: 'assistant', content: [] } } } } },
     { payload: { type: 'session/event', sessionId: 's-1', event: { type: 'turn/end', seq: 2, data: { type: 'turn/end' } } } },
   ]);
-  assert.equal(result.events.length, 1);
-  assert.equal(result.events[0].payload.event.seq, 2);
+  const body = result.events.find((e) => e.payload && e.payload.type === 'session/body');
+  assert.ok(body, '落定消息应以 session/body 帧出现');
+  assert.equal(body.payload.sessionId, 's-1');
+  assert.equal(body.payload.seq, 1);
+  assert.equal(body.payload.delta.type, 'assistant/message');
+  assert.equal(body.payload.delta.seq, 1);
+  const turnEnd = result.events.find((e) => e.payload && e.payload.type === 'session/event');
+  assert.ok(turnEnd, 'turn/end 仍作为清单信号保留');
+  assert.equal(turnEnd.payload.event.seq, 2);
 });
 
 test('keeps session summary patches local and partial', async () => {
