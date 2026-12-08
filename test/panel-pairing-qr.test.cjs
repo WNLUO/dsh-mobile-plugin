@@ -122,7 +122,7 @@ test('配对与更新合成一张无标题整卡：左六放二维码与控件�
   assert.doesNotMatch(card, /hscroll|min-w-max/, '信息行自然换行，不再横向滚动截掉标签');
 });
 
-test('整卡左二维码右网络面板：端口与版本搬到连接状态卡，三个开关跟着二维码', () => {
+test('整卡左二维码右网络面板：端口与版本搬到连接状态卡，两个开关跟着二维码', () => {
   const app = read('Console.tsx');
   const card = read('components/PairingCard.tsx');
   // 2026-11-23 用户要求：端口与版本两行搬到连接状态卡，开关挪到二维码旁。
@@ -132,7 +132,7 @@ test('整卡左二维码右网络面板：端口与版本搬到连接状态卡�
   assert.match(connection, /panel\.update\.runningVersion/, '运行中版本在连接状态卡');
   // 版本值现在交给连接状态卡（配对卡不再收 version）。
   assert.match(app, /<ConnectionCard[\s\S]{0,400}version=\{status\.appVersion \|\| ''\}/, '版本值传给连接状态卡');
-  assert.match(card, /<PairingPolicyRows[\s\S]{0,200}onChangeControlReport/, '自动上报回调交给二维码旁的控件');
+  assert.match(card, /<PairingPolicyRows[\s\S]{0,200}onToggleRemote/, '配对与远程控制开关交给二维码旁的控件');
   assert.doesNotMatch(card, /onOpenSelfCheck|onOpenConfig|DownloadAppButton/, '网络配置、检查网络、下载 APP 都不在配对卡');
   assert.match(app, /keepApplyError: true/, '配置保存回填宿主状态，开关点下即变');
   assert.match(app, /if \(payload\.applyError\) \{[\s\S]{0,80}notify\('error'/, '下发失败仍按原口径报错，不说成已成功');
