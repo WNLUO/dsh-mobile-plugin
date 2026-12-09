@@ -90,6 +90,16 @@ test('历史事件折步骤：空推理不算一步，工具步状态由结果�
   assert.deepEqual(entries.map((entry) => entry.key), stepsFromEvents(events, 3).map((entry) => entry.key));
 });
 
+test('命令摘要优先显示描述，没写描述才退回命令原文（Issue #95）', () => {
+  const events = [assistant(5, 20, [
+    { type: 'tool-call', id: 'c-desc', name: 'bash', arguments: JSON.stringify({ command: 'git status --short', description: '看看工作区改了哪些文件' }) },
+    { type: 'tool-call', id: 'c-plain', name: 'pwsh', arguments: '{"command":"Get-ChildItem"}' },
+  ])];
+  const entries = stepsFromEvents(events, 5);
+  assert.equal(entries[0].step.summary, '看看工作区改了哪些文件');
+  assert.equal(entries[1].step.summary, 'Get-ChildItem', '没写描述仍退回命令原文');
+});
+
 test('直播副本那条只透传已有的身份字段，不凭空造', () => {
   const step = stepOfEntry({
     key: 'tool:call-9',
