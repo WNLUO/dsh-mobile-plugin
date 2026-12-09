@@ -1,4 +1,5 @@
 // 公开健康响应保留同次目标身份与 API 代号，不附精确插件版本。
+// 2026-12-10：配对入口新加 web 口别名 /__lan_pair，派发特判同步纳入它（需求变更，非放宽守卫）。
 'use strict';
 
 /**
@@ -83,7 +84,10 @@ test('无凭据派发每一条路由：谁都得写出响应，不许一个字�
   }
 });
 
-const PAIR = '/api/mobile/v1/pair';
+const PAIR = '/api/mobile/v1/pair'
+// 2026-12-10 web 口补注册 /__lan_pair 别名：与主配对口同一 handler、同一凭据，配对前无 token，
+// 无凭据空请求同样回 400（不是 401）。豁免理由登记在 mobile-routes.test.cjs 的 PUBLIC_ROUTES。
+const PAIR_ALIAS = '/__lan_pair';
 
 test('公开豁免的体检路由回 200 + 服务名，其余无凭据一律 401', async () => {
   for (const route of ROUTES) {
@@ -98,9 +102,10 @@ test('公开豁免的体检路由回 200 + 服务名，其余无凭据一律 401
       assert.equal(Object.hasOwn(res.body, 'version'), false, '健康探活不公开精确插件版本');
       continue;
     }
-    if (route.path === PAIR) {
+    if (route.path === PAIR || route.path === PAIR_ALIAS) {
       // 配对在「还没有 token」的时刻发生，凭据是配对码本身。空请求体连配对码都没有，
       // 只能是 400；**不能**是 200——那意味着空请求也能换到凭据。
+      // /__lan_pair 是 2026-12-10 加的配对别名，同一 handler，按同一口径判。
       assert.equal(res.status, 400, '空请求体的配对应当被拒');
       assert.equal(res.body.ok, false);
       continue;
