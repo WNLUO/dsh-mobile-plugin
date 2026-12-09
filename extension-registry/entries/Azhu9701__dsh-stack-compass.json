@@ -1,0 +1,51 @@
+{
+  "name": "dsh-stack-compass",
+  "repo": "https://github.com/Azhu9701/dsh-stack-compass",
+  "owner": "Azhu9701",
+  "title": {
+    "zh-Hans": "技术罗盘",
+    "zh-Hant": "技術羅盤",
+    "en": "StackCompass",
+    "ja": "StackCompass",
+    "ko": "StackCompass",
+    "de": "StackCompass",
+    "es": "StackCompass",
+    "fr": "StackCompass",
+    "pt": "StackCompass",
+    "ru": "StackCompass",
+    "tr": "StackCompass"
+  },
+  "description": {
+    "zh-Hans": "在手机上查看项目的技术栈风险与 GitHub 热门榜，按风险高低优先看该升级的组件。",
+    "zh-Hant": "在手機上查看專案的技術棧風險與 GitHub 熱門榜，依風險高低優先看該升級的元件。",
+    "en": "View a project's tech-stack risks and GitHub trending on your phone, ordered so the components worth upgrading come first.",
+    "ja": "プロジェクトの技術スタックのリスクと GitHub のトレンドをスマートフォンで確認でき、アップグレードすべきコンポーネントをリスク順に表示します。",
+    "ko": "휴대폰에서 프로젝트의 기술 스택 위험과 GitHub 트렌드를 확인하고, 업그레이드할 컴포넌트를 위험도 순으로 보여줍니다.",
+    "de": "Zeigt auf dem Smartphone die Technologie-Risiken eines Projekts und GitHub-Trending an, sortiert nach dem, was zuerst aktualisiert werden sollte.",
+    "es": "Consulta en el móvil los riesgos del stack tecnológico y el trending de GitHub de un proyecto, ordenados por lo que conviene actualizar primero.",
+    "fr": "Affichez sur votre mobile les risques de la pile technologique et le trending GitHub d'un projet, classés par composants à mettre à jour en priorité.",
+    "pt": "Veja no celular os riscos da pilha tecnológica e o trending do GitHub de um projeto, ordenados pelos componentes que valem atualizar primeiro.",
+    "ru": "Просматривайте на телефоне риски технологического стека и тренды GitHub проекта в порядке приоритета обновления компонентов.",
+    "tr": "Bir projenin teknoloji yığını risklerini ve GitHub trendlerini telefonda görüntüleyin; önce güncellenmesi gereken bileşenler öne çıkar."
+  },
+  "category": "dev",
+  "icon": "https://raw.githubusercontent.com/Azhu9701/dsh-stack-compass/main/assets/icon-180.png",
+  "capabilities": [
+    "host.data"
+  ],
+  "version": "1.5.5",
+  "added": "2026-12-10",
+  "extensions": [
+    {
+      "slug": "dsh-stack-compass.stack-compass",
+      "name": "技术罗盘 StackCompass",
+      "purpose": "在手机上读取电脑端同一项目的技术栈风险卡片（颜色与进度条表示版本差距）与 GitHub 热门榜（今日/本周），只读展示，不执行仓库脚本。",
+      "sourceUrl": "https://github.com/Azhu9701/dsh-stack-compass",
+      "publicUrl": "https://github.com/Azhu9701/dsh-stack-compass",
+      "ageRating": null,
+      "capabilities": [
+        "host.data"
+      ]
+    }
+  ]
+}
