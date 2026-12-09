@@ -1,3 +1,4 @@
+// 2026-12-10（反馈 3197）：host 网络容器能看到宿主真实网卡，私网候选保留（bridge0 进清单）；桥接容器（仅 lo+eth0）仍为空。
 // 2026-12-06（反馈 2832）：热点私网 + 真公网时两份候选都在、LAN 在前，公网兜底不误标 lan。
 // 2026-12-06（反馈 2820）：ZodAccess-TUN 这类带厂商前缀的 TUN 网卡不进候选，物理网卡名不误伤。
 // 2026-12-06（反馈 2822）：Hyper-V 外部交换机按地址放行，Default Switch / WSL 纯 NAT 仍挡。
@@ -754,6 +755,37 @@ test('容器里没有局域网候选：容器 eth0 不进清单，172 段判据�
   // 在容器：同一份网卡快照一条私网候选都不产出。
   assert.deepEqual(lanUrls(18787, containerIfaces, { inContainer: true }), [])
   assert.deepEqual(lanCandidates(18787, containerIfaces, { inContainer: true }), [])
+})
+
+// 反馈 3197：NAS Docker network_mode: host 下容器看到的是宿主真实网卡（bridge0=192.168.31.200，
+// 手机能拨进来），但 /.dockerenv 命中让 1569 把私网清单整条清掉，二维码只剩 MQTT 线路。
+// 判据改成「看到除 lo / eth0 外的非虚拟网卡挂了 RFC1918 就算 host 网络，不清空」。
+test('host 网络容器：看到宿主真实网卡时私网候选不清空，bridge0 进清单', () => {
+  const hostNet = ifaces({
+    lo: '127.0.0.1',
+    eth0: '172.18.0.2',
+    bridge0: '192.168.31.200',
+  })
+  // 生产路径：inContainer 命中，但由网卡快照探出 host 网络，不清空。
+  const urls = lanUrls(18787, hostNet, { inContainer: true })
+  assert.equal(urls.includes('http://192.168.31.200:18787'), true)
+  assert.deepEqual(lanCandidates(18787, hostNet, { inContainer: true }).find((c) => c.address === '192.168.31.200'), {
+    url: 'http://192.168.31.200:18787', interface: 'bridge0', family: 'IPv4', address: '192.168.31.200',
+  })
+  // 注入路径：opts.hostNetwork 明确给 host 时结果一致。
+  assert.deepEqual(lanUrls(18787, hostNet, { inContainer: true, hostNetwork: true }), urls)
+  // 注入 bridge 时即便看到 bridge0 也照样清空（可注入判据确实生效）。
+  assert.deepEqual(lanUrls(18787, hostNet, { inContainer: true, hostNetwork: false }), [])
+})
+
+test('桥接容器仍为空：只有 lo + eth0 时维持 1569 清空，eth0 不混进候选', () => {
+  const bridged = ifaces({ lo: '127.0.0.1', eth0: '172.18.0.2' })
+  // 同一份快照：不在容器时 eth0 的 172 段照旧是合法候选；在容器时一条都不产出。
+  assert.deepEqual(lanUrls(18787, bridged, { inContainer: false }), ['http://172.18.0.2:18787'])
+  assert.deepEqual(lanUrls(18787, bridged, { inContainer: true }), [])
+  // 虚拟网卡挂私网也不算「宿主真实网卡」，桥接容器仍清空。
+  const withVirtual = ifaces({ lo: '127.0.0.1', eth0: '172.18.0.2', docker0: '172.17.0.1', 'br-4fda23006641': '172.18.1.1' })
+  assert.deepEqual(lanUrls(18787, withVirtual, { inContainer: true }), [])
 })
 
 test('容器里 advertisedCandidates 退到公网候选 + 手填地址，不是彻底失联', () => {
