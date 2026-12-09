@@ -6,7 +6,7 @@ const test = require('node:test');
 
 const { BROKERS, normalizeBrokerUrl, brokersOf } = require('../lib/mqtt/provision.cjs');
 const proto = require('../lib/mqtt/protocol.cjs');
-const { createMqttRunner } = require('../lib/mqtt/runner.cjs');
+const { createMqttRunner, MAX_BODY_BYTES } = require('../lib/mqtt/runner.cjs');
 const { providerLinesOf } = require('../lib/relay/provider-lines.cjs');
 const { customRoutesOf, configOf, RemoteControlSettingsSchema } = require('../lib/relay/config-store.js');
 
@@ -21,6 +21,7 @@ function fakeSockets() {
       this.url = url;
       this.opts = opts;
       this.sent = [];
+      this.closed = false;
       this.onopen = null;
       this.onmessage = null;
       this.onclose = null;
@@ -28,7 +29,7 @@ function fakeSockets() {
       sockets.push(this);
     }
     send(data) { this.sent.push(Buffer.from(data)); }
-    close() {}
+    close() { this.closed = true; }
     terminate() {}
     open() { if (this.onopen) this.onopen(); }
     feed(packets) { if (this.onmessage) this.onmessage({ data: Buffer.concat(packets) }); }
@@ -78,33 +79,58 @@ test('MQTT 连上时作为队尾 transport:mqtt 线路上报，全断即清空',
   const base = { zeroNewsUrl: 'https://zn.example', frpUrl: 'host.example:7000', customRoutes: [{ url: 'https://a.example', name: '自建', transport: 'tcp' }] };
   const lines = providerLinesOf({ ...base, mqttConnected: true, mqttUrl: BROKERS[0], mqttConnectedAt: 1000 });
   assert.equal(lines[lines.length - 1].url, BROKERS[0]);
-  assert.equal(lines[lines.length - 1].name, 'MQTT');
+  assert.equal(lines[lines.length - 1].name, 'MQTT EMQX');
   assert.equal(lines[lines.length - 1].transport, 'mqtt');
   assert.deepEqual(lines.map(line => line.transport), ['http', 'tcp', 'tcp', 'mqtt']);
   // 掉线后三格被清，线路自然消失，其它线路照旧。
   const down = providerLinesOf({ ...base, mqttConnected: false, mqttUrl: '', mqttConnectedAt: 0 });
   assert.equal(down.length, lines.length - 1);
   assert.ok(!down.some(line => line.transport === 'mqtt'));
+
+  // 多节点同时在线：按清单顺序各报一条，名字能分清是哪一家，全部排在其它线路之后。
+  const multi = providerLinesOf({
+    ...base,
+    mqttConnected: true, mqttUrl: BROKERS[0], mqttConnectedAt: 1000,
+    mqttLines: [{ url: BROKERS[0], connectedAt: 1000 }, { url: BROKERS[1], connectedAt: 900 }],
+  });
+  const mqtt = multi.filter(line => line.transport === 'mqtt');
+  assert.deepEqual(mqtt.map(line => line.url), [BROKERS[0], BROKERS[1]]);
+  assert.deepEqual(mqtt.map(line => line.name), ['MQTT EMQX', 'MQTT HiveMQ']);
+  assert.deepEqual(multi.slice(-2), mqtt);
+  // 坏行丢掉、重复地址只留一条。
+  const dirty = providerLinesOf({ mqttLines: [{ url: BROKERS[0], connectedAt: 1 }, { url: BROKERS[0], connectedAt: 2 }, { url: '' }, null] });
+  assert.deepEqual(dirty.map(line => line.url), [BROKERS[0]]);
 });
 
 test('customRoutes 归一保留 mqtt，schema 与 configOf 接纳运行时三格', () => {
   const rows = customRoutesOf([{ url: BROKERS[1], name: ' MQTT ', transport: 'mqtt' }, { url: BROKERS[1], transport: 'mqtt' }]);
   assert.deepEqual(rows, [{ url: BROKERS[1], name: 'MQTT', transport: 'mqtt' }]);
-  const config = configOf({ customRoutes: rows, mqttUrl: BROKERS[0], mqttConnected: true, mqttConnectedAt: 1000 });
+  const config = configOf({
+    customRoutes: rows, mqttUrl: BROKERS[0], mqttConnected: true, mqttConnectedAt: 1000,
+    mqttLines: [{ url: BROKERS[0], connectedAt: 1000 }, { url: BROKERS[1] }, { url: BROKERS[1] }, { url: '' }],
+  });
   assert.deepEqual(config.customRoutes, rows);
   assert.equal(config.mqttUrl, BROKERS[0]);
   assert.equal(config.mqttConnected, true);
   assert.equal(config.mqttConnectedAt, 1000);
+  // 多节点清单归一：坏行丢、重复地址去重、缺时刻按 0。
+  assert.deepEqual(config.mqttLines, [{ url: BROKERS[0], connectedAt: 1000 }, { url: BROKERS[1], connectedAt: 0 }]);
   const parsed = RemoteControlSettingsSchema({ ...config, name: '' });
   assert.equal(parsed.customRoutes[0].transport, 'mqtt');
   assert.equal(parsed.mqttConnected, true);
+  assert.deepEqual(parsed.mqttLines, config.mqttLines);
   // 坏值不冒充就绪。
   assert.equal(configOf({ mqttConnected: 'yes', mqttConnectedAt: -1 }).mqttConnected, false);
   assert.equal(configOf({ mqttConnected: true, mqttConnectedAt: -1 }).mqttConnectedAt, 0);
 });
 
 test('broker 表有序、可替换，坏地址被规整掉', () => {
-  assert.deepEqual(BROKERS, ['wss://broker-cn.emqx.io:8084/mqtt', 'wss://broker.emqx.io:8084/mqtt']);
+  assert.deepEqual(BROKERS, [
+    'wss://broker-cn.emqx.io:8084/mqtt',
+    'wss://broker.hivemq.com:8884/mqtt',
+    'wss://test.mosquitto.org:8081/mqtt',
+    'wss://broker.emqx.io:8084/mqtt',
+  ]);
   assert.equal(normalizeBrokerUrl(' wss://a.example:8084/mqtt '), 'wss://a.example:8084/mqtt');
   assert.equal(normalizeBrokerUrl('https://a.example/mqtt'), '');
   assert.deepEqual(brokersOf(['wss://a.example/mqtt', 'not a url', 'wss://a.example/mqtt']), ['wss://a.example/mqtt']);
@@ -170,7 +196,8 @@ test('MQTT 报文编解码：CONNECT/SUBSCRIBE/PUBLISH 可解析，半帧留到�
 /* ---------- 断线重连状态机 ---------- */
 
 test('逐个 broker：第一家拒绝换第二家，连上后断线退避重来，主动停不再连', async () => {
-  const { runner, timers, statuses, sockets: fake } = makeRunner();
+  // 这一条只验切换状态机，固定用两家，不跟生产候选表的条数绑死。
+  const { runner, timers, statuses, sockets: fake } = makeRunner({ brokers: [BROKERS[0], BROKERS[1]] });
   const sockets = fake.sockets;
 
   runner.start();
@@ -281,4 +308,141 @@ test('请求转发：SSE 按增量分片 seq 递增，多个请求按 id 分开�
   assert.equal(byPath['/sse'].cookie, 'session=test');
   assert.equal(byPath['/plain'].authorization, 'Bearer y');
   assert.equal(byPath['/sse'].authorization, undefined);
+});
+
+test('超限正文：请求与响应都回 413，不把大包丢给 broker', async () => {
+  const big = Buffer.alloc(MAX_BODY_BYTES + 1, 0x61);
+  const upstream = async (opts) => opts.path === '/big'
+    ? { status: 200, headers: { 'content-type': 'application/octet-stream' }, body: big }
+    : { status: 200, headers: { 'content-type': 'application/json' }, body: Buffer.from('{"ok":true}') };
+  const { runner, sockets } = makeRunner({ upstream });
+  runner.start();
+  sockets.sockets[0].open();
+  sockets.sockets[0].ready();
+
+  const reqTopic = proto.reqTopicOf('abc123');
+  const small = JSON.stringify({ v: 1, id: 'ok', method: 'GET', path: '/small', headers: {}, body: '' });
+  const bigReq = JSON.stringify({ v: 1, id: 'bigreq', method: 'POST', path: '/small', headers: {}, body: big.toString('base64') });
+  const bigResp = JSON.stringify({ v: 1, id: 'bigresp', method: 'GET', path: '/big', headers: {}, body: '' });
+  sockets.sockets[0].feed([
+    proto.publishPacket(reqTopic, Buffer.from(small)),
+    proto.publishPacket(reqTopic, Buffer.from(bigReq)),
+    proto.publishPacket(reqTopic, Buffer.from(bigResp)),
+  ]);
+  await tick();
+
+  const messages = sockets.sockets[0].sent
+    .map(buffer => proto.parsePackets(buffer).packets[0])
+    .filter(packet => packet && packet.type === 3)
+    .map(packet => proto.publishOf(packet))
+    .map(pub => JSON.parse(pub.payload.toString('utf8')));
+  const byId = Object.fromEntries(messages.map(message => [message.id, message]));
+  assert.equal(byId.ok.status, 200);
+  assert.equal(byId.bigreq.status, 413);
+  assert.equal(byId.bigresp.status, 413);
+  assert.equal(byId.bigreq.final, true);
+  assert.equal(byId.bigresp.final, true);
+  // 413 的正文是小段纯文本，体积远小于上限。
+  assert.ok(Buffer.from(byId.bigresp.body, 'base64').length < 200);
+});
+
+/* ---------- 装配：只保持一条活动会话 ---------- */
+
+function mountHarness() {
+  const { mountMqtt } = require('../lib/mqtt/wiring.cjs');
+  const sockets = fakeSockets();
+  const timers = manualTimers();
+  const updates = [];
+  let state = { instanceId: 'abc123', lanPort: 51887 };
+  const settings = {
+    update: async (patch) => { updates.push(patch); state = { ...state, ...patch }; },
+  };
+  const mountOptions = () => ({
+    mount: (_name, factory) => factory(), warn: () => {}, settings, getState: () => state,
+    ctx: { effect: (fn) => fn() }, name: 'test',
+    WebSocketImpl: sockets.FakeWs, setTimer: timers.setTimer, clearTimer: timers.clearTimer,
+    now: () => 1000, random: () => 0.5,
+  });
+  return { mountMqtt, sockets, timers, updates, getState: () => state, mountOptions };
+}
+
+test('装配按平台各起一条会话：三家在线，互不重复', async () => {
+  const h = mountHarness();
+  const facade = h.mountMqtt(h.mountOptions());
+  assert.equal(h.sockets.sockets.length, 3, '三个平台各一条；同一平台内（EMQX）只连一个节点');
+  assert.deepEqual(h.sockets.sockets.map(s => s.url), ['wss://broker-cn.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt']);
+
+  for (const socket of h.sockets.sockets) { socket.open(); socket.ready(); }
+  await tick();
+
+  const last = h.updates[h.updates.length - 1];
+  assert.deepEqual(last.mqttLines.map(line => line.url), [
+    'wss://broker-cn.emqx.io:8084/mqtt',
+    'wss://broker.hivemq.com:8884/mqtt',
+    'wss://test.mosquitto.org:8081/mqtt',
+  ]);
+  assert.equal(last.mqttConnected, true);
+  assert.equal(last.mqttUrl, 'wss://broker-cn.emqx.io:8084/mqtt');
+  assert.equal(facade.status().connections.length, 3);
+  assert.equal(facade.status().brokerUrl, 'wss://broker-cn.emqx.io:8084/mqtt');
+
+  // 断一家只摘它自己那条，其它平台不受影响。
+  h.sockets.sockets[1].drop();
+  await tick();
+  const one = h.updates[h.updates.length - 1];
+  assert.deepEqual(one.mqttLines.map(line => line.url), [
+    'wss://broker-cn.emqx.io:8084/mqtt',
+    'wss://test.mosquitto.org:8081/mqtt',
+  ]);
+  assert.equal(one.mqttConnected, true);
+});
+
+test('重新装载先停上一代，不留重复订阅', async () => {
+  const h = mountHarness();
+  h.mountMqtt(h.mountOptions());
+  const first = h.sockets.sockets.slice(0, 3);
+  for (const socket of first) { socket.open(); socket.ready(); }
+  assert.ok(first.every(s => s.closed === false));
+
+  h.mountMqtt(h.mountOptions());
+  assert.ok(first.every(s => s.closed === true), '上一代的会话必须先停掉，否则一条请求会被转两遍');
+  assert.equal(h.sockets.sockets.length, 6);
+});
+
+test('SSE 途中断线：在途循环立刻退出，上游被收掉', async () => {
+  let produced = 0;
+  let closed = false;
+  let release = () => {};
+  const gate = () => new Promise((resolve) => { release = resolve; });
+  const upstream = async () => ({
+    status: 200,
+    headers: { 'content-type': 'text/event-stream' },
+    stream: (async function* () {
+      try {
+        for (;;) {
+          produced += 1;
+          yield Buffer.from(`data:${produced}\n\n`);
+          await gate();
+        }
+      } finally { closed = true; }
+    })(),
+  });
+  const { runner, sockets } = makeRunner({ upstream });
+  runner.start();
+  sockets.sockets[0].open();
+  sockets.sockets[0].ready();
+
+  const request = JSON.stringify({ v: 1, id: 'S', method: 'GET', path: '/sse', headers: {}, body: '' });
+  sockets.sockets[0].feed([proto.publishPacket(proto.reqTopicOf('abc123'), Buffer.from(request))]);
+  await tick();
+  assert.ok(produced >= 1, '先正常吐了一片');
+
+  sockets.sockets[0].drop();
+  release();
+  await tick();
+  assert.equal(closed, true, '断线后在途 SSE 必须立刻退出并收掉上游');
+  const after = produced;
+  release();
+  await tick();
+  assert.equal(produced, after, '退出后不再继续读上游');
 });

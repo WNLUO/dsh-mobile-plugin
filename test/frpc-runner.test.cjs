@@ -486,3 +486,28 @@ test('frpc 退出与主动停止都撤回写过的公网地址，不只清内存
   assert.deepEqual(gone, ['example.com:6000', 'example.com:6000']);
   assert.deepEqual(published, ['example.com:6000', 'example.com:6000']);
 });
+
+// 反馈 3113：慢链路下载二进制时，status 要能看出已下载/总字节。
+test('二进制下载进度进入 status', async () => {
+  let release;
+  let progressSeen = false;
+  const ensure = async (opts) => {
+    assert.equal(typeof opts.onProgress, 'function', 'runner 必须把进度回调交给 ensure');
+    progressSeen = true;
+    opts.onProgress({ downloadedBytes: 56, totalBytes: 78 });
+    await new Promise((resolve) => { release = resolve; });
+    return { ok: true, path: '/fake/frpc' };
+  };
+  const runner = createFrpcRunner({
+    root: tempDir(), portOf: () => 49906, ensure, spawnImpl: () => fakeChild(),
+  });
+  runner.saveConfig(CONFIG);
+  const started = runner.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(progressSeen, true);
+  const st = runner.status();
+  assert.equal(st.downloadedBytes, 56);
+  assert.equal(st.totalBytes, 78);
+  release();
+  await started;
+});

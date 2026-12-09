@@ -1,4 +1,7 @@
 /**
+ * 2026-12-09：Star 与赞助并进同一个胶囊（中间一条细线），不再各自散着；下载 APP 仍在组外。
+ * 2026-12-09：这排自己不再换行（原先 `flex-wrap`），窄屏时整排跟着顶栏换行；
+ * 自己拆过一次，结果是版本徽标卡在上下两行中间、看着像错位。
  * 2026-12-04：合作推广入口改为右侧刘海面板，顶栏这一排不再挂「合作渠道」。
  * 顶栏左侧那排附属按钮：给个 Star / 赞助。
  *
@@ -23,9 +26,14 @@ type Props = {
 
 export function FloatingActions({ compact = false }: Props) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <StarButton compact={compact} />
-      <SponsorButton compact={compact} />
+    <div className="flex shrink-0 items-center gap-1.5">
+      {/* Star 与赞助并进同一个胶囊：两颗 ghost 按钮之间一条细线，看着是一组，不再像两颗散件。
+          下载 APP 留在组外 —— 它不属于「支持项目」这一组。 */}
+      <div className="flex items-center overflow-hidden rounded-full border border-border-muted bg-background-muted">
+        <StarButton compact={compact} />
+        <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+        <SponsorButton compact={compact} />
+      </div>
       <DownloadAppButton size="sm" variant="ghost" className="px-2" />
     </div>
   )

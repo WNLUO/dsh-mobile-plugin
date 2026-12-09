@@ -816,3 +816,76 @@ test('重探次数用尽仍注册着：保留低频兜底回打，网络恢复�
   assert.equal(runner.status().running, true);
   await runner.stop();
 });
+
+// 反馈 3113：慢链路下载二进制时，status 要能看出已下载/总字节。
+test('二进制下载进度进入 status', async () => {
+  let release;
+  let progressSeen = false;
+  const ensure = async (opts) => {
+    assert.equal(typeof opts.onProgress, 'function', 'runner 必须把进度回调交给 ensure');
+    progressSeen = true;
+    opts.onProgress({ downloadedBytes: 12, totalBytes: 34 });
+    await new Promise((resolve) => { release = resolve; });
+    return { ok: true, path: '/fake/cloudflared' };
+  };
+  const { runner } = harness({ ensure });
+  const started = runner.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(progressSeen, true);
+  const st = runner.status();
+  assert.equal(st.downloadedBytes, 12);
+  assert.equal(st.totalBytes, 34);
+  release();
+  await started;
+});
+
+// 反馈 3165：自动重试卡在下载里时，用户把二进制放进缓存再点「启动」不能排在那一轮后面干等。
+test('自动重试停在下载中时显式 start：作废在途那轮，立刻用缓存启动', async (t) => {
+  const clock = retryClock();
+  let calls = 0;
+  let releaseSlow;
+  const ensure = () => {
+    calls += 1;
+    if (calls === 1) return Promise.resolve({ path: '/fake/cloudflared' });
+    if (calls === 2) return new Promise((resolve) => { releaseSlow = resolve; });
+    return Promise.resolve({ path: '/cached/cloudflared' });
+  };
+  const { runner, children, spawns } = harness({ clock, ensure });
+  t.after(() => runner.dispose());
+  await runner.start();
+  children[0].emit('exit', 1, null);
+  await clock.tick();
+  assert.equal(calls, 2, '进程没了的退避重试已经起了一轮下载');
+  assert.equal(runner.status().starting, true, '这一轮在途时状态停在正在启动');
+  const before = runner.status().connectingForMs;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(runner.status().connectingForMs > before, '前提：作废前旧那轮一直在涨「正在连接」');
+
+  const started = runner.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(spawns.length, 2, '显式 start 不许再等那一轮下载，要立刻起新进程');
+  assert.equal(spawns[1].binary, '/cached/cloudflared', '用的是用户刚放好的缓存');
+
+  releaseSlow({ path: '/slow/cloudflared' });
+  await started;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(spawns.length, 2, '被作废的那轮回来之后不许再起进程');
+  assert.equal(runner.status().pid, 4242, '状态跟着新进程走');
+});
+
+test('拿不到二进制：不残留连接计时与下载进度，只留错误', async (t) => {
+  const ensure = async (opts) => {
+    opts.onProgress({ downloadedBytes: 12, totalBytes: 34 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return { ok: false, message: '下载失败' };
+  };
+  const { runner } = harness({ ensure });
+  t.after(() => runner.dispose());
+  const st = await runner.start();
+  assert.match(st.error, /下载失败/);
+  assert.equal(st.downloadedBytes, 0, '失败后不能留着旧的下载进度');
+  assert.equal(st.totalBytes, 0);
+  assert.equal(st.connectingForMs, 0, '失败后不再是「正在连接」，计时归零');
+  assert.equal(st.starting, false);
+});

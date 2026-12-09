@@ -1,3 +1,4 @@
+// 2026-12-09：ModelGo 注册入口收在这里，合作面板与顶栏共用一条链接。
 // 2026-12-07：安卓下载渠道设在国内平台与 GitHub 两个入口。
 // 2026-12-02：撤掉爱发电入口（赞助窗改放微信赞赏码图），删掉不再用的链接常量。
 /**
@@ -31,6 +32,14 @@ export const PLUGIN_REPO_URL = 'https://github.com/WNLUO/dsh-mobile-plugin'
  * 唯一消费：下载渠道弹窗里的「TestFlight」那条。改地址只改这一行。
  */
 export const TESTFLIGHT_URL = 'https://testflight.apple.com/join/4fn5PCMD'
+
+/**
+ * ModelGo 的入口，带这一处的投放标记（utm 里写明来自插件面板的合作卡）。
+ *
+ * 2026-12-09：合作面板首位那张卡与顶栏那颗入口用的是同一条 —— 分开写两份，换链接时必漏一处，
+ * 漏掉的那处就成了不带投放标记的普通首页，前面的合作等于白谈。
+ */
+export const MODELGO_SIGNUP_URL = 'https://modelgo.ai/?utm_source=dsh-mobile-plugin&utm_medium=sponsorship&utm_content=appcard&campaign_id=dsh-mobile-plugin&ad_group_id=appcard'
 
 /**
  * 鸿蒙下载入口（分发平台的固定跳转，指向华为应用市场当前正在测试的邀请测试版本）。

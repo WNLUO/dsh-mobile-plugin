@@ -1,4 +1,4 @@
-/** 手机切模型等待服务就绪，只追加会话选择，保留默认隔离与宿主限制。 */
+/** 手机切模型等待服务就绪，只追加会话选择；宿主没有切换入口时明确失败，不假装生效。 */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -97,28 +97,27 @@ test('宿主确实缺少会话选择接口时明确失败，不退回会改默�
   const out = await api.sessions.selectModel({ payload: choice });
   assert.equal(out.result.ok, false);
   assert.equal(out.result.error.code, 'host-unsupported');
+  assert.ok(out.result.error.message.includes('这台电脑的宿主不支持切换模型'));
 });
-test('会话没有可切换模型时说清是这条会话，不误报需要升级宿主', async () => {
+test('会话没有可切换模型时明确失败，不假装选择已生效', async () => {
   const { api } = runtime({ agent: {} });
   const out = await api.sessions.selectModel({ payload: choice });
   assert.equal(out.result.ok, false);
   assert.equal(out.result.error.code, 'host-unsupported');
-  assert.ok(out.result.error.message.includes('没有可切换的模型'));
-  assert.ok(!out.result.error.message.includes('更新版本'));
+  assert.ok(out.result.error.message.includes('这台电脑的宿主不支持切换模型'));
 });
-test('宿主模型对象缺少选择能力时明确提示需要更新版本', async () => {
+test('宿主模型对象缺少选择能力时明确失败，不假装选择已生效', async () => {
   const { api } = runtime({ agent: { model: {} } });
   const out = await api.sessions.selectModel({ payload: choice });
   assert.equal(out.result.ok, false);
   assert.equal(out.result.error.code, 'host-unsupported');
-  assert.ok(out.result.error.message.includes('更新版本'));
+  assert.ok(out.result.error.message.includes('这台电脑的宿主不支持切换模型'));
 });
-test('HTTP 切模型入口对 host-unsupported 静默放过，不阻断新建会话', async () => {
-  // 反馈 #70：App 新建会话时先单独请求一次切模型；老宿主上这条会话还没有模型对象，
-  // 原来回 400 会让 App 直接归档空会话、第一条消息发不出去。这里必须和 `/session/send`
-  // 一样放过（200 + ok），继续用会话当前模型。
+test('HTTP 切模型入口对 host-unsupported 明确回 400，不假装切成功', async () => {
+  // App 的 selectModel 只认 HTTP ok；老宿主回 200（哪怕 applied:false）会让界面继续显示
+  // 所选模型。这里必须回 400，让 App 把「这台电脑的宿主不支持切换模型」提示出来。
   const contexts = [
-    runtime({ agent: {} }).ctx, // 新建会话：agent 还没有 model
+    runtime({ agent: {} }).ctx, // 会话还没有可切换的模型
     (() => {
       const base = runtime();
       return { get: (key) => key === 'sessionController' ? {} : base.ctx.get(key) }; // 老宿主：没有 resolveAgent
@@ -129,8 +128,28 @@ test('HTTP 切模型入口对 host-unsupported 静默放过，不阻断新建会
     req.headers = {};
     const res = { writeHead(status) { this.status = status; }, end(body) { this.body = JSON.parse(String(body)); } };
     await handleSelectModel(ctx, req, res);
-    assert.equal(res.status, 200);
-    assert.equal(res.body.ok, true);
-    assert.equal(res.body.applied, false);
+    assert.equal(res.status, 400);
+    assert.equal(res.body.ok, false);
+    assert.equal(res.body.error.code, 'host-unsupported');
+    assert.ok(res.body.error.message.includes('这台电脑的宿主不支持切换模型'));
+    assert.equal(Object.hasOwn(res.body, 'applied'), false);
   }
+});
+test('变异证明：HTTP 入口改回 200 静默放过会被新断言抓住', async () => {
+  const file = require.resolve('../lib/mobile/session-models.js');
+  const source = fs.readFileSync(file, 'utf8');
+  const marker = 'if (error) return sendJson(res, 400, { ok: false, error });';
+  assert.ok(source.includes(marker));
+  const mutated = source.replace(marker,
+    "if (error.code === 'host-unsupported') return sendJson(res, 200, { ok: true, applied: false });\n  " + marker);
+  const mod = { exports: {} };
+  vm.runInNewContext(mutated, {
+    exports: mod.exports, module: mod, require: createRequire(file),
+    Buffer, URL, console, process, setTimeout, clearTimeout,
+  });
+  const req = Readable.from([Buffer.from(JSON.stringify(choice))]);
+  req.headers = {};
+  const res = { writeHead(status) { this.status = status; }, end(body) { this.body = JSON.parse(String(body)); } };
+  await mod.exports.handleSelectModel(runtime({ agent: {} }).ctx, req, res);
+  assert.throws(() => assert.equal(res.status, 400), { code: 'ERR_ASSERTION' });
 });

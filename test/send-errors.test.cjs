@@ -1,5 +1,5 @@
 // 本次改动：发送夹具由 text 改为 content 数组；对应老插件不再受支持，入参形状随需求收紧。
-/** 发送保留模型错误与默认隔离，旧宿主缺少切换接口不阻断普通消息。 */
+/** 发送保留模型错误与默认隔离；旧宿主缺少切换接口时明确拒绝，不静默用会话原模型。 */
 'use strict';
 
 /** Mobile send handler: accepted modes pass through and omitted mode defaults at the host bridge. */
@@ -240,7 +240,7 @@ test('模型配置无效（如档位不认）时回 400，且不提交 prompt', 
   assert.ok(!events.some(([type]) => type === 'prompt'));
 });
 
-// #70：发送允许旧宿主沿用当前会话模型，独立切换接口仍明确拒绝不支持的操作。
+// #70/#3159：老宿主没有会话级切换入口时发送必须明确拒绝，不能静默按会话原模型发出。
 async function sendOnLegacyHost(send, options) {
   const { ctx, events } = ctxWithModel(async () => ({ result: { ok: true, value: { accepted: true } } }), options);
   ctx.get = ((get) => (key) => {
@@ -254,11 +254,13 @@ async function sendOnLegacyHost(send, options) {
 }
 
 for (const options of [{ missingController: true }, { missingSelect: true }]) {
-  test(`旧宿主缺少${options.missingController ? '会话查找' : '模型选择'}接口仍发送普通消息`, async () => {
+  test(`旧宿主缺少${options.missingController ? '会话查找' : '模型选择'}接口时明确拒绝发送，不静默用会话原模型`, async () => {
     const { res, events } = await sendOnLegacyHost(handleSend, options);
-    assert.equal(res.status, 200);
-    assert.deepEqual(res.body, { ok: true, accepted: true });
-    assert.equal(events.filter(([type]) => type === 'prompt').length, 1);
+    assert.equal(res.status, 400);
+    assert.equal(res.body.ok, false);
+    assert.equal(res.body.error.code, 'host-unsupported');
+    assert.ok(res.body.error.message.includes('这台电脑的宿主不支持切换模型'));
+    assert.equal(events.filter(([type]) => type === 'prompt').length, 0);
     assert.ok(!events.some(([type]) => type === 'selected'));
   });
 }
@@ -274,18 +276,20 @@ test('模型服务未就绪或会话恢复失败仍阻止发送', async () => {
   }
 });
 
-test('变异证明：恢复旧宿主模型切换硬门槛会被发送断言抓住', async () => {
+test('变异证明：恢复旧宿主模型切换静默放行会被发送断言抓住', async () => {
   const fs = require('node:fs');
   const vm = require('node:vm');
   const { createRequire } = require('node:module');
   const file = require.resolve('../lib/mobile/session-send.js');
   const source = fs.readFileSync(file, 'utf8');
-  const marker = "result?.error?.code !== 'host-unsupported' && ";
+  const marker = 'if (result?.ok !== true) {';
   assert.ok(source.includes(marker));
   const mod = { exports: {} };
-  vm.runInNewContext(source.replace(marker, ''), { module: mod, exports: mod.exports, require: createRequire(file), Buffer, URL });
+  vm.runInNewContext(source.replace(marker,
+    "if (result?.error?.code !== 'host-unsupported' && result?.ok !== true) {"),
+  { module: mod, exports: mod.exports, require: createRequire(file), Buffer, URL });
   const { res } = await sendOnLegacyHost(mod.exports.handleSend, { missingController: true });
-  assert.throws(() => assert.equal(res.status, 200), { code: 'ERR_ASSERTION' });
+  assert.throws(() => assert.equal(res.status, 400), { code: 'ERR_ASSERTION' });
 });
 
 test('modelSelection 形状不认识时按“没带”处理，不报错', async () => {

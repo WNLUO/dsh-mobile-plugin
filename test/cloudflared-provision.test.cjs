@@ -370,3 +370,168 @@ test('半截包按 Range 续传：206 对上才拼，整包校验通过', async 
   assert.equal(range, `bytes=${cut}-`);
   assert.equal(fs.readFileSync(r.path, 'utf8'), 'RESUMED-CLOUDFLARED');
 });
+
+// ── 反馈 3113：暂存跨 ensure 保留，慢链路下次接着续传 ──────────────────────
+async function crossEnsureResume({ ensure = ensureCloudflared } = {}) {
+  const root = tempDir();
+  const raw = Buffer.from('CROSS-ENSURE-CLOUDFLARED-BYTES');
+  const asset = { file: 'cloudflared-linux-amd64', archive: 'binary', bin: 'cloudflared', sha256: sha256(raw) };
+  const cut = Math.floor(raw.length / 2);
+  let calls = 0;
+  let range = '';
+  const fetchImpl = async (_url, init) => {
+    calls += 1;
+    if (calls === 1) {
+      return {
+        ok: true, status: 200,
+        body: {
+          async *[Symbol.asyncIterator]() {
+            yield raw.subarray(0, cut);
+            await new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('halt')), { once: true }));
+          },
+        },
+      };
+    }
+    range = init.headers && init.headers.Range ? init.headers.Range : '';
+    return {
+      ok: true, status: 206,
+      headers: { 'content-range': `bytes ${cut}-${raw.length - 1}/${raw.length}` },
+      body: { async *[Symbol.asyncIterator]() { yield raw.subarray(cut); } },
+    };
+  };
+  await assert.rejects(
+    () => ensure({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, baseUrl: 'https://example.invalid/v', timeoutMs: 80, fetchImpl }),
+    (error) => error.code === 'download-failed',
+  );
+  const staging = path.join(root, '.partial', CLOUDFLARED_VERSION, 'linux-x64');
+  assert.equal(fs.existsSync(path.join(staging, '.download')), true, '失败后必须留下半截包');
+  assert.equal(fs.statSync(path.join(staging, '.download')).size, cut, '半截包必须正好是断点处');
+  assert.equal(fs.existsSync(path.join(staging, '.meta')), true, '失败后必须留下资产标记');
+
+  const r = await ensure({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, baseUrl: 'https://example.invalid/v', timeoutMs: 500, fetchImpl });
+  assert.equal(r.source, 'download', JSON.stringify(r));
+  assert.equal(calls, 2);
+  assert.equal(range, `bytes=${cut}-`, '下一次必须从半截处续传，而不是从 0 开始');
+  assert.equal(fs.readFileSync(r.path, 'utf8'), raw.toString('utf8'));
+  assert.equal(fs.existsSync(staging), false, '成功后清掉暂存目录');
+}
+
+test('跨 ensure 续传：超时失败保留半截，下一次从断点接上', () => crossEnsureResume());
+
+function loadCloudflaredProvision(mutate = (source) => source) {
+  const vm = require('node:vm');
+  const { createRequire } = require('node:module');
+  const file = path.join(__dirname, '../lib/cloudflared/provision.cjs');
+  const module = { exports: {} };
+  vm.runInNewContext(mutate(fs.readFileSync(file, 'utf8')), {
+    module, exports: module.exports, require: createRequire(file), process, Buffer, AbortController, setTimeout, clearTimeout,
+  });
+  return module.exports;
+}
+
+test('变异：暂存目录每次随机时，跨 ensure 续传的断言必须红', async () => {
+  const mutated = loadCloudflaredProvision((source) => source.replace(
+    'partialDirOf(root, version, platform)',
+    'partialDirOf(root, version, `${platform}-${Math.random()}`)',
+  ));
+  await assert.rejects(crossEnsureResume({ ensure: mutated.ensureCloudflared }), assert.AssertionError);
+});
+
+async function assetChangeDropsPartial({ ensure = ensureCloudflared } = {}) {
+  const root = tempDir();
+  const first = Buffer.from('OLD-ASSET-CLOUDFLARED');
+  const second = Buffer.from('NEW-ASSET-CLOUDFLARED-BYTES');
+  const file = 'cloudflared-linux-amd64';
+  const cut = Math.floor(first.length / 2);
+  const oldAsset = { file, archive: 'binary', bin: 'cloudflared', sha256: sha256(first) };
+  const newAsset = { file, archive: 'binary', bin: 'cloudflared', sha256: sha256(second) };
+  let calls = 0;
+  let range = 'sent';
+  const fetchImpl = async (_url, init) => {
+    calls += 1;
+    if (calls === 1) {
+      return {
+        ok: true, status: 200,
+        body: {
+          async *[Symbol.asyncIterator]() {
+            yield first.subarray(0, cut);
+            await new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('halt')), { once: true }));
+          },
+        },
+      };
+    }
+    range = init.headers && init.headers.Range ? init.headers.Range : '';
+    return { ok: true, status: 200, headers: { 'content-length': String(second.length) }, arrayBuffer: async () => second };
+  };
+  await assert.rejects(
+    () => ensure({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset: oldAsset, baseUrl: 'https://example.invalid/v', timeoutMs: 80, fetchImpl }),
+    (error) => error.code === 'download-failed',
+  );
+  const r = await ensure({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset: newAsset, baseUrl: 'https://example.invalid/v', timeoutMs: 500, fetchImpl });
+  assert.equal(r.source, 'download', JSON.stringify(r));
+  assert.equal(range, '', '换了资产就不能再拿旧半截发 Range');
+  assert.equal(fs.readFileSync(r.path, 'utf8'), second.toString('utf8'));
+}
+
+test('资产变了就丢弃旧半截，不把别的资产当成本次的', () => assetChangeDropsPartial());
+
+test('变异：资产身份不校验 sha256 时，资产变更的断言必须红', async () => {
+  const mutated = loadCloudflaredProvision((source) => source.replace('`${asset.file}:${asset.sha256}`', 'asset.file'));
+  await assert.rejects(assetChangeDropsPartial({ ensure: mutated.ensureCloudflared }), assert.AssertionError);
+});
+
+test('版本变了：旧版本半截不被本次使用，成功后被清掉', async () => {
+  const root = tempDir();
+  const raw = Buffer.from('VERSIONED-CLOUDFLARED');
+  const asset = { file: 'cloudflared-linux-amd64', archive: 'binary', bin: 'cloudflared', sha256: sha256(raw) };
+  const cut = Math.floor(raw.length / 2);
+  let calls = 0;
+  let range = 'sent';
+  const fetchImpl = async (_url, init) => {
+    calls += 1;
+    if (calls === 1) {
+      return {
+        ok: true, status: 200,
+        body: {
+          async *[Symbol.asyncIterator]() {
+            yield raw.subarray(0, cut);
+            await new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('halt')), { once: true }));
+          },
+        },
+      };
+    }
+    range = init.headers && init.headers.Range ? init.headers.Range : '';
+    return { ok: true, status: 200, headers: { 'content-length': String(raw.length) }, arrayBuffer: async () => raw };
+  };
+  await assert.rejects(
+    () => ensureCloudflared({ platformId: 'linux-x64', env: noPath, cacheRoot: root, version: '0.0.1', asset, baseUrl: 'https://example.invalid/v', timeoutMs: 80, fetchImpl }),
+    (error) => error.code === 'download-failed',
+  );
+  assert.equal(fs.existsSync(path.join(root, '.partial', '0.0.1', 'linux-x64', '.download')), true);
+  const r = await ensureCloudflared({ platformId: 'linux-x64', env: noPath, cacheRoot: root, version: '0.0.2', asset, baseUrl: 'https://example.invalid/v', timeoutMs: 500, fetchImpl });
+  assert.equal(r.source, 'download', JSON.stringify(r));
+  assert.equal(range, '', '换版本不能复用旧半截');
+  assert.equal(fs.readFileSync(r.path, 'utf8'), raw.toString('utf8'));
+  assert.equal(fs.existsSync(path.join(root, '.partial', '0.0.1')), false, '成功后清掉旧版本半截');
+});
+
+test('下载进度回传：已下载与总字节都来自本次响应', async () => {
+  const root = tempDir();
+  const raw = Buffer.from('PROGRESS-CLOUDFLARED');
+  const asset = { file: 'cloudflared-linux-amd64', archive: 'binary', bin: 'cloudflared', sha256: sha256(raw) };
+  const seen = [];
+  const fetchImpl = async () => ({
+    ok: true, status: 200,
+    headers: { 'content-length': String(raw.length) },
+    body: { async *[Symbol.asyncIterator]() {
+      yield raw.subarray(0, 5);
+      yield raw.subarray(5);
+    } },
+  });
+  const r = await ensureCloudflared({
+    platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, fetchImpl,
+    onProgress: (progress) => seen.push(progress),
+  });
+  assert.equal(r.source, 'download', JSON.stringify(r));
+  assert.deepEqual(seen.at(-1), { downloadedBytes: raw.length, totalBytes: raw.length });
+});

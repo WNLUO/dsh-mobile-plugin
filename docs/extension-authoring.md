@@ -342,6 +342,11 @@ window.ReactNativeWebView.postMessage(JSON.stringify({
   脚本引进来、在主线程上跑一个假 worker（Office 那份 pdf.js 就是这么做的）。
 - **`fetch` 本地资源受限**，`blob:` 地址同理。资源要么在包里、要么让 App 递给你。
 - **页面被锁在它自己那个版本目录里读文件**，读不到包外的任何东西。
+- **按需加载的 ES 模块取不到**。`import('./x.js')` 这类相对动态导入在 `file://` 下解析不出
+  模块地址，直接抛 `Failed to resolve module specifier`；`<script type="module" src="…">`
+  同理。要按需加载就把脚本用 `<script>` 标签插进来（`document.createElement('script')` 再
+  `appendChild`）。桌面浏览器里能跑的写法，在手机这一页不一定能跑 —— 2026-12-09 就有扩展
+  因为这一条在手机上丢掉了后加载的那几项设置（反馈 3168）。
 
 有一件跟普通浏览器一样：**外链照常点得开**。页面里直接写 `<a href="https://…">`，会交给
 App 的内置浏览器打开，不跳系统浏览器、也不把扩展页带走 —— 不用 `target`、不用调接口。

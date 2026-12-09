@@ -560,3 +560,155 @@ test('变异：206 不按断点续写会被整包校验拒绝', async () => {
   assert.equal(result.ok, false, '不续写就拼不出原包');
   assert.equal(result.code, 'checksum');
 });
+
+// ── 反馈 3113：暂存跨 ensure 保留，慢链路下次接着续传 ──────────────────────
+async function crossEnsureResume({ ensure = ensureFrpc } = {}) {
+  const root = tempDir();
+  const archive = makeTarGz([{ name: 'frp_0.72.0_linux_amd64/frpc', content: 'CROSS-ENSURE-FRPC' }]);
+  const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: sha256(archive) };
+  const cut = Math.floor(archive.length / 2);
+  let calls = 0;
+  let range = '';
+  const fetchImpl = async (_url, init) => {
+    calls += 1;
+    if (calls === 1) {
+      return {
+        ok: true, status: 200,
+        body: {
+          async *[Symbol.asyncIterator]() {
+            yield archive.subarray(0, cut);
+            await new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('halt')), { once: true }));
+          },
+        },
+      };
+    }
+    range = init.headers && init.headers.Range ? init.headers.Range : '';
+    return {
+      ok: true, status: 206,
+      headers: { 'content-range': `bytes ${cut}-${archive.length - 1}/${archive.length}` },
+      body: { async *[Symbol.asyncIterator]() { yield archive.subarray(cut); } },
+    };
+  };
+  const r1 = await ensure({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, baseUrl: 'https://example.invalid/v', timeoutMs: 80, fetchImpl });
+  assert.equal(r1.ok, false);
+  const staging = path.join(root, '.partial', FRP_VERSION, 'linux-x64');
+  assert.equal(fs.existsSync(path.join(staging, '.download')), true, '失败后必须留下半截包');
+  assert.equal(fs.statSync(path.join(staging, '.download')).size, cut, '半截包必须正好是断点处');
+  assert.equal(fs.existsSync(path.join(staging, '.meta')), true, '失败后必须留下资产标记');
+
+  const r = await ensure({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, baseUrl: 'https://example.invalid/v', timeoutMs: 500, fetchImpl });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(calls, 2);
+  assert.equal(range, `bytes=${cut}-`, '下一次必须从半截处续传，而不是从 0 开始');
+  assert.equal(fs.readFileSync(r.path, 'utf8'), 'CROSS-ENSURE-FRPC');
+  assert.equal(fs.existsSync(staging), false, '成功后清掉暂存目录');
+}
+
+test('跨 ensure 续传：超时失败保留半截，下一次从断点接上', () => crossEnsureResume());
+
+function loadFrpcProvision(mutate = (source) => source) {
+  const vm = require('node:vm');
+  const { createRequire } = require('node:module');
+  const file = path.join(__dirname, '../lib/frpc/provision.cjs');
+  const module = { exports: {} };
+  vm.runInNewContext(mutate(fs.readFileSync(file, 'utf8')), {
+    module, exports: module.exports, require: createRequire(file), process, Buffer, AbortController, setTimeout, clearTimeout,
+  });
+  return module.exports;
+}
+
+test('变异：暂存目录每次随机时，跨 ensure 续传的断言必须红', async () => {
+  const mutated = loadFrpcProvision((source) => source.replace(
+    'partialDirOf(root, version, platform)',
+    'partialDirOf(root, version, `${platform}-${Math.random()}`)',
+  ));
+  await assert.rejects(crossEnsureResume({ ensure: mutated.ensureFrpc }), assert.AssertionError);
+});
+
+async function assetChangeDropsPartial({ ensure = ensureFrpc } = {}) {
+  const root = tempDir();
+  const first = makeTarGz([{ name: 'frp/frpc', content: 'OLD-ASSET-FRPC' }]);
+  const second = makeTarGz([{ name: 'frp/frpc', content: 'NEW-ASSET-FRPC' }]);
+  const file = 'x.tar.gz';
+  const cut = Math.floor(first.length / 2);
+  const oldAsset = { file, archive: 'tar.gz', bin: 'frpc', sha256: sha256(first) };
+  const newAsset = { file, archive: 'tar.gz', bin: 'frpc', sha256: sha256(second) };
+  let calls = 0;
+  let range = 'sent';
+  const fetchImpl = async (_url, init) => {
+    calls += 1;
+    if (calls === 1) {
+      return {
+        ok: true, status: 200,
+        body: {
+          async *[Symbol.asyncIterator]() {
+            yield first.subarray(0, cut);
+            await new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('halt')), { once: true }));
+          },
+        },
+      };
+    }
+    range = init.headers && init.headers.Range ? init.headers.Range : '';
+    return { ok: true, status: 200, headers: { 'content-length': String(second.length) }, arrayBuffer: async () => second };
+  };
+  const r1 = await ensure({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset: oldAsset, baseUrl: 'https://example.invalid/v', timeoutMs: 80, fetchImpl });
+  assert.equal(r1.ok, false);
+  const r = await ensure({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset: newAsset, baseUrl: 'https://example.invalid/v', timeoutMs: 500, fetchImpl });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(range, '', '换了资产就不能再拿旧半截发 Range');
+  assert.equal(fs.readFileSync(r.path, 'utf8'), 'NEW-ASSET-FRPC');
+}
+
+test('资产变了就丢弃旧半截，不把别的资产当成本次的', () => assetChangeDropsPartial());
+
+test('变异：资产身份不校验 sha256 时，资产变更的断言必须红', async () => {
+  const mutated = loadFrpcProvision((source) => source.replace('`${asset.file}:${asset.sha256}`', 'asset.file'));
+  await assert.rejects(assetChangeDropsPartial({ ensure: mutated.ensureFrpc }), assert.AssertionError);
+});
+
+test('版本变了：旧版本半截不被本次使用，成功后被清掉', async () => {
+  const root = tempDir();
+  const archive = makeTarGz([{ name: 'frp/frpc', content: 'VERSIONED-FRPC' }]);
+  const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: sha256(archive) };
+  const cut = Math.floor(archive.length / 2);
+  let calls = 0;
+  let range = 'sent';
+  const fetchImpl = async (_url, init) => {
+    calls += 1;
+    if (calls === 1) {
+      return {
+        ok: true, status: 200,
+        body: {
+          async *[Symbol.asyncIterator]() {
+            yield archive.subarray(0, cut);
+            await new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('halt')), { once: true }));
+          },
+        },
+      };
+    }
+    range = init.headers && init.headers.Range ? init.headers.Range : '';
+    return { ok: true, status: 200, headers: { 'content-length': String(archive.length) }, arrayBuffer: async () => archive };
+  };
+  const r1 = await ensureFrpc({ platformId: 'linux-x64', env: noPath, cacheRoot: root, version: '0.0.1', asset, baseUrl: 'https://example.invalid/v', timeoutMs: 80, fetchImpl });
+  assert.equal(r1.ok, false);
+  assert.equal(fs.existsSync(path.join(root, '.partial', '0.0.1', 'linux-x64', '.download')), true);
+  const r = await ensureFrpc({ platformId: 'linux-x64', env: noPath, cacheRoot: root, version: '0.0.2', asset, baseUrl: 'https://example.invalid/v', timeoutMs: 500, fetchImpl });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(range, '', '换版本不能复用旧半截');
+  assert.equal(fs.readFileSync(r.path, 'utf8'), 'VERSIONED-FRPC');
+  assert.equal(fs.existsSync(path.join(root, '.partial', '0.0.1')), false, '成功后清掉旧版本半截');
+});
+
+test('下载进度回传：已下载与总字节都来自本次响应', async () => {
+  const root = tempDir();
+  const archive = makeTarGz([{ name: 'frp/frpc', content: 'PROGRESS-FRPC' }]);
+  const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: sha256(archive) };
+  const seen = [];
+  const r = await ensureFrpc({
+    platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, baseUrl: 'https://example.invalid/v',
+    fetchImpl: async () => ({ ok: true, status: 200, headers: { 'content-length': String(archive.length) }, arrayBuffer: async () => archive }),
+    onProgress: (progress) => seen.push(progress),
+  });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(seen.at(-1), { downloadedBytes: archive.length, totalBytes: archive.length });
+});
