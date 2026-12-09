@@ -136,7 +136,7 @@ Companies or products that want to support the project's long-term maintenance c
     <td>
       <strong>ModelGo × DSH Mobile｜One API key for the latest mainstream models</strong>
       💡&nbsp;One key: Claude, GPT, Gemini, DeepSeek and other current mainstream models through a single enterprise-grade API key.
-      🎁&nbsp;New users: sign up for 40% off DeepSeek V4.1 Flash, plus up to $10 extra on your first top-up.
+      🎁&nbsp;New users: sign up for 40% off DeepSeek V4.1 Flash, plus up to $25 extra on your first top-up.
       🔗&nbsp;Register through our <a href="https://modelgo.ai/?utm_source=dsh-mobile-plugin&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-mobile-plugin&ad_group_id=readme" target="_blank" rel="noopener noreferrer">dedicated link</a> to support ongoing maintenance.
     </td>
   </tr>
