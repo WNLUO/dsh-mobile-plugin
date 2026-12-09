@@ -1,3 +1,4 @@
+// 2026-12-09：3186/3180 守卫——add 退出 0 的 JSON error / ok:false 当场按 CLI 原文判终态；本轮已建隧道重连只回读、不重复 add。
 // 2026-12-07：落盘身份两格都空时接管本机正在跑的客户端（不再抛 identity-mismatch），并标记给接线层补身份；expected 有值时仍按原判据比对。
 // 2026-12-07：配置被换过身份时 attach 前先比磁盘 config.yml，不同就 shutdown 旧进程再 start；断开时 attach 来的客户端走官方 shutdown。
 // 2026-12-07：2938 需求变更——帮助文本退出 0 分不清「客户端太旧」与「本机没身份」，不再一律报升级 4.1.1；断言同步更新（不是放宽实现：帮助文本仍判失败）。
@@ -1230,4 +1231,99 @@ test('2603 变异证明：判据必须扫 CLI 原文、不扫我们拼的 messag
   assert.match(source, /retryable = !\(err && err\.code === 'terminal'\) && !isFatalRaw\(err && err\.raw\)/, '重试判据只认结构化标记 + 原文');
   assert.doesNotMatch(source, /test\(error\)/, '不能再拿我们自造的 message 去扫配额词');
   assert.match(source, /FATAL_RAW_RE = \/quota\|bandwidth\|额度\|带宽\|名额\|already exists\|token update ignored\/i/, '原文判据正则是这一组确定性词');
+});
+
+// ── 反馈 3186 / 3180：退出码 0 的 JSON error 当场判终态；已建隧道重连只回读、不重复 add ──────────────
+
+/** 建隧道假体：endpoints 默认空（地址没同步），add 回执可注入；记录 add 次数与 sleep 时长。 */
+function addJsonHarness({ addReply } = {}) {
+  const counts = { add: 0, endpoints: 0 };
+  const sleeps = [];
+  let synced = false;
+  const fetchImpl = async (url) => {
+    const key = url.replace(/^https?:\/\/[^/]+/, '');
+    if (key === '/healthz') return { ok: true, json: async () => ({ ok: true }) };
+    if (key === '/api/v1/endpoints') {
+      counts.endpoints += 1;
+      const items = synced
+        ? [{ type: 'HTTPS', domain: 'synced.example.com', status: 'active', local_port: 49906 }]
+        : [];
+      return { ok: true, json: async () => ({ data: { items } }) };
+    }
+    return { ok: false };
+  };
+  const runImpl = async (_bin, args) => {
+    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    if (args[0] === 'add') {
+      counts.add += 1;
+      return typeof addReply === 'function' ? addReply(counts.add) : addReply;
+    }
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const runner = createZeroNewsRunner({
+    ensure: async () => ({ ok: true, path: '/x' }), portOf: () => 49906,
+    fetchImpl, runImpl, spawnImpl: () => ({ on() {}, unref() {} }),
+    sleepImpl: async (ms) => { sleeps.push(ms); },
+  });
+  return { runner, counts, sleeps, setSync: (on) => { synced = on; } };
+}
+
+test('3186a add 退出码 0 但 JSON 带 error：当场按 CLI 原文判 terminal，不白等 40 秒', async () => {
+  const raw = 'create tunnel failed: tunnel count limit reached for this plan';
+  const h = addJsonHarness({
+    // 原文混在别的信息里，沿用 indexOf('{') / lastIndexOf('}') 的解析方式。
+    addReply: () => ({ code: 0, stdout: `some log\n{"error":"${raw}","index":0}\ntrailing`, stderr: '' }),
+  });
+  const s = await h.runner.start();
+  assert.equal(s.phase, 'error');
+  assert.equal(s.retryable, false, '条数上限是确定性失败，接线层不能再退避重连');
+  assert.ok(s.error.includes(raw), 'CLI 原文要透出到用户可见提示');
+  assert.ok(!h.sleeps.includes(1500), '不再白等 endpoints 同步（1500ms 一轮、共 40 秒）');
+  assert.equal(h.counts.add, 1);
+});
+
+test('3186b add 退出码 0 但 JSON 回 ok:false：同样当场判失败', async () => {
+  const raw = 'create tunnel failed: tunnel count limit reached for this plan';
+  const h = addJsonHarness({
+    addReply: () => ({ code: 0, stdout: `{"ok":false,"detail":"${raw}"}`, stderr: '' }),
+  });
+  const s = await h.runner.start();
+  assert.equal(s.phase, 'error');
+  assert.equal(s.retryable, false);
+  assert.ok(s.error.includes(raw));
+  assert.ok(!h.sleeps.includes(1500));
+});
+
+test('3180 add 成功但地址未同步：重连只回读 endpoints，不重复 add', async () => {
+  const h = addJsonHarness({ addReply: () => ({ code: 0, stdout: '{"ok":true}', stderr: '' }) });
+  const first = await h.runner.start();
+  assert.equal(first.phase, 'error');
+  assert.equal(h.counts.add, 1, '第一次 add 成功，只是地址还没同步');
+
+  const second = await h.runner.start();
+  assert.equal(second.phase, 'error', '地址还没来，仍报没拿到地址');
+  assert.equal(h.counts.add, 1, '重连绝不能再 add 一条隧道（重复建会耗尽套餐名额）');
+  assert.ok(h.counts.endpoints > 1, '重连仍在回读 endpoints 等同步');
+
+  h.setSync(true);
+  const third = await h.runner.start();
+  assert.equal(third.phase, 'connected');
+  assert.equal(third.url, 'https://synced.example.com');
+  assert.equal(h.counts.add, 1, '地址同步后收尾，也不再 add');
+
+  h.setSync(false);
+  h.runner.stop();
+  await h.runner.start();
+  assert.equal(h.counts.add, 2, '显式断开是新一轮，允许重新建');
+});
+
+test('3186/3180 成功路径不受影响：add 带回 public_url 就直接用，不等待、不重复建', async () => {
+  const h = addJsonHarness({
+    addReply: () => ({ code: 0, stdout: 'log\n{"public_url":"https://new.example.com"}\n', stderr: '' }),
+  });
+  const s = await h.runner.start();
+  assert.equal(s.phase, 'connected');
+  assert.equal(s.url, 'https://new.example.com');
+  assert.equal(h.counts.add, 1);
+  assert.ok(!h.sleeps.includes(1500), '拿到地址不用再等 endpoints');
 });
