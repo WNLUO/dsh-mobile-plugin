@@ -1,4 +1,3 @@
-// 2026-12-10：拆掉卡片外框（用户要求去掉弧形容器），内容直接铺在页面上。
 // Cloudflare 线路页：匿名隧道开关与状态。内容与连接卡的管理弹窗共用 CloudflarePanel。
 /**
  * Cloudflare 的配置页（2026-11-23 用户要求：地区下面按服务商分页）。
@@ -9,6 +8,7 @@
  * 返回按钮回「国际」页（`#network/global`）。
  */
 import { Button } from '@appica/ui-react/button'
+import { Card } from '@appica/ui-react/card'
 
 import type { StatusView } from '../lib/api.ts'
 import { t } from '../lib/i18n/index.ts'
@@ -33,21 +33,21 @@ export function CloudflarePage({ open, onOpenChange, status, onChanged }: Props)
         <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
           ← {t('panel.region.global')}
         </Button>
-        <h2 className="text-title-md font-medium text-foreground-strong">{t('panel.provider.cloudflare')}</h2>
+        <h2 className="text-base font-medium text-foreground-strong">{t('panel.provider.cloudflare')}</h2>
       </div>
 
-      <div>
+      <Card frame="solid">
         <div className="flex flex-col gap-3 p-4">
           <CloudflarePanel status={status} onChanged={onChanged} />
         </div>
-      </div>
+      </Card>
 
       {/* 命名隧道（用户自己账号）：只用域名 + 本机端口 + 自己的 token，地址固定、在后台可管。 */}
-      <div>
+      <Card frame="solid">
         <div className="flex flex-col gap-3 p-4">
           <CloudflareNamedSection cloudflareNamed={status.cloudflareNamed ?? null} onChanged={onChanged} />
         </div>
-      </div>
+      </Card>
     </>
   )
 }

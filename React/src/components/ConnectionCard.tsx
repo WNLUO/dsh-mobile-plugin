@@ -1,4 +1,3 @@
-// 2026-12-10：拆掉卡片外框（用户要求去掉弧形容器），内容直接铺在页面上。
 // 2026-12-07：通道行改成「配过 / 真在跑」才画——没配置的通道不再拿「未配置 / 不可用 / 可用」
 // 占一行；配过的公网线路（ZeroNews、命名隧道）补上自己的行。
 // 2026-12-04：手填 TCP 地址那行挂纯文案提示，引导用户自己清陈旧地址（不自动清）。
@@ -18,6 +17,7 @@
  */
 import { t } from '../lib/i18n/index.ts'
 import { Button } from '@appica/ui-react/button'
+import { Card } from '@appica/ui-react/card'
 
 import type {
   AddressBook,
@@ -259,7 +259,7 @@ export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, 
   }
 
   return (
-    <section className="flex flex-col gap-2">
+    <Card frame="solid">
       <InfoList>
         <InfoRow label={t('panel.connection.platform')}>
           {status.platform} {status.osVersion} · {status.arch}
@@ -269,7 +269,7 @@ export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, 
             <span>
               {port}
               {portAdjusted ? (
-                <span className="ml-2 font-sans text-body-sm text-foreground-muted">{t('panel.pairing.portFallback')}</span>
+                <span className="ml-2 font-sans text-xs text-foreground-muted">{t('panel.pairing.portFallback')}</span>
               ) : null}
             </span>
             <Button
@@ -439,7 +439,7 @@ export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, 
         </InfoList>
       ) : null}
       <AdmissionNotice status={status} />
-    </section>
+    </Card>
   )
 }
 

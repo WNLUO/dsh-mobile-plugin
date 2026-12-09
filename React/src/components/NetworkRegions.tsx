@@ -60,7 +60,7 @@ export function NetworkRegions({ status, onChanged, onOpenProvider }: {
               type="button"
               onClick={() => pick(value)}
               className={cn(
-                'cursor-pointer rounded px-3 py-1 text-xs transition-colors motion-state focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                'cursor-pointer rounded px-3 py-1 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                 region === value
                   ? 'bg-primary-subtle text-foreground-strong'
                   : 'text-foreground-muted hover:bg-background-muted',

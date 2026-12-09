@@ -1,4 +1,3 @@
-// 2026-12-10：拆掉卡片外框（用户要求去掉弧形容器），内容直接铺在页面上。
 // 展示已绑定设备与服务端记下的真实传输通道；2026-11-22 起可去掉外框作为「设备列表」嵌入二维码放大弹窗。
 /**
  * 「已绑定的设备」卡片：谁被这台机器放进来过、最近一次什么时候来的、走哪条路、能不能踢。
@@ -47,6 +46,7 @@ import {
 } from '@appica/ui-react/alert-dialog'
 import { Badge } from '@appica/ui-react/badge'
 import { Button } from '@appica/ui-react/button'
+import { Card } from '@appica/ui-react/card'
 import { Spinner } from '@appica/ui-react/spinner'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -359,7 +359,7 @@ export function DevicesCard({ busy, fill = false, bare = false }: Props) {
 
   const content = (
     <>
-      <div className={fill || bare ? 'hvscroll min-h-0 flex-1' : 'hscroll'}>
+      <div className={fill || bare ? 'hvscroll mt-1 min-h-0 flex-1' : 'hscroll mt-1'}>
         <div className="min-w-max">
         {devices.map((device) => {
           const online = isOnline(device.lastSeenAt, now)
@@ -370,8 +370,8 @@ export function DevicesCard({ busy, fill = false, bare = false }: Props) {
             >
               {/* 一行说完：名字 + 档位 + 平台 / 通道 / 最近连接；旧绑定、系统版本、加密这些不摆。 */}
               <div className="flex min-w-0 flex-1 items-center gap-2">
-                <span className="text-body-md text-foreground-strong">{nameOf(device)}</span>
-                <span className="flex min-w-0 items-center gap-1 whitespace-nowrap text-body-sm text-foreground-muted">
+                <span className="text-sm text-foreground-strong">{nameOf(device)}</span>
+                <span className="flex min-w-0 items-center gap-1 whitespace-nowrap text-xs text-foreground-muted">
                   <span>{platformText(device.platform)}</span>
                   <span aria-hidden>·</span>
                   <span>{channelText(device.lastChannel)}</span>
@@ -406,7 +406,7 @@ export function DevicesCard({ busy, fill = false, bare = false }: Props) {
         <button
           type="button"
           aria-expanded={historyOpen}
-          className="flex min-w-0 cursor-pointer items-center gap-2 text-body-sm text-foreground-muted focus-visible:outline-none"
+          className="flex min-w-0 cursor-pointer items-center gap-2 text-xs text-foreground-muted focus-visible:outline-none"
           onClick={() => setHistoryOpen((open) => !open)}
         >
           <span className="flex items-center gap-2">
@@ -447,16 +447,16 @@ export function DevicesCard({ busy, fill = false, bare = false }: Props) {
             {historyRows.map((device) => (
               <div key={device.deviceId} className="flex flex-col gap-1 py-2">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  {/* 比上面那些活设备行低一档：这一段的标题是 text-body-sm + 常规前景色，
+                  {/* 比上面那些活设备行低一档：这一段的标题是 text-xs + 常规前景色，
                       不跟主列表抢注意力。 */}
-                  <span className="text-body-sm text-foreground">{nameOf(device)}</span>
-                  <span className="text-body-sm text-foreground-muted">
+                  <span className="text-xs text-foreground">{nameOf(device)}</span>
+                  <span className="text-xs text-foreground-muted">
                     {platformText(device.platform)}
                     {device.osVersion ? ` ${device.osVersion}` : ''}
                     {device.appVersion ? t('panel.devices.appVersion', { version: device.appVersion }) : ''}
                   </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body-sm text-foreground-muted">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground-muted">
                   <span>{t('panel.devices.historyBoundAt', { time: relativeText(device.boundAt, now) || '—' })}</span>
                   {/* 从没连过就如实说「无记录」，别拿绑定时刻顶上。 */}
                   <span>
@@ -471,9 +471,9 @@ export function DevicesCard({ busy, fill = false, bare = false }: Props) {
             ))}
             {/* 读不到（老宿主没有这个分支，或回来的不是历史）：一句安静的提示，卡片其余部分照常。 */}
             {historyUnreadable ? (
-              <p className="py-2 text-body-sm text-foreground-muted">{t('panel.devices.historyFailed')}</p>
+              <p className="py-2 text-xs text-foreground-muted">{t('panel.devices.historyFailed')}</p>
             ) : null}
-            <p className="py-2 text-body-sm text-foreground-muted">
+            <p className="py-2 text-xs text-foreground-muted">
               {t('panel.devices.historyRetention', { days: HISTORY_RETENTION_DAYS })}
             </p>
           </div>
@@ -493,7 +493,7 @@ export function DevicesCard({ busy, fill = false, bare = false }: Props) {
           <AlertDialogHeader>
             <AlertDialogTitle>{t('panel.devices.unbindTitle')}</AlertDialogTitle>
           </AlertDialogHeader>
-          <AlertDialogBody className="flex flex-col gap-2 text-body-md">
+          <AlertDialogBody className="flex flex-col gap-2 text-sm">
             <AlertDialogDescription>
               {t('panel.devices.unbindConfirm', { name: nameOf(pending) })}
             </AlertDialogDescription>
@@ -539,7 +539,7 @@ export function DevicesCard({ busy, fill = false, bare = false }: Props) {
           <AlertDialogHeader>
             <AlertDialogTitle>{t('panel.devices.historyClearTitle')}</AlertDialogTitle>
           </AlertDialogHeader>
-          <AlertDialogBody className="flex flex-col gap-2 text-body-md">
+          <AlertDialogBody className="flex flex-col gap-2 text-sm">
             <AlertDialogDescription>
               {t('panel.devices.historyClearConfirm', { count: revokedCount })}
             </AlertDialogDescription>
@@ -574,8 +574,8 @@ export function DevicesCard({ busy, fill = false, bare = false }: Props) {
     return <div className="flex h-[56vh] w-full shrink-0 flex-col sm:w-80">{content}</div>
   }
   return (
-    <div className={fill ? 'flex h-full min-h-0 flex-col' : 'flex flex-col'}>
+    <Card frame="solid" className={fill ? 'flex h-full min-h-0 flex-col' : undefined}>
       {content}
-    </div>
+    </Card>
   )
 }

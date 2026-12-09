@@ -46,7 +46,7 @@ type InfoRowProps = {
 export function InfoRow({ label, hint, labelExtra, tone, mono, nowrap, children }: InfoRowProps) {
   return (
     <div className={cn('flex justify-between gap-4 border-b border-border-muted py-2 last:border-b-0', nowrap ? 'items-center whitespace-nowrap' : 'items-baseline')}>
-      <dt className={nowrap ? 'shrink-0 text-body-sm text-foreground-muted' : 'min-w-[5.5rem] flex-1 text-body-md text-foreground-muted'}>
+      <dt className={nowrap ? 'shrink-0 text-xs text-foreground-muted' : 'min-w-[5.5rem] flex-1 text-sm text-foreground-muted'}>
         {hint || labelExtra ? (
           <span className="inline-flex items-center gap-1">
             {label}
@@ -63,7 +63,7 @@ export function InfoRow({ label, hint, labelExtra, tone, mono, nowrap, children 
                     <button
                       type="button"
                       aria-label={hint}
-                      className="-m-1 inline-flex shrink-0 cursor-pointer items-center justify-center p-1 text-foreground-muted transition-colors motion-state duration-200 hover:text-foreground-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+                      className="-m-1 inline-flex shrink-0 cursor-pointer items-center justify-center p-1 text-foreground-muted transition-colors duration-200 hover:text-foreground-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
                     >
                       <QuestionMark />
                     </button>
@@ -81,9 +81,9 @@ export function InfoRow({ label, hint, labelExtra, tone, mono, nowrap, children 
       </dt>
       <dd
         className={cn(
-          'text-right text-body-md',
-          nowrap ? 'shrink-0 whitespace-nowrap text-body-sm' : 'min-w-0 max-w-[62%] break-words',
-          mono ? 'font-mono text-body-sm text-foreground-strong' : 'text-foreground',
+          'text-right text-sm',
+          nowrap ? 'shrink-0 whitespace-nowrap text-xs' : 'min-w-0 max-w-[62%] break-words',
+          mono ? 'font-mono text-xs text-foreground-strong' : 'text-foreground',
           tone && toneText[tone],
         )}
       >
@@ -116,7 +116,7 @@ export function ToneValue({ tone, text, detail }: { tone: Tone; text: string; de
       <Dot tone={tone} />
       <span>{text}</span>
       {detail ? (
-        <span className="line-clamp-2 text-body-sm text-foreground-muted" title={detail}>
+        <span className="line-clamp-2 text-xs text-foreground-muted" title={detail}>
           {detail}
         </span>
       ) : null}

@@ -103,14 +103,14 @@ export function CloudflarePanel({ status, onChanged }: Props) {
 
   return (
     <div className="flex flex-col gap-1">
-      {error ? <p className="text-body-sm text-error">{error}</p> : null}
+      {error ? <p className="text-xs text-error">{error}</p> : null}
 
       <InfoRow label={t('panel.cloudflare.state')}>
         <ToneValue tone={tone} text={text} detail={detail} />
       </InfoRow>
 
       <label className="flex items-center justify-between gap-4 border-b border-border-muted py-2">
-        <span className="text-body-md text-foreground-muted">{t('panel.cloudflare.title')}</span>
+        <span className="text-sm text-foreground-muted">{t('panel.cloudflare.title')}</span>
         <Switch
           size="md"
           checked={cfOn}

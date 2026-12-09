@@ -1,4 +1,3 @@
-// 2026-12-10：拆掉卡片外框（用户要求去掉弧形容器），内容直接铺在页面上。
 // Cloudflare 命名隧道（用户自己账号）的配置分区：粘 token / 填域名端口、连接、断开、删除。
 // 只挂在 CloudflarePage，不进 CloudflarePanel——后者被连接状态卡弹窗与国际标签页共用，凭证框漏过去就错了。
 /**
@@ -78,16 +77,16 @@ export function CloudflareNamedSection({ cloudflareNamed, onChanged }: Props) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
-        <span className="text-body-md font-medium text-foreground-strong">{t('panel.cfNamed.title')}</span>
-        <span className="text-body-sm leading-5 text-foreground-muted">{t('panel.cfNamed.hint')}</span>
+        <span className="text-sm font-medium text-foreground-strong">{t('panel.cfNamed.title')}</span>
+        <span className="text-xs leading-5 text-foreground-muted">{t('panel.cfNamed.hint')}</span>
       </div>
 
       {/* 状态行：只报标识，不含任何 token */}
       {configured ? (
-        <div className="flex flex-col gap-1 border-t border-border-muted pt-3">
-          <span className="text-body-md">{running ? t('panel.cfNamed.running') : t('panel.cfNamed.stopped')}</span>
-          {cloudflareNamed?.url ? <span className="text-body-sm text-foreground-muted">{cloudflareNamed.url}</span> : null}
-          {cloudflareNamed?.error ? <span className="text-body-sm text-error">{cloudflareNamed.error}</span> : null}
+        <div className="flex flex-col gap-1 rounded-md border border-border-muted p-3">
+          <span className="text-sm">{running ? t('panel.cfNamed.running') : t('panel.cfNamed.stopped')}</span>
+          {cloudflareNamed?.url ? <span className="text-xs text-foreground-muted">{cloudflareNamed.url}</span> : null}
+          {cloudflareNamed?.error ? <span className="text-xs text-error">{cloudflareNamed.error}</span> : null}
           <div className="flex flex-wrap gap-2 pt-1">
             {!running ? (
               <Button variant="primary" size="sm" disabled={busy !== ''} onClick={() => void run('start', () => cloudflareNamedStart(), 'panel.cfNamed.saved')}>
@@ -123,36 +122,36 @@ export function CloudflareNamedSection({ cloudflareNamed, onChanged }: Props) {
       </div>
 
       {/* 字段名与填写位置 */}
-      <span className="text-body-sm leading-5 text-foreground-muted">{t(mode === 'token' ? 'panel.cfNamed.tokenHint' : 'panel.cfNamed.apiHint')}</span>
+      <span className="text-xs leading-5 text-foreground-muted">{t(mode === 'token' ? 'panel.cfNamed.tokenHint' : 'panel.cfNamed.apiHint')}</span>
 
-      <div className="flex flex-col gap-2 border-t border-border-muted pt-3">
+      <div className="flex flex-col gap-2 rounded-md border border-border-muted p-3">
         <label className="flex flex-col gap-1">
-          <span className="text-body-md font-medium text-foreground-strong">{t('panel.cfNamed.hostnameLabel')}</span>
+          <span className="text-sm font-medium text-foreground-strong">{t('panel.cfNamed.hostnameLabel')}</span>
           <Input value={hostname} placeholder={t('panel.cfNamed.hostnamePlaceholder')} onChange={(e) => setHostname(e.target.value)} />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-body-md font-medium text-foreground-strong">{t('panel.cfNamed.portLabel')}</span>
+          <span className="text-sm font-medium text-foreground-strong">{t('panel.cfNamed.portLabel')}</span>
           <Input value={localPort} inputMode="numeric" placeholder="51887" onChange={(e) => setLocalPort(e.target.value)} />
-          <span className="text-body-sm leading-5 text-foreground-muted">{t('panel.cfNamed.portHint')}</span>
+          <span className="text-xs leading-5 text-foreground-muted">{t('panel.cfNamed.portHint')}</span>
         </label>
 
         {mode === 'token' ? (
           <label className="flex flex-col gap-1">
-            <span className="text-body-md font-medium text-foreground-strong">{t('panel.cfNamed.tunnelTokenLabel')}</span>
+            <span className="text-sm font-medium text-foreground-strong">{t('panel.cfNamed.tunnelTokenLabel')}</span>
             <Input value={tunnelToken} placeholder={t('panel.cfNamed.tokenPlaceholder')} onChange={(e) => setTunnelToken(e.target.value)} />
           </label>
         ) : (
           <>
             <label className="flex flex-col gap-1">
-              <span className="text-body-md font-medium text-foreground-strong">{t('panel.cfNamed.apiTokenLabel')}</span>
+              <span className="text-sm font-medium text-foreground-strong">{t('panel.cfNamed.apiTokenLabel')}</span>
               <Input value={apiToken} placeholder={t('panel.cfNamed.tokenPlaceholder')} onChange={(e) => setApiToken(e.target.value)} />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-body-md font-medium text-foreground-strong">{t('panel.cfNamed.accountIdLabel')}</span>
+              <span className="text-sm font-medium text-foreground-strong">{t('panel.cfNamed.accountIdLabel')}</span>
               <Input value={accountId} placeholder={t('panel.cfNamed.accountIdPlaceholder')} onChange={(e) => setAccountId(e.target.value)} />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-body-md font-medium text-foreground-strong">{t('panel.cfNamed.zoneIdLabel')}</span>
+              <span className="text-sm font-medium text-foreground-strong">{t('panel.cfNamed.zoneIdLabel')}</span>
               <Input value={zoneId} placeholder={t('panel.cfNamed.zoneIdPlaceholder')} onChange={(e) => setZoneId(e.target.value)} />
             </label>
           </>
@@ -165,7 +164,7 @@ export function CloudflareNamedSection({ cloudflareNamed, onChanged }: Props) {
         </div>
       </div>
 
-      {note ? <p className="text-body-sm text-foreground-muted">{note}</p> : null}
+      {note ? <p className="text-xs text-foreground-muted">{note}</p> : null}
     </div>
   )
 }

@@ -1,4 +1,3 @@
-// 2026-12-10：拆掉卡片外框（用户要求去掉弧形容器），内容直接铺在页面上。
 // 2026-12-01：「添加地址」在局域网那栏按宿主同一判据先拦，只收裸 IPv4 且必须是检测到的候选。
 // 2026-11-28：宿主状态里的错误文案不再原样显示，外文界面收成通用失败。
 // 2026-11-28：按用户要求撤掉两张入口卡上的图标，只留标题、说明与进入提示。
@@ -22,6 +21,7 @@
 // 2026-11-26：服务商线路入口挪到字段上方、紧跟标题，让不自建网络的用户先看到可选线路；分隔线改在它下方。
 import { Badge } from '@appica/ui-react/badge'
 import { Button, buttonVariants } from '@appica/ui-react/button'
+import { Card } from '@appica/ui-react/card'
 import {
   Dialog,
   DialogBody,
@@ -93,11 +93,11 @@ function AddressCombo({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" style={{ width: 'auto', minWidth: '18rem', maxWidth: '32rem' }}>
             {options.length === 0 ? (
-              <div className="px-3 py-2 text-body-sm text-foreground-muted">{emptyText}</div>
+              <div className="px-3 py-2 text-xs text-foreground-muted">{emptyText}</div>
             ) : (
               options.map((item) => (
                 <DropdownMenuItem key={item.value} onClick={() => onChange(item.value)}>
-                  <span className="font-mono text-body-sm break-all">{item.label}</span>
+                  <span className="font-mono text-xs break-all">{item.label}</span>
                 </DropdownMenuItem>
               ))
             )}
@@ -124,16 +124,16 @@ function NetworkChoiceCard({ title, description, badge, onClick }: {
     <button
       type="button"
       onClick={onClick}
-      className="flex flex-col items-start gap-3 border-t border-border-muted pt-6 text-left transition-colors motion-state hover:text-foreground-strong focus-visible:outline-none"
+      className="flex min-h-[220px] cursor-pointer flex-col items-start gap-4 rounded-xl border border-border-muted bg-background-muted/40 p-6 text-left transition-colors hover:bg-background-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
       <span className="flex flex-col gap-2">
         <span className="flex flex-wrap items-center gap-2">
-          <span className="text-headline-md font-medium text-foreground-strong">{title}</span>
+          <span className="text-lg font-semibold text-foreground-strong">{title}</span>
           {badge ? <Badge variant="soft" size="xs">{badge}</Badge> : null}
         </span>
-        <span className="text-body-md leading-6 text-foreground-muted">{description}</span>
+        <span className="text-sm leading-6 text-foreground-muted">{description}</span>
       </span>
-      <span className="inline-flex items-center gap-1 text-body-md text-foreground-muted">
+      <span className="mt-auto inline-flex items-center gap-1 text-sm text-foreground-muted">
         {t('panel.network.choice.enter')}
         <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M5 12h14m-6-6 6 6-6 6" />
@@ -435,7 +435,7 @@ export function RelayConfigDialog({
           ? t('panel.address.detectLoopOther')
           : t('panel.address.detectLoopFail')
     const tone = probe.state === 'ok' ? 'text-success' : probe.state === 'checking' ? 'text-foreground-muted' : 'text-warning'
-    return <span className={`text-body-sm ${tone}`}>{text}</span>
+    return <span className={`text-xs ${tone}`}>{text}</span>
   }
 
   /** 关掉 FRP 弹窗：下次开窗照当前落盘配置回显，上一轮的错误也不带进来。 */
@@ -613,12 +613,12 @@ export function RelayConfigDialog({
           也没有「关闭返回」。字段的初始化仍挂 `open`（首页为真、离开首页为假），离开再回来自动复位。 */}
       {/* 公告刘海贴在卡片上沿：卡片内层 overflow-hidden，所以交给外面这层 relative 定位。 */}
       <div className="relative">
-        <div className="absolute start-1/2 top-0 z-10 min-w-[30rem] max-w-[80%] -translate-x-1/2 bg-background px-8 py-1 text-center text-body-md font-medium text-foreground-muted">
+        <div className="absolute start-1/2 top-0 z-10 min-w-[30rem] max-w-[80%] -translate-x-1/2 rounded-b-2xl border-x border-b border-border-muted bg-background px-8 py-1 text-center text-sm font-semibold text-foreground-muted">
           {t('panel.notice.text')}
         </div>
-        <div>
+        <Card frame="solid">
           {/* 首页先看两张大入口卡（2026-11-28 用户要求）：这一块后面还要丰富，卡片做成大块。 */}
-          <div className={networkChoice === 'choice' ? 'grid grid-cols-1 gap-4 px-4 pb-6 pt-8 md:grid-cols-2 md:gap-6' : 'hidden'}>
+          <div className={networkChoice === 'choice' ? 'grid grid-cols-1 gap-4 px-4 pb-5 pt-8 md:grid-cols-2' : 'hidden'}>
             <NetworkChoiceCard
               title={t('panel.network.choice.providerTitle')}
               description={t('panel.network.choice.providerDesc')}
@@ -638,14 +638,14 @@ export function RelayConfigDialog({
               <button
                 type="button"
                 onClick={() => setNetworkChoice('choice')}
-                className="inline-flex cursor-pointer items-center gap-1 text-body-md text-foreground-muted hover:text-foreground-strong focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="inline-flex cursor-pointer items-center gap-1 text-sm text-foreground-muted hover:text-foreground-strong focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M19 12H5m6-6-6 6 6 6" />
                 </svg>
                 {t('panel.network.choice.back')}
               </button>
-              <span className="text-body-md font-medium text-foreground-strong">
+              <span className="text-sm font-medium text-foreground-strong">
                 {t(networkChoice === 'provider' ? 'panel.network.choice.providerTitle' : 'panel.network.choice.customTitle')}
               </span>
             </div>
@@ -655,7 +655,7 @@ export function RelayConfigDialog({
               </section>
               <section className={networkChoice === 'custom' ? 'flex flex-col gap-3' : 'hidden'}>
               {/* 自定义网络：用户自己填地址的那一组，标题跟服务商线路同款。 */}
-              <span className="text-body-md font-medium text-foreground-strong">{t('panel.network.customTitle')}</span>
+              <span className="text-sm font-medium text-foreground-strong">{t('panel.network.customTitle')}</span>
               <div className="grid grid-cols-1 items-start gap-x-8 gap-y-4 lg:grid-cols-2">
                   {/* 局域网地址：下拉直接选（不手填），网卡取不到时可「添加地址」；可点「检测」回环验证。 */}
                   <Field>
@@ -695,9 +695,9 @@ export function RelayConfigDialog({
                         setPreferredLan(value)
                       }}
                     />
-                    {lanHint ? <p className="text-body-sm text-error">{lanHint}</p> : null}
+                    {lanHint ? <p className="text-xs text-error">{lanHint}</p> : null}
                     {addressError ? (
-                      <p className="text-body-sm text-error">
+                      <p className="text-xs text-error">
                         {t('panel.address.loadFailed')}
                         <Button variant="ghost" size="sm" onClick={onRetryAddresses}>{t('panel.address.retry')}</Button>
                       </p>
@@ -712,7 +712,7 @@ export function RelayConfigDialog({
                       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                         <FieldLabel htmlFor="relay-url">{t('panel.relay.selfKind')}</FieldLabel>
                         {selfProbe.state === 'idle' ? null : (
-                          <span className={`text-body-sm ${selfProbe.state === 'ok' ? 'text-success' : selfProbe.state === 'checking' ? 'text-foreground-muted' : 'text-warning'}`}>
+                          <span className={`text-xs ${selfProbe.state === 'ok' ? 'text-success' : selfProbe.state === 'checking' ? 'text-foreground-muted' : 'text-warning'}`}>
                             {selfProbe.state === 'checking'
                               ? t('panel.relay.detecting')
                               : selfProbe.state === 'ok'
@@ -751,7 +751,7 @@ export function RelayConfigDialog({
                       endSlot={
                         <button
                           type="button"
-                          className="-mr-1 shrink-0 cursor-pointer whitespace-nowrap px-1 text-body-sm text-foreground-muted hover:text-foreground-strong focus-visible:outline-none"
+                          className="-mr-1 shrink-0 cursor-pointer whitespace-nowrap px-1 text-xs text-foreground-muted hover:text-foreground-strong focus-visible:outline-none"
                           onClick={() => { setRegisterSecretDraft(''); setRegisterSecretDialogOpen(true) }}
                         >
                           {t('panel.relay.registerSecret')}
@@ -759,7 +759,7 @@ export function RelayConfigDialog({
                       }
                     />
                     {/^http:\/\//i.test(trimUrl(relayUrl)) ? (
-                      <p className="text-body-sm text-warning">{t('panel.address.plainHttpWarn')}</p>
+                      <p className="text-xs text-warning">{t('panel.address.plainHttpWarn')}</p>
                     ) : null}
                   </Field>
 
@@ -799,7 +799,7 @@ export function RelayConfigDialog({
                       }}
                     />
                     {/^http:\/\//i.test(trimUrl(manualIpv4Url)) ? (
-                      <p className="text-body-sm text-warning">{t('panel.address.plainHttpWarn')}</p>
+                      <p className="text-xs text-warning">{t('panel.address.plainHttpWarn')}</p>
                     ) : null}
                   </Field>
 
@@ -875,12 +875,12 @@ export function RelayConfigDialog({
                           : '')
                       }}
                     />
-                    {tcpHint ? <p className="text-body-sm text-error">{tcpHint}</p> : null}
+                    {tcpHint ? <p className="text-xs text-error">{tcpHint}</p> : null}
                   </Field>
 
                   <Field>
                     <FieldLabel>{t('panel.localBinary.title')}</FieldLabel>
-                    <p className="text-body-sm text-foreground-muted">{t('panel.localBinary.hint')}</p>
+                    <p className="text-xs text-foreground-muted">{t('panel.localBinary.hint')}</p>
                     <FieldLabel htmlFor="relay-local-frpc">{t('panel.localBinary.frpcPath')}</FieldLabel>
                     <Input
                       inputProps={{ id: 'relay-local-frpc', className: 'font-mono' }}
@@ -923,7 +923,7 @@ export function RelayConfigDialog({
                       }}
                     />
                     {/^http:\/\//i.test(trimUrl(manualLanUrl)) ? (
-                      <p className="text-body-sm text-warning">{t('panel.address.plainHttpWarn')}</p>
+                      <p className="text-xs text-warning">{t('panel.address.plainHttpWarn')}</p>
                     ) : null}
                   </Field>
 
@@ -959,7 +959,7 @@ export function RelayConfigDialog({
                       emptyText={t('panel.address.empty')}
                       onChange={() => { /* 只读：地址由导入的配置决定，点候选只是回显同一条 */ }}
                     />
-                    {frpNote ? <p className="text-body-sm text-error">{frpNote}</p> : null}
+                    {frpNote ? <p className="text-xs text-error">{frpNote}</p> : null}
                   </Field>
               </div>
             </section>
@@ -970,14 +970,14 @@ export function RelayConfigDialog({
             {/* 出站协议族：文字按钮带出设置弹窗，紧挨「保存配置」靠右，不占正文行。 */}
             <button
               type="button"
-              className="text-body-md text-foreground-muted hover:text-foreground"
+              className="text-sm text-foreground-muted hover:text-foreground"
               onClick={() => { setIpVersionDraft(ipVersionPolicy); setIpVersionDialogOpen(true) }}
             >
               {t('panel.network.ipVersionTitle')}
             </button>
             {/* 保存期间给一条进度（含 FRP 导入最多等 8 秒），并可随时取消。 */}
             {busy === 'config' ? (
-              <span className="inline-flex items-center gap-1.5 text-body-sm text-foreground-muted">
+              <span className="inline-flex items-center gap-1.5 text-xs text-foreground-muted">
                 <Spinner />
                 {t('panel.shell.busy')}
               </span>
@@ -986,7 +986,7 @@ export function RelayConfigDialog({
               {t('panel.relay.saveConfig')}
             </Button>
           </div>
-        </div>
+        </Card>
       </div>
 
       {/* 局域网地址：清单放在弹窗里，几条都不影响主窗。选中即存（与配对卡同一份口径）。 */}
@@ -1038,7 +1038,7 @@ export function RelayConfigDialog({
                   : t('panel.address.lanPlaceholder')}
               onChange={(event) => { setAddDraft(event.target.value); setAddError('') }}
             />
-            {addError ? <p className="mt-1 text-body-sm text-error">{addError}</p> : null}
+            {addError ? <p className="mt-1 text-xs text-error">{addError}</p> : null}
           </DialogBody>
           <DialogFooter className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => { setAddOpen(null); setAddDraft(''); setAddError('') }}>
@@ -1057,20 +1057,20 @@ export function RelayConfigDialog({
           </DialogHeader>
           <DialogBody>
             <textarea
-              className="min-h-40 w-full rounded-md border border-border bg-background p-2 font-mono text-body-sm text-foreground focus-visible:outline-none"
+              className="min-h-40 w-full rounded-md border border-border bg-background p-2 font-mono text-xs text-foreground focus-visible:outline-none"
               value={frpText}
               placeholder={t('panel.frp.configLabel')}
               onChange={(event) => { frpEditedRef.current = true; setFrpText(event.target.value) }}
             />
             {status.frp?.running && status.frp?.remoteAddress ? (
-              <p className="mt-1 text-body-sm text-foreground-muted">{status.frp.remoteAddress}</p>
+              <p className="mt-1 text-xs text-foreground-muted">{status.frp.remoteAddress}</p>
             ) : null}
-            {status.frp?.error ? <p className="mt-1 text-body-sm text-error">{apiMessageText(status.frp.error)}</p> : null}
-            {frpNote ? <p className="mt-1 text-body-sm text-error">{frpNote}</p> : null}
+            {status.frp?.error ? <p className="mt-1 text-xs text-error">{apiMessageText(status.frp.error)}</p> : null}
+            {frpNote ? <p className="mt-1 text-xs text-error">{frpNote}</p> : null}
           </DialogBody>
           <DialogFooter className="flex justify-end gap-2">
             {frpBusy !== '' ? (
-              <span className="mr-auto inline-flex items-center gap-1.5 text-body-sm text-foreground-muted">
+              <span className="mr-auto inline-flex items-center gap-1.5 text-xs text-foreground-muted">
                 <Spinner />
                 {t('panel.shell.busy')}
               </span>
@@ -1104,15 +1104,15 @@ export function RelayConfigDialog({
             >
               <label className="flex cursor-pointer items-center gap-2">
                 <Radio value="auto" />
-                <span className="text-body-md text-foreground">{t('panel.network.ipVersionAuto')}</span>
+                <span className="text-sm text-foreground">{t('panel.network.ipVersionAuto')}</span>
               </label>
               <label className="flex cursor-pointer items-center gap-2">
                 <Radio value="ipv4-first" />
-                <span className="text-body-md text-foreground">{t('panel.network.ipVersionV4First')}</span>
+                <span className="text-sm text-foreground">{t('panel.network.ipVersionV4First')}</span>
               </label>
               <label className="flex cursor-pointer items-center gap-2">
                 <Radio value="ipv4-only" />
-                <span className="text-body-md text-foreground">{t('panel.network.ipVersionV4Only')}</span>
+                <span className="text-sm text-foreground">{t('panel.network.ipVersionV4Only')}</span>
               </label>
             </RadioGroup>
           </DialogBody>
@@ -1146,7 +1146,7 @@ export function RelayConfigDialog({
               placeholder={t('panel.relay.registerSecretPlaceholder')}
               onChange={(event) => setRegisterSecretDraft(event.target.value)}
             />
-            <p className="mt-2 text-body-sm text-foreground-muted">{t('panel.relay.registerSecretHint')}</p>
+            <p className="mt-2 text-xs text-foreground-muted">{t('panel.relay.registerSecretHint')}</p>
           </DialogBody>
           <DialogFooter className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setRegisterSecretDialogOpen(false)}>

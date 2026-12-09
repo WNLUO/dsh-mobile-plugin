@@ -60,7 +60,7 @@ const pairing = {
   svg: '<svg xmlns="http://www.w3.org/2000/svg" width="280" height="280"><rect width="280" height="280" fill="#fff"/></svg>',
 }
 
-const [Conn, Pair, Upd, Dialog, Lan, Con, Onb, Spn, Star, Toggle, Picker, Dl, Lang, Notice] = await Promise.all([
+const [Conn, Pair, Upd, Dialog, Lan, Con, Onb, Spn, Star, Toggle, Picker, Inbox, Dl, Lang, Notice] = await Promise.all([
   server.ssrLoadModule('/src/components/ConnectionCard.tsx'),
   server.ssrLoadModule('/src/components/PairingCard.tsx'),
   server.ssrLoadModule('/src/components/UpdateCard.tsx'),
@@ -72,6 +72,7 @@ const [Conn, Pair, Upd, Dialog, Lan, Con, Onb, Spn, Star, Toggle, Picker, Dl, La
   server.ssrLoadModule('/src/components/StarButton.tsx'),
   server.ssrLoadModule('/src/components/ThemeToggle.tsx'),
   server.ssrLoadModule('/src/components/AddressPicker.tsx'),
+  server.ssrLoadModule('/src/components/InboxCard.tsx'),
   server.ssrLoadModule('/src/components/DownloadAppButton.tsx'),
   server.ssrLoadModule('/src/components/LanguageMenu.tsx'),
 ])
@@ -178,6 +179,9 @@ const cases = [
   // 完整分支要用真浏览器看 —— 这里没有全局 fetch 打桩。
   ['UpdateCard', h(Upd.UpdateCard, { version: '0.1.47', busy: '', onRestartSidecar: noop }), '插件更新'],
   ['UpdateCard（正在重启 sidecar）', h(Upd.UpdateCard, { version: '0.1.47', busy: 'restart', onRestartSidecar: noop })],
+  // 收件文件卡：与 UpdateCard 同一个处境 —— 它先问 `/api/relay/inbox/status`，SSR 里
+  // effect 不跑，所以这一遍只冒烟「标题 + 正在读收件目录」那一屏。
+  ['InboxCard', h(Inbox.InboxCard), '收件文件'],
   ['NetworkConfigDialog', h(Dialog.RelayConfigDialog, { open: true, onOpenChange: noop, status, addressBook, lanUrls: pairing.lanUrls, busy: '', onSave: noop, onSavePreferred: noop })],
   ['NetworkConfigDialog（老宿主没有地址库）', h(Dialog.RelayConfigDialog, { open: true, onOpenChange: noop, status, addressBook: null, lanUrls: pairing.lanUrls, busy: 'lan', onSave: noop, onSavePreferred: noop })],
   ['PortDialog', h(Lan.PortDialog, { open: true, onOpenChange: noop, port: 18787, busy: '', onSave: noop })],
@@ -195,10 +199,9 @@ const cases = [
   // 赞助那颗悬浮按钮：按钮文字与网络说明都得在；弹窗同样走 portal，SSR 是空串，
   // 收款地址 / 二维码要真浏览器点开看。
   ['SponsorButton', h(Spn.SponsorButton, {}), '赞助'],
-  // 「Star」：一颗直跳 GitHub 的链接（不是弹窗），所以 href 本身就值得钉 ——
+  // 「给个 Star」：一颗直跳 GitHub 的链接（不是弹窗），所以 href 本身就值得钉 ——
   // 相对地址在桌面壳里会变成 `dsh-app://`，壳只把 http(s) 交给系统浏览器，点了没反应。
-  // 2026-12-10：中文文案由「给个 Star」简化成「Star」，断言跟着改。
-  ['StarButton', h(Star.StarButton, {}), 'Star'],
+  ['StarButton', h(Star.StarButton, {}), '给个 Star'],
   ['StarButton（是绝对外链）', h(Star.StarButton, {}), 'href="https://github.com/WNLUO/dsh-mobile-plugin"'],
   // 日夜按钮只留三档版这一份实现：SSR 里读不到手动覆盖，默认跟随、下一步给的是夜间，
   // 冒烟无障碍名；语言菜单的弹层走 portal，SSR 出来是空串，清单与打勾要真浏览器点开看。
