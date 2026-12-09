@@ -1,3 +1,5 @@
+// 2026-12-09：只有 mqtt lines 不算出码地址，http/tcp 线路仍算。
+// 2026-12-09：二维码 routes 保留 mqtt，wss broker 不再混进 lanUrls 的直连候选。
 // 2026-12-09：补 provision 缺失回归——MQTT 降级跳过，其它线路与整张配对码照常出。
 // 2026-11-27：进码的服务商名字按二维码字节预算截短，完整名字仍在心跳与总控那份里。
 // 配对二维码带上服务商线路：以后加服务商不用再改二维码（与心跳 / 总控同源）。
@@ -128,6 +130,50 @@ test('老包可用的线路都写进 lanUrls：http 服务商进，tcp 服务商
   assert.deepEqual(payload.routes.map((row) => `${row.transport}:${row.url}`), [
     'http:https://zero.example.com', 'tcp:host.example:9000',
   ]);
+});
+
+test('MQTT 线路在 routes 里保持 mqtt，wss broker 不进 lanUrls（真实 http 照旧进）', () => {
+  // wss broker 只是 MQTT 送文字用的通道：App 侧只收 http/https 当拨号地址，写进 lanUrls
+  // 会被静默丢弃，还白占二维码字节、扰乱候选顺序；mqtt 那档只走 routes。
+  const mqttA = 'wss://broker-cn.emqx.io:8084/mqtt';
+  const mqttB = 'wss://broker.hivemq.com:8884/mqtt';
+  const { payload } = pairingPayload(baseState({
+    zeroNewsUrl: 'https://zero.example.com',
+    mqttLines: [{ url: mqttA }, { url: mqttB }],
+  }), 18787);
+  assert.deepEqual(payload.routes.map((row) => `${row.transport}:${row.url}`), [
+    'http:https://zero.example.com', `mqtt:${mqttA}`, `mqtt:${mqttB}`,
+  ], 'MQTT 两档都不能降格成 http，仍按配置顺序留在 routes');
+  assert.deepEqual(payload.lanUrls, ['https://zero.example.com'], 'wss broker 不进直连候选，真实 http 线路照旧进（老包兼容）');
+  assert.ok(payload.lanUrls.every((url) => !url.startsWith('wss://')));
+
+  // lanPort 传 0 关掉本机 IPv6 候选，只留 mqtt 这一条；线路本身仍在 routes 供新版 App 显示。
+  const mqttOnly = pairingPayload(baseState({ mqttLines: [{ url: mqttA }] }), 0).payload;
+  assert.deepEqual(mqttOnly.lanUrls, []);
+  assert.deepEqual(mqttOnly.routes.map((row) => `${row.transport}:${row.url}`), [`mqtt:${mqttA}`]);
+  assert.equal(pairingHasAddress(mqttOnly), false, '扫码那一刻 mqtt 不是拨号候选，不能据此出码');
+});
+
+test('pairingHasAddress：只有 mqtt 不出码，任一 http/tcp 线路照旧出码', () => {
+  const mqttUrl = 'wss://broker-cn.emqx.io:8084/mqtt';
+  assert.equal(pairingHasAddress({
+    routes: [{ transport: 'mqtt', url: mqttUrl }],
+  }), false, 'mqtt 只送文字，扫码没有可拨地址');
+
+  const withHttp = pairingPayload(baseState({
+    zeroNewsUrl: 'https://zero.example.com',
+    mqttLines: [{ url: mqttUrl }],
+  }), 0).payload;
+  assert.equal(pairingHasAddress(withHttp), true, '有 http 线路时照旧出码');
+
+  const withTcp = pairingPayload(baseState({
+    customRoutes: [{ url: 'host.example:9000', name: '自建', transport: 'tcp' }],
+    mqttLines: [{ url: mqttUrl }],
+  }), 0).payload;
+  assert.equal(pairingHasAddress(withTcp), true, '有 tcp 线路时照旧出码');
+
+  assert.equal(pairingHasAddress({ routes: [{ transport: 'http', url: 'https://a.example' }] }), true);
+  assert.equal(pairingHasAddress({ routes: [{ transport: 'tcp', url: 'host:9000' }] }), true);
 });
 
 test('只配 tcp 类服务商线路：码里不再塞内置地址', () => {

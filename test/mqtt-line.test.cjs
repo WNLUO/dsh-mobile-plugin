@@ -1,3 +1,4 @@
+// 2026-12-09：配对二维码保留 mqtt 档，wss broker 不再混进 lanUrls 的直连候选。
 // MQTT 保底线路守卫：线路形状、transport 归一、topic 派生、信封编解码（含 SSE seq）、broker 断线重连状态机。
 'use strict';
 
@@ -8,6 +9,7 @@ const { BROKERS, normalizeBrokerUrl, brokersOf } = require('../lib/mqtt/provisio
 const proto = require('../lib/mqtt/protocol.cjs');
 const { createMqttRunner, MAX_BODY_BYTES } = require('../lib/mqtt/runner.cjs');
 const { providerLinesOf } = require('../lib/relay/provider-lines.cjs');
+const { pairingPayload } = require('../lib/relay/pairing-payload.cjs');
 const { customRoutesOf, configOf, RemoteControlSettingsSchema } = require('../lib/relay/config-store.js');
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -100,6 +102,20 @@ test('MQTT 连上时作为队尾 transport:mqtt 线路上报，全断即清空',
   // 坏行丢掉、重复地址只留一条。
   const dirty = providerLinesOf({ mqttLines: [{ url: BROKERS[0], connectedAt: 1 }, { url: BROKERS[0], connectedAt: 2 }, { url: '' }, null] });
   assert.deepEqual(dirty.map(line => line.url), [BROKERS[0]]);
+});
+
+test('配对二维码：MQTT 只留在 routes，wss broker 不混进 lanUrls 的直连候选', () => {
+  const state = {
+    name: 'host', instanceId: 'abc123', pairingCode: '123456', pairingTicket: 'x'.repeat(43),
+    relayUrl: '', lanEnabled: false, lanPort: 18787,
+    zeroNewsUrl: 'https://zero.example.com',
+    mqttLines: [{ url: BROKERS[0] }, { url: BROKERS[1] }],
+  };
+  const { payload } = pairingPayload(state, 18787);
+  assert.deepEqual(payload.routes.filter((row) => row.transport === 'mqtt').map((row) => row.url),
+    [BROKERS[0], BROKERS[1]], '两条 broker 原样留在 routes');
+  assert.deepEqual(payload.lanUrls, ['https://zero.example.com'], '真 http 线路照旧进 lanUrls，wss broker 不进');
+  assert.ok(payload.lanUrls.every((url) => !url.startsWith('wss://')), 'lanUrls 不许有 wss broker 拨号候选');
 });
 
 test('customRoutes 归一保留 mqtt，schema 与 configOf 接纳运行时三格', () => {
