@@ -1,5 +1,5 @@
 // 本次改动：发送夹具由 text 改为 content 数组；对应老插件不再受支持，入参形状随需求收紧。
-/** 发送保留模型错误与默认隔离；旧宿主缺少切换接口时明确拒绝，不静默用会话原模型。 */
+/** 发送保留模型错误与默认隔离；网关优先选中会话模型，仅旧宿主退回旧接口，真缺能力时明确拒绝。 */
 'use strict';
 
 /** Mobile send handler: accepted modes pass through and omitted mode defaults at the host bridge. */
@@ -179,17 +179,22 @@ test('source contract: errorDetails guards the spread', () => {
 // ── 发送携带模型（选模型只写本地，随发送一起带）──────────────────────────
 // App 侧选模型不再单独发 /session/select-model，而是把这一发要用的模型塞进 send 的
 // `modelSelection`；插件必须在提交 prompt 之前把它应用到会话上，且模型不可用时明确回 400。
+// 3191 需求变更：默认夹具模拟旧宿主（网关在但没注册 session/selectModel → host-unavailable），
+// 走退回路径保持原有事件序列；新宿主用 gatewayInvoke 注入网关成功响应。
 
-function ctxWithModel(promptStub, { unavailable = false, resolveError, invalidConfig = false, missingController = false, missingSelect = false } = {}) {
+const legacyGateway = async () => { throw Object.assign(new Error('method-unavailable'), { code: 'method-unavailable' }); };
+function ctxWithModel(promptStub, { unavailable = false, resolveError, invalidConfig = false, missingController = false, missingSelect = false, gatewayInvoke = legacyGateway } = {}) {
   const events = [];
+  const gatewayCalls = [];
   const agent = { model: missingSelect ? {} : { select: (selection) => events.push(['selected', selection]) } };
   const services = {
     sessionController: missingController ? {} : { resolveAgent: async (id) => { events.push(['resolve', id]); return resolveError ? { error: resolveError } : { agent }; } },
     llm: { listProviders: () => [{ id: 'p' }], listModels: async () => (unavailable ? [] : [{ id: 'B' }]),
       resolveCallConfig: async (selection) => { events.push(['validated', selection]); if (invalidConfig) throw Error('invalid effort'); } },
+    typertGateway: { invoke: async (call) => { gatewayCalls.push(call); return gatewayInvoke(call); } },
   };
   const prompt = async (value) => { events.push(['prompt']); return promptStub(value); };
-  return { ctx: { get: (key) => services[key], apiProxy: { sessions: { prompt } } }, events };
+  return { ctx: { get: (key) => services[key], apiProxy: { sessions: { prompt } } }, events, gatewayCalls };
 }
 
 test('发送带 modelSelection 时先把它应用到会话，再提交 prompt', async () => {
@@ -240,7 +245,9 @@ test('模型配置无效（如档位不认）时回 400，且不提交 prompt', 
   assert.ok(!events.some(([type]) => type === 'prompt'));
 });
 
-// #70/#3159：老宿主没有会话级切换入口时发送必须明确拒绝，不能静默按会话原模型发出。
+// #70/#3159：旧宿主（网关没有 session/selectModel，退回后 agent.model 也没有选择入口）
+// 必须明确拒绝；3191 需求变更：网关可用时走会话级选择，agent 无 model 也能发，
+// 不再按旧探针「agent.model 缺失」一律 400 —— 那正是选完模型后会话发不出消息的根因。
 async function sendOnLegacyHost(send, options) {
   const { ctx, events } = ctxWithModel(async () => ({ result: { ok: true, value: { accepted: true } } }), options);
   ctx.get = ((get) => (key) => {
@@ -254,7 +261,7 @@ async function sendOnLegacyHost(send, options) {
 }
 
 for (const options of [{ missingController: true }, { missingSelect: true }]) {
-  test(`旧宿主缺少${options.missingController ? '会话查找' : '模型选择'}接口时明确拒绝发送，不静默用会话原模型`, async () => {
+  test(`旧宿主退回后缺少${options.missingController ? '会话查找' : '模型选择'}接口时明确拒绝发送，不静默用会话原模型`, async () => {
     const { res, events } = await sendOnLegacyHost(handleSend, options);
     assert.equal(res.status, 400);
     assert.equal(res.body.ok, false);
@@ -264,6 +271,25 @@ for (const options of [{ missingController: true }, { missingSelect: true }]) {
     assert.ok(!events.some(([type]) => type === 'selected'));
   });
 }
+
+test('新宿主走网关完成会话级选择后再提交 prompt，agent 无 model 也能发', async () => {
+  const { ctx, events, gatewayCalls } = ctxWithModel(async () => ({ result: { ok: true, value: { accepted: true } } }), {
+    missingSelect: true,
+    gatewayInvoke: async () => ({ selected: { provider: 'p', model: 'B', reasoningEffort: 'high' } }),
+  });
+  const res = response();
+  await handleSend(ctx, request({
+    sessionId: 's-1', clientMessageId: 'cm-host',
+    content: [{ type: 'text', text: 'hi' }],
+    modelSelection: { provider: 'p', model: 'B', reasoningEffort: 'high' },
+  }), res);
+  assert.equal(res.status, 200);
+  assert.deepEqual(events.map(([type]) => type), ['prompt'], '网关路径不应触碰 resolveAgent / agent.model.select / 本地目录');
+  assert.equal(gatewayCalls.length, 1);
+  assert.equal(gatewayCalls[0].namespace, 'session');
+  assert.equal(gatewayCalls[0].method, 'selectModel');
+  assert.deepEqual(gatewayCalls[0].args, { request: { sessionId: 's-1', provider: 'p', model: 'B', reasoningEffort: 'high' } });
+});
 
 test('模型服务未就绪或会话恢复失败仍阻止发送', async () => {
   for (const code of ['host-unavailable', 'session/agent-busy']) {
@@ -276,6 +302,8 @@ test('模型服务未就绪或会话恢复失败仍阻止发送', async () => {
   }
 });
 
+// 3191：新宿主走网关不再 400；这里钉的是退回旧宿主、agent 也没有选择入口时，
+// 不能把 host-unsupported 当「没带模型」静默放行（#3159 的核心语义）。
 test('变异证明：恢复旧宿主模型切换静默放行会被发送断言抓住', async () => {
   const fs = require('node:fs');
   const vm = require('node:vm');
