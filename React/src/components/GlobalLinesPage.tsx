@@ -1,3 +1,4 @@
+// 2026-12-10：拆掉卡片外框（用户要求去掉弧形容器），内容直接铺在页面上。
 // 国际线路页：先选服务商，再进它自己的配置页。目前只有 Cloudflare。
 /**
  * 「国际」地区页（2026-11-23 用户要求：地区下面再按服务商分页）。
@@ -8,7 +9,6 @@
  * 返回按钮回首页（网络配置铺在首页），地址由外层 Console 换。
  */
 import { Button } from '@appica/ui-react/button'
-import { Card } from '@appica/ui-react/card'
 
 import { t } from '../lib/i18n/index.ts'
 import { providersOfRegion } from '../lib/network-region.ts'
@@ -33,12 +33,12 @@ export function GlobalLinesPage({ open, onOpenChange, onOpenProvider }: Props) {
         <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
           ← {t('panel.pairing.openConfig')}
         </Button>
-        <h2 className="text-base font-medium text-foreground-strong">{t('panel.region.global')}</h2>
+        <h2 className="text-title-md font-medium text-foreground-strong">{t('panel.region.global')}</h2>
       </div>
 
-      <Card frame="solid">
+      <div>
         <div className="flex flex-col gap-3 p-4">
-          <p className="text-xs leading-5 text-foreground-muted">{t('panel.region.globalPageHint')}</p>
+          <p className="text-body-sm leading-5 text-foreground-muted">{t('panel.region.globalPageHint')}</p>
           {providersOfRegion('global').map((provider) => (
             <ProviderCard
               key={provider}
@@ -49,7 +49,7 @@ export function GlobalLinesPage({ open, onOpenChange, onOpenProvider }: Props) {
             />
           ))}
         </div>
-      </Card>
+      </div>
     </>
   )
 }

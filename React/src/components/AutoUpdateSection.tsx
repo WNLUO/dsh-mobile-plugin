@@ -90,7 +90,7 @@ export function AutoUpdateSection() {
             type="button"
             aria-label={t('panel.update.autoHelp')}
             title={t('panel.update.autoHelp')}
-            className="shrink-0 cursor-pointer text-foreground-muted transition-colors duration-200 hover:text-foreground-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+            className="shrink-0 cursor-pointer text-foreground-muted transition-colors motion-state duration-200 hover:text-foreground-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
             onClick={() => setInfoOpen(true)}
           >
             <QuestionMark />

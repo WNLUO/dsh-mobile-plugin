@@ -1,3 +1,4 @@
+// 2026-12-10：演示宿主补一条语音配置假接口，语音标签页在 demo 里也能看到服务商卡片。
 // 2026-11-29：演示状态同步为只有固定端口才锁。
 // 2026-11-27：国内服务商只留 ZeroNews，节点小宝的演示假接口随配置页收掉。
 // 演示宿主保留固定端口设置。
@@ -122,6 +123,62 @@ function initial(): DemoState {
 }
 
 const state = initial()
+
+/** 语音标签页的假配置：形状与 `/api/relay/voice/config` 一致，POST 只改内存，不碰真实设置。 */
+const voiceState = {
+  enabled: true,
+  default: 'host',
+  providers: [
+    { id: 'host', name: '宿主语音识别', kind: 'host', batch: true, streaming: true, languages: ['zh', 'en'], hotwords: false, maxSeconds: 60, maxBytes: 8 * 1024 * 1024, status: 'available', fields: [] },
+    { id: 'aliyun', name: '阿里云实时语音识别', kind: 'cn', batch: true, streaming: true, languages: ['zh'], hotwords: true, maxSeconds: 60, maxBytes: 8 * 1024 * 1024, status: 'unconfigured', fields: [
+      { key: 'accessKeyId', label: 'AccessKey ID', type: 'string', required: true, value: '' },
+      { key: 'accessKeySecret', label: 'AccessKey Secret', type: 'secret', required: true, set: false },
+      { key: 'region', label: '地域', type: 'select', required: false, options: ['cn-shanghai', 'cn-beijing'], value: 'cn-shanghai' },
+      { key: 'hotwords', label: '启用热词', type: 'boolean', required: false, value: false },
+    ] },
+    { id: 'tencent', name: '腾讯云实时语音识别', kind: 'cn', batch: true, streaming: true, languages: ['zh'], hotwords: true, maxSeconds: 60, maxBytes: 8 * 1024 * 1024, status: 'unconfigured', fields: [
+      { key: 'secretId', label: 'SecretId', type: 'string', required: true, value: '' },
+      { key: 'secretKey', label: 'SecretKey', type: 'secret', required: true, set: false },
+    ] },
+    { id: 'volc', name: '火山引擎豆包', kind: 'cn', batch: true, streaming: true, languages: ['zh'], hotwords: true, maxSeconds: 60, maxBytes: 8 * 1024 * 1024, status: 'unconfigured', fields: [
+      { key: 'appId', label: 'App ID', type: 'string', required: true, value: '' },
+      { key: 'accessToken', label: 'Access Token', type: 'secret', required: true, set: false },
+    ] },
+    { id: 'xfyun', name: '讯飞实时语音转写', kind: 'cn', batch: false, streaming: true, languages: ['zh'], hotwords: true, maxSeconds: 60, maxBytes: 8 * 1024 * 1024, status: 'unconfigured', fields: [
+      { key: 'appId', label: 'App ID', type: 'string', required: true, value: '' },
+      { key: 'apiKey', label: 'API Key', type: 'secret', required: true, set: false },
+    ] },
+    { id: 'openai', name: 'OpenAI', kind: 'intl', batch: true, streaming: false, languages: ['en'], hotwords: false, maxSeconds: 60, maxBytes: 25 * 1024 * 1024, status: 'unconfigured', fields: [
+      { key: 'apiKey', label: 'API Key', type: 'secret', required: true, set: false },
+      { key: 'model', label: '模型', type: 'select', required: false, options: ['gpt-4o-transcribe', 'whisper-1'], value: 'gpt-4o-transcribe' },
+    ] },
+    { id: 'deepgram', name: 'Deepgram', kind: 'intl', batch: true, streaming: true, languages: ['en'], hotwords: true, maxSeconds: 60, maxBytes: 8 * 1024 * 1024, status: 'unconfigured', fields: [
+      { key: 'apiKey', label: 'API Key', type: 'secret', required: true, set: false },
+    ] },
+    { id: 'assemblyai', name: 'AssemblyAI', kind: 'intl', batch: true, streaming: true, languages: ['en'], hotwords: true, maxSeconds: 60, maxBytes: 8 * 1024 * 1024, status: 'unconfigured', fields: [
+      { key: 'apiKey', label: 'API Key', type: 'secret', required: true, set: false },
+    ] },
+    { id: 'azure', name: 'Azure AI Speech', kind: 'intl', batch: true, streaming: true, languages: ['en'], hotwords: false, maxSeconds: 60, maxBytes: 8 * 1024 * 1024, status: 'unconfigured', fields: [
+      { key: 'region', label: 'Region', type: 'string', required: true, value: '' },
+      { key: 'key', label: 'Key', type: 'secret', required: true, set: false },
+    ] },
+    { id: 'speechmatics', name: 'Speechmatics', kind: 'intl', batch: true, streaming: true, languages: ['en'], hotwords: true, maxSeconds: 60, maxBytes: 8 * 1024 * 1024, status: 'unconfigured', fields: [
+      { key: 'apiKey', label: 'API Key', type: 'secret', required: true, set: false },
+    ] },
+    { id: 'ondevice', name: '本机离线识别', kind: 'local', batch: true, streaming: false, languages: ['zh', 'en'], hotwords: false, maxSeconds: 30, maxBytes: 4 * 1024 * 1024, status: 'available', fields: [], capabilityOnly: true },
+  ],
+}
+function voiceView() {
+  return {
+    ok: true,
+    enabled: voiceState.enabled,
+    default: voiceState.default,
+    providers: voiceState.providers,
+    features: { punctuation: true, itn: true, langDetect: true, diarization: false },
+    limits: { maxSeconds: 60, maxBytes: 8 * 1024 * 1024, dailySecondsUsed: 120, dailySecondsLimit: 3600, dailyRequestsUsed: 8, dailyRequestsLimit: 200 },
+    usage: { day: '2026-10-20', seconds: 120, requests: 8 },
+  }
+}
 
 /** 演示里出现的时刻：固定一份，别让画面上的时间每次刷新都往前跳。 */
 const DEMO_TIME = new Date('2026-10-20T10:30:00+08:00')
@@ -492,6 +549,24 @@ function route(pathname: string, init?: RequestInit, search = new URLSearchParam
   const patch = body(init) as ConfigPatch
 
   if (pathname === '/api/relay/status' && method === 'GET') return json(statusView())
+  // 语音标签页：GET 给整份视图，POST 只改内存里的开关 / 默认项 / 某家的字段回执。
+  if (pathname === '/api/relay/voice/config' && method === 'GET') return json(voiceView())
+  if (pathname === '/api/relay/voice/config' && method === 'POST') {
+    const vpatch = body(init)
+    if (typeof vpatch.enabled === 'boolean') voiceState.enabled = vpatch.enabled
+    if (typeof vpatch.default === 'string') voiceState.default = vpatch.default
+    if (typeof vpatch.provider === 'string' && vpatch.config && typeof vpatch.config === 'object') {
+      const provider = voiceState.providers.find((item) => item.id === vpatch.provider)
+      if (provider) {
+        provider.status = 'available'
+        for (const field of provider.fields) {
+          const value = (vpatch.config as Record<string, unknown>)[field.key]
+          if (typeof value === 'string' && value !== '') (field as { set?: boolean }).set = true
+        }
+      }
+    }
+    return json(voiceView())
+  }
   if (pathname === '/api/relay/addresses' && method === 'GET') return json(addressBook())
   // 连接自检：页面只在开弹窗（或手机 30 分钟没来过）时打这一条，`?force=1` 也答同一份。
   if (pathname === '/api/relay/selfcheck' && method === 'GET') return json(selfCheck())

@@ -1,3 +1,4 @@
+// 2026-12-10：拆掉卡片外框（用户要求去掉弧形容器），内容直接铺在页面上。
 // 2026-11-30：放大弹窗左侧加五类勾选，只换当前这张预览码；每次打开回到全选，全不选只提示不取码。
 // 2026-11-27：取码失败时把宿主给的真实原因露出来，不再只显示一句笼统提示。
 // 扫码绑定成功后收起二维码弹窗，收起那一刻不让二维码闪成空白或旧码；放大弹窗左侧放大码、右侧同框摆已绑定设备列表（含解绑与清空历史）。
@@ -196,7 +197,7 @@ export function PairingCard({
 
   const body = (
     <>
-      <div className={`${bare ? '' : 'mt-3'} flex flex-col gap-4 sm:flex-row sm:items-stretch`}>
+      <div className={`${bare ? '' : 'mt-3'} flex flex-col gap-4 sm:flex-row sm:items-start`}>
         {/* 二维码只用一块方形的入口：点它直接开放大弹窗——「显示」与「放大」合成一下，
             卡片里不再摆真正的码图（也更好防窥屏）。
             宽屏尺寸由右邻信息行的实测高度驱动：宽高都取这个值，既是正方形又与最后一行齐平。
@@ -206,14 +207,14 @@ export function PairingCard({
           className="relative mx-auto aspect-square w-full max-w-[200px] shrink-0 self-center sm:mx-0 sm:h-[var(--qr-size)] sm:w-[var(--qr-size)] sm:max-w-none sm:self-start"
         >
           {!pairing?.svg || !qrCurrent ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-md border border-border-muted bg-background-muted p-3 text-foreground-subtle">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-foreground-muted">
               {remoteOff ? (
-                <span className="px-2 text-center text-xs leading-5">{t('panel.pairing.remoteOffHint')}</span>
+                <span className="px-2 text-center text-body-sm leading-5">{t('panel.pairing.remoteOffHint')}</span>
               ) : error ? (
                 <>
-                  <span className="text-xs">{t('panel.pairing.qrFailed')}</span>
+                  <span className="text-body-sm">{t('panel.pairing.qrFailed')}</span>
                   {error && error !== t('panel.pairing.qrFailed') ? (
-                    <span className="text-center text-xs">{error}</span>
+                    <span className="text-center text-body-sm">{error}</span>
                   ) : null}
                   <Button variant="ghost" size="sm" disabled={idle} onClick={onRetryPairing}>
                     {t('panel.console.retryPairing')}
@@ -222,20 +223,20 @@ export function PairingCard({
               ) : (
                 <>
                   <Spinner />
-                  <span className="text-xs">{t('panel.pairing.noQr')}</span>
+                  <span className="text-body-sm">{t('panel.pairing.noQr')}</span>
                 </>
               )}
             </div>
           ) : (
             <button
               type="button"
-              className="absolute inset-0 flex cursor-zoom-in flex-col items-center justify-center gap-2 rounded-md border border-border-muted bg-background-muted p-3 text-foreground-subtle transition-colors hover:bg-background-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="absolute inset-0 flex cursor-zoom-in flex-col items-center justify-center gap-2 p-3 text-foreground-muted transition-colors motion-state hover:bg-background-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onClick={openQrZoom}
               aria-label={`${t('panel.pairing.qrZoom')}：${t('panel.pairing.qr')}`}
             >
               <QrGlyph />
-              <span className="text-xs">{t('panel.pairing.qrHidden')}</span>
-              <span className="text-xs">{t('panel.common.show')}</span>
+              <span className="text-body-sm">{t('panel.pairing.qrHidden')}</span>
+              <span className="text-body-sm">{t('panel.common.show')}</span>
             </button>
           )}
         </div>
@@ -274,12 +275,12 @@ export function PairingCard({
               {/* 左边一列勾选只管当前这张预览码；窄屏收在码上方，宽屏并排，右边设备列表照旧。 */}
               <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-stretch">
                 <fieldset className="flex shrink-0 flex-col gap-2 rounded-md border border-border-muted p-3 sm:w-[13rem]">
-                  <legend className="flex items-center gap-1 px-1 text-xs text-foreground-muted">
+                  <legend className="flex items-center gap-1 px-1 text-body-sm text-foreground-muted">
                     {t('panel.pairing.qrIncludeTitle')}
                     {qrLoading ? <span aria-hidden="true">…</span> : null}
                   </legend>
                   {PAIRING_QR_KEYS.map((key) => (
-                    <label key={key} className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                    <label key={key} className="flex cursor-pointer items-center gap-2 text-body-sm text-foreground">
                       <input
                         type="checkbox"
                         className="size-4 shrink-0 accent-primary"
@@ -290,12 +291,12 @@ export function PairingCard({
                     </label>
                   ))}
                   {qrInclude.length === 0 ? (
-                    <p className="text-xs text-error">{t('panel.pairing.qrIncludeNone')}</p>
+                    <p className="text-body-sm text-error">{t('panel.pairing.qrIncludeNone')}</p>
                   ) : null}
                 </fieldset>
                 <div className="flex flex-1 items-center justify-center overflow-auto rounded-md bg-white p-2 sm:p-4">
                   {qrInclude.length === 0 ? (
-                    <p className="text-center text-sm text-foreground-muted">{t('panel.pairing.qrIncludeNone')}</p>
+                    <p className="text-center text-body-md text-foreground-muted">{t('panel.pairing.qrIncludeNone')}</p>
                   ) : pairing?.svg && qrCurrent ? (
                     <div
                       className="aspect-square h-[min(64vh,560px)] w-auto max-w-full [&_svg]:h-full [&_svg]:w-full"
@@ -326,7 +327,7 @@ export function PairingCard({
   return (
     <Card frame="solid">
       <CardHeader className="flex-none px-4 py-3">
-        <CardTitle className="text-base lg:text-lg">{t('panel.pairing.cardTitle')}</CardTitle>
+        <CardTitle className="text-title-md lg:text-headline-md">{t('panel.pairing.cardTitle')}</CardTitle>
       </CardHeader>
       {body}
     </Card>

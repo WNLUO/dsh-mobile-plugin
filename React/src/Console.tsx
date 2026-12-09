@@ -1,3 +1,7 @@
+// 2026-12-10：拆掉卡片外框（用户要求去掉弧形容器），内容直接铺在页面上。
+// 2026-12-10：删掉信息管理标签与收件文件区域；语音输入页重构成服务商入口卡片 + 便捷配置。
+// 2026-12-10：顶栏删掉日夜切换与语音输入两颗按钮（语音已并入标签，主题跟随 DSH）。
+// 2026-12-10：顶栏下方加四个标签（控制台 / 网络配置 / 赞助合作 / 语音输入），主页内容按标签分页；侧边合作刘海改成合作标签页，语音输入从独立页并进来。
 // 2026-12-09：顶栏中间那块空区放 ModelGo 入口（合作卡的缩略版），点开直接去注册页。
 // 2026-12-03：撤掉群码入口，顶栏这一排只剩 Star 与赞助两颗。
 // 2026-11-29：端口设置入口挪到连接卡局域网端口那行的图标按钮，顶栏文字按钮撤掉。
@@ -34,12 +38,10 @@
 // 2026-12-09 用户要求：顶栏那枚状态点与版本徽标一并撤掉，这一条从 Star / 赞助那一组开始。
 // 2026-11-20 用户要求：顶栏不再写设备名。
 import { Alert, AlertDescription, AlertIcon, AlertTitle } from '@appica/ui-react/alert'
-import { Button } from '@appica/ui-react/button'
-import { Card } from '@appica/ui-react/card'
 import { Spinner } from '@appica/ui-react/spinner'
-import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@appica/ui-react/dialog'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { ConsoleTabs, type ConsoleTab } from './components/ConsoleTabs.tsx'
 import { CloudflareDialog } from './components/CloudflareDialog.tsx'
 import { CloudflarePage } from './components/CloudflarePage.tsx'
 import { GlobalLinesPage } from './components/GlobalLinesPage.tsx'
@@ -47,13 +49,11 @@ import { ConnectionCard } from './components/ConnectionCard.tsx'
 import { LanguageMenu } from './components/LanguageMenu.tsx'
 import { NetworkPanel } from './components/NetworkPanel.tsx'
 import { PanelWindowActions } from './components/PanelWindowActions.tsx'
-import { ConsoleThemeToggle } from './components/ThemeToggle.tsx'
 import { DevicesCard } from './components/DevicesCard.tsx'
 import { FloatingActions } from './components/FloatingActions.tsx'
-import { InboxCard } from './components/InboxCard.tsx'
 import type { Issue } from './components/IssueMark.tsx'
 import { PairingCard } from './components/PairingCard.tsx'
-import { ModelGoTopBarEntry } from './components/PartnerRail.tsx'
+import { ModelGoTopBarEntry, PartnerPage } from './components/PartnerRail.tsx'
 import { P2PDialog } from './components/P2PDialog.tsx'
 import { PortDialog } from './components/PortDialog.tsx'
 import { PortConflictDialog, portConflictReason } from './components/PortConflictDialog.tsx'
@@ -109,8 +109,12 @@ export function Console() {
   /** 更新卡报上来的版本对不上详情，挂到左列「运行中版本」那行。 */
   const [versionIssues, setVersionIssues] = useState<Issue[]>([])
   /**
-   * 网络配置铺在首页；只有线路分页（国内 / 国际 → 服务商各一页）是独立页，地址进 hash，
-   * 刷新与前进后退都停在同一页。
+   * 主页当前停在哪个标签（控制台 / 网络配置 / 赞助合作 / 语音输入）。只在主页这一层有效：
+   * 进入 voice / 线路子页时标签栏跟着顶栏一起隐藏，返回后仍停在原来的标签。
+   */
+  const [tab, setTab] = useState<ConsoleTab>('console')
+  /**
+   * 线路分页（国内 / 国际 → 服务商各一页）是独立页，地址进 hash，刷新与前进后退都停在同一页。
    */
   const pageFromLocation = (): NetworkPage => (typeof window !== 'undefined' && window.location
     ? pageFromHash(window.location.hash)
@@ -134,10 +138,7 @@ export function Console() {
     else if (hash) window.location.hash = hash
     else window.location.hash = ''
   }
-  /** 网络配置铺在首页；这一格留个锚点，连接卡上 ZeroNews 那行的「管理」就滚到这里。 */
-  const configRef = useRef<HTMLDivElement | null>(null)
-  const openNetworkConfig = () => configRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  /** 进地区子页：地址栏留一层历史，浏览器返回键就回首页（网络配置在首页）。 */
+  /** 进地区子页：地址栏留一层历史，浏览器返回键就回首页。 */
   const openRegion = (region: 'global') => showPage(region)
   const backToHome = () => showPage('home', true)
   /** 进服务商页：地址栏留一层历史，浏览器返回键回地区页。 */
@@ -152,7 +153,6 @@ export function Console() {
   const [tailcatOpen, setTailcatOpen] = useState(false)
   const [p2pOpen, setP2POpen] = useState(false)
   const [cloudflareOpen, setCloudflareOpen] = useState(false)
-  const [inboxOpen, setInboxOpen] = useState(false)
   const notify = useNotify()
   useEffect(() => {
     if (status) reportPanelState('ready')
@@ -179,7 +179,8 @@ export function Console() {
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [status])
+    // tab 切回控制台时这两张卡重新挂载，依赖里带上 tab 才会重新量一次。
+  }, [status, tab])
 
   const loadStatus = useCallback(async () => {
     try {
@@ -418,7 +419,7 @@ export function Console() {
   }
 
   return (
-    <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 p-4 sm:p-5">
+    <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-4 p-4 sm:px-6 sm:py-5">
       {/* 顶上一条窄栏：只剩「现在怎么样」与两个出口。没有大标题、没有说明段 ——
           那一屏的空间要留给二维码和设备。 */}
       {page !== 'home' ? null : (
@@ -438,20 +439,22 @@ export function Console() {
           <ModelGoTopBarEntry />
           {/* 2026-11-17：原先这里有「报错调试」与「重新连接」两颗——调试页整体删掉；
               2026-11-20 用户要求：公告按钮与它的弹窗一并删掉。 */}
-          {/* 2026-11-17 用户要求：语言与日夜排在顶栏最右，成整齐一排。语言是「这一页怎么显示」；
-              昼夜拧的是这一窗的主题（默认跟随 DSH，按下之后改手动，见 `lib/shell-theme.ts`）。
+          {/* 2026-12-10 用户要求：语音输入按钮撤掉（已并进第五个标签）；日夜按钮也撤掉，主题跟随 DSH。 */}
+          {/* 2026-11-17 用户要求：语言排在顶栏最右。语言是「这一页怎么显示」；
               2026-11-26 用户要求：原先这排的重启 / 检查更新 / 收件箱三颗撤掉，功能逻辑不动。 */}
           <LanguageMenu />
-          <ConsoleThemeToggle />
-          {/* 2026-11-29 用户要求：语音输入单独一页，从顶栏这颗文字按钮进，不再挤在首页卡片里。 */}
-          <Button variant="ghost" size="sm" disabled={busy !== ''} onClick={() => showPage('voice')}>
-            {t('panel.voice.entry')}
-          </Button>
           {/* 内嵌窗的窗口操作（浏览器打开 / 关闭）画在页面里，动作交回外壳执行。 */}
           <PanelWindowActions />
         </div>
       </header>
       )}
+
+      {/* 2026-12-10：顶栏下方一排标签，左对齐；Appica line 样式的指示条会滑到当前标签。 */}
+      {page === 'home' ? (
+        <div className="border-b border-border-muted pb-1">
+          <ConsoleTabs value={tab} onValueChange={setTab} />
+        </div>
+      ) : null}
 
       {fatal ? (
         <Alert variant="error">
@@ -462,22 +465,21 @@ export function Console() {
       ) : null}
 
       {/*
-        内容区自上而下：
-        1. 顶栏是一张无标题整卡（2026-11-20 用户要求合并）：左边 6 成放二维码与只读信息
-           （含运行中版本），右边 4 成全放控件；窄屏整卡收成单列。
-           原先这一行的「远程电脑」已抽到独立页（桌面侧边栏那颗电脑图标点开）。
-        2. 网络配置整卡（2026-11-23 用户要求放第二行）：中转 / 直连 / 局域网与 IPv6 / FRP，
-           以及国内 / 国际线路入口。
-        3. 「连接状态 + 已绑定设备」并排：设备区高度对齐左边连接卡（见上面那个 ResizeObserver），
-           设备再多也在卡内滚动。
-        4. 其余维护类卡片按瀑布式几列铺开。
-        整页滚动，不做单栏 sticky、也不套内滚动条。
+        主页内容按四个标签分页（2026-12-10）：
+        · 控制台：顶栏整卡（配对二维码 + 流量图）+「连接状态 + 已绑定设备」并排；
+        · 网络配置：中转 / 直连 / 局域网与 IPv6 / FRP 的整卡（原来铺在首页第二行）；
+        · 赞助合作：合作方卡片 + 咨询弹窗（原来是侧边刘海面板）；
+        · 语音输入：服务商入口卡片 + 选中那一家的配置。
+        线路子页（国际 / 服务商）仍是独立页，盖在这些之上，地址进 hash。
       */}
-      {/* 「网络配置」铺在首页第二行（2026-11-23 用户要求）：不再单开一页，也不再在顶栏摆按钮。 */}
-      <div className={page !== 'home' ? 'hidden' : 'grid grid-cols-1 gap-3'}>
-        <Card frame="solid" className="backdrop-blur-none">
-          <div className="flex flex-col gap-4 p-4 min-[880px]:flex-row min-[880px]:gap-6">
-            <div className="min-w-0 min-[880px]:w-3/5">
+      {page === 'home' && tab === 'console' ? (
+        <div className="flex flex-col gap-8">
+          {/*
+            上半：左边是「配对上手机」这件事（二维码 + 三个开关），右边是链路当前的读数与
+            版本。不再给两块加标题 —— 二维码和曲线自己说明是什么，标题只会多一行噪音。
+          */}
+          <section className="flex flex-col gap-6 min-[880px]:flex-row">
+            <div className="min-w-0 min-[880px]:w-[46%]">
               <PairingCard
                 bare
                 status={status}
@@ -491,17 +493,17 @@ export function Console() {
               />
             </div>
             {/*
-              右列宽屏用绝对定位填满：它的高度完全由左列决定，图表自身内容（指标卡 + svg）
-              不参与撑高整行，避免把左列下面撑出空白。窄屏单列时退回普通文档流。
+              右列宽屏用绝对定位填满：它的高度完全由左列决定，图表自身内容不参与撑高整行，
+              避免把左列下面撑出空白。窄屏单列时退回普通文档流。
             */}
-            <div className="relative min-w-0 min-[880px]:w-2/5">
+            <div className="relative min-w-0 min-[880px]:w-[54%]">
               <div className="min-[880px]:absolute min-[880px]:inset-0">
                 <NetworkPanel status={status} />
               </div>
             </div>
-          </div>
+          </section>
 
-          {/* 这一排没有内容了，撤掉固定高度与分隔线。组件留着，版本对不上的提示还挂在它上面。 */}
+          {/* 版本与维护动作：安静地跟在上面一块之后。 */}
           <UpdateCard
             bare
             version={status.appVersion || ''}
@@ -509,63 +511,57 @@ export function Console() {
             onRestartSidecar={() => void restartSidecar()}
             onIssues={setVersionIssues}
           />
-        </Card>
 
-        {/* 网络配置：首页第二行（顶栏整卡之下、连接与设备之上）。 */}
-        <div ref={configRef} className="scroll-mt-3">
-          <RelayConfigDialog
-            open={page === 'home'}
-            status={status}
-            addressBook={addresses}
-            addressError={addressError}
-            onRetryAddresses={() => void loadAddresses()}
-            lanUrls={pairing?.lanUrls ?? []}
-            busy={busy}
-            onSave={(patch) => void saveConfig(patch)}
-            onSavePreferred={(address) => void savePreferredLanAddress(address)}
-            onProviderChanged={() => void loadStatus()}
-            onOpenProvider={openProvider}
-          />
+          {/*
+            下半：左「这条链路现在什么样」、右「哪些手机连着」。两列之间只隔一条发丝线，
+            行的语义（平台、端口、设备名）已经说明各自是什么，不再另立标题。
+          */}
+          <section className="grid grid-cols-1 gap-x-10 gap-y-6 border-t border-border-muted pt-6 md:grid-cols-2">
+            <div ref={connectionRef} className="min-w-0">
+              <ConnectionCard
+                status={status}
+                addressBook={addresses}
+                busy={busy}
+                port={pairing?.lanPort ?? status.lan.port}
+                portAdjusted={pairing?.lanPortAdjusted}
+                onOpenPortSettings={() => setPortOpen(true)}
+                version={status.appVersion || ''}
+                versionIssues={versionIssues}
+                onStopFrp={stopFrpTunnel}
+                onManageTailcat={() => setTailcatOpen(true)}
+                onManageP2P={() => setP2POpen(true)}
+                onManageCloudflare={() => setCloudflareOpen(true)}
+                onManageCloudflareNamed={() => openProvider('cloudflare')}
+                onManageZeroNews={() => setTab('network')}
+                restartError={status.sidecar.restartError}
+              />
+            </div>
+            <div ref={devicesRef} className="min-h-0 min-w-0 md:border-l md:border-border-muted md:pl-10">
+              <DevicesCard busy={busy} fill />
+            </div>
+          </section>
         </div>
+      ) : null}
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div ref={connectionRef}>
-            <ConnectionCard
-              status={status}
-              addressBook={addresses}
-              busy={busy}
-              port={pairing?.lanPort ?? status.lan.port}
-              portAdjusted={pairing?.lanPortAdjusted}
-              onOpenPortSettings={() => setPortOpen(true)}
-              version={status.appVersion || ''}
-              versionIssues={versionIssues}
-              onStopFrp={stopFrpTunnel}
-              onManageTailcat={() => setTailcatOpen(true)}
-              onManageP2P={() => setP2POpen(true)}
-              onManageCloudflare={() => setCloudflareOpen(true)}
-              onManageCloudflareNamed={() => openProvider('cloudflare')}
-              onManageZeroNews={openNetworkConfig}
-              restartError={status.sidecar.restartError}
-            />
-          </div>
-          <div ref={devicesRef} className="min-h-0">
-            <DevicesCard busy={busy} fill />
-          </div>
-        </div>
+      {page === 'home' && tab === 'network' ? (
+        <RelayConfigDialog
+          open
+          status={status}
+          addressBook={addresses}
+          addressError={addressError}
+          onRetryAddresses={() => void loadAddresses()}
+          lanUrls={pairing?.lanUrls ?? []}
+          busy={busy}
+          onSave={(patch) => void saveConfig(patch)}
+          onSavePreferred={(address) => void savePreferredLanAddress(address)}
+          onProviderChanged={() => void loadStatus()}
+          onOpenProvider={openProvider}
+        />
+      ) : null}
 
-        {/*
-          其余卡片用**瀑布式几列**（CSS `columns`）：每张卡都往下接，窄屏自动收到一列。
-          `break-inside-avoid` 保证一张卡不会被劈到两列里。
-        */}
-        <div className="columns-1 gap-3 md:columns-2 xl:columns-3 [&>*]:mb-3 [&>*]:break-inside-avoid">
-          {/* 语音输入已经搬到顶栏那颗文字按钮指向的独立页（见 <VoicePage />），首页这里不再放。 */}
-        </div>
-      </div>
+      {page === 'home' && tab === 'partner' ? <PartnerPage /> : null}
 
-      <VoicePage
-        open={page === 'voice'}
-        onOpenChange={(next) => (next ? showPage('voice') : backToHome())}
-      />
+      {page === 'home' && tab === 'voice' ? <VoicePage open /> : null}
 
       <GlobalLinesPage
         open={page === 'global'}
@@ -601,18 +597,6 @@ export function Console() {
         port={status.lan.ingressPort || status.lan.port}
         onOpenPortSettings={() => setPortOpen(true)}
       />
-
-      {/* 收件文件：原先常驻的那张卡收进这扇弹窗，逻辑保留。 */}
-      <Dialog open={inboxOpen} onOpenChange={setInboxOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t('panel.inbox.title')}</DialogTitle>
-          </DialogHeader>
-          <DialogBody>
-            <InboxCard framed={false} busy={busy} />
-          </DialogBody>
-        </DialogContent>
-      </Dialog>
     </main>
   )
 }

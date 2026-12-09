@@ -107,7 +107,7 @@ export function IssueMark({ issue }: { issue: Issue }) {
         type="button"
         aria-label={issue.title}
         title={issue.title}
-        className="-m-1 inline-flex shrink-0 cursor-pointer items-center justify-center rounded p-1 text-error transition-colors duration-200 hover:text-foreground-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+        className="-m-1 inline-flex shrink-0 cursor-pointer items-center justify-center rounded p-1 text-error transition-colors motion-state duration-200 hover:text-foreground-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
         onClick={() => setOpen(true)}
       >
         <InfoMark />
@@ -118,7 +118,7 @@ export function IssueMark({ issue }: { issue: Issue }) {
             <DialogTitle>{issue.title}</DialogTitle>
           </DialogHeader>
           <DialogBody>
-            <p className="whitespace-pre-wrap break-all text-sm leading-6 text-foreground-muted">{issue.detail}</p>
+            <p className="whitespace-pre-wrap break-all text-body-md leading-6 text-foreground-muted">{issue.detail}</p>
           </DialogBody>
           <DialogFooter className="flex justify-end gap-2">
             <CopyButton

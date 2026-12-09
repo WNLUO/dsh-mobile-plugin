@@ -121,7 +121,7 @@ export function AddressPicker({ book, error = '', onRetry, port, value, busy = f
         {ipv6.map((item) => (
           <span key={item.address} className={`inline-flex flex-wrap items-baseline gap-x-2 ${justify}`}>
             <span className="font-mono text-xs text-foreground-muted">{urlOf(item.address, text)}</span>
-            <span className="shrink-0 font-sans text-xs text-foreground-subtle">
+            <span className="shrink-0 font-sans text-xs text-foreground-muted">
               {`${addressKindLabel('ipv6', item.interface)}${t('panel.address.ipv6Hint')}`}
             </span>
           </span>
@@ -166,7 +166,7 @@ export function AddressPicker({ book, error = '', onRetry, port, value, busy = f
       {others.map((item) => (
         <span key={item.address} className={`inline-flex flex-wrap items-baseline gap-x-2 ${justify}`}>
           <span className="font-mono text-xs text-foreground-muted">{urlOf(item.address, text)}</span>
-          <span className="shrink-0 font-sans text-xs text-foreground-subtle">
+          <span className="shrink-0 font-sans text-xs text-foreground-muted">
             {`${addressKindLabel('public', item.interface)}${t('panel.address.publicHint')}`}
           </span>
         </span>
@@ -176,7 +176,7 @@ export function AddressPicker({ book, error = '', onRetry, port, value, busy = f
       {ipv6.map((item) => (
         <span key={item.address} className={`inline-flex flex-wrap items-baseline gap-x-2 ${justify}`}>
           <span className="font-mono text-xs text-foreground-muted">{urlOf(item.address, text)}</span>
-          <span className="shrink-0 font-sans text-xs text-foreground-subtle">
+          <span className="shrink-0 font-sans text-xs text-foreground-muted">
             {t('panel.address.ipv6Pick', { kind: addressKindLabel('ipv6', item.interface) })}
           </span>
         </span>

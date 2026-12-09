@@ -1,3 +1,4 @@
+// 2026-12-10：拆掉卡片外框（用户要求去掉弧形容器），内容直接铺在页面上。
 /**
  * 网络面板：顶卡右列那张卡，手机↔本机这条连接的实时流速。
  *
@@ -13,7 +14,6 @@
  * 所以刻度不会随每秒的数据抖动。
  */
 // 2026-11-23 用户要求：实时上下行流量、图标标签、平滑流动曲线（按时间连续滚动）、量程迟滞稳定、高度对齐二维码区。
-import { Card } from '@appica/ui-react/card'
 import { useEffect, useRef } from 'react'
 
 import { getTraffic, type StatusView, type TrafficSample } from '../lib/api.ts'
@@ -341,55 +341,68 @@ export function NetworkPanel({ status }: { status: StatusView }) {
   ]
 
   return (
-    <Card frame={false} inset={false} className="h-full min-h-0 px-1" contentProps={{ className: 'border-0' }}>
-      <div className="flex h-full min-h-0 flex-col gap-2">
-        <div className="grid shrink-0 grid-cols-4 gap-1">
-          {items.map((item, index) => (
-            <div
-              key={item.key}
-              title={t(item.key)}
-              className="flex items-center justify-center gap-1 rounded-md border border-border-muted px-1 py-1.5 text-[10px] leading-tight"
-            >
-              <span className={item.tone}>{item.icon}</span>
-              <span className="tabular-nums" ref={(el) => { valueRefs.current[index] = el }} />
-              <span className="sr-only">{t(item.key)}</span>
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      {/*
+        读数分两级：上下行是这一刻的主角（等宽大数字，扫一眼就知道在不在动），
+        累计量退到右边当注脚。数字用 mono + tabular，位数变化时不跳动。
+      */}
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+        <div className="flex gap-8">
+          {items.slice(0, 2).map((item, index) => (
+            <div key={item.key} className="flex flex-col gap-1">
+              <span className="flex items-center gap-1.5 text-caption text-foreground-muted">
+                <span className={item.tone}>{item.icon}</span>
+                {t(item.key)}
+              </span>
+              <span
+                className="font-mono text-headline-lg leading-none tabular-nums text-foreground-intense"
+                ref={(el) => { valueRefs.current[index] = el }}
+              />
             </div>
           ))}
         </div>
-
-        <div className="flex min-h-0 flex-1 gap-1.5">
-          <div className="flex shrink-0 flex-col justify-between py-0.5 text-[9px] tabular-nums text-foreground-muted">
-            {Array.from({ length: GRID_STEPS + 1 }, (_, index) => (
-              <span key={index} ref={(el) => { tickRefs.current[index] = el }} />
-            ))}
-          </div>
-          <svg className="h-full min-h-0 w-full" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="network-up" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#f59e0b" stopOpacity="0.3" />
-                <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
-              </linearGradient>
-              <linearGradient id="network-down" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#22c55e" stopOpacity="0.28" />
-                <stop offset="100%" stopColor="#22c55e" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            {Array.from({ length: GRID_STEPS + 1 }, (_, index) => index * (HEIGHT / GRID_STEPS)).map((y) => (
-              <line key={y} x1="0" y1={y} x2={WIDTH} y2={y} stroke="#6b7280" strokeOpacity="0.45" strokeDasharray="4 4" />
-            ))}
-            <path ref={downAreaRef} fill="url(#network-down)" />
-            <path ref={upAreaRef} fill="url(#network-up)" />
-            <path ref={downSegRef} stroke="#22c55e" strokeWidth={2} fill="none" vectorEffect="non-scaling-stroke" />
-            <path ref={upSegRef} stroke="#f59e0b" strokeWidth={2} fill="none" vectorEffect="non-scaling-stroke" />
-          </svg>
-        </div>
-
-        <div className="flex shrink-0 justify-between pl-6 text-[9px] tabular-nums text-foreground-muted">
-          {[0, 1, 2].map((index) => (
-            <span key={index} ref={(el) => { timeRefs.current[index] = el }} />
+        <div className="flex gap-5 text-caption text-foreground-muted">
+          {items.slice(2).map((item, index) => (
+            <span key={item.key} className="flex items-center gap-1.5">
+              <span className={item.tone}>{item.icon}</span>
+              <span className="tabular-nums text-foreground" ref={(el) => { valueRefs.current[index + 2] = el }} />
+            </span>
           ))}
         </div>
       </div>
-    </Card>
+
+      <div className="flex min-h-0 flex-1 gap-2">
+        <div className="flex shrink-0 flex-col justify-between py-0.5 text-caption tabular-nums text-foreground-muted">
+          {Array.from({ length: GRID_STEPS + 1 }, (_, index) => (
+            <span key={index} ref={(el) => { tickRefs.current[index] = el }} />
+          ))}
+        </div>
+        <svg className="h-full min-h-0 w-full" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="network-up" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--warning)" stopOpacity="0.3" />
+              <stop offset="100%" stopColor="var(--warning)" stopOpacity="0" />
+            </linearGradient>
+            <linearGradient id="network-down" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--success)" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="var(--success)" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          {Array.from({ length: GRID_STEPS + 1 }, (_, index) => index * (HEIGHT / GRID_STEPS)).map((y) => (
+            <line key={y} x1="0" y1={y} x2={WIDTH} y2={y} stroke="var(--border-strong)" strokeOpacity="0.5" strokeDasharray="4 4" />
+          ))}
+          <path ref={downAreaRef} fill="url(#network-down)" />
+          <path ref={upAreaRef} fill="url(#network-up)" />
+          <path ref={downSegRef} stroke="var(--success)" strokeWidth={2} fill="none" vectorEffect="non-scaling-stroke" />
+          <path ref={upSegRef} stroke="var(--warning)" strokeWidth={2} fill="none" vectorEffect="non-scaling-stroke" />
+        </svg>
+      </div>
+
+      <div className="flex shrink-0 justify-between pl-8 text-caption tabular-nums text-foreground-muted">
+        {[0, 1, 2].map((index) => (
+          <span key={index} ref={(el) => { timeRefs.current[index] = el }} />
+        ))}
+      </div>
+    </div>
   )
 }

@@ -1,3 +1,4 @@
+// 2026-12-10：语音页重构成服务商入口卡片，加「全部服务 / 更多设置 / 选一家开始」文案，十一门语言。
 // 2026-11-28：语音面板的文案表（字典文件由别的对话维护，这一页先用自有词表，见文件头）。
 // 2026-11-28：只读能力条目（端侧）的「仅手机本地」徽标与说明。
 // 2026-12-07：加「一家可用都没有」的总体结论、宿主缺语音识别时的说明、未配置行缺哪些必填项。
@@ -16,6 +17,12 @@ type Copy = {
   title: string
   /** 返回上一页那颗按钮的字。 */
   back: string
+  /** 从某家的配置回到服务商卡片列表。 */
+  allServices: string
+  /** 可选配置折叠区标题。 */
+  moreOptions: string
+  /** 卡片列表顶部的一句引导。 */
+  pickOne: string
   subtitle: string
   /** 非必填字段标签后面那句括注。 */
   optional: string
@@ -63,6 +70,9 @@ type Copy = {
 const ZH: Copy = {
   title: '语音输入',
   back: '返回',
+  allServices: '全部服务',
+  moreOptions: '更多设置（可选）',
+  pickOne: '选一家开始配置',
   optional: '可选',
   subtitle: '识别在电脑上做：手机只采集与上屏，音频只中转不落盘。',
   enable: '启用语音输入',
@@ -105,6 +115,9 @@ const ZH_HANT: Copy = {
   ...ZH,
   title: '語音輸入',
   back: '返回',
+  allServices: '全部服務',
+  moreOptions: '更多設定（可選）',
+  pickOne: '選一家開始設定',
   optional: '可選',
   subtitle: '辨識在電腦上做：手機只採集與上屏，音訊只中轉不落盤。',
   enable: '啟用語音輸入',
@@ -146,6 +159,9 @@ const ZH_HANT: Copy = {
 const EN: Copy = {
   title: 'Voice input',
   back: 'Back',
+  allServices: 'All services',
+  moreOptions: 'More options',
+  pickOne: 'Pick one to configure',
   optional: 'optional',
   subtitle: 'Recognition runs on the computer: the phone only records and shows text, and audio is relayed, never stored.',
   enable: 'Enable voice input',
@@ -188,6 +204,9 @@ const JA: Copy = {
   ...EN,
   title: '音声入力',
   back: '戻る',
+  allServices: 'すべてのサービス',
+  moreOptions: 'その他の設定（任意）',
+  pickOne: '設定するサービスを選ぶ',
   optional: '任意',
   subtitle: '認識はパソコン側で行います。スマホは録音と表示だけを担当し、音声は転送のみで保存しません。',
   enable: '音声入力を有効にする',
@@ -230,6 +249,9 @@ const KO: Copy = {
   ...EN,
   title: '음성 입력',
   back: '뒤로',
+  allServices: '모든 서비스',
+  moreOptions: '추가 설정(선택)',
+  pickOne: '설정할 서비스를 선택하세요',
   optional: '선택 사항',
   subtitle: '인식은 컴퓨터에서 합니다. 휴대폰은 녹음과 표시만 하고, 오디오는 중계만 하며 저장하지 않습니다.',
   enable: '음성 입력 사용',
@@ -272,6 +294,9 @@ const DE: Copy = {
   ...EN,
   title: 'Spracheingabe',
   back: 'Zurück',
+  allServices: 'Alle Dienste',
+  moreOptions: 'Weitere Optionen',
+  pickOne: 'Wählen Sie einen Dienst zum Konfigurieren',
   optional: 'optional',
   subtitle: 'Die Erkennung läuft auf dem Computer: das Telefon nimmt nur auf und zeigt Text, Audio wird nur weitergeleitet und nie gespeichert.',
   enable: 'Spracheingabe aktivieren',
@@ -312,6 +337,9 @@ const ES: Copy = {
   ...EN,
   title: 'Entrada de voz',
   back: 'Volver',
+  allServices: 'Todos los servicios',
+  moreOptions: 'Más opciones',
+  pickOne: 'Elige uno para configurar',
   optional: 'opcional',
   subtitle: 'El reconocimiento se hace en el ordenador: el teléfono solo graba y muestra texto, el audio solo se transmite y nunca se guarda.',
   enable: 'Activar entrada de voz',
@@ -352,6 +380,9 @@ const FR: Copy = {
   ...EN,
   title: 'Saisie vocale',
   back: 'Retour',
+  allServices: 'Tous les services',
+  moreOptions: 'Plus d’options',
+  pickOne: 'Choisissez un service à configurer',
   optional: 'facultatif',
   subtitle: "La reconnaissance se fait sur l'ordinateur : le téléphone ne fait qu'enregistrer et afficher, l'audio est seulement relayé, jamais stocké.",
   enable: 'Activer la saisie vocale',
@@ -392,6 +423,9 @@ const PT: Copy = {
   ...EN,
   title: 'Entrada de voz',
   back: 'Voltar',
+  allServices: 'Todos os serviços',
+  moreOptions: 'Mais opções',
+  pickOne: 'Escolha um para configurar',
   optional: 'opcional',
   subtitle: 'O reconhecimento é feito no computador: o telefone só grava e mostra texto, o áudio apenas é retransmitido e nunca é guardado.',
   enable: 'Ativar entrada de voz',
@@ -432,6 +466,9 @@ const RU: Copy = {
   ...EN,
   title: 'Голосовой ввод',
   back: 'Назад',
+  allServices: 'Все сервисы',
+  moreOptions: 'Дополнительно',
+  pickOne: 'Выберите сервис для настройки',
   optional: 'необязательно',
   subtitle: 'Распознавание выполняется на компьютере: телефон только записывает и показывает текст, аудио лишь передаётся и никогда не сохраняется.',
   enable: 'Включить голосовой ввод',
@@ -472,6 +509,9 @@ const TR: Copy = {
   ...EN,
   title: 'Sesli giriş',
   back: 'Geri',
+  allServices: 'Tüm hizmetler',
+  moreOptions: 'Daha fazla seçenek',
+  pickOne: 'Yapılandırmak için birini seçin',
   optional: 'isteğe bağlı',
   subtitle: 'Tanıma bilgisayarda yapılır: telefon yalnızca kaydeder ve metni gösterir, ses yalnızca aktarılır, asla saklanmaz.',
   enable: 'Sesli girişi etkinleştir',

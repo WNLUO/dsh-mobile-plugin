@@ -1,3 +1,4 @@
+// 2026-12-10：顶栏的日夜切换按钮撤掉，主题跟随 DSH。
 // 2026-12-07：回环被宿主 403 拒绝时单独说「电脑端没允许浏览器访问」，不再显示端口被抢占。
 // 2026-11-28：宿主状态里的错误文案不再原样塞进提示，外文界面收成通用失败。
 // 2026-11-27：修引导页第三页「下一步」误留在第三页（setStep(3)），小白走到配网络就再也到不了扫码页；改为进第四页。
@@ -46,7 +47,6 @@ import { useEffect, useRef, useState } from 'react'
 import { LanguageMenu } from './components/LanguageMenu.tsx'
 import { PanelWindowActions } from './components/PanelWindowActions.tsx'
 import { PortConflictDialog, portConflictReason } from './components/PortConflictDialog.tsx'
-import { ConsoleThemeToggle } from './components/ThemeToggle.tsx'
 import { connectionFeedbackFacts } from './lib/feedback-diagnostics.ts'
 import { DownloadChannelsGrid } from './components/DownloadAppButton.tsx'
 import { FirewallDialog } from './components/FirewallDialog.tsx'
@@ -581,7 +581,6 @@ export function Onboarding({ onDone }: Props) {
     <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 pt-6 pb-24">
       <div className="flex w-full max-w-4xl flex-wrap items-center justify-end gap-1">
         <LanguageMenu />
-        <ConsoleThemeToggle />
         <PanelWindowActions />
       </div>
       {fatal ? (

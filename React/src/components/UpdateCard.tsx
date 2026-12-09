@@ -303,7 +303,7 @@ export function UpdateCard({ version, busy, onRestartSidecar, onIssues, actionsS
   return (
     <Card frame="solid">
       <CardHeader className="px-4 py-3">
-        <CardTitle className="flex items-center gap-2 text-base lg:text-lg">
+        <CardTitle className="flex items-center gap-2 text-title-md lg:text-headline-md">
           <span>{t('panel.update.title')}</span>
           <Badge variant="soft" size="sm">{version || t('panel.update.unknownVersion')}</Badge>
         </CardTitle>

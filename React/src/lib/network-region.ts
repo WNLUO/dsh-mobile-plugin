@@ -1,3 +1,4 @@
+// 2026-12-10：语音输入并进控制台标签页，不再是独立 hash 页。
 // 2026-11-30：ZeroNews 走引导页与面板原地一键接入，旧的国内列表页与服务商配置页撤掉。
 // 2026-11-28：地区默认口径合成一处——按界面语言，读不到语言才按时区兜底。
 // 2026-11-27：国内服务商只留 ZeroNews，节点小宝与 FRP 的入口收掉（宿主能力保留）。
@@ -35,12 +36,12 @@ export function defaultRegionOf(language: string, timeZone?: string): NetworkReg
 export type NetworkProvider = 'zeronews' | 'cloudflare'
 
 /**
- * 面板当前停在哪一页。
+ * 面板当前停在哪一页：主页（标签栏那一层）或某个线路子页。
  *
- * `voice` 是「语音输入」这一页：它不属于网络配置那一组（`isNetworkPage` 只用于网络那几页的
- * 判断，这一页自己按不在这条线上处理），但一样靠地址栏 hash 记住，刷新与前进后退都留在原页。
+ * 语音输入 2026-12-10 起并进主页的第五个标签（`ConsoleTab` 的 `voice`），不再是一条 hash 页；
+ * 老书签带 `#voice` 进来认不出，回主页默认的控制台标签。
  */
-export type NetworkPage = 'home' | 'global' | ProviderPage | 'voice'
+export type NetworkPage = 'home' | 'global' | ProviderPage
 
 /** 服务商页的页面标识（地区/服务商）。ZeroNews 已改成原地接入，不再有配置子页。 */
 export type ProviderPage = 'global/cloudflare'
@@ -55,7 +56,6 @@ export const PROVIDERS: Record<NetworkProvider, { region: NetworkRegion }> = {
 const PAGE_PATHS: Record<Exclude<NetworkPage, 'home'>, string> = {
   global: 'network/global',
   'global/cloudflare': 'network/global/cloudflare',
-  voice: 'voice',
 }
 
 const PATH_PAGES = new Map(Object.entries(PAGE_PATHS).map(([page, path]) => [path, page as NetworkPage]))
@@ -72,9 +72,9 @@ export function hashOfPage(page: NetworkPage): string {
   return page === 'home' ? '' : PAGE_PATHS[page]
 }
 
-/** 这一页是不是网络配置那一组（主配置页、地区页、服务商页都算）。 */
+/** 这一页是不是网络配置那一组（地区页、服务商页都算）。 */
 export function isNetworkPage(page: NetworkPage): boolean {
-  return page !== 'home' && page !== 'voice'
+  return page !== 'home'
 }
 
 /** 服务商页 → 它所属的地区页（「返回」回这一层，不是直接回主配置页）。 */

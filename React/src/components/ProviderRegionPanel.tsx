@@ -1,3 +1,4 @@
+// 2026-12-10：拆掉卡片外框（用户要求去掉弧形容器），内容直接铺在页面上。
 // 2026-12-07：重置本机设置任何状态都留着——客户端坏了 / 云端删了客户端时登录可能走不通，它是兜底。
 // 2026-11-30：首页「登录」改成胶囊按钮，原地走一键接入，安装 / 等待确认 / 连接三个阶段都写在按钮里。
 // 2026-11-30：国际（Cloudflare）面板补「我的账号」入口，点进命名隧道配置页（此前首页无入口可达）。
@@ -26,7 +27,6 @@
  */
 import { Badge } from '@appica/ui-react/badge'
 import { Button } from '@appica/ui-react/button'
-import { Card } from '@appica/ui-react/card'
 import { Spinner } from '@appica/ui-react/spinner'
 import { useEffect, useState, type ReactNode } from 'react'
 
@@ -103,8 +103,8 @@ function readZnCache(): ZeroNewsAccount | null {
 function InlineFact({ label, children, mono }: { label: string; children: ReactNode; mono?: boolean }) {
   return (
     <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-      <span className="shrink-0 text-xs text-foreground-muted">{label}</span>
-      <span className={cn('min-w-0 break-all text-xs text-foreground-strong', mono && 'font-mono')}>{children}</span>
+      <span className="shrink-0 text-body-sm text-foreground-muted">{label}</span>
+      <span className={cn('min-w-0 break-all text-body-sm text-foreground-strong', mono && 'font-mono')}>{children}</span>
     </span>
   )
 }
@@ -122,12 +122,12 @@ function ProviderHeading({ icon, name, subtitle, statusText, tone }: {
       <div className="flex min-w-0 items-center gap-2">
         <span className="flex size-7 shrink-0 items-center justify-center">{icon}</span>
         <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-sm text-foreground-strong">{name}</span>
+          <span className="text-body-md text-foreground-strong">{name}</span>
           {subtitle ? <div className="flex min-w-0 flex-wrap items-center gap-1.5">{subtitle}</div> : null}
         </span>
       </div>
       {statusText ? (
-        <span className={cn('inline-flex shrink-0 items-center gap-1.5 text-xs', toneText[tone ?? 'off'])}>
+        <span className={cn('inline-flex shrink-0 items-center gap-1.5 text-body-sm', toneText[tone ?? 'off'])}>
           <span className={cn('size-1.5 rounded-full', tone === 'ok' ? 'bg-success' : 'bg-foreground-muted')} />
           {statusText}
         </span>
@@ -144,9 +144,9 @@ function TierFacts({ facts }: { facts: TierFact[] }) {
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-1">
       {facts.map((fact) => (
-        <span key={fact.label} className="text-xs text-foreground-muted">
+        <span key={fact.label} className="text-body-sm text-foreground-muted">
           {fact.label}{' '}
-          <span className={cn('text-foreground-strong', fact.strong ? 'font-semibold' : 'font-medium')}>{fact.value}</span>
+          <span className={cn('text-foreground-strong', fact.strong ? 'font-medium' : 'font-medium')}>{fact.value}</span>
         </span>
       ))}
     </div>
@@ -158,7 +158,7 @@ function PlanCompare({ current }: { current: PlanTier | null }) {
   const ordered = current ? [current, ...ZN_TIERS.filter((tier) => tier !== current)] : ZN_TIERS
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-xs font-medium text-foreground-strong">{t('panel.providerRegion.plansTitle')}</span>
+      <span className="text-body-sm font-medium text-foreground-strong">{t('panel.providerRegion.plansTitle')}</span>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {ordered.map((tier) => {
           const quota = ZN_QUOTAS[tier]
@@ -170,17 +170,17 @@ function PlanCompare({ current }: { current: PlanTier | null }) {
             <div
               key={tier}
               className={cn(
-                'flex flex-col gap-2 rounded-md border p-3',
-                active ? 'border-primary bg-primary-subtle' : 'border-border-muted bg-background-muted',
+                'flex flex-col gap-2 border-t border-border-muted pt-4',
+                active ? 'text-foreground-strong' : '',
               )}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-foreground-strong">
+                <span className="text-body-md font-medium text-foreground-strong">
                   {t(`panel.providerRegion.tier.${tier}`)}
-                  <span className="ms-1.5 text-xs font-normal text-foreground-muted">{price}</span>
+                  <span className="ms-1.5 text-body-sm font-normal text-foreground-muted">{price}</span>
                 </span>
                 {active ? (
-                  <span className="shrink-0 rounded-full border border-primary bg-primary px-2.5 py-0.5 text-xs text-primary-foreground">
+                  <span className="shrink-0 rounded-full border border-primary bg-primary px-2.5 py-0.5 text-body-sm text-primary-foreground">
                     {t('panel.providerRegion.planInUse')}
                   </span>
                 ) : (
@@ -188,7 +188,7 @@ function PlanCompare({ current }: { current: PlanTier | null }) {
                     href={ZN_SUBSCRIBE_URL}
                     target="_blank"
                     rel="noreferrer"
-                    className="shrink-0 rounded-full border border-border-muted bg-background px-2.5 py-0.5 text-xs text-foreground-strong transition-colors hover:bg-background-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    className="shrink-0 rounded-full border border-border-muted bg-background px-2.5 py-0.5 text-body-sm text-foreground-strong transition-colors motion-state hover:bg-background-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                   >
                     {t('panel.providerRegion.planAction')}
                   </a>
@@ -212,7 +212,7 @@ function PlanCompare({ current }: { current: PlanTier | null }) {
           )
         })}
       </div>
-      <p className="text-xs leading-5 text-foreground-muted">{t('panel.providerRegion.planHint')}</p>
+      <p className="text-body-sm leading-5 text-foreground-muted">{t('panel.providerRegion.planHint')}</p>
     </div>
   )
 }
@@ -383,7 +383,7 @@ function ChinaProviderPanel({ status, onChanged }: {
   }
 
   return (
-    <Card frame="solid">
+    <div>
       <div className="flex flex-col gap-3 p-4">
         <ProviderHeading
           icon={<ZeroNewsIcon />}
@@ -391,7 +391,7 @@ function ChinaProviderPanel({ status, onChanged }: {
           subtitle={(
             <>
               {plan ? <Badge variant="soft" size="sm">{plan}</Badge> : null}
-              {identity ? <span className="truncate text-xs text-foreground-muted">{identity}</span> : null}
+              {identity ? <span className="truncate text-body-sm text-foreground-muted">{identity}</span> : null}
             </>
           )}
           statusText={statusText}
@@ -399,7 +399,7 @@ function ChinaProviderPanel({ status, onChanged }: {
         />
 
         {/* 公网地址 / 单隧道带宽 / 认证设备三项同一行，每项标题左、值在右；窄屏自然换行。 */}
-        <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 rounded-md border border-border-muted bg-background-muted px-3 py-2">
+        <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 py-1">
           {address ? <InlineFact label={t('panel.providerRegion.address')} mono>{address}</InlineFact> : null}
           <InlineFact label={t('panel.providerRegion.bandwidth')}>
             {quota ? t('panel.providerRegion.bandwidthValue', { bw: quota.bandwidthMbps }) : '—'}
@@ -418,7 +418,7 @@ function ChinaProviderPanel({ status, onChanged }: {
 
         <PlanCompare current={tier} />
 
-        {note ? <p className="text-xs leading-5 text-foreground-muted">{note}</p> : null}
+        {note ? <p className="text-body-sm leading-5 text-foreground-muted">{note}</p> : null}
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-muted pt-3">
           {connected ? (
@@ -443,7 +443,7 @@ function ChinaProviderPanel({ status, onChanged }: {
           </Button>
         </div>
       </div>
-    </Card>
+    </div>
   )
 }
 
@@ -452,12 +452,12 @@ function GlobalProviderPanel({ status, onOpenProvider }: {
   onOpenProvider?: (provider: NetworkProvider) => void
 }) {
   return (
-    <Card frame="solid">
+    <div>
       <div className="flex flex-col gap-3 p-4">
         <ProviderHeading
           icon={<CloudflareIcon />}
           name={t('panel.provider.cloudflare')}
-          subtitle={<span className="text-xs text-foreground-muted">{t('panel.providerRegion.globalHint')}</span>}
+          subtitle={<span className="text-body-sm text-foreground-muted">{t('panel.providerRegion.globalHint')}</span>}
         />
         <CloudflarePanel status={status} />
         {/* 匿名开关只占这一格；自己账号（命名隧道）在 Cloudflare 独立配置页，这里给入口过去。 */}
@@ -467,7 +467,7 @@ function GlobalProviderPanel({ status, onOpenProvider }: {
           </Button>
         </div>
       </div>
-    </Card>
+    </div>
   )
 }
 
