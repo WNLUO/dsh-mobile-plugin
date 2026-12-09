@@ -1,3 +1,4 @@
+// 2026-12-09 修正：下载调用换行后，1ms 变异改掐声明处的 idleMs，别再匹配已不存在的参数片段。
 // 2026-11-26 需求变更：公用中转面板与内置清单已退役，相关 mock 和探测守卫撤掉，自建中转检测保留。
 // T14：用真实监听端口驱动配置与组件回调，覆盖取消、探测、地址状态及对应变异。
 'use strict';
@@ -421,7 +422,8 @@ test('变异：首源只拿均分预算会被完整时限契约拒绝', async ()
 });
 test('变异：把首源时限掐成 1ms 会被完整时限契约拒绝', async () => {
   await assert.rejects(provisionContract('body', (source) => source.replace(
-    'idleMs, hardMs, partialBytes,', 'idleMs: 1, hardMs, partialBytes,')), assert.AssertionError);
+    'const idleMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : DOWNLOAD_TIMEOUT_MS;',
+    'const idleMs = 1;')), assert.AssertionError);
 });
 
 // 2026-11-27：FRP 导入「点保存没反应」的回归——成功要有可见反馈，晚到的读回不能盖掉粘贴。
