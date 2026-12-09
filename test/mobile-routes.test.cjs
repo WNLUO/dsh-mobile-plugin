@@ -1,4 +1,5 @@
 'use strict';
+// 2026-12-10：/__lan_pair 是 web 口配对别名，纳入 PUBLIC_ROUTES 钉住它的匿名豁免。
 // 公开 health 仅含服务、API 代号与目标实例身份，不公开精确插件版本。
 // 电脑绑定是独立加密身份入口，移动路由表同步声明但不授予手机网页权限。
 
@@ -94,6 +95,9 @@ const PUBLIC_ROUTES = new Map([
   // 配对本身就在「还没有 token」的时刻发生，包 guarded 就是死循环。它的凭据是**配对码**
   // 而不是 token：码对得上才签发 token 与设备凭据，连错 5 次锁 60 秒（见 lib/mobile/pairing.js）。
   ['/pair', '配对：手机用配对码换 token 与设备凭据，此刻还没有 token 可验。凭据是配对码本身，附带失败限流；归宿主应答，中转只按实例标识转发'],
+  // 旧入口不在 API_BASE 下，也不是 App 的 PATH 成员：手机对非中转地址（手填公网直连指向 web 口）
+  // 固定打它，与 /api/mobile/v1/pair 同 handler 同凭据，只是宿主静态路由会先拿 GET-only 挡成 405。
+  ['/__lan_pair', '手机对非中转地址配对固定打这个旧入口，与 web 口 /api/mobile/v1/pair 同 handler 同凭据，配对前无 token，必须匿名；否则宿主静态路由 GET-only 挡成 405'],
   ['/remote-computers/pair', '电脑独立配对：仅接受本机显式签发、十分钟一次性随机邀请的加密证明，成功后发独立电脑网页授权，不能使用六位码或手机已有凭据冒领；由 remote-host.test.cjs 验证'],
 ]);
 
@@ -292,11 +296,14 @@ test('心跳不再下发设备权限档（权限档位已移除，所有设备�
 test('公开路由清单本身没腐化', () => {
   const table = readRouteTable();
   for (const [sub, why] of PUBLIC_ROUTES) {
-    assert.ok(table.includes(`'${API_BASE}${sub}'`), `PUBLIC_ROUTES 里的 ${API_BASE}${sub} 插件侧已经没注册了，请删掉这条豁免`);
-    assert.ok(why.length > 40, `PUBLIC_ROUTES 里的 ${API_BASE}${sub} 得写清为什么可以公开`);
+    // 多数条目是 API_BASE 下的子路径；/__lan_pair 是根级旧入口，按原路径核对。
+    const registered = table.includes(`'${sub}'`) || table.includes(`'${API_BASE}${sub}'`);
+    assert.ok(registered, `PUBLIC_ROUTES 里的 ${sub} 插件侧已经没注册了，请删掉这条豁免`);
+    assert.ok(why.length > 40, `PUBLIC_ROUTES 里的 ${sub} 得写清为什么可以公开`);
   }
   // 新需求增加电脑的一次性加密配对；随机邀请本身是认证，不使用手机 token 守卫。
-  assert.equal(PUBLIC_ROUTES.size, 3, '独立电脑配对与手机配对、地址体检共三条入口，各自必须保留认证理由与行为测试');
+  // 2026-12-10：web 口补上手机旧入口 /__lan_pair（根级别名，不在 API_BASE 下），共四条。
+  assert.equal(PUBLIC_ROUTES.size, 4, '地址体检、手机配对、独立电脑配对与 web 口 /__lan_pair 别名共四条入口，各自必须保留认证理由与行为测试');
 });
 /**
  * 报名那条路由必须从 `req.body` 取请求体。
