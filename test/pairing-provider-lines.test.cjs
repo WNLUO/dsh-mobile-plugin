@@ -1,3 +1,4 @@
+// 2026-12-09：补 provision 缺失回归——MQTT 降级跳过，其它线路与整张配对码照常出。
 // 2026-11-27：进码的服务商名字按二维码字节预算截短，完整名字仍在心跳与总控那份里。
 // 配对二维码带上服务商线路：以后加服务商不用再改二维码（与心跳 / 总控同源）。
 // 公用中转正式退役：码里不再塞内置地址，下面关于二维码兜底的旧断言不再成立。
@@ -6,6 +7,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const Module = require('node:module');
 
 const { providerLinesOf } = require('../lib/relay/provider-lines.cjs');
 const { pairingPayload, pairingHasAddress } = require('../lib/relay/pairing-payload.cjs');
@@ -171,4 +173,65 @@ test('空配置不再往码里塞内置地址，也不写回宿主配置', () =>
   assert.equal(own.relayUrl, 'https://own.example');
   assert.equal(own.relayUrls, undefined, '单条自建不写数组');
   assert.equal(own.relayUrls?.[0] ?? own.relayUrl, own.relayUrl, '首项恒等于 relayUrl');
+});
+
+/** 临时让 provision.cjs 加载失败（模拟回滚/裁剪包里没有 lib/mqtt），同步跑完立即还原。 */
+function withoutProvision(fn) {
+  const provisionPath = require.resolve('../lib/mqtt/provision.cjs');
+  const originalLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    let resolved;
+    try { resolved = Module._resolveFilename(request, parent, isMain); } catch { return originalLoad.call(this, request, parent, isMain); }
+    if (resolved === provisionPath) {
+      const error = new Error("Cannot find module '../mqtt/provision.cjs'");
+      error.code = 'MODULE_NOT_FOUND';
+      throw error;
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  try {
+    return fn();
+  } finally {
+    Module._load = originalLoad;
+  }
+}
+
+test('provision 模块缺失：MQTT 那条跳过，其它线路照常返回，整张配对码不炸', () => {
+  const state = baseState({
+    zeroNewsUrl: 'https://zero.example.com',
+    jdxbUrl: 'nb.nblink.cc:15565',
+    frpUrl: 'https://frp.example.com',
+    customRoutes: [{ url: 'host.example:9000', name: '自定义', transport: 'tcp' }],
+    mqttConnected: true,
+    mqttUrl: 'wss://broker-cn.emqx.io:8084/mqtt',
+    mqttLines: [{ url: 'wss://broker-cn.emqx.io:8084/mqtt' }],
+  });
+  withoutProvision(() => {
+    const lines = providerLinesOf(state);
+    assert.deepEqual(lines.map((row) => `${row.transport}:${row.url}`), [
+      'http:https://zero.example.com',
+      'tcp:nb.nblink.cc:15565',
+      'http:https://frp.example.com',
+      'tcp:host.example:9000',
+    ], 'MQTT 整条跳过，已收集的线路一条不少');
+    assert.ok(lines.every((row) => row.transport !== 'mqtt'), '缺失 provision 时不报 MQTT 线路');
+    const { payload } = pairingPayload(state, 18787);
+    assert.deepEqual(payload.routes.map((row) => `${row.transport}:${row.url}`), [
+      'http:https://zero.example.com',
+      'tcp:nb.nblink.cc:15565',
+      'http:https://frp.example.com',
+      'tcp:host.example:9000',
+    ], '出码链路也活着，不再回 400/500 空码');
+  });
+});
+
+test('provision 可用时 MQTT 线路仍按 labelOf 命名', () => {
+  const lines = providerLinesOf({
+    mqttConnected: true,
+    mqttUrl: 'wss://broker-cn.emqx.io:8084/mqtt',
+    mqttLines: [{ url: 'wss://broker.hivemq.com:8884/mqtt' }],
+  });
+  assert.deepEqual(lines, [
+    { url: 'wss://broker.hivemq.com:8884/mqtt', name: 'MQTT HiveMQ', transport: 'mqtt' },
+  ], '成功路径仍用 provision 的 labelOf，命名不变');
 });
