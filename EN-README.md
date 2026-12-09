@@ -131,13 +131,13 @@ Companies or products that want to support the project's long-term maintenance c
 <table>
   <tr>
     <td width="380" align="center">
-      <a href="https://console.modelgo.ai/signup?aff=D498U8RF" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/modelgo-dark.svg"><img src="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/modelgo.svg" width="260" alt="ModelGo"></picture></a>
+      <a href="https://modelgo.ai/?utm_source=dsh-mobile-plugin&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-mobile-plugin&ad_group_id=readme" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/modelgo-dark.svg"><img src="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/modelgo.svg" width="260" alt="ModelGo"></picture></a>
     </td>
     <td>
       <strong>ModelGo × DSH Mobile｜One API key for the latest mainstream models</strong>
       💡&nbsp;One key: Claude, GPT, Gemini, DeepSeek and other current mainstream models through a single enterprise-grade API key.
       🎁&nbsp;New users: sign up for 40% off DeepSeek V4.1 Flash, plus up to $10 extra on your first top-up.
-      🔗&nbsp;Register through our <a href="https://console.modelgo.ai/signup?aff=D498U8RF" target="_blank" rel="noopener noreferrer">dedicated link</a> to support ongoing maintenance.
+      🔗&nbsp;Register through our <a href="https://modelgo.ai/?utm_source=dsh-mobile-plugin&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-mobile-plugin&ad_group_id=readme" target="_blank" rel="noopener noreferrer">dedicated link</a> to support ongoing maintenance.
     </td>
   </tr>
   <tr>

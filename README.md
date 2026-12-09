@@ -137,13 +137,13 @@ DeepSeek Harness 跑在电脑上，但我不是一直坐在电脑前。出门、
 <table>
   <tr>
     <td width="380" align="center">
-      <a href="https://console.modelgo.ai/signup?aff=D498U8RF" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/modelgo-dark.svg"><img src="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/modelgo.svg" width="260" alt="ModelGo"></picture></a>
+      <a href="https://modelgo.ai/?utm_source=dsh-mobile-plugin&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-mobile-plugin&ad_group_id=readme" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/modelgo-dark.svg"><img src="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/modelgo.svg" width="260" alt="ModelGo"></picture></a>
     </td>
     <td>
       <strong>ModelGo × DSH Mobile｜企业级 AI 模型 API，一个 Key 接主流模型</strong>
       💡&nbsp;一个 Key：Claude、GPT、Gemini、DeepSeek 等最新主流模型统一接入，随时切换。
       🎁&nbsp;新用户福利：注册即享 6 折 DeepSeek V4.1 Flash，首充赠最高 $10。
-      🔗&nbsp;走 <a href="https://console.modelgo.ai/signup?aff=D498U8RF" target="_blank" rel="noopener noreferrer">专属链接</a> 注册，即支持本项目持续维护。
+      🔗&nbsp;走 <a href="https://modelgo.ai/?utm_source=dsh-mobile-plugin&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-mobile-plugin&ad_group_id=readme" target="_blank" rel="noopener noreferrer">专属链接</a> 注册，即支持本项目持续维护。
     </td>
   </tr>
   <tr>
