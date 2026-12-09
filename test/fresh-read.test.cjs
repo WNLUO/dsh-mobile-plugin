@@ -260,8 +260,10 @@ test('lan-proxy 与宿主 handler 都接了 fresh 标记', () => {
   // 同一批会话的另一个子集，与默认视图共用缓存会串味，所以两个绕行判定收在一个
   // bypassCache 上；下面两条「fresh 读必须跳过」的语义不变。
   assert.match(sessions, /const bypassCache = wantFresh \|\| archivedOnly;/, 'fresh 读（与只看已归档）必须跳过 10s 缓存的判定入口');
-  assert.match(sessions, /if \(!bypassCache && cache\.value && now - cache\.updatedAt < SESSION_LIST_CACHE_MS\)/, 'fresh 读必须跳过 10s 缓存');
-  assert.match(sessions, /if \(!bypassCache && cache\.promise\)/, 'fresh 读必须跳过在途构建');
+  // 快照失效时同样不许拿 10s 缓存顶：那份内容和快照一样旧，会把「立即重建」拖成再旧 10 秒。
+  assert.match(sessions, /const skipCache = bypassCache \|\| \(snapshotEligible && !snapshot\.valid\);/, 'fresh 读与失效快照都必须跳过 10s 缓存');
+  assert.match(sessions, /if \(!skipCache && cache\.value && now - cache\.updatedAt < SESSION_LIST_CACHE_MS\)/, 'fresh 读必须跳过 10s 缓存');
+  assert.match(sessions, /if \(!skipCache && cache\.promise\)/, 'fresh 读必须跳过在途构建');
 });
 
 test('协议 v2 的读不许走镜像快照捷径（那条路不封信封、也不验信封）', () => {

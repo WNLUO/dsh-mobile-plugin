@@ -363,10 +363,12 @@ function mutatedSessions(before, after) {
   return mod.exports;
 }
 
-test('变异：旧构建仍登记条件刷新基准，会被同一桌面新建断言拒绝', async () => {
+// 需求改为「快照优先」之后，条件刷新的旧基准不再只靠 rememberListBuild 挡：失效的构建
+// 若把快照登记成有效，下一次请求同样会拿到变更前的清单。变异改钉这条新路径，断言不放宽。
+test('变异：旧构建把变更前清单写回快照，会被同一桌面新建断言拒绝', async () => {
   const broken = mutatedSessions(
-    '      if (!archivedOnly) rememberListBuild(cache, response.body, generation);',
-    '    }\n    if (response.status === 200) rememberListBuild(cache, response.body, completionGenerationOf(ctx, deviceKey));\n    if (false) {',
+    'if (response.status === 200 && completionGenerationOf(ctx, deviceKey) === generation\n      && (cache.droppedAt || 0) === epoch) {',
+    'if (response.status === 200) {',
   );
   await assert.rejects(lateConditionalReadContract(broken.handleSessions), { code: 'ERR_ASSERTION' });
 });
@@ -499,15 +501,16 @@ test('变异：底层宿主 RPC 跨失效代次合流，会被同一新会话断
   await assert.rejects(underlyingRpcContract(mod.exports.handleSessions), { code: 'ERR_ASSERTION' });
 });
 
-async function detachedConstructionContract(drop = dropSessionListCache) {
+async function detachedConstructionContract(drop = dropSessionListCache, handler = handleSessions) {
   const ctx = makeCtx();
   let release;
   const old = new Promise((resolve) => { release = resolve; });
   const state = sessionListResponseState(ctx);
-  state.promise = old;
   const generation = completionGenerationOf(ctx, 'legacy');
   drop(ctx);
-  const pending = readSessions(ctx);
+  // 变更信号之后紧跟着又有一条构建在飞：快照已失效，新的请求不能再搭上它。
+  state.promise = old;
+  const pending = readSessions(ctx, undefined, undefined, handler);
   let response;
   pending.then((value) => { response = value; });
   try {
@@ -522,23 +525,11 @@ async function detachedConstructionContract(drop = dropSessionListCache) {
 
 test('清单信号断开旧构建合流，后来的读取直接重建', () => detachedConstructionContract());
 
-test('变异：清单信号只清结果不清在途合流，会被后续读取断言拒绝', async () => {
-  const file = path.join(__dirname, '../lib/mobile/session-cache.js');
-  const source = fs.readFileSync(file, 'utf8');
-  const before = "    state.promise = null;\n    state.lastRevision = '';\n    state.droppedAt =";
-  assert.equal(source.split(before).length, 2);
-  const mod = new Module(file, module);
-  mod.filename = file; mod.paths = Module._nodeModulePaths(path.dirname(file));
-  mod._compile(source.replace(before, "    state.lastRevision = '';\n    state.droppedAt ="), file);
-  // 独立加载的WeakMap仍要喂同一份真实状态入口。
-  const drop = (ctx) => {
-    const actual = sessionListResponseState(ctx);
-    const isolated = mod.exports.sessionListResponseState(ctx);
-    Object.assign(isolated, actual);
-    mod.exports.dropSessionListCache(ctx);
-    Object.assign(actual, isolated);
-  };
-  await assert.rejects(detachedConstructionContract(drop), { code: 'ERR_ASSERTION' });
+// 原来变异的是「drop 只清结果不清在途合流」。快照优先之后，失效的请求根本不该看缓存，
+// 这条不变量由 `!skipCache` 守住；变异改钉它，契约与断言不变。
+test('变异：快照失效后仍搭在飞构建，会被后续读取断言拒绝', async () => {
+  const broken = mutatedSessions('if (!skipCache && cache.promise) {', 'if (cache.promise) {');
+  await assert.rejects(detachedConstructionContract(dropSessionListCache, broken.handleSessions), { code: 'ERR_ASSERTION' });
 });
 
 test('变异：补齐不通知或重复通知，均被同一预览断言拒绝', async () => {

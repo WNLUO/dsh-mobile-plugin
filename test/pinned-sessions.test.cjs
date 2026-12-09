@@ -181,9 +181,11 @@ test('宿主拒绝（例如给已归档会话置顶）时原样透传错误码',
 test('源码契约：三条路由已注册，且列表侧读的是置顶集合', () => {
   const routesSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'routes', 'mobile-api.js'), 'utf8');
   const sessionsSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'mobile', 'sessions.js'), 'utf8');
+  // 行组装搬到 session-list-rows.js 之后，「列表侧读置顶集合」仍然只认同一个判据。
+  const rowsSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'mobile', 'session-list-rows.js'), 'utf8');
   assert.match(routesSrc, /workspace\/pin-session', workspaces\.handlePinSession/);
   assert.match(routesSrc, /workspace\/unpin-session', workspaces\.handleUnpinSession/);
   assert.match(routesSrc, /workspace\/unarchive-session', workspaces\.handleUnarchiveSession/);
   assert.match(sessionsSrc, /workspaceSessionFlags\(ctx\)/);
-  assert.match(sessionsSrc, /pinnedSessionIds/);
+  assert.match(rowsSrc, /pinned\.has\(/);
 });

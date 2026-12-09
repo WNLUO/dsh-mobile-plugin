@@ -202,7 +202,10 @@ test('清单变更信号只有一个出口，且必须同时丢掉本地列表�
   assert.notEqual(start, -1, '缺少 announceSessionsRevision')
   const body = SOURCE.slice(start, SOURCE.indexOf('\n  };', start))
   assert.ok(body.includes('listSignal.bump(revision)'), '缺少信号广播')
-  assert.ok(body.includes('dropSessionListCache(ctx)'), '广播前必须丢掉 /sessions 那层 10s 缓存')
+  // 快照优先之后，drop 还要带上这次的新 revision：快照已经被摘要帧推到同一 revision 时
+  // 不该再逼一次全量；对不上才失效（见 session-cache.js 的 dropSessionListCache）。
+  assert.ok(body.includes('dropSessionListCache(ctx, undefined, revision)'),
+    '广播前必须丢掉 /sessions 那层 10s 缓存，并把新 revision 交给快照判断')
   assert.ok(
     !body.includes('invalidateSessionList('),
     '必须用 drop 而不是 invalidate：后者抬 completion generation，会让 completed/红点永远不亮',

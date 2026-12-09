@@ -166,11 +166,13 @@ test('接线：列表路由与导出都在（少一个 App 就只会拿到 404�
   const root = path.join(__dirname, '..');
   const index = readWiring();
   const sessions = fs.readFileSync(path.join(root, 'lib', 'mobile', 'sessions.js'), 'utf8');
+  // 行组装搬到 session-list-rows.js 之后，「列表带定档预设」的判据跟着那一份实现走。
+  const rows = fs.readFileSync(path.join(root, 'lib', 'mobile', 'session-list-rows.js'), 'utf8');
   assert.ok(index.includes("route('/api/mobile/v1/agent-presets', sessions.handleAgentPresets)"), '缺列表路由');
   // 断言真实导出面，而不是导出表里某两行挨不挨着——那只是文件布局，一改就红而行为没变。
   assert.equal(typeof require('../lib/mobile/sessions.js').handleAgentPresets, 'function', 'handler 未导出');
   // 会话列表要带上定档预设，App 才有「当前是哪一档」可显示。
-  assert.ok(sessions.includes('...(typeof s.agentPreset === \'string\' && s.agentPreset ? { agentPreset: s.agentPreset } : {}),'), '会话列表未带 agentPreset');
+  assert.ok(rows.includes('...(typeof s.agentPreset === \'string\' && s.agentPreset ? { agentPreset: s.agentPreset } : {}),'), '会话列表未带 agentPreset');
 });
 
 test('死路由：换档入口下线后不再挂 select-agent-preset', () => {
