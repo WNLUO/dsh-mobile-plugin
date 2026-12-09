@@ -297,6 +297,27 @@ test('轮转窗口到点后仍然要跑一轮：pushedAt 不能被节流弄哑',
   });
 });
 
+test('冷轮转转完一圈后，内容没变的会话不再整份重读', async () => {
+  await withPusher(async ({ h, calls, pushed }) => {
+    // 轮转一圈的时间（197 条约 16 分钟）远大于镜像缓存的 2 分钟 TTL，按期限判鲜等于每圈
+    // 把整个会话库重新整份解压一遍 —— 宿主每次 history 都是整份日志解压 + 逐行 parse。
+    // 冷会话的改动一定抬摘要的 updatedAt，指纹一致就不该再去宿主要数据。
+    const realNow = Date.now;
+    let offset = 0;
+    Date.now = () => realNow() + offset;
+    try {
+      offset = 0;
+      for (let i = 0; i < 3; i += 1) { h.tick(); await flush(); offset += 60000; }
+      const settled = { rebuilds: rebuilds(calls), projections: projections(calls), pushes: pushed.length };
+      assert.ok(settled.rebuilds > 0, '冷会话的正文总得真读过一次');
+      for (let i = 0; i < 3; i += 1) { h.tick(); await flush(); offset += 60000; }
+      assert.equal(rebuilds(calls), settled.rebuilds, '轮转绕回来又整份重读了没变的会话');
+      assert.equal(projections(calls), settled.projections, '正文没变还去问统计投影，宿主要为它整份解压一次日志');
+      assert.ok(pushed.length > settled.pushes, '没变的会话也要照推一帧，pushedAt 不能冻结');
+    } finally { Date.now = realNow; }
+  });
+});
+
 function gate() {
   let release;
   const pending = new Promise(resolve => { release = resolve; });
