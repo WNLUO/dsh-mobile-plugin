@@ -1,15 +1,17 @@
-// 摘要帧喂出的快照必须与同一批输入走全量重建逐字段一致；对不上时老老实实退回全量。
+// 摘要帧喂出的快照必须与同一批输入走全量重建逐字段一致；字段不够补行时老老实实退回全量。
 'use strict';
 
 /**
  * 会话清单增量快照的守卫。
  *
- * 两件事必须同时成立：
+ * 三件事必须同时成立：
  *  1. 一串 `session/summary` 帧改过的快照，组装出的 items / revision 与「宿主已经变成
  *     同一批摘要之后重新全量重建」完全一致。这条钉的是「增量没有漏字段」——两份实现
  *     各写一遍行组装时最容易出现的就是标题、cwd、running 慢慢分叉。
- *  2. 快照里没有的 sessionId 一到，快照必须失效，下一次 /sessions 必须再问宿主一次。
- *     宁可多一次 0.85 秒的全量，也不许猜「它大概长什么样」。
+ *  2. 摘要帧带来快照里没有的 sessionId（桌面刚建的新会话）时，字段齐全就只补那一行，
+ *     宿主调用不增加；字段明显不全才整份失效，下一次 /sessions 再问宿主一次。
+ *  3. 写操作（已读回执 / 改名 / 归档……）只让**下一发**读回源一次，第二发重新命中快照；
+ *     删除 / 归档这种改变行集合的帧仍然整份失效。
  *
  * 测试直接驱动 `handleSessions` 与 `handleDeviceStream`，不转写实现。
  */
@@ -17,7 +19,7 @@
 const { EventEmitter } = require('node:events');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { handleSessions, buildSessionsResponse } = require('../lib/mobile/sessions.js');
+const { handleSessions, buildSessionsResponse, invalidateSessionList } = require('../lib/mobile/sessions.js');
 const { handleDeviceStream } = require('../lib/mobile/events.js');
 const { applySessionListEvent } = require('../lib/mobile/session-list-snapshot.js');
 const { sessionListSnapshotOf } = require('../lib/mobile/session-cache.js');
@@ -73,10 +75,10 @@ function makeCtx(items) {
   return ctx;
 }
 
-function makeReq(url = '') {
+function makeReq(url = '', deviceKey = 'dev-a') {
   const req = new EventEmitter();
   req.url = url;
-  req.headers = { 'x-dsh-device': 'dev-a' };
+  req.headers = { 'x-dsh-device': deviceKey };
   return req;
 }
 
@@ -98,9 +100,9 @@ function makeRes() {
   return res;
 }
 
-async function readSessions(ctx, url = '') {
+async function readSessions(ctx, url = '', deviceKey = 'dev-a') {
   const res = makeRes();
-  await handleSessions(ctx, makeReq(url), res);
+  await handleSessions(ctx, makeReq(url, deviceKey), res);
   assert.equal(res.status, 200);
   return res.body;
 }
@@ -151,37 +153,116 @@ test('摘要帧维护出的快照与全量重建逐字段一致，且命中快�
   assert.equal(first.items.length, 2);
 });
 
-test('快照里没有的 sessionId（桌面刚建的新会话）让快照失效，下一次请求退回全量', async () => {
+test('摘要帧带来快照里没有的 sessionId 时只补那一行，宿主调用不增加', async () => {
   const ctx = makeCtx([mkSession('s-1', '旧标题', '/ws/a', 1000)]);
   await readSessions(ctx);
   assert.equal(ctx.state.listCalls, 1);
 
+  // 宿主推来一条新会话的完整摘要（桌面刚建出来的那一种）：字段与列表项同形。
   applySessionListEvent(ctx, {
     type: 'session/summary',
     sessionId: 's-new',
-    summary: { sessionId: 's-new', updatedAt: 4000, projections: { values: { title: '桌面上刚建的' } } },
+    summary: {
+      sessionId: 's-new', cwd: '/ws/a', updatedAt: 4000, running: false, blank: true,
+      projections: { values: { title: '桌面上刚建的' } },
+    },
   });
-  assert.equal(sessionListSnapshotOf(ctx, 'dev-a').valid, false, '未知 sessionId 必须让快照失效');
+  assert.ok(sessionListSnapshotOf(ctx, 'dev-a').valid, '字段齐全的新会话不该让整份快照失效');
+
+  const listCallsBefore = ctx.state.listCalls;
+  const response = await readSessions(ctx);
+  assert.equal(ctx.state.listCalls, listCallsBefore, '补一行不许再问宿主 sessions.list');
+  assert.deepEqual(response.items.map((item) => item.sessionId), ['s-new', 's-1'],
+    '补进来的行按 updatedAt 参与排序，与全量重建同序');
+
+  // 宿主此刻的权威清单：同一批摘要已经落地。
+  ctx.state.items = [
+    mkSession('s-new', '桌面上刚建的', '/ws/a', 4000, { blank: true }),
+    mkSession('s-1', '旧标题', '/ws/a', 1000),
+  ];
+  const full = await buildSessionsResponse(ctx, 'dev-a');
+  assert.deepEqual(response.items, full.body.items, '补出来的行必须与全量重建逐字段一致');
+  assert.equal(response.revision, full.body.revision);
+});
+
+test('新 sessionId 的摘要帧缺必需字段时退回全量，不猜一行', async () => {
+  const ctx = makeCtx([mkSession('s-1', '旧标题', '/ws/a', 1000)]);
+  await readSessions(ctx);
+  assert.equal(ctx.state.listCalls, 1);
+
+  // 只有 sessionId + 标题：这是一条改名 / 局部补丁，补出来的行缺 updatedAt 与 cwd，形状对不上。
+  applySessionListEvent(ctx, {
+    type: 'session/summary',
+    sessionId: 's-new',
+    summary: { sessionId: 's-new', projections: { values: { title: '只有标题' } } },
+  });
+  assert.equal(sessionListSnapshotOf(ctx, 'dev-a').valid, false, '字段不全的新会话必须让快照失效');
 
   ctx.state.items = [
     mkSession('s-1', '旧标题', '/ws/a', 1000),
-    mkSession('s-new', '桌面上刚建的', '/ws/a', 4000),
+    mkSession('s-new', '只有标题', '/ws/a', 4000),
   ];
   const response = await readSessions(ctx);
   assert.equal(ctx.state.listCalls, 2, '快照失效后必须重新全量枚举一次');
   assert.deepEqual(response.items.map((item) => item.sessionId), ['s-1', 's-new']);
-  assert.ok(sessionListSnapshotOf(ctx, 'dev-a').valid, '重建成功后快照应重新有效');
 });
 
-test('帧说某条会话被归档时也退回全量，不在快照里硬删一行', async () => {
+test('写操作只让下一发读回源，第二发重新命中快照', async () => {
   const ctx = makeCtx([mkSession('s-1', '旧标题', '/ws/a', 1000)]);
-  await readSessions(ctx);
-  applySessionListEvent(ctx, {
-    type: 'session/summary',
-    sessionId: 's-1',
-    summary: { sessionId: 's-1', archived: true },
-  });
-  assert.equal(sessionListSnapshotOf(ctx, 'dev-a').valid, false);
+  const before = await readSessions(ctx);
+  assert.equal(ctx.state.listCalls, 1);
+
+  // 写操作（已读回执 / 改名 / 置顶……同一条 invalidateSessionList）之后宿主那一份变了。
+  ctx.state.items = [mkSession('s-1', '写后新标题', '/ws/a', 2000)];
+  invalidateSessionList(ctx);
+  assert.ok(sessionListSnapshotOf(ctx, 'dev-a').valid,
+    '写操作不该把整份快照标成失效：那会让之后几秒的每一发读都去全量重建');
+
+  const afterWrite = await readSessions(ctx);
+  assert.equal(ctx.state.listCalls, 2, '写后的第一发读必须回源');
+  assert.equal(afterWrite.items[0].title, '写后新标题', '回源结果要能立刻看到写后的数据');
+  assert.notEqual(afterWrite.revision, before.revision);
+  assert.ok(sessionListSnapshotOf(ctx, 'dev-a').valid, '回源成功后快照应重新有效');
+
+  const listCallsAfterRebuild = ctx.state.listCalls;
+  const hit = await readSessions(ctx);
+  assert.equal(ctx.state.listCalls, listCallsAfterRebuild, '写后第二发读必须重新命中快照');
+  assert.equal(hit.items[0].title, '写后新标题');
+});
+
+test('写操作期间别的设备的读不受影响，继续命中自己的快照', async () => {
+  const ctx = makeCtx([mkSession('s-1', '旧标题', '/ws/a', 1000)]);
+  await readSessions(ctx, '/api/mobile/v1/sessions', 'dev-a');
+  await readSessions(ctx, '/api/mobile/v1/sessions', 'dev-b');
+  assert.equal(ctx.state.listCalls, 2, '两台设备各有一次冷启动全量');
+
+  ctx.state.items = [mkSession('s-1', '写后新标题', '/ws/a', 2000)];
+  invalidateSessionList(ctx, 'dev-a');
+
+  // dev-b 的读没有义务跟着回源：它最多旧这一次写，下一帧摘要 / 下一轮重建会补上。
+  const devB = await readSessions(ctx, '/api/mobile/v1/sessions', 'dev-b');
+  assert.equal(ctx.state.listCalls, 2, '写操作只影响目标设备的那一发读');
+  assert.equal(devB.items[0].title, '旧标题');
+});
+
+test('帧说某条会话被删除 / 归档时整份失效，不在快照里硬删一行', async () => {
+  for (const patch of [{ archived: true }, { deleted: true }, { status: 'archived' }]) {
+    const ctx = makeCtx([mkSession('s-1', '旧标题', '/ws/a', 1000)]);
+    await readSessions(ctx);
+    assert.equal(ctx.state.listCalls, 1);
+    applySessionListEvent(ctx, {
+      type: 'session/summary',
+      sessionId: 's-1',
+      summary: { sessionId: 's-1', ...patch },
+    });
+    assert.equal(sessionListSnapshotOf(ctx, 'dev-a').valid, false,
+      `${JSON.stringify(patch)} 必须让整份快照失效`);
+
+    ctx.state.items = [];
+    const response = await readSessions(ctx);
+    assert.equal(ctx.state.listCalls, 2, '失效后必须重新全量枚举一次');
+    assert.deepEqual(response.items, []);
+  }
 });
 
 test('客户端显式 fresh=1 跳过快照，直接回源重建', async () => {
