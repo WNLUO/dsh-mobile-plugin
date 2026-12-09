@@ -1,4 +1,4 @@
-<!-- Mobile plugin README in English. 2026-12-07: Android download points to one all-language build. 2026-12-07: add the Mozhenzhen partner banner and intro. -->
+<!-- Mobile plugin README in English. 2026-12-09: add the ModelGo partner banner and intro as the first entry. 2026-12-07: Android download points to one all-language build. 2026-12-07: add the Mozhenzhen partner banner and intro. -->
 <h3 align="center">AI-HUB mobile plugin</h3>
 
 <p align="center">
@@ -131,6 +131,17 @@ Companies or products that want to support the project's long-term maintenance c
 <table>
   <tr>
     <td width="380" align="center">
+      <a href="https://console.modelgo.ai/signup?aff=D498U8RF" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/modelgo-dark.svg"><img src="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/modelgo.svg" width="260" alt="ModelGo"></picture></a>
+    </td>
+    <td>
+      <strong>ModelGo × DSH Mobile｜One API key for the latest mainstream models</strong>
+      💡&nbsp;One key: Claude, GPT, Gemini, DeepSeek and other current mainstream models through a single enterprise-grade API key.
+      🎁&nbsp;New users: sign up for 40% off DeepSeek V4.1 Flash, plus up to $10 extra on your first top-up.
+      🔗&nbsp;Register through our <a href="https://console.modelgo.ai/signup?aff=D498U8RF" target="_blank" rel="noopener noreferrer">dedicated link</a> to support ongoing maintenance.
+    </td>
+  </tr>
+  <tr>
+    <td width="380" align="center">
       <a href="https://mozhenzhen.com/go/dsh-mobile-plugin" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/mozhenzhen-en.jpg" width="360" alt="Mozhenzhen — check model authenticity and compare prices before you buy AI"></a>
     </td>
     <td>
@@ -143,7 +154,7 @@ Companies or products that want to support the project's long-term maintenance c
   </tr>
 </table>
 
-This is a promotional partnership, not an endorsement of Mozhenzhen by this project; features are identical for everyone and no capability is unlocked or hidden through the partnership.
+This is a promotional partnership, not an endorsement of ModelGo or Mozhenzhen by this project; features are identical for everyone and no capability is unlocked or hidden through the partnership.
 
 ## Repository map
 

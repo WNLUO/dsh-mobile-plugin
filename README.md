@@ -1,4 +1,4 @@
-<!-- 移动端插件功能、连接设置与开发说明。2026-12-07：安卓下载统一为全语言包。2026-12-07：合作平台加模真真横幅与介绍。2026-12-04：合作方对外名称补上「 AI」。 -->
+<!-- 移动端插件功能、连接设置与开发说明。2026-12-09：合作平台首位加 ModelGo 横幅与介绍。2026-12-07：安卓下载统一为全语言包。2026-12-07：合作平台加模真真横幅与介绍。2026-12-04：合作方对外名称补上「 AI」。 -->
 <h3 align="center">AI-HUB 移动端插件</h3>
 
 ![AI-HUB：手机和平板上的 DeepSeek Harness 会话界面](https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/banner.jpg)
@@ -137,6 +137,17 @@ DeepSeek Harness 跑在电脑上，但我不是一直坐在电脑前。出门、
 <table>
   <tr>
     <td width="380" align="center">
+      <a href="https://console.modelgo.ai/signup?aff=D498U8RF" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/modelgo-dark.svg"><img src="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/modelgo.svg" width="260" alt="ModelGo"></picture></a>
+    </td>
+    <td>
+      <strong>ModelGo × DSH Mobile｜企业级 AI 模型 API，一个 Key 接主流模型</strong>
+      💡&nbsp;一个 Key：Claude、GPT、Gemini、DeepSeek 等最新主流模型统一接入，随时切换。
+      🎁&nbsp;新用户福利：注册即享 6 折 DeepSeek V4.1 Flash，首充赠最高 $10。
+      🔗&nbsp;走 <a href="https://console.modelgo.ai/signup?aff=D498U8RF" target="_blank" rel="noopener noreferrer">专属链接</a> 注册，即支持本项目持续维护。
+    </td>
+  </tr>
+  <tr>
+    <td width="380" align="center">
       <a href="https://www.infistar.cc/register?aff=KXHFFGTF&ref_source=link" target="_blank" rel="noopener noreferrer"><img src="https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/infistar.png" width="163" alt="InfiStar 无限星河 AI"></a>
     </td>
     <td>
@@ -161,7 +172,7 @@ DeepSeek Harness 跑在电脑上，但我不是一直坐在电脑前。出门、
   </tr>
 </table>
 
-这是推广合作关系，不构成项目对 InfiStar 无限星河 AI、模真真的背书；功能对所有人一致，不会因合作解锁或隐藏能力。
+这是推广合作关系，不构成项目对 ModelGo、InfiStar 无限星河 AI、模真真的背书；功能对所有人一致，不会因合作解锁或隐藏能力。
 
 ## 仓库地图
 
