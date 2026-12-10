@@ -1,3 +1,4 @@
+// 2026-12-10：触发件的图标由心形换成红包。
 // 2026-12-03：撤掉群码入口，这一排只剩 Star 与赞助两颗。
 // 2026-12-02：弹窗内容区限高可滚，展开虚拟币后底部地址不再被裁掉。
 // 2026-12-02：虚拟币那块默认收起，加「注重隐私也可虚拟币」按钮展开/收起。
@@ -52,18 +53,25 @@ import { usePanelLanguage } from '../lib/i18n/use-language.ts'
 /** 收款地址：全小写、不带任何链前缀。改地址时连同二维码一起换（那张图是按这个串生成的）。 */
 const SPONSOR_ADDRESS = '0x62744c084c272ddba4680920edc3239cb7180718'
 
-function HeartIcon() {
-  // Material Icons 的心形（Apache 2.0，单条实心 path）。按钮基类会给没带 `stroke-`
-  // 的 svg 描 1.85 的边，实心标不需要，所以显式带 `stroke-0` 挡掉。
+function RedPacketIcon() {
+  // 2026-12-10：心形换成红包 —— 支持这件事在这里就是给个红包，比一颗心直白。
+  // 竖版信封 + 上沿弧形开口 + 中间一枚圆形封签；描边标走 `currentColor`，与顶栏其余图标
+  // 同一套画法（1.85 描边、18px、跟着日夜换色）。
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
       viewBox="0 0 24 24"
-      className="stroke-0"
-      fill="currentColor"
+      className="size-[18px]"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+      <rect x="5" y="2.5" width="14" height="19" rx="2.6" />
+      <path d="M5 7.4c2.4 0 4.4 2.4 7 2.4s4.6-2.4 7-2.4" />
+      <circle cx="12" cy="13.4" r="2.6" />
     </svg>
   )
 }
@@ -85,7 +93,7 @@ export function SponsorButton({ compact = false }: { compact?: boolean } = {}) {
           setOpen(true)
         }}
       >
-        <HeartIcon />
+        <RedPacketIcon />
         {t('panel.links.sponsor')}
       </Button>
       <SponsorDialog open={open} onOpenChange={setOpen} copyFailed={copyFailed} setCopyFailed={setCopyFailed} />

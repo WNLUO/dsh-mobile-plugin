@@ -1,3 +1,4 @@
+// 2026-12-10：服务商卡片上的「配置」入口透传下去，弹窗本身留在网络配置那一层。
 // 2026-11-28：地区默认改用 lib/network-region 的共用口径，与引导页一致。
 // 2026-11-27：未接入时面板给「登录」按钮，透传进服务商页的回调。
 // 2026-11-27：服务商线路标题右边的中国/国际标签，按界面语言定默认，切标签换专属面板。
@@ -34,10 +35,12 @@ function savedRegion(): NetworkRegion | null {
   }
 }
 
-export function NetworkRegions({ status, onChanged, onOpenProvider }: {
+export function NetworkRegions({ status, onChanged, onOpenProvider, onConfigureCloudflared }: {
   status: StatusView
   onChanged?: () => void
   onOpenProvider?: (provider: NetworkProvider) => void
+  /** 服务商卡片上「配置」按钮：打开本机 cloudflared 路径弹窗（弹窗在外层，见 `LocalBinaryDialog`）。 */
+  onConfigureCloudflared?: () => void
 }) {
   const language = usePanelLanguage()
   const [chosen, setChosen] = useState<NetworkRegion | null>(savedRegion)
@@ -73,7 +76,13 @@ export function NetworkRegions({ status, onChanged, onOpenProvider }: {
         </div>
       </div>
 
-      <ProviderRegionPanel region={region} status={status} onChanged={onChanged} onOpenProvider={onOpenProvider} />
+      <ProviderRegionPanel
+        region={region}
+        status={status}
+        onChanged={onChanged}
+        onOpenProvider={onOpenProvider}
+        onConfigureCloudflared={onConfigureCloudflared}
+      />
     </div>
   )
 }

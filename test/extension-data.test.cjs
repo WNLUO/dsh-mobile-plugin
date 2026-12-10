@@ -222,3 +222,53 @@ test('请求走到了目标服务那一步：日志带 upstream 状态码（目�
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+// 2026-12-10 起扩展不再声明「取哪个服务」：作者直接 fetch('/api/…')，服务名由电脑这一侧
+// 按插件登记的前缀反查。三种结果都要能分得清，否则页面那边只会看到一句「取数失败」。
+test('没写服务名时按路径反查：唯一命中就交给它', () => {
+  const pluginsRoot = makeTmp();
+  try {
+    makePlugin(pluginsRoot, 'dsh-email-plugin', {
+      dshMobileDataServices: [{ service: 'dsh-email', allow: ['/api/dsh-email/'] }],
+    });
+    const resolved = extensionData.specForPath(fakeCtx(pluginsRoot), '/api/dsh-email/list');
+    assert.equal(resolved.reason, null);
+    assert.equal(resolved.service, 'dsh-email');
+    assert.deepEqual(resolved.spec.allow, ['/api/dsh-email/']);
+  } finally {
+    fs.rmSync(pluginsRoot, { recursive: true, force: true });
+  }
+});
+
+test('没写服务名、也没人开放这个路径：回 unknown，不猜', () => {
+  const pluginsRoot = makeTmp();
+  try {
+    makePlugin(pluginsRoot, 'dsh-email-plugin', {
+      dshMobileDataServices: [{ service: 'dsh-email', allow: ['/api/dsh-email/'] }],
+    });
+    const resolved = extensionData.specForPath(fakeCtx(pluginsRoot), '/api/other/thing');
+    assert.equal(resolved.spec, null);
+    assert.equal(resolved.reason, 'unknown');
+  } finally {
+    fs.rmSync(pluginsRoot, { recursive: true, force: true });
+  }
+});
+
+test('两个服务都开放同一个路径：回 ambiguous 并列出来，不替作者挑一个', () => {
+  const pluginsRoot = makeTmp();
+  try {
+    makePlugin(pluginsRoot, 'a-plugin', {
+      dshMobileDataServices: [{ service: 'a', allow: ['/api/shared/'] }],
+    });
+    makePlugin(pluginsRoot, 'b-plugin', {
+      dshMobileDataServices: [{ service: 'b', allow: ['/api/shared/'] }],
+    });
+    const resolved = extensionData.specForPath(fakeCtx(pluginsRoot), '/api/shared/x');
+    assert.equal(resolved.spec, null);
+    assert.equal(resolved.reason, 'ambiguous');
+    assert.deepEqual(resolved.services.sort(), ['a', 'b']);
+  } finally {
+    fs.rmSync(pluginsRoot, { recursive: true, force: true });
+  }
+});
+

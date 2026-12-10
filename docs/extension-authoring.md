@@ -62,11 +62,11 @@ extension-sample/，再按下面这些约束做，不要自己发明：
    -text-secondary / -text-muted / -primary / -danger（值都是 #rrggbb）。你的样式用这些
    变量，切档就跟着变。
 6. 要读电脑上的数据，写 window.ReactNativeWebView.postMessage 发一条
-   { kind: 'fetch', id, service, path, method }，App 会把响应递回来；声明了 hostData 之后
-   直接 fetch 相对路径也会自动走这条路。细节见文档第 5.5 节，我不会再解释一遍。
+   { kind: 'fetch', id, service, path, method }，App 会把响应递回来；直接 fetch('/api/…')
+   也会自动走这条路（不用声明）。细节见文档第 5.5 节，我不会再解释一遍。
 7. 要 App 替你办事（例如打开一条新对话），发 { kind: 'action', id, action, params }，
    动作名只能从 App 允许的那几个里挑，不能自己造。
-8. 根目录要附带一份 manifest.json：{ name, version, apiVersion: "1", capabilities: [...] }。
+8. 根目录要附带一份 manifest.json：{ name, version, apiVersion: "1" }（不再写 capabilities）。
    入口页固定叫 index.html，不用写 main。要整页自绘（不要 App 那条顶栏）就再加
    "chrome": "bare"，那时顶部状态栏那一截要自己用 --dsh-safe-top 让开，出口自己画
    （点了发 { kind: 'close' }）。要浮在对话页那张卡片里、能横滑划开侧栏，加
@@ -93,7 +93,7 @@ extension-sample/，再按下面这些约束做，不要自己发明：
 ## 2. 包长什么样
 
 ```
-manifest.json      自述：name / version / apiVersion / 可选 capabilities
+manifest.json      自述：name / version / apiVersion / 入口与版式那几格
 index.html         入口页，固定叫这个名字
 libs/…             你自己的库、样式、字体，相对路径引用
 ```
@@ -327,6 +327,30 @@ window.ReactNativeWebView.postMessage(JSON.stringify({
 没声明、从 `file://` 加载的页面同样成立，见第 3 节。
 
 
+### 2.08 要不要在自己的窗口里打开（`window`）
+
+默认你这一页是「推一屏」：从对话、右栏点进来，退出去还在原来那条导航里。但有些东西天生就是
+一个单独的窗口——一边看对话一边用的工具、要铺满整块屏幕的工作台。
+
+想让它一进来就开成独立窗口，在 `manifest.json` 里写：
+
+```json
+"window": true
+```
+
+三条要知道的：
+
+- **这一格只管「默认想开成什么样」**，不是能力，也不代表一定能开。用户点进来时如果系统不支持
+  （iPhone 永远只有一层界面）、或者原生那一下没起来，**就退回原来的屏栈页，页面照常能用**，
+  不会白屏。
+- **用户也能手动开**：扩展页顶上那颗「更多」里有「在新窗口打开」，作者没写这一格也能用。
+- **独立窗口里拿不到上下文时按「没连电脑」处理**：冷启动直接进窗口、或某些平台窗口里是另一套
+  JS 运行时的情况下，`env.hasDevice` 是 `false`、`conversationId` 是 `null`。这时候别硬做
+  取数和草稿，按第 6 节那套空态处理就行。
+
+窗口有自己的任务卡：它在最近任务里单独一张，App 这边那页会收起（同一页不会挂两份），划掉窗口
+等于关掉这一页，不影响 App 里其它东西。
+
 ## 3. 从本地文件加载：这几条跟你熟的那个浏览器不一样
 
 装进来的扩展是 `file://` 加载的，不是 `http(s)://`。这不是配置问题，是「页面从哪儿来」
@@ -444,7 +468,8 @@ window.__DSH_EXTENSION__.device;   // { deviceId: 'office-iMac' } 或 null
 
 ## 4. 能做哪些事，怎么申请
 
-能力是一张 App 侧写死的白名单，你只能从里面挑，不能自己发明一项。
+能力是一张 App 侧写死的白名单，你只能从里面挑，不能自己发明一项。**清单里不再写 `capabilities`**
+（写了也不读）：装完只带默认那五条，其余三条在你**第一次真正用到**的时候由 App 问用户一次。
 
 | 能力 | 什么时候给 | 能干什么 |
 | --- | --- | --- |
@@ -453,14 +478,19 @@ window.__DSH_EXTENSION__.device;   // { deviceId: 'office-iMac' } 或 null
 | `file.pick` | 装完就有 | 弹系统的文件选择器，拿回用户亲手挑的那几份（见 5.6） |
 | `file.save` | 装完就有 | 把一份字节交给用户去存（系统对话框里挑落点，见 5.6） |
 | `storage` | 装完就有 | 存自己那份数据（App 托管、按扩展隔离、升级不丢、卸载清空，见 5.7） |
-| `host.action` | **安装时要用户点同意** | 让宿主替你办一件事（动作名由宿主预先枚举，有的在手机上办、有的在电脑上办） |
-| `host.data` | **安装时要用户点同意** | 让宿主替你取电脑上某个服务的接口数据（服务名在包里声明，见第 5.5 节）。**用户选了哪台设备，就由哪台提供**（见 3.6） |
-| `net.fetch` | **安装时要用户点同意** | 自己发请求到外面任意地址（见 5.6）。与 `host.data` 的区别只在目标：那条只能打电脑上登记过的服务，这条是外面任何一个地址 |
+| `host.action` | **第一次真正用到时问一次** | 让宿主替你办一件事（动作名由宿主预先枚举，有的在手机上办、有的在电脑上办） |
+| `host.data` | **第一次真正用到时问一次** | 让宿主替你取电脑上某个服务的接口数据（服务名在包里声明，见第 5.5 节）。**用户选了哪台设备，就由哪台提供**（见 3.6） |
+| `net.fetch` | **第一次真正用到时问一次** | 自己发请求到外面任意地址（见 5.6）。与 `host.data` 的区别只在目标：那条只能打电脑上登记过的服务，这条是外面任何一个地址 |
 
-- 在 `manifest.json` 里写 `"capabilities": ["content.read", "card.write"]`。
-- 写了表外的名字不算错，那一项会被当成没写（App 那边可能只是比你老一版）。
-- 安装前会列明来源、用途与能力，用户取消就不安装。开发包也按真实 manifest 确认，不因来源自动授权。
-- 安装授权按包里声明的能力生效：本次打开的内容在打开时交给页面；通过 App bridge 读取电脑服务、发送正文、联网带参数或执行动作，都由页面按需调用。
+- **不用声明能力**。清单里那一格已经没有意义，装的时候也不再拿它授予任何东西 —— 作者自己写的一句话
+  既不能扩权，也证明不了他不会用。
+- **那三条什么时候问**：页面真的发来第一条要它的请求时才弹一次。用户同意之后这台手机记住「这个扩展 ·
+  这一项」，以后不再问；拒绝只算这一次，同一次打开里不再追问，**关掉重开还会再问**。想收回的，用户在
+  设置 → 扩展里改。
+- **装的时候看到什么**：来源、用途、年龄，加一句「第三方扩展，代码不经过我们审查」。不再列作者自报的
+  能力清单。
+- **即使同意，也不是什么都能碰**：能碰到哪些电脑上的服务，由那台电脑上装的插件登记了什么决定；能调哪些
+  动作，由宿主预先枚举的名字决定。这两处都不在你的包里，你只能从已有的里面挑。
 - **网页可以自行联网**：WebView 自带的网络请求和资源加载不经过 App bridge。扩展收到的内容可能被它发往其他服务，不要把 bridge 能力许可理解成整个网页的网络隔离。
 - 选择文件之前会说明交给哪个扩展，随后仍由用户在系统面板里选择；保存也由系统面板决定落点。
 - 「举报并在本机停用」会撤下手机上的扩展页，问题由用户在反馈页提交，不等于全局下架。
@@ -522,8 +552,14 @@ window.__DSH_EXTENSION__ = {
   protocolVersion: '1',
   slug: 'com.example.thing',
   versionName: '1.0.0',
-  capabilities: ['content.read'],   // 实际授予了哪几条
+  capabilities: ['content.read'],   // 此刻真正生效的那几条（同意档没问过就不在里面）
   content: { title: '…', detail: '…' },   // 这一次的内容
+  // 这一刻的环境。没连电脑也照开，读 hasDevice 自己决定要不要提示去连。
+  env: {
+    hasDevice: true,              // 有没有连着那台电脑
+    conversationId: '…',          // 从哪条对话进来；不是从对话来的就是 null
+    deviceId: '…',                // 认的是哪一台；没指定就 null
+  },
 };
 ```
 
@@ -542,14 +578,17 @@ window.addEventListener('dsh-extension-reply', (event) => {
 
 **声明**：在 `manifest.json` 里加
 
-```json
-"capabilities": ["content.read", "card.write", "host.data"],
-"hostData": { "service": "dsh-email", "match": ["/api/dsh-email/"] }
-```
+**不用声明**（2026-12-10 起）。页面照常 `fetch('/api/…')`：App 默认接管 `/api/` 开头的同源
+请求，服务名交给电脑那一侧，按「谁登记的路径前缀盖住了这个地址」反查。唯一命中就交给它；
+一个都没命中回 `service-unknown`，两个都命中回 `service-ambiguous`（宁可让你明确报错，
+也不替作者猜一个）。`host.data` 这一项能力在第一次真正取数时由 App 问用户一次。
 
-`service` 必须是一个**电脑上登记过的服务名**，来源只有一条：**插件自己在
-`package.json` 里声明**。没有内置服务表，也没有「随插件走、不归你管」的那一档 —— 宿主
-只认扫到的声明：
+老写法还认：包里留着一份
+`"hostData": { "service": "dsh-email", "match": ["/api/dsh-email/"] }` 的扩展照旧按它走，
+不用改也不会断。
+
+服务名与开放路径的来源只有一条：**插件自己在 `package.json` 里声明**。没有内置服务表，
+也没有「随插件走、不归你管」的那一档 —— 宿主只认扫到的声明：
 
 ```json
 { "dshMobileDataServices": [{ "service": "dsh-email", "allow": ["/api/dsh-email/"] }] }
@@ -575,9 +614,9 @@ window.addEventListener('dsh-extension-reply', (event) => {
 `/connect` 这一段），一律拒绝 —— 这条通道带的是宿主自己的身份，够到移动 API 就等于拿到了
 宿主接口。声明里别的服务照旧生效，被拒的那条不影响你别的路径。
 
-`match` 是路径前缀，命中的请求才交给宿主，别的照旧由页面自己发。**两个都要写**：
-`manifest` 里的 `hostData.service` 要与 `package.json` 里的 `dshMobileDataServices[].service`
-对上，`allow` 要盖住 `match` 里那几条前缀，否则页面发的请求会被宿主按 403 挡回去。
+**前缀要盖得住**：`package.json` 里那条 `allow` 必须覆盖页面实际请求的路径，否则宿主会按
+`path-not-allowed` 挡回去。没写声明的新扩展不用管这一节 —— 服务名按路径反查，判的还是插件这条
+`allow`；反查命中零个或两个以上都会明确报错（见上面那几句）。
 
 **页面侧不用改一行代码**：App 进来时会装一段拦截，`fetch('/api/state')` 自动转给电脑，
 拿回来的东西是一个「够用的 Response」——`.ok` / `.status` / `.text()` / `.json()` /
@@ -868,7 +907,7 @@ body {
 ## 7. 版本与兼容
 
 - `version` 是**扩展自己的号**，与 App 版本无关。改内容就抬，不抬就是老版本。
-- **声明是「装的那一刻」定死的，不是每次打开现读包**：`capabilities`、`hostData`、`entry`、
+- **声明是「装的那一刻」定死的，不是每次打开现读包**：`hostData`、`entry`、
   `placement`、`chrome`、`swipe`、`swipeWhen`、`pageOrigin` 这一批，手机在装完时从包里的
   `manifest.json` 读一次、落进装机记录，之后打开这一页只看记录，不再回头读盘。所以给一个
   **已经发出去的**扩展事后补一格声明 —— 比如后来才加取数通道、或后来才想让它在右栏占一格 ——

@@ -1,3 +1,4 @@
+// 2026-12-10：Cloudflare 卡片补「配置」入口（本机 cloudflared 路径），排在「我的账号」左边。
 // 2026-12-07：重置本机设置任何状态都留着——客户端坏了 / 云端删了客户端时登录可能走不通，它是兜底。
 // 2026-11-30：首页「登录」改成胶囊按钮，原地走一键接入，安装 / 等待确认 / 连接三个阶段都写在按钮里。
 // 2026-11-30：国际（Cloudflare）面板补「我的账号」入口，点进命名隧道配置页（此前首页无入口可达）。
@@ -447,9 +448,11 @@ function ChinaProviderPanel({ status, onChanged }: {
   )
 }
 
-function GlobalProviderPanel({ status, onOpenProvider }: {
+function GlobalProviderPanel({ status, onOpenProvider, onConfigureCloudflared }: {
   status: StatusView
   onOpenProvider?: (provider: NetworkProvider) => void
+  /** 「配置」：打开本机 cloudflared 路径弹窗（弹窗挂在网络配置那层，这里是入口）。 */
+  onConfigureCloudflared?: () => void
 }) {
   return (
     <Card frame="solid">
@@ -460,8 +463,12 @@ function GlobalProviderPanel({ status, onOpenProvider }: {
           subtitle={<span className="text-xs text-foreground-muted">{t('panel.providerRegion.globalHint')}</span>}
         />
         <CloudflarePanel status={status} />
-        {/* 匿名开关只占这一格；自己账号（命名隧道）在 Cloudflare 独立配置页，这里给入口过去。 */}
+        {/* 匿名开关只占这一格；自己账号（命名隧道）在 Cloudflare 独立配置页，这里给入口过去。
+            左边的「配置」是本机 cloudflared 路径 —— 它是这家服务商自己的客户端，不该留在别家那一栏。 */}
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-muted pt-3">
+          <Button variant="ghost" size="sm" disabled={!onConfigureCloudflared} onClick={() => onConfigureCloudflared?.()}>
+            {t('panel.localBinary.configure')}
+          </Button>
           <Button variant="ghost" size="sm" disabled={!onOpenProvider} onClick={() => onOpenProvider?.('cloudflare')}>
             {t('panel.providerRegion.myAccount')}
           </Button>
@@ -472,13 +479,14 @@ function GlobalProviderPanel({ status, onOpenProvider }: {
 }
 
 /** 按地区选面板：中国给 zeronews 概览，国际给 Cloudflare。 */
-export function ProviderRegionPanel({ region, status, onChanged, onOpenProvider }: {
+export function ProviderRegionPanel({ region, status, onChanged, onOpenProvider, onConfigureCloudflared }: {
   region: 'cn' | 'global'
   status: StatusView
   onChanged?: () => void
   onOpenProvider?: (provider: NetworkProvider) => void
+  onConfigureCloudflared?: () => void
 }) {
   return region === 'cn'
     ? <ChinaProviderPanel status={status} onChanged={onChanged} />
-    : <GlobalProviderPanel status={status} onOpenProvider={onOpenProvider} />
+    : <GlobalProviderPanel status={status} onOpenProvider={onOpenProvider} onConfigureCloudflared={onConfigureCloudflared} />
 }

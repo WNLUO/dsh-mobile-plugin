@@ -207,7 +207,7 @@
           "name": "技术罗盘 StackCompass",
           "purpose": "在手机上读取电脑端同一项目的技术栈风险卡片（颜色与进度条表示版本差距）与 GitHub 热门榜（今日/本周），只读展示，不执行仓库脚本。",
           "sourceUrl": "https://github.com/Azhu9701/dsh-stack-compass",
-          "publicUrl": "https://github.com/Azhu9701/dsh-stack-compass",
+          "publicUrl": "https://ai-hub.wnluo.com/extensions/dsh-stack-compass.stack-compass/",
           "ageRating": null,
           "capabilities": [
             "host.data"

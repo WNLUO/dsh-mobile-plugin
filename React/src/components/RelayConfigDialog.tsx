@@ -1,3 +1,4 @@
+// 2026-12-10：本机组件路径从正文挪进「配置」弹窗——frpc 归 FRP 那一栏，cloudflared 归服务商页的 Cloudflare 卡。
 // 2026-12-01：「添加地址」在局域网那栏按宿主同一判据先拦，只收裸 IPv4 且必须是检测到的候选。
 // 2026-11-28：宿主状态里的错误文案不再原样显示，外文界面收成通用失败。
 // 2026-11-28：按用户要求撤掉两张入口卡上的图标，只留标题、说明与进入提示。
@@ -43,6 +44,7 @@ import { RELAY_REPO_URL } from '../lib/links.ts'
 import { t } from '../lib/i18n/index.ts'
 import type { NetworkProvider } from '../lib/network-region.ts'
 import { AddressPicker } from './AddressPicker.tsx'
+import { LocalBinaryDialog } from './LocalBinaryDialog.tsx'
 import { NetworkRegions } from './NetworkRegions.tsx'
 
 type ComboOption = { value: string; label: string }
@@ -213,9 +215,11 @@ export function RelayConfigDialog({
   const [manualIpv4Url, setManualIpv4Url] = useState('')
   /** TCP 直连地址（`manualTcpUrl`）：用户手填的 `主机:端口`，手机用裸 TCP 拨它。 */
   const [manualTcpUrl, setManualTcpUrl] = useState('')
-  /** 「用本机已有组件」：本机可执行文件路径；空串表示让插件按原逻辑自动获取。 */
-  const [localFrpcPath, setLocalFrpcPath] = useState('')
-  const [localCloudflaredPath, setLocalCloudflaredPath] = useState('')
+  /**
+   * 「用本机已有组件」弹窗：frpc 那条从 FRP 那一栏进来，cloudflared 那条从服务商页
+   * （Cloudflare 卡）进来。null = 关着。
+   */
+  const [localBinaryOpen, setLocalBinaryOpen] = useState<'frpc' | 'cloudflared' | null>(null)
   /** 出站协议族策略（`ipVersionPolicy`）：auto / ipv4-first / ipv4-only，默认跟随系统。 */
   const [ipVersionPolicy, setIpVersionPolicy] = useState<'auto' | 'ipv4-first' | 'ipv4-only'>(status.ipVersionPolicy ?? 'auto')
   /** 出站协议族设置弹窗：正文只摆一个文字按钮点开，三档在弹窗里选，保存直接落盘。 */
@@ -350,8 +354,6 @@ export function RelayConfigDialog({
     }
     if (!editedIpv4Ref.current) setManualIpv4Url(addressBook?.manualIpv4 ?? '')
     if (!editedTcpRef.current) setManualTcpUrl(addressBook?.manualTcp ?? '')
-    setLocalFrpcPath(addressBook?.localFrpcPath ?? '')
-    setLocalCloudflaredPath(addressBook?.localCloudflaredPath ?? '')
     if (!editedPreferredRef.current) {
       const candidates = addressBook ? (addressBook.lan.length > 0 ? addressBook.lan : addressBook.public) : []
       setPreferredLan((addressBook?.preferred || '').trim() || (candidates[0]?.address ?? ''))
@@ -563,11 +565,7 @@ export function RelayConfigDialog({
     // `tcpDirectTarget` 判，这里只去尾部斜杠，免得同一条存成两种写法。
     const tcp = trimUrl(manualTcpUrl)
     if (tcp !== trimUrl(addressBook?.manualTcp ?? '')) patch.manualTcpUrl = tcp
-    // 本机组件路径：空串合法（= 恢复自动获取）。只存字符串，宿主不校验文件内容。
-    const frpcPath = localFrpcPath.trim()
-    if (frpcPath !== (addressBook?.localFrpcPath ?? '').trim()) patch.localFrpcPath = frpcPath
-    const cfPath = localCloudflaredPath.trim()
-    if (cfPath !== (addressBook?.localCloudflaredPath ?? '').trim()) patch.localCloudflaredPath = cfPath
+    // 本机组件路径不在这里带：它们在各自的弹窗里保存（见 `saveLocalBinary`），主窗不再摆那两格。
     // 局域网地址：空串是合法值（= 不指定优先哪条）。填了一个本机根本没有的地址就当场拦下 ——
     // 宿主只按「候选里有没有这条」排序，敲错等于白填，界面不能装作存上了。
     const wantedLan = preferredLan.trim()
@@ -579,6 +577,18 @@ export function RelayConfigDialog({
       patch.preferredLanAddress = wantedLan
     }
     onSave(patch)
+  }
+
+  /**
+   * 本机组件路径：在「用本机已有组件」弹窗里单独存。
+   *
+   * 空串是合法值（= 恢复自动获取），所以只在真的变了才发，免得每开一次弹窗都触发一轮下发；
+   * 只带这一条字段，别的设置原样留着。
+   */
+  function saveLocalBinary(kind: 'frpc' | 'cloudflared', path: string) {
+    const current = (kind === 'frpc' ? addressBook?.localFrpcPath : addressBook?.localCloudflaredPath) ?? ''
+    if (path.trim() === current.trim()) return
+    onSave(kind === 'frpc' ? { localFrpcPath: path.trim() } : { localCloudflaredPath: path.trim() })
   }
 
   /**
@@ -651,7 +661,12 @@ export function RelayConfigDialog({
             </div>
             <div className="flex flex-col gap-5 px-4 pb-4 pt-4">
               <section className={networkChoice === 'provider' ? 'flex flex-col gap-3' : 'hidden'}>
-                <NetworkRegions status={status} onChanged={onProviderChanged} onOpenProvider={onOpenProvider} />
+                <NetworkRegions
+                  status={status}
+                  onChanged={onProviderChanged}
+                  onOpenProvider={onOpenProvider}
+                  onConfigureCloudflared={() => setLocalBinaryOpen('cloudflared')}
+                />
               </section>
               <section className={networkChoice === 'custom' ? 'flex flex-col gap-3' : 'hidden'}>
               {/* 自定义网络：用户自己填地址的那一组，标题跟服务商线路同款。 */}
@@ -879,25 +894,6 @@ export function RelayConfigDialog({
                   </Field>
 
                   <Field>
-                    <FieldLabel>{t('panel.localBinary.title')}</FieldLabel>
-                    <p className="text-xs text-foreground-muted">{t('panel.localBinary.hint')}</p>
-                    <FieldLabel htmlFor="relay-local-frpc">{t('panel.localBinary.frpcPath')}</FieldLabel>
-                    <Input
-                      inputProps={{ id: 'relay-local-frpc', className: 'font-mono' }}
-                      value={localFrpcPath}
-                      placeholder="/path/to/frpc"
-                      onChange={(event) => setLocalFrpcPath(event.target.value)}
-                    />
-                    <FieldLabel htmlFor="relay-local-cloudflared">{t('panel.localBinary.cloudflaredPath')}</FieldLabel>
-                    <Input
-                      inputProps={{ id: 'relay-local-cloudflared', className: 'font-mono' }}
-                      value={localCloudflaredPath}
-                      placeholder="/path/to/cloudflared"
-                      onChange={(event) => setLocalCloudflaredPath(event.target.value)}
-                    />
-                  </Field>
-
-                  <Field>
                     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                         <FieldLabel htmlFor="relay-manual-lan">{t('panel.address.direct')}</FieldLabel>
@@ -936,6 +932,10 @@ export function RelayConfigDialog({
                         {probeNote(frpProbe)}
                       </div>
                       <div className="flex items-center gap-1">
+                        {/* 「配置」= 本机组件路径（frpc），在自身弹窗里保存；「导入」仍是 frpc 配置文本。 */}
+                        <Button variant="ghost" size="sm" onClick={() => setLocalBinaryOpen('frpc')}>
+                          {t('panel.localBinary.configure')}
+                        </Button>
                         <Button variant="ghost" size="sm" onClick={() => { void loadFrpConfig(); setFrpDialogOpen(true) }}>
                           {t('panel.frp.import')}
                         </Button>
@@ -1162,6 +1162,15 @@ export function RelayConfigDialog({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* 用本机已有组件：frpc 与 cloudflared 各一条，分别从 FRP 那一栏与服务商页的「配置」进来。 */}
+      <LocalBinaryDialog
+        open={localBinaryOpen !== null}
+        onOpenChange={(next) => { if (!next) setLocalBinaryOpen(null) }}
+        kind={localBinaryOpen ?? 'frpc'}
+        value={(localBinaryOpen === 'cloudflared' ? addressBook?.localCloudflaredPath : addressBook?.localFrpcPath) ?? ''}
+        onSave={(path) => saveLocalBinary(localBinaryOpen ?? 'frpc', path)}
+      />
     </>
   )
 }
