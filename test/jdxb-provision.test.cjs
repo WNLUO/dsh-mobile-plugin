@@ -6,10 +6,12 @@
  *   ① 装的是官方地址、写的是 launchd 自己的 Label；
  *   ② 安装动作必须走系统授权（`with administrator privileges`），不能悄悄以 root 跑；
  *   ③ 用户取消 / 下到网页 / 装完没起来，三种失败各自如实回报，不报成功。
+ *   ④ Windows 脚本写盘补 BOM、提权输出重定向回读：中文注释不再解析失败，报错能回填。
  */
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const PROVISION = path.join(__dirname, '..', 'lib', 'jdxb', 'provision.cjs');
@@ -29,6 +31,14 @@ function fakeRun(result = { code: 0, stdout: '', stderr: '' }) {
     return result;
   };
   return { calls, run };
+}
+
+/** 从 Start-Process 的 -Command 里取回下载脚本写盘后的路径（参数经过两层单引号转义）。 */
+function writtenScriptPath(args) {
+  const wrapped = /-ArgumentList '((?:[^']|'')*)'/.exec(args.join(' '));
+  if (!wrapped) return '';
+  const file = /-File '([^']*)'/.exec(wrapped[1].replace(/''/g, "'"));
+  return file ? file[1] : '';
 }
 
 test('平台表：mac / Windows x64 / Linux 两种架构都有安装入口，别的平台如实说不支持', () => {
@@ -199,4 +209,42 @@ test('安装脚本被门户换成网页：当场拒装，不去提权', async ()
   assert.equal(result.ok, false);
   assert.match(result.error, /安装脚本/);
   assert.equal(calls.some((call) => call.file === 'pkexec'), false);
+});
+
+test('Windows：脚本写盘前补 UTF-8 BOM，原文照写（PowerShell 5.1 才不会按 GBK 解中文注释）', async () => {
+  let scriptBytes = null;
+  const run = async (file, args) => {
+    const written = writtenScriptPath(args);
+    if (written) {
+      try { scriptBytes = fs.readFileSync(written); } catch {}
+    }
+    return { code: 1, stdout: '', stderr: 'canceled by the user' };
+  };
+  await provision.install({
+    platform: 'win32',
+    arch: 'x64',
+    fetchImpl: async () => ({ ok: true, arrayBuffer: async () => Buffer.from('<# 中文注释 #>\nWrite-Output "install"\n', 'utf8') }),
+    probeStatus: async () => ({ installed: false }),
+    run,
+  });
+  assert.ok(scriptBytes, '拿得到写盘的官方脚本');
+  assert.deepEqual(Array.from(scriptBytes.subarray(0, 3)), [0xef, 0xbb, 0xbf], '写盘前置了 UTF-8 BOM');
+  assert.match(scriptBytes.toString('utf8'), /中文注释/, 'BOM 之后原文照写，中文没丢');
+});
+
+test('Windows：提权子进程的错误输出重定向回读后回填 error，不再只回「安装没成功」', async () => {
+  const run = async (file, args) => {
+    const m = /-RedirectStandardError '([^']+)'/.exec(args.join(' '));
+    if (m) fs.writeFileSync(m[1], '中文注释解析失败：install.ps1 第 222 行', 'utf8');
+    return { code: 1, stdout: '', stderr: '' };
+  };
+  const result = await provision.install({
+    platform: 'win32',
+    arch: 'x64',
+    fetchImpl: async () => ({ ok: true, arrayBuffer: async () => Buffer.from('Write-Output "install"') }),
+    probeStatus: async () => ({ installed: false }),
+    run,
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /中文注释解析失败/);
 });
