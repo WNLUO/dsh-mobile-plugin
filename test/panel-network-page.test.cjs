@@ -1,3 +1,5 @@
+// 2026-12-11：主配置页给 NetworkRegions 多传了本机 frpc/cloudflared 弹窗入口，调用拆成多行；
+// 「挂标签面板」那条断言改认组件与 prop、不再匹配整行字面，并把新增 prop 一并钉住。
 // 2026-12-07：未连接也要能看到并点「重置本机设置」——登录走不通时的兜底入口，不再只挂在已连接分支。
 // 2026-11-30 需求变更：ZeroNews 改原地一键接入，旧配置页 / 国内列表页 / AuthToken 兜底撤掉，相关断言随之收窄。
 // 2026-11-28 需求变更：「去订阅」改跳 ZeroNews 用户中心，不再去官网定价页；旧断言随之收窄。
@@ -152,7 +154,14 @@ test('网络配置页分区：主配置页平铺字段，线路按地区与服�
   // 2026-11-27 需求变更：服务商线路改成标题右边的「中国 / 国际」标签 + 专属面板，
   // 不再是两张地区入口卡；面板「详细配置」直接进服务商页。地区页路由保留给老 hash。
   // 2026-11-27：新增登录回调，组件调用行随之多一个 prop（断言跟着收紧，不是放宽）。
-  assert.ok(page.includes('<NetworkRegions status={status} onChanged={onProviderChanged} onOpenProvider={onOpenProvider} />'), '主配置页挂标签面板');
+  // 2026-12-11：本机已有 frpc/cloudflared 路径改到各自弹窗后，主配置页多传了 onConfigureCloudflared，
+  // 调用从一行拆成多行。断言改成认「挂了组件且四个 prop 都在」，不再匹配整行字面——顺带的收紧：新增的
+  // onConfigureCloudflared 也必须钉住，免得哪天把它漏了、弹窗入口悄悄没了。
+  const regionsTag = page.match(/<NetworkRegions\b[\s\S]*?\/>/);
+  assert.ok(regionsTag, '主配置页挂标签面板');
+  for (const prop of ['status={status}', 'onChanged={onProviderChanged}', 'onOpenProvider={onOpenProvider}', 'onConfigureCloudflared=']) {
+    assert.ok(regionsTag[0].includes(prop), `标签面板要带 ${prop}`);
+  }
   assert.ok(!page.includes('<JdxbLineCard />'), '节点小宝不在主配置页里');
   // 2026-11-30 需求变更：ZeroNews 的国内列表页与配置页撤掉，只剩国际地区页。
   assert.ok(!fs.existsSync(path.join(ROOT, 'React', 'src', 'components', 'ChinaLinesPage.tsx')), '国内列表页已删除');
