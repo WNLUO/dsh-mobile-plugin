@@ -536,6 +536,24 @@ test('AI 提交信息：模型的代码块 / 引号 / 句号被剥掉，只回�
   assert.match(seen[0].system, /Conventional Commits/);
 });
 
+test('AI 提交信息：只发收尾 block-end（不发 text-delta）的渠道也能写出文案', async (t) => {
+  const project = makeProject(t);
+  fs.writeFileSync(path.join(project, 'a.txt'), 'one\ntwo\n');
+  sh(project, 'add', 'a.txt');
+  const llm = {
+    stream: () => fakeLlm([
+      // 走 message.content 兼容回退的渠道：全文只在收尾的权威块里，没有逐帧 delta。
+      { type: 'block-end', index: 0, block: { type: 'text', text: 'fix(git): 认收尾正文块，空渠道也能写信息\n' } },
+      { type: 'finish', reason: { kind: 'done' } },
+    ]).stream(),
+  };
+  const result = await call(gitApi.handleGitCommitMessage, ctxFor(project, { llm }), '/api/mobile/v1/git/commit-message', {
+    workspaceId: 'w1', provider: 'p', model: 'm',
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.message, 'fix(git): 认收尾正文块，空渠道也能写信息');
+});
+
 test('AI 提交信息：模型那边失败 / 没回话都给 LLM_FAILED，不把半截话填进框', async (t) => {
   const project = makeProject(t);
   fs.writeFileSync(path.join(project, 'a.txt'), 'x\n');
