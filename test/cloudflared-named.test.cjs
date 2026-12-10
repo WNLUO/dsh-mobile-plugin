@@ -107,7 +107,7 @@ test('模式 B：完整四步（查 DNS → 建隧道 → 写 ingress → 写 CN
   // ingress 必须有 hostname → 本地端口的 service 和末尾 catch-all
   const ingress = f.calls[2].body.config.ingress;
   assert.equal(ingress[0].hostname, 't.example.com');
-  assert.equal(ingress[0].service, 'http://127.0.0.1:51887');
+  assert.equal(ingress[0].service, 'http://localhost:51887');
   assert.equal(ingress[ingress.length - 1].service, 'http_status:404');
   // CNAME 指向 cfargotunnel.com
   assert.equal(f.calls[3].body.type, 'CNAME');
