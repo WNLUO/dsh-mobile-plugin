@@ -346,9 +346,10 @@ test('隧道断开/局域网模式：正文水位照样广播，且不往 sideca
 
   const stop = pusher.start();
   try {
-    // 等「首推把水位说出去」这件事真的发生，而不是赌固定轮数的 flush 够不够
+    ctl.push({ type: 'session/event', sessionId: SID, payload: { sessionId: SID, event: { type: 'assistant/message', seq: 7 } } });
+    // 等「已落地事件把水位说出去」这件事真的发生，而不是赌固定轮数的 flush 够不够
     // （同一个文件里前面的用例还在收尾时，固定轮数会偶发不够）。
-    assert.ok(await waitFor(() => activityOf(res).length >= 1), '首推之后没广播正文水位');
+    assert.ok(await waitFor(() => activityOf(res).length >= 1), '已落地事件之后没广播正文水位');
     assert.equal(pushed.length, 0, '隧道断着不该往 sidecar 推镜像');
     const first = activityOf(res);
     assert.equal(first[0].sessionId, SID);

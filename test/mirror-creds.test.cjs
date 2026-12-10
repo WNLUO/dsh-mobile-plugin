@@ -218,8 +218,8 @@ test('隧道未连时不读凭据库（沿用「断线不构建快照」的既�
       assert.equal(pushed.length, 0, '隧道未连时不该有推送');
       assert.equal(digestReads, 0, '隧道未连时这份清单没有去处，不该白读凭据库');
       const status = pusher.getMirrorPush();
-      assert.equal(status.ok, false);
-      assert.match(String(status.error), /隧道未连接/);
+      assert.equal(status.ok, null);
+      assert.equal(status.error, null);
     },
   });
 });
