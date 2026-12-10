@@ -347,5 +347,14 @@ test('全量重建失败时回上一份快照，别把侧栏清空', async () =>
   ctx.apiProxy.sessions.list = async () => ({ result: { ok: true, value: {} } });
   const after = await readSessions(ctx, '/api/mobile/v1/sessions?fresh=1');
   assert.deepEqual(after.items, before.items);
+  // 2026-12-11：兜底那份必须标 stale。否则 App 会把一次失败当成干净对账（syncedAt 前进、
+  // 补拉停掉），此后 ?rev= 又一直命中同一枚指纹 —— 侧栏停在旧清单上再也换不回来。
+  assert.equal(after.stale, true, '旧快照兜底必须标 stale，App 才会继续补拉');
   assert.equal(sessionListSnapshotOf(ctx, 'dev-a').valid, false, '失败后快照仍是失效状态，下次继续重试');
+
+  // 带 rev 的读也不能被「几十字节的 unchanged」洗成新鲜的：那同样是这份旧内容。
+  const viaRev = await readSessions(ctx, `/api/mobile/v1/sessions?rev=${encodeURIComponent(before.revision)}`);
+  assert.equal(viaRev.unchanged, undefined, '兜底不进 unchanged 短路');
+  assert.equal(viaRev.stale, true);
+  assert.deepEqual(viaRev.items, before.items);
 });

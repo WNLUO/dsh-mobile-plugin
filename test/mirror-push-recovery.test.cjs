@@ -144,7 +144,8 @@ async function withPusher(state, run) {
   const ctx = makeCtx(state);
   const pusher = createMirrorPusher({
     ctx,
-    tunnelConnected: () => true,
+    // 隧道状态可切换：默认连着；断线 / 重连的恢复语义在下面单独有用例。
+    tunnelConnected: () => state.tunnel !== false,
     getSidecar: () => ({
       pushSync: async (payload) => {
         if (sidecar.fail) throw new Error('sidecar facade request failed: 503 (tunnel not connected)');
@@ -350,6 +351,26 @@ test('真被清空的清单也要推镜像（带 emptyConfirmed），不能只�
     assert.deepEqual(last.sessions.items, []);
     assert.equal(last.sessions.emptyConfirmed, true, '中转只认 emptyConfirmed===true 的空覆盖');
     assert.ok(listSignal.snapshot().revision, '空清单同样要广播清单变更');
+  });
+});
+
+test('隧道断开再连上后同一份清单会重推一次（中转重启后镜像不能冻在旧版）', async () => {
+  // 真机形状：中转重启 / 实例被清之后那边的镜像是空的，而插件内存里「这一版推过了」的
+  // 基准还在 —— 内容不变就再也不会推，手机读到的是一份永远不会更新的镜像。
+  const state = { items: [mkItem()], events: [assistantEvent(7)] };
+  await withPusher(state, async ({ pushed, h }) => {
+    await waitFor(() => pushed.length >= 1);
+    const before = pushed.length;
+
+    state.tunnel = false;
+    h.tick(500);
+    await flush();
+    assert.equal(pushed.length, before, '断线期间不推');
+
+    state.tunnel = true;
+    h.tick(500);
+    await waitFor(() => pushed.length > before, 200);
+    assert.ok(pushed.length > before, '重连后内容一个字没变也必须重推一次');
   });
 });
 
