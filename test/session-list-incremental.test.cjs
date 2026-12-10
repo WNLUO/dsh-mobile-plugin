@@ -12,6 +12,8 @@
  *     宿主调用不增加；字段明显不全才整份失效，下一次 /sessions 再问宿主一次。
  *  3. 写操作（已读回执 / 改名 / 归档……）只让**下一发**读回源一次，第二发重新命中快照；
  *     删除 / 归档这种改变行集合的帧仍然整份失效。
+ *  4. 写后回源还在飞的那段窗口里，摘要帧重建出来的快照拿的是写之前的 aux（置顶 / 归档
+ *     集合），不许把它下发给并发的那一发读 —— 那是「置顶亮起又自己弹回去」的形状。
  *
  * 测试直接驱动 `handleSessions` 与 `handleDeviceStream`，不转写实现。
  */
@@ -37,8 +39,17 @@ function mkSession(sessionId, title, cwd, updatedAt, extra = {}) {
   };
 }
 
-function makeCtx(items) {
-  const state = { items, listCalls: 0, historyCalls: 0, pendingFrames: [] };
+function makeCtx(items, options = {}) {
+  const state = {
+    items,
+    listCalls: 0,
+    historyCalls: 0,
+    pendingFrames: [],
+    /** 宿主当下的置顶名单：写操作改的就是这一份。 */
+    pinned: Array.isArray(options.pinned) ? [...options.pinned] : [],
+    /** 挂住宿主枚举用（实测一次 0.85 秒）：`{ promise }`，只卡住接下来那一发。 */
+    holdList: null,
+  };
   const ctx = {
     state,
     // 宿主 schedule 服务缺失时列表只是少一只时钟，不该影响快照的正确性。
@@ -47,6 +58,8 @@ function makeCtx(items) {
       sessions: {
         list: async () => {
           state.listCalls += 1;
+          const hold = state.holdList;
+          if (hold) { state.holdList = null; await hold.promise; }
           return { result: { ok: true, value: { items: state.items } } };
         },
         history: async () => {
@@ -58,7 +71,7 @@ function makeCtx(items) {
         list: async () => ({
           result: {
             ok: true,
-            value: { items: [], archivedSessionIds: [], pinnedSessionIds: [] },
+            value: { items: [], archivedSessionIds: [], pinnedSessionIds: [...state.pinned] },
           },
         }),
       },
@@ -272,6 +285,59 @@ test('客户端显式 fresh=1 跳过快照，直接回源重建', async () => {
   const response = await readSessions(ctx, '/api/mobile/v1/sessions?fresh=1');
   assert.equal(ctx.state.listCalls, 2);
   assert.equal(response.items[0].title, '写后新标题');
+});
+
+/**
+ * 写操作之后的那段窗口：回源那一发要等宿主枚举（实测 0.85 秒），期间落进来的并发读
+ * 不许把**写之前**那份清单当答案下发。
+ *
+ * 真机形状（2026-12-10 用户录屏）：手机侧栏按图钉置顶某条会话，图钉亮起约 0.7 秒后又
+ * 自己变回空心，那条会话从列表最前掉回原位、同时重新出现在「关注会话」区，整块列表被
+ * 顶动一行多。原因就在这段窗口：写操作只让**下一发**读绕开快照，而绕开的那一发正在飞；
+ * 同一时刻来的 `session/summary` 帧会拿**写之前**的 `aux`（置顶 / 归档集合）重建一份
+ * 快照，且这份快照被盖上新的 `generatedAt`，于是并发的第二发读直接命中它 —— 宿主那边
+ * 已经置顶、发给手机的却是置顶之前的行。同一份 `aux` 里别的置顶会话不受影响，所以只有
+ * 刚按的那一条在回弹。
+ */
+test('写后回源还在飞时，并发的那一发读不许拿到写之前的置顶', async () => {
+  const ctx = makeCtx([
+    mkSession('s-2', '刚置顶的', '/ws/a', 2000),
+    mkSession('s-1', '早就置顶的', '/ws/a', 1000),
+  ], { pinned: ['s-1'] });
+  const before = await readSessions(ctx);
+  assert.equal(before.items.find((item) => item.sessionId === 's-2').pinned, undefined,
+    '写之前 s-2 还没置顶');
+
+  // 用户在手机上按了图钉：宿主写进去了，插件记下「下一发读回源」。
+  ctx.state.pinned = ['s-2', 's-1'];
+  invalidateSessionList(ctx, 'dev-a');
+
+  // 宿主紧接着推来一帧摘要（跑完一轮、改标题都会来）。它只能拿写之前的 `aux` 重建。
+  applySessionListEvent(ctx, {
+    type: 'session/summary',
+    sessionId: 's-2',
+    summary: { sessionId: 's-2', updatedAt: 2600, running: true, projections: { values: { title: '刚置顶的' } } },
+  });
+
+  // 回源那一发挂住宿主枚举（0.85 秒的那种慢），模拟 App 写后刷新还在路上。
+  let release;
+  ctx.state.holdList = { promise: new Promise((resolve) => { release = resolve; }) };
+  const rebuilding = readSessions(ctx);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ctx.state.holdList, null, '回源那一发必须已经卡在宿主枚举上');
+
+  // 断言失败时也要放行，别把整个用例挂死：30 毫秒后让宿主枚举落地（真实是 0.85 秒）。
+  const releaseLater = setTimeout(() => release(), 30);
+  // 这期间抽屉 / 轮询 / 已读回执带进来的另一发读：它拿不到「新数据」，但绝不能拿到旧答案。
+  const concurrent = await readSessions(ctx);
+  await rebuilding;
+  clearTimeout(releaseLater);
+  ctx.state.holdList = null;
+
+  assert.equal(concurrent.items.find((item) => item.sessionId === 's-2').pinned, true,
+    '写后并发的那一发读不许把写之前的清单下发（真机表现：图钉亮起又自己弹回去）');
+  assert.equal(concurrent.items.find((item) => item.sessionId === 's-1').pinned, true,
+    '写之前就置顶的那条不受影响 —— 真机上只有刚按的那一条在回弹，正是这份旧 aux 的形状');
 });
 
 test('全量重建失败时回上一份快照，别把侧栏清空', async () => {
