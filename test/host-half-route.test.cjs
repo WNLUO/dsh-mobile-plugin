@@ -102,7 +102,7 @@ test('装载失败之后还在后台接着试，不是躺平到下次重启', ()
   // 失败那一条出口必须排上后台补齐；成功与卸载两条出口必须把它清掉。
   assert.match(source, /scheduleBacklogRetry\(log\)\n\s+throw new Error\(lastFailure\)/);
   assert.match(source, /clearBacklogRetry\(\)\n\s+return status\(\)/);
-  assert.match(source, /async function detach\(\) \{\n\s+detached = true\n\s+clearBacklogRetry\(\)/);
+  assert.match(source, /async function detach\(\) \{\n\s+if \(detached\) return\n\s+detached = true\n\s+clearBacklogRetry\(\)/);
   // 装载上限放宽到 60s：20s 在慢机器上不够（失败首因是注入的服务晚就位）。
   const ms = Number((source.match(/const ACTIVATE_TIMEOUT_MS = (\d+)/) || [])[1]);
   assert.ok(ms >= 60000, `装载上限仍是 ${ms}ms`);
