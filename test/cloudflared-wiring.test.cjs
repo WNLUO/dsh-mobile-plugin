@@ -1,3 +1,4 @@
+// 2026-12-10：快隧道 runner 要拿到继承地址的撤址判据，换代没连上也能撤掉状态里的旧地址（反馈 3304:10144）。
 // 2026-11-30：换代后助手 ready 但没落点不能算别的线路，兜底必须补起（反馈 1916:5190 问题1）。
 // 2026-11-28：回环遮蔽判定落地后，已跑起来的兜底隧道要重指到专属入口（issue #45）。
 // 2026-11-26：零讯旧地址被清掉后重新判定，兜底要顶上（此前那条死地址占了「有线路」名额）。
@@ -351,6 +352,11 @@ test('换代重判：tailcat 退化态要补起兜底，真有地址时不起第
   const live = reconcileAfterSwap({ ...TAILCAT_IDLE, address: 'tc-abcdefg', paired: 1 });
   await live.api.reconcile(true);
   assert.equal(live.starts.length, 0, 'tailcat 真有地址仍是别的线路，不重复起兜底');
+});
+
+test('快隧道 runner 拿到继承地址的撤址判据（换代没连上也能撤掉旧地址）', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'cloudflared', 'wiring.cjs'), 'utf8');
+  assert.match(source, /hasStaleAddress:\s*\(\)\s*=>\s*typeof state\.cloudflareUrl/);
 });
 
 test('装配层接的是收窄后的判据，不再按 ready 裸判', () => {

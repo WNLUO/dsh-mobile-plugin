@@ -1,3 +1,4 @@
+// 2026-12-10：快隧道没跑时残留的 trycloudflare 死地址不进码；命名隧道与正常运行照旧（反馈 3304:10144）。
 // 2026-12-09：只有 mqtt lines 不算出码地址，http/tcp 线路仍算。
 // 2026-12-09：二维码 routes 保留 mqtt，wss broker 不再混进 lanUrls 的直连候选。
 // 2026-12-09：补 provision 缺失回归——MQTT 降级跳过，其它线路与整张配对码照常出。
@@ -76,6 +77,39 @@ test('服务商线路进二维码：每条带 url / transport / name', () => {
 test('只有 Cloudflare 时也只靠它就能配对（码里带得动）', () => {
   const { payload } = pairingPayload(baseState({ cloudflareUrl: 'https://cf.example.com' }), 18787);
   assert.deepEqual(payload.routes, [{ url: 'https://cf.example.com', transport: 'http', name: 'Cloudflare' }]);
+});
+
+test('快隧道没在跑：上代残留的死地址不进码；命名隧道与正常运行照旧', () => {
+  const DEAD = 'https://inherited-id.trycloudflare.com';
+  const NAMED = 'https://my-fixed.example.com';
+
+  // ① 隧道没跑 + 状态里残留旧地址：routes 与老包读的 lanUrls 都不带这条死链，也不据此出码。
+  const deadState = baseState({ cloudflareUrl: DEAD });
+  const dead = pairingPayload(deadState, 0, { cloudflareStatus: () => ({ running: false, url: '' }) }).payload;
+  assert.equal(dead.routes, undefined, '进程没跑，残留的 trycloudflare 地址不写进 routes');
+  assert.deepEqual(dead.lanUrls, [], '也不复制进 lanUrls 兼容副本');
+  assert.equal(pairingHasAddress(dead), false, '只剩这条死地址时不能据此出码');
+  assert.equal(deadState.cloudflareUrl, DEAD, '只改发进码的那一份，不动宿主配置');
+
+  // ② 真在跑、状态里那条就是本轮地址：照常写入。
+  const live = pairingPayload(baseState({ cloudflareUrl: DEAD }), 18787, {
+    cloudflareStatus: () => ({ running: true, url: DEAD }),
+  }).payload;
+  assert.deepEqual(live.routes, [{ url: DEAD, transport: 'http', name: 'Cloudflare' }]);
+  assert.ok(live.lanUrls.includes(DEAD));
+  assert.equal(pairingHasAddress(live), true, '正常运行时 Cloudflare 仍算可用地址');
+
+  // 进程在跑但手里的地址换了：状态里那条仍是上代残留，不写。
+  const stale = pairingPayload(baseState({ cloudflareUrl: DEAD }), 18787, {
+    cloudflareStatus: () => ({ running: true, url: 'https://new-id.trycloudflare.com' }),
+  }).payload;
+  assert.equal(stale.routes, undefined, '本轮地址与状态里那条不一致，旧地址不能进码');
+
+  // 命名隧道是用户自己账号下的固定域名，不是快隧道残留，不能随判活被误伤。
+  const named = pairingPayload(baseState({ cloudflareUrl: DEAD, cloudflareNamedUrl: NAMED }), 18787, {
+    cloudflareStatus: () => ({ running: false, url: '' }),
+  }).payload;
+  assert.deepEqual(named.routes, [{ url: NAMED, transport: 'http', name: 'Cloudflare' }]);
 });
 
 test('服务商线路条数封顶（码太密扫不出来）', () => {

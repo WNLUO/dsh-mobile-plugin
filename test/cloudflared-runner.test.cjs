@@ -1,3 +1,4 @@
+// 2026-12-10：本代没发布过地址时，进程退出 / 连不上放弃也要撤掉从 relay.json 继承的旧地址（反馈 3304:10144）。
 // Cloudflare 快速隧道 runner：banner 地址解析、起停状态、崩溃退避重连与用户开关标记回归。
 // 钉住进程消失的清理契约：exit 单独到也清状态撤地址重连，exit+close 幂等，spawn error 后能重新起进程。
 // 反馈 2348：快隧道必须带独立空 --config，隔离用户本机 /etc/cloudflared/config.yml 的 ingress。
@@ -65,7 +66,7 @@ function retryClock() {
   };
 }
 
-function harness({ port = 49906, clock = {}, onAddress, onAddressGone, ensure, probeAddress = () => true } = {}) {
+function harness({ port = 49906, clock = {}, onAddress, onAddressGone, hasStaleAddress, ensure, probeAddress = () => true } = {}) {
   const root = tempDir();
   const children = [];
   const spawns = [];
@@ -76,6 +77,7 @@ function harness({ port = 49906, clock = {}, onAddress, onAddressGone, ensure, p
     spawnImpl: (binary, args) => { spawns.push({ binary, args }); const child = fakeChild(); children.push(child); return child; },
     onAddress,
     onAddressGone,
+    hasStaleAddress,
     probeAddress,
     ...clock,
   });
@@ -561,6 +563,45 @@ test('只有地址、一直没连上边缘：不交地址，超时把真实原�
   assert.match(st.error, /7844/, '要指出最常见的拦截原因');
   assert.match(st.error, /Failed to dial a quic/, '要把 cloudflared 的原话带出来');
   assert.deepEqual(gone, [], '本来就没上报过地址，没有要撤的');
+});
+
+test('本代没发布过地址也要撤掉继承来的旧地址：进程退出时撤', async () => {
+  let inherited = 'https://inherited.trycloudflare.com';
+  const gone = [];
+  const { runner, children } = harness({
+    port: 18787,
+    onAddressGone: () => { gone.push(1); inherited = ''; },
+    hasStaleAddress: () => Boolean(inherited),
+  });
+  await runner.start();
+  assert.equal(runner.status().running, false, '本代没连上边缘、没发布过任何地址');
+  assert.equal(gone.length, 0, '还在跑就不动状态里那条');
+  children[0].emit('exit', 1, null);
+  assert.deepEqual(gone, [1], '退出时继承来的旧地址也要撤，别让它留在配置里被出码读走');
+  assert.equal(inherited, '');
+  await runner.stop();
+});
+
+test('本代没发布过地址也要撤掉继承来的旧地址：连不上放弃时撤', async () => {
+  let fireConnect = null;
+  let inherited = 'https://inherited.trycloudflare.com';
+  const gone = [];
+  const { runner } = harness({
+    port: 18787,
+    onAddressGone: () => { gone.push(1); inherited = ''; },
+    hasStaleAddress: () => Boolean(inherited),
+    clock: {
+      connectTimerImpl: (fn) => { fireConnect = fn; return 111; },
+      clearConnectTimerImpl: () => { fireConnect = null; },
+    },
+  });
+  await runner.start();
+  assert.equal(typeof fireConnect, 'function');
+  fireConnect();
+  assert.deepEqual(gone, [1], '连不上放弃时也要撤掉继承的旧地址');
+  assert.equal(inherited, '');
+  assert.match(runner.status().error, /7844/);
+  await runner.stop();
 });
 
 test('连上后掉线：先回到未连通，重连超时才撤回地址', async () => {
