@@ -1,3 +1,4 @@
+// 2026-12-10：俄语 LAN 通道标签缩短。
 // 2026-11-26：面板补齐第 11 门语言土耳其语（tr），新增完整 tr 文案表。
 // 设备绑定、权限与传输通道的多语言文案。
 /**
@@ -499,7 +500,7 @@ export const DEVICES: PanelMessages = {
     'panel.devices.online': 'В сети',
     'panel.devices.noRecord': 'Нет записи',
     'panel.devices.channelRelay': 'Через ретранслятор',
-    'panel.devices.channelLan': 'Локальная сеть',
+    'panel.devices.channelLan': 'LAN',
     'panel.devices.channelTunnel': 'Прямой туннель',
     'panel.devices.channelP2p': 'P2P-туннель',
     'panel.devices.channelDirect': 'Напрямую',

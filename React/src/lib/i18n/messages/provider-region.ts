@@ -1,3 +1,4 @@
+// 2026-12-10：俄语「单隧道带宽」标签缩短为「Скорость / туннель」。
 // 2026-11-30：国际（Cloudflare）面板补「我的账号」入口文案，十一门语言逐键对齐。
 // 2026-11-27：未接入时面板给「登录」按钮，十一门语言逐键对齐。
 // 2026-11-27：服务商线路面板文案，十一门语言逐键对齐。
@@ -320,7 +321,7 @@ export const PROVIDER_REGION: PanelMessages = {
     'panel.providerRegion.loginWaiting': 'Ждём подтверждения в браузере…',
     'panel.providerRegion.loginConnecting': 'Подключение…',
     'panel.providerRegion.address': 'Публичный адрес',
-    'panel.providerRegion.bandwidth': 'Пропускная способность / туннель',
+    'panel.providerRegion.bandwidth': 'Скорость / туннель',
     'panel.providerRegion.bandwidthValue': '{bw} Мбит/с',
     'panel.providerRegion.devices': 'Устройства',
     'panel.providerRegion.concurrency': 'Соединений / туннель',

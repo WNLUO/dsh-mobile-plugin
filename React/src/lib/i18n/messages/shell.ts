@@ -1,3 +1,4 @@
+// 2026-12-10：俄语外壳副标题改敬称并缩短。
 // 2026-12-10：隧道 error 档文案从「被关闭」改成「连接失败」，与 off（未启用）分开，别再写回关闭义。
 // 2026-11-26：面板补齐第 11 门语言土耳其语（tr），新增完整 tr 文案表。
 // 2026-11-24：停用总开关的提示不再承诺手机断开，补总开关下发失败的提示。
@@ -627,7 +628,7 @@ export const SHELL: PanelMessages = {
     'panel.shell.preferredAddress': 'Телефон будет использовать {address}.',
     'panel.shell.preferredAuto': 'Снова автоматический выбор по порядку интерфейсов.',
     'panel.shell.title': 'Мобильный',
-    'panel.shell.subtitle': 'Подключи телефон к DSH на этом компьютере',
+    'panel.shell.subtitle': 'Подключите телефон к DSH',
     'panel.shell.statusFailed': 'Не удалось прочитать состояние плагина',
     'panel.shell.readingStatus': 'Чтение состояния…',
     'panel.shell.busy': 'Обработка…',
