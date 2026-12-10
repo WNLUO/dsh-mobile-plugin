@@ -1,3 +1,4 @@
+// 2026-12-11：新增宿主动作登记 / 执行 / 未知动作 / slug 隔离与注册入口的守卫。
 'use strict';
 
 /**
@@ -6,7 +7,7 @@
  * 四条约定都会真影响手机上：回写过的卡状态必须读得回来（App 进会话时拿它盖在「声明那一刻」
  * 的卡上，丢了卡就永远停在旧标题）；标题与说明各截到 200 字符（卡只画一行）；整张表封顶
  * 500 条、超了丢最旧的（账本按会话累积）；**没登记的动作名一律拒**，连 `*` 也不算通配 ——
- * 宿主动作这一档现在一张都没登记，这条就是那条安全边界的活体证明。
+ * 登记表空着时任何名字都得被拒，这条就是那条安全边界的活体证明。
  *
  * 账本落在 `$DSH_HOME/mobile-extension-cards.json`，所以整套用临时目录顶着 DSH_HOME 跑，
  * 不碰本机真的那份。
@@ -22,6 +23,11 @@ const { Readable } = require('node:stream');
 const {
   actionsFor,
   runAction,
+  registerHostAction,
+  unregisterHostAction,
+  resetHostActions,
+  hostActionBridge,
+  installHostActionBridge,
   readCards,
   writeCard,
   registerExtensionTool,
@@ -279,5 +285,147 @@ test('三条路由接在移动端路由表上', () => {
   const table = readRouteTable();
   for (const route of ['/api/mobile/v1/extension/cards', '/api/mobile/v1/extension/card-state', '/api/mobile/v1/extension/action']) {
     assert.ok(table.includes(`'${route}'`), `${route} 没挂上，手机上必然 404`);
+  }
+});
+
+// ── 第三方插件登记宿主动作 ──────────────────────────────────────────────────
+// 声明在 package.json（名字白名单），处理函数在插件 apply(ctx) 里经 dshMobileHostActions
+// 登记。这几条钉的是「声明 + 登记 → 能执行」「没登记 → unknown」「按扩展 slug 隔离」。
+/** 铺一份假 profile：一个插件带两个扩展，声明两个动作名。 */
+function makeActionProfile() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-host-actions-'));
+  const pkg = path.join(root, 'ext-host');
+  fs.mkdirSync(path.join(pkg, 'extensions', 'alpha'), { recursive: true });
+  fs.mkdirSync(path.join(pkg, 'extensions', 'beta'), { recursive: true });
+  fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({
+    name: 'ext-host', version: '1.0.0',
+    dshMobileExtensions: 'extensions',
+    dshMobileHostActions: [{ action: 'doThing', description: '做件事' }, { action: 'other.thing' }],
+  }));
+  for (const slug of ['alpha', 'beta']) {
+    fs.writeFileSync(path.join(pkg, 'extensions', slug, 'manifest.json'), '{}');
+    fs.writeFileSync(path.join(pkg, 'extensions', slug, 'index.html'), '<h1/>');
+  }
+  return root;
+}
+
+/** 假 ctx：宿主运行时报出 profile 目录，带 reflect.provide 供注册服务挂载。 */
+function makeActionCtx(pluginsRoot) {
+  return {
+    get: (name) => (name === 'dshMobilePluginRuntime'
+      ? { status: () => ({ profileNodeModules: pluginsRoot }) }
+      : null),
+    reflect: { provide: () => {} },
+  };
+}
+
+test('声明过的一对登记处理函数后，actionsFor 看得见、runAction 原样带回结果', async () => {
+  const profilesRoot = makeActionProfile();
+  try {
+    const ctx = makeActionCtx(profilesRoot);
+    const bridge = hostActionBridge(ctx);
+    assert.equal(bridge.register('ext-host.alpha', 'doThing', async (params) => ({ echo: params })), true,
+      '声明过的一对要能登记成功');
+    assert.deepEqual(actionsFor('ext-host.alpha'), ['doThing']);
+
+    const outcome = await runAction({ extension: 'ext-host.alpha', action: 'doThing', params: { x: 1 } });
+    assert.equal(outcome.ok, true);
+    assert.deepEqual(outcome.result, { echo: { x: 1 } }, 'params 原样交给处理函数，结果原样带回');
+
+    // 同一栏里声明过但没登记的那个动作仍是 unknown：声明不等于执行。
+    const noHandler = await runAction({ extension: 'ext-host.alpha', action: 'other.thing' });
+    assert.equal(noHandler.ok, false);
+    assert.equal(noHandler.code, 'extension-action-unknown');
+  } finally {
+    resetHostActions();
+    fs.rmSync(profilesRoot, { recursive: true, force: true });
+  }
+});
+
+test('按扩展 slug 隔离：一个 slug 登记的动作在另一个 slug 下看不到也调不到', async () => {
+  const profilesRoot = makeActionProfile();
+  try {
+    const ctx = makeActionCtx(profilesRoot);
+    assert.equal(registerHostAction(ctx, 'ext-host.alpha', 'doThing', async () => ({ from: 'alpha' })), true);
+    assert.equal(registerHostAction(ctx, 'ext-host.beta', 'doThing', async () => ({ from: 'beta' })), true);
+
+    assert.deepEqual(actionsFor('ext-host.alpha'), ['doThing']);
+    assert.deepEqual(actionsFor('ext-host.beta'), ['doThing']);
+    assert.deepEqual((await runAction({ extension: 'ext-host.alpha', action: 'doThing' })).result, { from: 'alpha' });
+    assert.deepEqual((await runAction({ extension: 'ext-host.beta', action: 'doThing' })).result, { from: 'beta' });
+
+    // 只登记在 alpha 的动作，到 beta 与陌生 slug 下都是 unknown。
+    assert.equal(registerHostAction(ctx, 'ext-host.alpha', 'other.thing', async () => ({ from: 'alpha' })), true);
+    assert.deepEqual(actionsFor('ext-host.beta'), ['doThing'], 'beta 不该冒出 alpha 独有的动作');
+    assert.equal((await runAction({ extension: 'ext-host.beta', action: 'other.thing' })).code, 'extension-action-unknown');
+    assert.equal((await runAction({ extension: 'nobody.demo', action: 'doThing' })).code, 'extension-action-unknown');
+
+    // 卸掉一个不影响另一个。
+    assert.equal(unregisterHostAction('ext-host.alpha', 'doThing'), true);
+    assert.deepEqual(actionsFor('ext-host.alpha'), ['other.thing']);
+    assert.deepEqual(actionsFor('ext-host.beta'), ['doThing']);
+  } finally {
+    resetHostActions();
+    fs.rmSync(profilesRoot, { recursive: true, force: true });
+  }
+});
+
+test('注册闸口：坏 slug / 坏动作名 / 非函数 / 没声明的一对 / 宿主保留名都不收', () => {
+  const profilesRoot = makeActionProfile();
+  try {
+    const ctx = makeActionCtx(profilesRoot);
+    assert.equal(registerHostAction(ctx, 'ext-host.alpha', '*', async () => ({})), false, '声明里没有通配动作');
+    assert.equal(registerHostAction(ctx, '*', 'doThing', async () => ({})), false, 'slug 也按同一字符口径');
+    assert.equal(registerHostAction(ctx, 'ext-host.alpha', 'bad name', async () => ({})), false);
+    assert.equal(registerHostAction(ctx, 'ext-host.alpha', 'chat.draft', async () => ({})), false, '宿主保留名不许覆盖');
+    assert.equal(registerHostAction(ctx, 'ext-host.alpha', 'doThing', 'not a function'), false, '只登记函数');
+    assert.equal(registerHostAction(ctx, 'ext-host.alpha', 'never.declared', async () => ({})), false, '没声明就不收');
+    assert.equal(registerHostAction(ctx, 'ext-host.ghost', 'doThing', async () => ({})), false, '插件没这个扩展目录');
+    assert.deepEqual(actionsFor('ext-host.alpha'), [], '被拒的一次都不该落进表');
+
+    // 取不到 profile 目录时也没有白名单，登记一律不收。
+    assert.equal(registerHostAction(makeActionCtx(null), 'ext-host.alpha', 'doThing', async () => ({})), false);
+  } finally {
+    resetHostActions();
+    fs.rmSync(profilesRoot, { recursive: true, force: true });
+  }
+});
+
+test('注册服务经 reflect.provide 挂上；没有 reflect 的上下文静默跳过', () => {
+  let provided = null;
+  const ctx = { get: () => null, reflect: { provide: (name, value) => { provided = { name, value }; } } };
+  assert.doesNotThrow(() => installHostActionBridge(ctx));
+  assert.equal(provided.name, 'dshMobileHostActions');
+  assert.equal(typeof provided.value.register, 'function');
+  assert.equal(typeof provided.value.unregister, 'function');
+  assert.doesNotThrow(() => installHostActionBridge({}), '精简宿主没有 reflect 时不该装不上插件');
+});
+
+test('动作路由：登记过的动作回 200 + result，没登记的仍是 403', async () => {
+  const profilesRoot = makeActionProfile();
+  try {
+    const ctx = makeActionCtx(profilesRoot);
+    assert.equal(registerHostAction(ctx, 'ext-host.alpha', 'doThing', async (params) => ({ got: params.text })), true);
+
+    let res = fakeRes();
+    await handleExtensionAction({}, fakePost({ extension: 'ext-host.alpha', action: 'doThing', params: { text: '你好' } }), res);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.ok, true);
+    assert.deepEqual(res.body.result, { got: '你好' });
+
+    // 403 的形状没变：顶层 code + message，没有 result。
+    res = fakeRes();
+    await handleExtensionAction({}, fakePost({ extension: 'ext-host.alpha', action: 'never.declared' }), res);
+    assert.equal(res.status, 403);
+    assert.equal(res.body.code, 'extension-action-unknown');
+    assert.equal(typeof res.body.message, 'string');
+    assert.equal(res.body.result, undefined);
+
+    res = fakeRes();
+    await handleExtensionAction({}, fakePost({ extension: 'ext-host.alpha' }), res);
+    assert.equal(res.status, 400);
+  } finally {
+    resetHostActions();
+    fs.rmSync(profilesRoot, { recursive: true, force: true });
   }
 });

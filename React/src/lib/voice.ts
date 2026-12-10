@@ -1,3 +1,4 @@
+// 2026-12-11：面板加「实时听写 / 语音消息」两个模式——视图多 defaultBatch / limitsBatch，保存多带 mode。
 // 2026-11-28：语音面板的取数层（本机 `/api/relay/voice/config`），与 api.ts 同一套超时 / 报错口径。
 // 2026-11-28：面板行加只读能力条目字段（端侧「仅手机本地」），不参与默认项与配置。
 /**
@@ -27,6 +28,14 @@ export type VoiceField = {
 
 /** 能力表 / 面板里一行的状态；与插件侧 `PROVIDER_STATUS` 一一对应。 */
 export type VoiceProviderStatus = 'available' | 'unconfigured' | 'unavailable'
+
+/**
+ * 两个语音模式：`live` = 实时听写（边说边出字），`note` = 语音消息（录完再发，整段识别）。
+ *
+ * 能力的差别只在「能不能整段」：实时那档对只支持整段的 provider 也能用（网关自己攒 WAV），
+ * 语音消息那档必须有一家 `batch:true` 的。
+ */
+export type VoiceMode = 'live' | 'note'
 
 export type VoiceProvider = {
   id: string
@@ -61,10 +70,19 @@ export type VoiceLimits = {
 export type VoicePanelView = {
   ok: true
   enabled: boolean
+  /** 实时听写那一档的默认项（老面板 / 老 App 只读这一格）。 */
   default: string
+  /**
+   * 语音消息那一档的默认项。
+   * `''` = 跟随 `default`；`null` = 这一档没有可用服务（面板把语音消息档整体置灰）。
+   */
+  defaultBatch: string | null
   providers: VoiceProvider[]
   features: { punctuation: boolean; itn: boolean; langDetect: boolean; diarization: boolean }
+  /** 实时听写那档的单次上限。 */
   limits: VoiceLimits
+  /** 语音消息那档的单次上限（可能跟 `limits` 不同家）。 */
+  limitsBatch: VoiceLimits
   usage: { day: string; seconds: number; requests: number }
 }
 
@@ -76,12 +94,14 @@ export function voiceConfig(): Promise<VoicePanelView> {
 /**
  * 提交改动，回最新视图。
  *
- * 三种改法可以只带其中一种：切开关、选默认、改某家的配置。`config` 只收声明过的字段；
- * 空串 = 清掉该字段（面板里把 key 清空就是取消配置）。
+ * 四种改法可以只带其中一种：切开关、选默认（`mode` 决定改哪一档）、改某家的配置。`config` 只收
+ * 声明过的字段；空串 = 清掉该字段（面板里把 key 清空就是取消配置）。
  */
 export function voiceSave(patch: {
   enabled?: boolean
   default?: string
+  /** 只跟 `default` 一起用，缺省 `live`。 */
+  mode?: VoiceMode
   provider?: string
   config?: Record<string, string | number | boolean>
 }): Promise<VoicePanelView> {

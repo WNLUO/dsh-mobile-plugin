@@ -793,3 +793,134 @@ test('自动学到的词库（热词 + 听错→改对）会并进 provider 的 
     cleanup(dir);
   }
 });
+
+// ── 9. 语音消息：两个模式各一格默认（2026-12-11 加）─────────────
+
+test('配置落盘：defaultBatch 单独一格，老文件缺这格按空串，脏值就地丢弃', () => {
+  const dir = tempDir('settings-batch');
+  try {
+    const file = path.join(dir, 'voice-settings.json');
+    const store = createVoiceSettingsStore({ file });
+    // 缺省是空串：语音消息跟随 default。
+    assert.equal(store.defaultBatchProvider(), '');
+    store.setDefaultBatch('fake-batch');
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(raw.defaultBatch, 'fake-batch');
+    // 老字段一个字节都不许变含义：设第二格不影响 default。
+    assert.equal(raw.default, 'host');
+    assert.equal(createVoiceSettingsStore({ file }).defaultBatchProvider(), 'fake-batch');
+
+    // 老配置文件（没有这一格）读到的是空串，不是 undefined。
+    fs.writeFileSync(file, JSON.stringify({
+      version: 1, enabled: true, default: 'host', providers: {}, usage: { day: '', seconds: 0, requests: 0 },
+    }));
+    assert.equal(createVoiceSettingsStore({ file }).defaultBatchProvider(), '');
+
+    // 脏值：不是合法 id 就地丢弃（不是把它当成一家 provider 选上去）。
+    fs.writeFileSync(file, JSON.stringify({ version: 1, defaultBatch: 'Not An Id!', providers: {}, usage: {} }));
+    assert.equal(createVoiceSettingsStore({ file }).defaultBatchProvider(), '');
+
+    // 写入口同样挡非法 id，挡下来就是空串。
+    const writable = createVoiceSettingsStore({ file: path.join(dir, 'b.json') });
+    assert.equal(writable.setDefaultBatch('../etc/passwd'), '');
+    assert.equal(writable.setDefaultBatch('fake-batch'), 'fake-batch');
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test('语音消息那档的默认不会落到只支持流式的 provider 上', () => {
+  const { dir, store, registry, gateway } = setup({
+    configureStream: true,
+    // 两家的单次上限不一样，用来分辨 limits / limitsBatch 取的是哪一档。
+    providers: [batchProvider(), streamProvider({ maxSeconds: 90, maxBytes: 2 * 1024 * 1024 })],
+  });
+  try {
+    store.setDefault('fake-stream');
+    // 实时那档就是用户选的那家（只支持流式也能用：网关会攒 PCM 再整段送）。
+    assert.equal(registry.defaultId(), 'fake-stream');
+    // 语音消息那档必须退到能整段的那家，不能退到流式那家。
+    assert.equal(registry.defaultId('note'), 'fake-batch');
+
+    const caps = gateway.capabilities();
+    assert.equal(caps.default, 'fake-stream');
+    assert.equal(caps.defaultBatch, 'fake-batch');
+    assert.equal(caps.limits.maxSeconds, 90);
+    assert.equal(caps.limitsBatch.maxSeconds, 60);
+    assert.equal(caps.limitsBatch.maxBytes, 1024 * 1024);
+
+    const panel = gateway.panelView();
+    assert.equal(panel.default, 'fake-stream');
+    assert.equal(panel.defaultBatch, 'fake-batch');
+    assert.equal(panel.limits.maxSeconds, 90);
+    assert.equal(panel.limitsBatch.maxSeconds, 60);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test('两档默认指向同一家时 defaultBatch 回空串（含义 = 跟随 default）', () => {
+  const { dir, store, gateway } = setup();
+  try {
+    assert.equal(store.setDefault('fake-batch'), 'fake-batch');
+    const caps = gateway.capabilities();
+    assert.equal(caps.default, 'fake-batch');
+    assert.equal(caps.defaultBatch, '');
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test('只有流式服务时语音消息那档回 null（不回退成 default）', () => {
+  const { dir, gateway } = setup({ configureStream: true, providers: [streamProvider()] });
+  try {
+    const caps = gateway.capabilities();
+    assert.equal(caps.default, 'fake-stream');
+    // 这一档没有可用服务：App 据此不画语音消息入口，而不是打过去再报「不支持整段」。
+    assert.equal(caps.defaultBatch, null);
+    assert.equal(gateway.panelView().defaultBatch, null);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test('设为默认：语音消息那档不接受不支持整段的 provider', () => {
+  const { dir, store, gateway } = setup({ configureStream: true });
+  try {
+    assert.throws(
+      () => gateway.setDefault('fake-stream', 'note'),
+      (error) => error.code === VOICE_ERRORS.PROVIDER_UNAVAILABLE,
+    );
+    assert.equal(store.defaultBatchProvider(), '');
+    assert.equal(gateway.setDefault('fake-batch', 'note'), 'fake-batch');
+    assert.equal(store.defaultBatchProvider(), 'fake-batch');
+    // 实时那档不受影响，老调用（不传 mode）照旧只改 default。
+    assert.equal(gateway.setDefault('fake-stream'), 'fake-stream');
+    assert.equal(store.defaultBatchProvider(), 'fake-batch');
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test('整段识别：note 模式不点名 provider 时走语音消息那档的默认', async () => {
+  const { dir, store, gateway } = setup({ configureStream: true });
+  try {
+    store.setDefault('fake-stream');
+    const result = await gateway.transcribe({ audio: wavOf(0.5), mode: 'note' });
+    assert.equal(result.provider, 'fake-batch');
+    // 不带 mode 的老调用仍按实时那档解析：落到流式那家，整段入口明确报不可用。
+    await assert.rejects(
+      () => gateway.transcribe({ audio: wavOf(0.5) }),
+      (error) => error.code === VOICE_ERRORS.PROVIDER_UNAVAILABLE,
+    );
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test('面板补丁：mode 只认 live / note，不带就是实时那档', () => {
+  const { normalizePatch } = require('../lib/mobile/voice/panel-api.js');
+  assert.deepEqual(normalizePatch({ default: 'fake-batch' }).patch, { default: 'fake-batch' });
+  assert.deepEqual(normalizePatch({ default: 'fake-batch', mode: 'note' }).patch, { default: 'fake-batch', mode: 'note' });
+  assert.equal(normalizePatch({ default: 'fake-batch', mode: 'voice' }).error, 'mode 只能是 live / note');
+});

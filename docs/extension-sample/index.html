@@ -64,7 +64,7 @@
 /*
  * 一个最小可用的扩展页。三件事：
  *   1. 读 App 注入的上下文（window.__DSH_EXTENSION__）—— 这一页的身份、能力、内容；
- *   2. 向 App 要一次数据（要真能取数就在 manifest 里声明 hostData，见文档 5.5）；
+ *   2. 向 App 要一次数据（新写法页面直接 fetch('/api/…')，不用在 manifest 写 hostData，见文档 5.5）；
  *   3. 让 App 办一件事（动作名只能从 App 允许的那几个里挑）。
  *
  * 里面没有一行是「必须这么写」：换任何框架都行，只要最终产物是这一个目录。
@@ -115,14 +115,15 @@
   }
 
   /**
-   * 取一次数据。声明了 hostData 的扩展可以直接 fetch 相对路径（App 装了拦截 shim）；
-   * 没声明的用显式的 __dshHostFetch。两条都在文档 5.5。
+   * 取一次数据。新写法是页面直接 fetch('/api/…')，App 自动接管，不用在清单里写 hostData。
+   * 这里用显式的 __dshHostFetch 并故意填一个没登记的服务名，是为了演示后台没连上时页面该怎么说。
+   * __dshHostFetch 由 App 注入，与清单里有没有 hostData 无关。见文档 5.5。
    */
   function load() {
     var hostFetch = window.__dshHostFetch;
     if (typeof hostFetch !== 'function') {
-      listEl.innerHTML = '<div class="empty">这一页没有向宿主取数。'
-        + '要取数就在 manifest 里声明 hostData，见文档 5.5。</div>';
+      listEl.innerHTML = '<div class="empty">取数通道没连上。'
+        + '真要取数，让插件声明 dshMobileDataServices，见文档 5.5。</div>';
       return;
     }
     hostFetch('example-service', '/api/items')

@@ -1,3 +1,5 @@
+// 2026-12-11：顶部加「实时听写 / 语音消息」分段控件——两档各选一家默认；语音消息那档把没有
+//   整段能力的 provider 置灰，云端卡写明「音频会发给这家、按时长计费」，host 写明两种走向。
 // 2026-11-29：语音输入独立页——从顶栏文字按钮进来，只放语音这一件事的配置。
 // 2026-12-07：一家可用都没有时在服务卡前明说「手机不会出语音按钮」；宿主缺识别与已装分开说；未配置行补缺的必填项。
 /**
@@ -29,7 +31,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { errorText } from '../lib/api.ts'
 import { useNotify } from '../lib/notify.ts'
-import { formatBytes, voiceConfig, voiceSave, type VoiceField, type VoicePanelView, type VoiceProvider } from '../lib/voice.ts'
+import { formatBytes, voiceConfig, voiceSave, type VoiceField, type VoiceMode, type VoicePanelView, type VoiceProvider } from '../lib/voice.ts'
 import { fill, voiceCopy } from '../lib/voice-copy.ts'
 import { usePanelLanguage } from '../lib/i18n/use-language.ts'
 
@@ -56,6 +58,31 @@ function isEmptyField(field: VoiceField): boolean {
   return field.value === undefined || field.value === null || field.value === ''
 }
 
+/**
+ * 这家在当前模式能不能当默认。
+ *
+ * 语音消息那一档必须自己声明 `batch`：它没有别的降级路。实时听写那档对只支持整段的
+ * provider 也能用——网关在 `openStream` 里把 PCM 攒成 WAV 再整段识别，所以别把它置灰，
+ * 宿主那条零配置默认（`host`）就是 `streaming:false` 的。
+ */
+function usableInMode(provider: VoiceProvider, mode: VoiceMode): boolean {
+  return mode === 'note' ? provider.batch === true : true
+}
+
+/** 当前模式下实际的默认项：语音消息那档的 `''` 表示跟随实时那一档。 */
+function defaultIdOf(view: VoicePanelView | null, mode: VoiceMode): string {
+  if (!view) return ''
+  if (mode === 'live') return view.default
+  return view.defaultBatch === '' ? view.default : view.defaultBatch ?? ''
+}
+
+/** provider 卡上的告知：音频会去哪。 */
+function dataFlowHint(copy: ReturnType<typeof voiceCopy>, provider: VoiceProvider): string {
+  if (provider.kind === 'host') return copy.hostMixed
+  if (provider.kind === 'local') return copy.localNoSend
+  return copy.cloudBilling
+}
+
 /** 未配置的一家还差哪些必填项（按这一门语言的分隔符连起来）。 */
 function missingRequired(provider: VoiceProvider, copy: ReturnType<typeof voiceCopy>): string {
   return provider.fields
@@ -71,6 +98,8 @@ export function VoicePage({ open, onOpenChange }: Props) {
   const [view, setView] = useState<VoicePanelView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [savingKey, setSavingKey] = useState<string | null>(null)
+  /** 面板当前在看哪一档的模式；只影响「设为默认」作用于哪一格，不改开关也不改已保存的选择。 */
+  const [mode, setMode] = useState<VoiceMode>('live')
   /** 每家的输入草稿：`${providerId}.${fieldKey}` → 字符串。secret 永远从空开始。 */
   const [drafts, setDrafts] = useState<Record<string, string>>({})
 
@@ -100,6 +129,9 @@ export function VoicePage({ open, onOpenChange }: Props) {
   }, [copy, notify])
 
   const providers = view?.providers ?? []
+  const modeDefault = defaultIdOf(view, mode)
+  /** 限额卡片跟着当前模式走：录音能录多久由语音消息那一档的 provider 决定。 */
+  const shownLimits = view ? (mode === 'note' ? view.limitsBatch : view.limits) : null
   const configurable = useMemo(() => providers.filter((provider) => provider.capabilityOnly !== true), [providers])
   const readonly = useMemo(() => providers.filter((provider) => provider.capabilityOnly === true), [providers])
 
@@ -155,6 +187,29 @@ export function VoicePage({ open, onOpenChange }: Props) {
             </label>
           </div>
           {view ? <p className="text-xs leading-5 text-foreground-muted">{copy.enableHint}</p> : null}
+          <div className="grid gap-2 border-t border-border-subtle pt-4">
+            <span className="text-sm font-medium text-foreground-strong">{copy.modeLabel}</span>
+            <RadioGroup
+              className="flex flex-wrap gap-x-4 gap-y-2"
+              value={mode}
+              onValueChange={(next) => setMode(String(next) === 'note' ? 'note' : 'live')}
+            >
+              <label className="flex cursor-pointer items-center gap-2">
+                <Radio value="live" />
+                <span className="text-xs text-foreground">{copy.modeLive}</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <Radio value="note" />
+                <span className="text-xs text-foreground">{copy.modeNote}</span>
+              </label>
+            </RadioGroup>
+            <p className="text-xs leading-5 text-foreground-muted">
+              {mode === 'note' ? copy.modeNoteHint : copy.modeLiveHint}
+            </p>
+            {view && mode === 'note' && view.defaultBatch === null ? (
+              <p className="text-xs leading-5 text-foreground-danger">{copy.noteUnavailable}</p>
+            ) : null}
+          </div>
         </div>
       </Card>
 
@@ -186,17 +241,25 @@ export function VoicePage({ open, onOpenChange }: Props) {
 
           {configurable.map((provider) => {
             const isHost = provider.id === 'host'
+            const usable = usableInMode(provider, mode)
             return (
-              <div key={provider.id} className="grid gap-3 rounded-lg border border-border-subtle p-4">
+              <div
+                key={provider.id}
+                className={`grid gap-3 rounded-lg border border-border-subtle p-4${usable ? '' : ' opacity-60'}`}
+              >
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-medium text-foreground-strong">{provider.name}</span>
                   <Badge variant={statusVariant(provider)} size="sm">
                     {provider.status === 'available' ? copy.available
                       : provider.status === 'unconfigured' ? copy.unconfigured : copy.unavailable}
                   </Badge>
-                  {provider.id === view?.default ? <Badge variant="secondary" size="sm">{copy.defaultTag}</Badge> : null}
+                  {provider.id === modeDefault ? <Badge variant="secondary" size="sm">{copy.defaultTag}</Badge> : null}
+                  {usable ? null : <Badge variant="secondary" size="sm">{copy.notForMode}</Badge>}
                   <span className="ml-auto text-xs text-foreground-muted">{providerSummary(copy, provider)}</span>
                 </div>
+
+                {/* 音频会去哪：云端按时长计费、本机不外发、host 两种走向都写清。 */}
+                <p className="text-xs leading-5 text-foreground-muted">{dataFlowHint(copy, provider)}</p>
 
                 {isHost ? (
                   <p className="text-xs leading-5 text-foreground-muted">
@@ -269,11 +332,11 @@ export function VoicePage({ open, onOpenChange }: Props) {
                 ) : null}
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {provider.id !== view?.default && provider.fields.length > 0 ? (
+                  {provider.id !== modeDefault ? (
                     <Button
                       variant="ghost"
-                      disabled={savingKey !== null || provider.status === 'unavailable'}
-                      onClick={() => { void patch(`default:${provider.id}`, { default: provider.id }) }}
+                      disabled={savingKey !== null || provider.status === 'unavailable' || !usable}
+                      onClick={() => { void patch(`default:${mode}:${provider.id}`, { default: provider.id, mode }) }}
                     >
                       {copy.setDefault}
                     </Button>
@@ -303,17 +366,17 @@ export function VoicePage({ open, onOpenChange }: Props) {
         </div>
       </Card>
 
-      {view ? (
+      {shownLimits ? (
         <Card frame="solid">
           <div className="grid gap-1 p-4 text-xs text-foreground-muted">
             <span className="text-sm font-medium text-foreground-strong">{copy.limits}</span>
-            <span>{fill(copy.singleMax, { seconds: view.limits.maxSeconds, bytes: formatBytes(view.limits.maxBytes) })}</span>
+            <span>{fill(copy.singleMax, { seconds: shownLimits.maxSeconds, bytes: formatBytes(shownLimits.maxBytes) })}</span>
             <span>
               {fill(copy.dailyUsage, {
-                usedSeconds: view.limits.dailySecondsUsed,
-                limitSeconds: view.limits.dailySecondsLimit,
-                usedRequests: view.limits.dailyRequestsUsed,
-                limitRequests: view.limits.dailyRequestsLimit,
+                usedSeconds: shownLimits.dailySecondsUsed,
+                limitSeconds: shownLimits.dailySecondsLimit,
+                usedRequests: shownLimits.dailyRequestsUsed,
+                limitRequests: shownLimits.dailyRequestsLimit,
               })}
             </span>
           </div>

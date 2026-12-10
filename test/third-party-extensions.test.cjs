@@ -1,3 +1,4 @@
+// 2026-12-11：新增宿主动作声明（dshMobileHostActions）的解析与 profile 扫描守卫。
 'use strict';
 
 /**
@@ -386,4 +387,88 @@ test('禁区：从假 profile 扫服务时同样生效', () => {
   } finally {
     fs.rmSync(pluginsRoot, { recursive: true, force: true });
   }
+});
+
+// ── 宿主动作声明（`dshMobileHostActions`）───────────────────────────────────
+// 声明只是「我打算登记这些名字」的白名单，处理函数在插件 apply(ctx) 里经
+// dshMobileHostActions.register 交进来。这里钉的是静态那一半：字符口径、坏项单独丢、
+// 宿主保留名不许声明、读不到当空；dshMobileDataServices 的既有行为不动。
+test('宿主动作声明：只认最窄的写法，坏项单独丢、不连坐', () => {
+  assert.deepEqual(thirdParty.parseHostActions({}), []);
+  assert.deepEqual(thirdParty.parseHostActions(null), []);
+  assert.deepEqual(thirdParty.parseHostActions({ dshMobileHostActions: 'nope' }), [], '不是数组就是没声明');
+  assert.deepEqual(
+    thirdParty.parseHostActions({ dshMobileHostActions: [{ action: 'doThing', description: ' 做件事 ' }] }),
+    [{ action: 'doThing', description: '做件事' }],
+  );
+  // 没写 description 时恒定给空串，形状不随作者写法变。
+  assert.deepEqual(thirdParty.parseHostActions({ dshMobileHostActions: [{ action: 'only-name' }] }),
+    [{ action: 'only-name', description: '' }]);
+});
+
+test('宿主动作声明：动作名用手机那套字符口径，坏名字不连坐', () => {
+  const parsed = thirdParty.parseHostActions({
+    dshMobileHostActions: [
+      { action: '' }, { action: 'bad name' }, { action: '*' }, { action: 'a'.repeat(65) },
+      null, 'not-an-object',
+      { action: 'good.one-two_three' }, { action: 'a'.repeat(64) },
+    ],
+  });
+  assert.deepEqual(parsed.map((entry) => entry.action), ['good.one-two_three', 'a'.repeat(64)],
+    '空格 / 通配 / 超长 / 非对象都单独丢，合法的照收');
+});
+
+test('宿主动作声明：宿主保留名不许声明，重复名字只留一条', () => {
+  const parsed = thirdParty.parseHostActions({
+    dshMobileHostActions: [
+      { action: 'chat.draft' }, { action: 'chat.draft.read' }, { action: 'chat.draft.write' },
+      { action: 'doThing' }, { action: 'doThing' }, { action: 'mine.chat.draft' },
+    ],
+  });
+  assert.deepEqual(parsed.map((entry) => entry.action), ['doThing', 'mine.chat.draft'],
+    '手机侧那三条不许被第三方声明盖掉，同名声明去重');
+  assert.equal(thirdParty.isReservedHostAction('chat.draft'), true);
+  assert.equal(thirdParty.isReservedHostAction('doThing'), false);
+});
+
+test('宿主动作发现：扫 profile，按扩展 slug 分栏，没扩展 / 没声明的都不贡献', () => {
+  const pluginsRoot = makeTmp();
+  try {
+    makePlugin(pluginsRoot, 'with-actions', {
+      dshMobileExtensions: 'extensions',
+      dshMobileHostActions: [
+        { action: 'doThing', description: '做件事' },
+        { action: 'other.thing' },
+        { action: 'chat.draft' }, // 保留名扫出来就该没有
+      ],
+    }, {});
+    makeExtension(path.join(pluginsRoot, 'with-actions'), 'extensions', 'alpha', { name: 'A' }, { 'index.html': '<h1/>' });
+    makeExtension(path.join(pluginsRoot, 'with-actions'), 'extensions', 'beta', { name: 'B' }, { 'index.html': '<h1/>' });
+
+    // 只有声明没有扩展：slug 都算不出来，不该贡献任何项。
+    makePlugin(pluginsRoot, 'no-ext', { dshMobileHostActions: [{ action: 'ghost' }] }, {});
+    // 只有扩展没有动作声明：也不贡献。
+    makePlugin(pluginsRoot, 'no-actions', { dshMobileExtensions: 'extensions' }, {});
+    makeExtension(path.join(pluginsRoot, 'no-actions'), 'extensions', 'demo', { name: 'D' }, { 'index.html': '<h1/>' });
+
+    const found = thirdParty.discoverHostActions(pluginsRoot);
+    assert.deepEqual(found.map((entry) => `${entry.extension}:${entry.action}`).sort(),
+      ['with-actions.alpha:doThing', 'with-actions.alpha:other.thing',
+        'with-actions.beta:doThing', 'with-actions.beta:other.thing'].sort(),
+      '一个动作名挂到这个插件的每个扩展 slug 上，保留名不出现');
+    assert.equal(found.find((entry) => entry.action === 'doThing').description, '做件事');
+    assert.deepEqual(thirdParty.discoverHostActions(null), [], '取不到 profile 目录就是空');
+  } finally {
+    fs.rmSync(pluginsRoot, { recursive: true, force: true });
+  }
+});
+
+test('数据服务与宿主动作两份声明同时存在时互不干扰', () => {
+  const manifest = {
+    dshMobileExtensions: 'extensions',
+    dshMobileDataServices: [{ service: 'dsh-email', allow: ['/api/dsh-email/'] }],
+    dshMobileHostActions: [{ action: 'doThing' }],
+  };
+  assert.deepEqual(thirdParty.parseDataServices(manifest), [{ service: 'dsh-email', allow: ['/api/dsh-email/'] }]);
+  assert.deepEqual(thirdParty.parseHostActions(manifest), [{ action: 'doThing', description: '' }]);
 });

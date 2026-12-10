@@ -1,3 +1,4 @@
+// 2026-12-11：加「实时听写 / 语音消息」两个模式的文案、云端计费提示、本地不外发说明。
 // 2026-12-10：俄语语音页标签与热词文案缩短。
 // 2026-11-28：语音面板的文案表（字典文件由别的对话维护，这一页先用自有词表，见文件头）。
 // 2026-11-28：只读能力条目（端侧）的「仅手机本地」徽标与说明。
@@ -23,6 +24,22 @@ type Copy = {
   enable: string
   enableHint: string
   providers: string
+  /** 模式分段控件的标题。 */
+  modeLabel: string
+  modeLive: string
+  modeNote: string
+  modeLiveHint: string
+  modeNoteHint: string
+  /** 语音消息那档一家能整段的都没有时的一句说明。 */
+  noteUnavailable: string
+  /** 云端 provider 卡上的告知：音频会发出去、按时长计费。 */
+  cloudBilling: string
+  /** 本地 provider 卡上的告知：不外发。 */
+  localNoSend: string
+  /** host 那条：可能是本机模型也可能是官方云端，两种都写清。 */
+  hostMixed: string
+  /** 当前模式用不了这家（`batch` 缺整段能力时置灰的原因）。 */
+  notForMode: string
   defaultTag: string
   setDefault: string
   available: string
@@ -65,10 +82,20 @@ const ZH: Copy = {
   title: '语音输入',
   back: '返回',
   optional: '可选',
-  subtitle: '识别在电脑上做：手机只采集与上屏，音频只中转不落盘。',
+  subtitle: '实时听写在电脑上做、音频只中转；语音消息的录音会留在这台电脑上，随对话一起删除。',
   enable: '启用语音输入',
-  enableHint: '关掉后手机上的语音按钮不会出现，识别接口直接拒绝。',
+  enableHint: '关掉后手机上的语音入口不会出现，识别接口直接拒绝。',
   providers: '语音服务',
+  modeLabel: '识别模式',
+  modeLive: '实时听写',
+  modeNote: '语音消息',
+  modeLiveHint: '边说边出字，松手落进输入框。',
+  modeNoteHint: '录完再发，落成会话里一条带音频的消息。',
+  noteUnavailable: '没有一家支持整段的语音服务，语音消息这一档暂时用不了。',
+  cloudBilling: '音频会发给这家服务，按时长计费。',
+  localNoSend: '识别在这台电脑上完成，音频不外发。',
+  hostMixed: '宿主内置：本机 SenseVoice 不外发；DeepSeek 云端会把音频发到官方服务。',
+  notForMode: '这家用不了当前模式',
   defaultTag: '默认',
   setDefault: '设为默认',
   available: '可用',
@@ -107,10 +134,20 @@ const ZH_HANT: Copy = {
   title: '語音輸入',
   back: '返回',
   optional: '可選',
-  subtitle: '辨識在電腦上做：手機只採集與上屏，音訊只中轉不落盤。',
+  subtitle: '辨識在電腦上做：即時聽寫的音訊只中轉；語音訊息的錄音會留在這台電腦上，隨對話一起刪除。',
   enable: '啟用語音輸入',
   enableHint: '關掉後手機上的語音按鈕不會出現，辨識介面直接拒絕。',
   providers: '語音服務',
+  modeLabel: '辨識模式',
+  modeLive: '即時聽寫',
+  modeNote: '語音訊息',
+  modeLiveHint: '邊說邊出字，放開就落進輸入框。',
+  modeNoteHint: '錄完再送，落成對話裡一則帶音訊的訊息。',
+  noteUnavailable: '沒有支援整段的語音服務，語音訊息這一檔暫時用不了。',
+  cloudBilling: '音訊會送給這家服務，按時長計費。',
+  localNoSend: '辨識在這台電腦上完成，音訊不外送。',
+  hostMixed: '宿主內建：本機 SenseVoice 不外送；DeepSeek 雲端會把音訊送到官方服務。',
+  notForMode: '這家用不了目前模式',
   defaultTag: '預設',
   setDefault: '設為預設',
   available: '可用',
@@ -148,10 +185,20 @@ const EN: Copy = {
   title: 'Voice input',
   back: 'Back',
   optional: 'optional',
-  subtitle: 'Recognition runs on the computer: the phone only records and shows text, and audio is relayed, never stored.',
+  subtitle: 'Live dictation is recognized on the computer and only relays audio; voice notes keep the recording on this computer and delete it with the conversation.',
   enable: 'Enable voice input',
-  enableHint: 'When off, the phone shows no voice button and the recognition endpoints refuse requests.',
+  enableHint: 'When off, the phone shows no voice entry and the recognition endpoints refuse requests.',
   providers: 'Speech services',
+  modeLabel: 'Recognition mode',
+  modeLive: 'Live dictation',
+  modeNote: 'Voice notes',
+  modeLiveHint: 'Text appears as you speak and lands in the composer when you stop.',
+  modeNoteHint: 'Record first, then send; it becomes a message with audio in the conversation.',
+  noteUnavailable: 'No speech service supports batch recognition, so voice notes are unavailable for now.',
+  cloudBilling: 'Audio is sent to this service and billed by duration.',
+  localNoSend: 'Recognition runs on this computer; audio never leaves it.',
+  hostMixed: 'Built into the host: local SenseVoice keeps audio here; DeepSeek cloud sends it to the official service.',
+  notForMode: 'This service cannot handle the current mode',
   defaultTag: 'Default',
   setDefault: 'Set as default',
   available: 'Available',
