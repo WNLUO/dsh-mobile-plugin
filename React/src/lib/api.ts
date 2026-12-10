@@ -1,3 +1,4 @@
+// 2026-12-10：Cloudflare 状态补首次下载字节数（downloadedBytes / totalBytes），面板据此报进度。
 // 2026-12-07：回环探针契约加 browser-disabled（宿主禁止浏览器访问），与端口被抢分开。
 // 2026-12-01：中文界面优先显示宿主给的具体原因，不再一律收成「请求参数不对」。
 // 2026-11-30：二维码勾选预览的五类 token 与 URL 收在这里，放大弹窗与宿主 ?include= 同一套词。
@@ -123,6 +124,13 @@ export type CloudflareStatus = {
   starting: boolean
   retrying: boolean
   waitingForPort: boolean
+  /**
+   * 首次要下楼组件（cloudflared）时，这一轮已经下到的字节数；0 = 没在下载。
+   * 缓存里已有、或进程已经起来时也是 0，与 `totalBytes` 一起只表示「下载这一档的进度」。
+   */
+  downloadedBytes: number
+  /** 这一轮下载的总字节数；0 = 拿不到总大小（服务器没给 Content-Length，或根本没在下载）。 */
+  totalBytes: number
 }
 
 /**

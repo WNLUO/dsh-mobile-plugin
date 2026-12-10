@@ -1,3 +1,4 @@
+// 2026-12-10：演示状态补下载字节数两格（0 = 没在下载），与 CloudflareStatus 契约一致。
 // 2026-11-29：演示状态同步为只有固定端口才锁。
 // 2026-11-27：国内服务商只留 ZeroNews，节点小宝的演示假接口随配置页收掉。
 // 演示宿主保留固定端口设置。
@@ -279,6 +280,8 @@ function statusView(): StatusView {
       starting: false,
       retrying: false,
       waitingForPort: false,
+      downloadedBytes: 0,
+      totalBytes: 0,
     },
     zeroNews: {
       available: true,
@@ -538,12 +541,12 @@ function route(pathname: string, init?: RequestInit, search = new URLSearchParam
   if (pathname === '/api/cloudflare/start' && method === 'POST') {
     state.cfRunning = true
     state.cfUrl = 'https://demo-quick.trycloudflare.com'
-    return json({ ok: true, available: true, enabled: true, running: true, url: state.cfUrl, error: '', startedAt: DEMO_TIME.getTime(), starting: false, retrying: false, waitingForPort: false })
+    return json({ ok: true, available: true, enabled: true, running: true, url: state.cfUrl, error: '', startedAt: DEMO_TIME.getTime(), starting: false, retrying: false, waitingForPort: false, downloadedBytes: 0, totalBytes: 0 })
   }
   if (pathname === '/api/cloudflare/stop' && method === 'POST') {
     state.cfRunning = false
     state.cfUrl = ''
-    return json({ ok: true, available: true, enabled: false, running: false, url: '', error: '', startedAt: 0, starting: false, retrying: false, waitingForPort: false })
+    return json({ ok: true, available: true, enabled: false, running: false, url: '', error: '', startedAt: 0, starting: false, retrying: false, waitingForPort: false, downloadedBytes: 0, totalBytes: 0 })
   }
   // ZeroNews（国内主推）：账号快照直接给「已登录」，面板一进来就会自己接上，接上就给假域名。
   if (pathname === '/api/relay/zeronews/account' && method === 'GET') {

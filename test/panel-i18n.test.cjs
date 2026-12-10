@@ -1,3 +1,4 @@
+// 2026-12-10：首次下载组件那档文案与判定单独钉住：十一门齐全、带百分比、连接卡不许并进「正在重试」。
 // 2026-12-10：隧道 error 档文案钉成「连接失败」义，且不许与 off（未启用）撞成同一句。
 // 2026-12-05：抽键值的正则只认单引号与 [\w.] 键名，双引号写的值和带连字符的键整行漏网；改为单双引号都认、键名允许连字符，转义按字面量还原。其余断言不放宽。
 // 2026-12-03：用户要求撤掉群码入口，位置与字典断言跟着改，其余断言不放宽。
@@ -210,6 +211,46 @@ test('隧道 error 档文案是连接失败义，且与 off 档不同', () => {
     if (error === off) found.push(`${language} 与 off 档同一句: ${error}`);
   }
   assert.deepEqual(found, [], 'error 档又写回关闭义，或与 off（未启用）撞了');
+});
+
+/**
+ * 2026-12-10：首次要下楼组件（cloudflared）时，界面以前只剩「正在启动 / 正在重试」，
+ * 十几分钟的下载看着像坏了。这三档文案逐门钉住：都有、不空、百分比那档带 `{percent}`、
+ * 不与「正在重试」撞成同一句；判定链也照源码钉住，下载档不许再并进 retrying。
+ */
+test('组件下载三档文案十一门齐全，且不与重试档撞句', () => {
+  const downloading = ['panel.cloudflare.downloading', 'panel.cloudflare.downloadingUnknown', 'panel.cloudflare.preparing'];
+  const found = [];
+  for (const language of LANGUAGES) {
+    const retry = ALL['panel.cloudflare.retrying']?.[language];
+    for (const key of downloading) {
+      const text = ALL[key]?.[language];
+      if (!text) found.push(`${language} 缺 ${key}`);
+      else if (text === retry) found.push(`${language} 的 ${key} 与正在重试同一句`);
+    }
+    assert.deepEqual(placeholders(ALL['panel.cloudflare.downloading']?.[language]), ['percent'], `${language} 的下载进度文案没有 {percent}`);
+    assert.deepEqual(placeholders(ALL['panel.cloudflare.downloadingUnknown']?.[language]), [], `${language} 的无总大小文案不该带占位符`);
+    assert.deepEqual(placeholders(ALL['panel.cloudflare.preparing']?.[language]), [], `${language} 的准备文案不该带占位符`);
+  }
+  assert.deepEqual(found, []);
+});
+
+test('下载档不再并进「正在重试」：连接卡与面板都看下载字节数', () => {
+  const card = fs.readFileSync(path.join(SRC, 'components', 'ConnectionCard.tsx'), 'utf8');
+  const fn = card.match(/function cloudflareTextKey\(cf: CloudflareStatus\): string \{[\s\S]*?\n\}/);
+  assert.ok(fn, 'ConnectionCard 里找不到 cloudflareTextKey');
+  const body = fn[0];
+  assert.match(body, /cf\.downloadedBytes|cf\.totalBytes/, '连接卡的下载档没看宿主报的下载字节数');
+  assert.match(body, /'panel\.cloudflare\.preparing'/, '连接卡的下载档文案不是「准备组件」');
+  const retryAt = body.indexOf("'panel.cloudflare.retrying'");
+  const downloadAt = body.indexOf('cf.downloadedBytes');
+  assert.ok(downloadAt > 0 && downloadAt < retryAt, '下载判定要排在 retrying 前面，否则首次下载还是显示「正在重试」');
+
+  const panel = fs.readFileSync(path.join(SRC, 'components', 'CloudflarePanel.tsx'), 'utf8');
+  assert.match(panel, /cf\.downloadedBytes > 0 \|\| cf\.totalBytes > 0/, '面板没按下载字节数判「正在下载」');
+  assert.match(panel, /cf\.downloadedBytes \/ cf\.totalBytes/, '面板没拿已下字节算百分比');
+  assert.match(panel, /'panel\.cloudflare\.downloading', \{ percent:/, '面板没把百分比传进下载文案');
+  assert.match(panel, /'panel\.cloudflare\.downloadingUnknown'/, '面板拿不到总大小时没有兜底文案');
 });
 
 /** 组件与 lib 里的源码（排除字典自身）。 */

@@ -1,3 +1,4 @@
+// 2026-12-10：首次要下楼组件时按已下字节报百分比，不再只剩「正在启动」。
 // Cloudflare 匿名隧道的管理与状态：国际线路那一页与「连接状态」卡里的管理弹窗共用这一份。
 // 2026-11-28：错误提示按错误码/原文取词，外文界面不再显示宿主给的中文。
 // 等待端口时把局域网端口的真实错误带出来，免得用户以为这条隧道自己坏了。
@@ -39,8 +40,14 @@ export function CloudflarePanel({ status, onChanged }: Props) {
 
   /** 当前状态：回包优先，其次宿主轮询回来的那一格；老宿主没有就是 null。 */
   const cf = live ?? status.cloudflare ?? null
+  /** 这一轮在下组件：没跑起来，且宿主报了已下字节（0 表示没在下载）。 */
+  const downloading = !!cf && !cf.running && (cf.downloadedBytes > 0 || cf.totalBytes > 0)
+  /** 下载百分比：拿不到总大小（totalBytes = 0）时为 null，只报「正在下载组件」。 */
+  const downloadPercent = downloading && cf.totalBytes > 0
+    ? Math.min(100, Math.floor((cf.downloadedBytes / cf.totalBytes) * 100))
+    : null
   /** 开关认「在跑或正在起来」为开：点开后即便还在 starting 也照开显示。 */
-  const cfOn = !!cf && (cf.running || cf.starting || cf.retrying || cf.waitingForPort)
+  const cfOn = !!cf && (cf.running || cf.starting || cf.retrying || cf.waitingForPort || downloading)
   /** 状态行的点色：不可用 / 出错 / 运行中 / 起来中 / 可用待开。 */
   const tone: 'ok' | 'warn' | 'error' | 'off' = !cf || !cf.available
     ? 'off'
@@ -48,7 +55,7 @@ export function CloudflarePanel({ status, onChanged }: Props) {
       ? 'error'
       : cf.running
         ? 'ok'
-        : cf.starting || cf.retrying || cf.waitingForPort
+        : cf.starting || cf.retrying || cf.waitingForPort || downloading
           ? 'warn'
           : 'off'
   /** 状态行的文案：与 tone 同一条判定链，保证点色与文字永远说的是同一件事。 */
@@ -58,13 +65,17 @@ export function CloudflarePanel({ status, onChanged }: Props) {
       ? t('panel.cloudflare.error')
       : cf.running
         ? t('panel.cloudflare.running')
-        : cf.starting
-          ? t('panel.cloudflare.starting')
-          : cf.retrying
-            ? t('panel.cloudflare.retrying')
-            : cf.waitingForPort
-              ? t('panel.cloudflare.waitingForPort')
-              : t('panel.cloudflare.available')
+        : downloading
+          ? downloadPercent === null
+            ? t('panel.cloudflare.downloadingUnknown')
+            : t('panel.cloudflare.downloading', { percent: downloadPercent })
+          : cf.starting
+            ? t('panel.cloudflare.starting')
+            : cf.retrying
+              ? t('panel.cloudflare.retrying')
+              : cf.waitingForPort
+                ? t('panel.cloudflare.waitingForPort')
+                : t('panel.cloudflare.available')
   /** 状态行的细节：运行中给当前地址，出错给原因，等端口时给局域网那头的真实原因；其余不留。 */
   const detail = cf?.running && cf.url ? `${t('panel.cloudflare.url')}: ${cf.url}` : cf?.error ? apiMessageText(cf.error)
     : cf?.waitingForPort && status.lan?.error ? apiMessageText(status.lan.error) : undefined
@@ -92,6 +103,8 @@ export function CloudflarePanel({ status, onChanged }: Props) {
         starting: reply.starting ?? false,
         retrying: reply.retrying ?? false,
         waitingForPort: reply.waitingForPort ?? false,
+        downloadedBytes: reply.downloadedBytes ?? 0,
+        totalBytes: reply.totalBytes ?? 0,
       })
       onChanged?.()
     } catch (err) {

@@ -1,3 +1,4 @@
+// 2026-12-10：首次要下楼组件时单独报「正在准备组件」，不再和「正在重试」并成一档。
 // 2026-12-07：通道行改成「配过 / 真在跑」才画——没配置的通道不再拿「未配置 / 不可用 / 可用」
 // 占一行；配过的公网线路（ZeroNews、命名隧道）补上自己的行。
 // 2026-12-04：手填 TCP 地址那行挂纯文案提示，引导用户自己清陈旧地址（不自动清）。
@@ -136,6 +137,8 @@ function tailcatTone(tailcat: TailcatStatus): Tone {
 function cloudflareTextKey(cf: CloudflareStatus): string {
   if (cf.error) return 'panel.cloudflare.error'
   if (cf.running) return 'panel.cloudflare.running'
+  // 首次要下楼组件：这一档以前混进 retrying，十几分钟下载在卡片上看着像在反复重试。
+  if (cf.downloadedBytes > 0 || cf.totalBytes > 0) return 'panel.cloudflare.preparing'
   if (cf.starting || cf.retrying) return 'panel.cloudflare.retrying'
   if (cf.waitingForPort) return 'panel.cloudflare.waitingForPort'
   return 'panel.cloudflare.disabled'
