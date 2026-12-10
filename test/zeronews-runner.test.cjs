@@ -1,3 +1,4 @@
+// 2026-12-10：冷启清单未同步时 add 被限额拒，先短间隔有界回读 endpoints：读到已有隧道就复用、读不到仍判终态（负责 3186c/3186d）。
 // 2026-12-09：3186/3180 守卫——add 退出 0 的 JSON error / ok:false 当场按 CLI 原文判终态；本轮已建隧道重连只回读、不重复 add。
 // 2026-12-07：落盘身份两格都空时接管本机正在跑的客户端（不再抛 identity-mismatch），并标记给接线层补身份；expected 有值时仍按原判据比对。
 // 2026-12-07：配置被换过身份时 attach 前先比磁盘 config.yml，不同就 shutdown 旧进程再 start；断开时 attach 来的客户端走官方 shutdown。
@@ -1236,7 +1237,7 @@ test('2603 变异证明：判据必须扫 CLI 原文、不扫我们拼的 messag
 // ── 反馈 3186 / 3180：退出码 0 的 JSON error 当场判终态；已建隧道重连只回读、不重复 add ──────────────
 
 /** 建隧道假体：endpoints 默认空（地址没同步），add 回执可注入；记录 add 次数与 sleep 时长。 */
-function addJsonHarness({ addReply } = {}) {
+function addJsonHarness({ addReply, endpointsAfter = Infinity } = {}) {
   const counts = { add: 0, endpoints: 0 };
   const sleeps = [];
   let synced = false;
@@ -1245,7 +1246,7 @@ function addJsonHarness({ addReply } = {}) {
     if (key === '/healthz') return { ok: true, json: async () => ({ ok: true }) };
     if (key === '/api/v1/endpoints') {
       counts.endpoints += 1;
-      const items = synced
+      const items = synced || counts.endpoints > endpointsAfter
         ? [{ type: 'HTTPS', domain: 'synced.example.com', status: 'active', local_port: 49906 }]
         : [];
       return { ok: true, json: async () => ({ data: { items } }) };
@@ -1292,6 +1293,34 @@ test('3186b add 退出码 0 但 JSON 回 ok:false：同样当场判失败', asyn
   assert.equal(s.retryable, false);
   assert.ok(s.error.includes(raw));
   assert.ok(!h.sleeps.includes(1500));
+});
+
+test('3186c 冷启清单为空、add 被限额拒：短间隔回读到已有隧道就复用，不判终态', async () => {
+  const raw = 'create tunnel failed: tunnel count limit reached for this plan';
+  // 第一次读 endpoints 还是空的（冷启没同步），add 被上限拒；第二次读时客户端清单已同步上来一条。
+  const h = addJsonHarness({
+    addReply: () => ({ code: 0, stdout: `{"error":"${raw}"}`, stderr: '' }),
+    endpointsAfter: 1,
+  });
+  const s = await h.runner.start();
+  assert.equal(s.phase, 'connected', '回读到已有隧道就复用，不能停在终态');
+  assert.equal(s.url, 'https://synced.example.com');
+  assert.equal(h.counts.add, 1, '只试建一次，复用已有隧道，不能再新建一条');
+  assert.ok(h.sleeps.includes(4000), '回读按短间隔（4 秒）重读 endpoints');
+  assert.ok(!h.sleeps.includes(1500), '不是原来那套 1500ms 轮询');
+});
+
+test('3186d 冷启回读始终为空：维持终态 retryable=false，回读有界', async () => {
+  const raw = 'create tunnel failed: tunnel count limit reached for this plan';
+  const h = addJsonHarness({
+    addReply: () => ({ code: 0, stdout: `{"error":"${raw}"}`, stderr: '' }),
+  });
+  const s = await h.runner.start();
+  assert.equal(s.phase, 'error');
+  assert.equal(s.retryable, false, '回读也读不到隧道，仍属确定性失败，别让接线层无限重连');
+  assert.ok(s.error.includes(raw), 'CLI 原文仍要透出');
+  assert.equal(h.counts.add, 1);
+  assert.equal(h.sleeps.filter((ms) => ms === 4000).length, 3, '回读最多 3 次，总时长有界');
 });
 
 test('3180 add 成功但地址未同步：重连只回读 endpoints，不重复 add', async () => {
