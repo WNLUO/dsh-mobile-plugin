@@ -1,3 +1,4 @@
+// 2026-12-10：起客户端后先有界等云端 connected 再建隧道，没连上不建、报非终态交接线层退避；限额拒回读为空时分「未连=可重试 / 已连=终态」两档（3186d 原语义保留，新增 3186e）。
 // 2026-12-10：冷启清单未同步时 add 被限额拒，先短间隔有界回读 endpoints：读到已有隧道就复用、读不到仍判终态（负责 3186c/3186d）。
 // 2026-12-09：3186/3180 守卫——add 退出 0 的 JSON error / ok:false 当场按 CLI 原文判终态；本轮已建隧道重连只回读、不重复 add。
 // 2026-12-07：落盘身份两格都空时接管本机正在跑的客户端（不再抛 identity-mismatch），并标记给接线层补身份；expected 有值时仍按原判据比对。
@@ -48,6 +49,7 @@ for (const boundary of ['ensure', 'status', 'authtoken', 'login-status', 'login-
     let paused = false;
     let statuses = 0;
     let endpoints = 0;
+    let spawned = false;
     const loginPending = boundary.startsWith('login-');
     async function pause(key) {
       if (!paused && boundary === key) { paused = true; entered(); await pending; }
@@ -65,10 +67,11 @@ for (const boundary of ['ensure', 'status', 'authtoken', 'login-status', 'login-
         if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({
           login: !loginPending, login_pending: loginPending && statuses < 3,
           login_error: boundary === 'login-after' && statuses === 2 ? 'denied' : '',
+          connected: spawned,
         }) };
         return { code: 0, stdout: '' };
       },
-      spawnImpl: () => { calls.push('spawn'); return { on() {}, unref() {}, kill() {} }; },
+      spawnImpl: () => { calls.push('spawn'); spawned = true; return { on() {}, unref() {}, kill() {} }; },
       fetchImpl: async (url) => {
         const key = url.endsWith('/healthz') ? 'health' : ++endpoints > 1 ? 'endpoint-poll' : 'endpoints';
         calls.push(key);
@@ -165,13 +168,17 @@ test('withWorkDir：读不到入口文件时保守按普通二进制处理', (t)
 
 // ── runner：整条链 ─────────────────────────────────────────────────────────
 
-function harness({ endpoint = 'https://abc.hn.takin.cc', loggedAfter = 0 } = {}) {
+function harness({ endpoint = 'https://abc.hn.takin.cc', loggedAfter = 0, connected } = {}) {
   const calls = [];
   let checkCount = 0;
+  let spawned = false;
   // 登录状态来自 CLI `status --json`（不是本地 HTTP API —— 两者实测不一致）。
   const runImpl = async (bin, args) => {
     calls.push({ cli: args.join(' ') });
-    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: ++checkCount > loggedAfter }), stderr: '' };
+    if (args[0] === 'status') {
+      const online = connected === undefined ? spawned : connected;
+      return { code: 0, stdout: JSON.stringify({ login: ++checkCount > loggedAfter, connected: online }), stderr: '' };
+    }
     return { code: 0, stdout: '', stderr: '' };
   };
   const apiResponses = {
@@ -185,7 +192,7 @@ function harness({ endpoint = 'https://abc.hn.takin.cc', loggedAfter = 0 } = {})
     const fn = apiResponses[key];
     return fn ? { ok: true, json: async () => fn() } : { ok: false };
   };
-  const spawnImpl = (bin, args) => { calls.push({ spawn: args[0] }); return { on() {}, unref() {}, kill() {} }; };
+  const spawnImpl = (bin, args) => { calls.push({ spawn: args[0] }); spawned = true; return { on() {}, unref() {}, kill() {} }; };
   const runner = createZeroNewsRunner({
     ensure: async () => ({ ok: true, path: '/cache/zeronews' }),
     portOf: () => 49906,
@@ -270,14 +277,15 @@ test('未登录且无 token：不静默拉起 login，返回待登录让面板�
 
 test('正在等浏览器确认（login_pending）：不重开登录，轮询到 login:true 后继续连上', async () => {
   let n = 0;
+  let spawned = false;
   const spawnCalls = [];
   const runImpl = async (bin, args) => {
     if (args[0] !== 'status') return { code: 0, stdout: '', stderr: '' };
     n += 1;
     // 头部几次仍是 pending，之后完成登录。退出码 3 是官方的「等待中」，不是失败。
     return n < 3
-      ? { code: 3, stdout: JSON.stringify({ login: false, login_pending: true }), stderr: '' }
-      : { code: 0, stdout: JSON.stringify({ login: true, login_pending: false }), stderr: '' };
+      ? { code: 3, stdout: JSON.stringify({ login: false, login_pending: true, connected: false }), stderr: '' }
+      : { code: 0, stdout: JSON.stringify({ login: true, login_pending: false, connected: spawned }), stderr: '' };
   };
   const fetchImpl = async (url) => {
     const key = url.replace(/^https?:\/\/[^/]+/, '');
@@ -287,7 +295,7 @@ test('正在等浏览器确认（login_pending）：不重开登录，轮询到 
   };
   const runner = createZeroNewsRunner({
     ensure: async () => ({ ok: true, path: '/x' }), portOf: () => 49906, fetchImpl, runImpl,
-    spawnImpl: (b, args) => { spawnCalls.push(args[0]); return { on() {}, unref() {} }; },
+    spawnImpl: (b, args) => { spawnCalls.push(args[0]); spawned = true; return { on() {}, unref() {} }; },
     sleepImpl: () => Promise.resolve(),
   });
   const s = await runner.start();
@@ -387,6 +395,7 @@ test('status 只有 stderr 的数量上限报错：也认出来，不当作没�
 
 test('没有隧道时用 CLI add 建一条，解析 public_url', async () => {
   let added = false;
+  let spawned = false;
   const fetchImpl = async (url) => {
     const key = url.replace(/^https?:\/\/[^/]+/, '');
     if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [] } }) };
@@ -394,12 +403,12 @@ test('没有隧道时用 CLI add 建一条，解析 public_url', async () => {
     return { ok: false };
   };
   const runImpl = async (bin, args) => {
-    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: spawned }), stderr: '' };
     if (args[0] === 'add') { added = true; return { code: 0, stdout: JSON.stringify({ public_url: 'https://new.example.com' }), stderr: '' }; }
     return { code: 0, stdout: '', stderr: '' };
   };
   const runner = createZeroNewsRunner({ ensure: async () => ({ ok: true, path: '/x' }), portOf: () => 49906,
-    fetchImpl, runImpl, spawnImpl: () => ({ on() {}, unref() {} }), sleepImpl: () => Promise.resolve() });
+    fetchImpl, runImpl, spawnImpl: () => { spawned = true; return { on() {}, unref() {} }; }, sleepImpl: () => Promise.resolve() });
   const s = await runner.start();
   assert.equal(s.phase, 'connected');
   assert.equal(added, true, '用 CLI add 建了隧道');
@@ -408,6 +417,7 @@ test('没有隧道时用 CLI add 建一条，解析 public_url', async () => {
 
 test('已有隧道不重复建（免费档只有一条额度）', async () => {
   let added = false;
+  let spawned = false;
   const fetchImpl = async (url) => {
     const key = url.replace(/^https?:\/\/[^/]+/, '');
     if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [{ type: 'HTTPS', domain: 'exists.example.com', status: 'active' }] } }) };
@@ -415,12 +425,12 @@ test('已有隧道不重复建（免费档只有一条额度）', async () => {
     return { ok: false };
   };
   const runImpl = async (bin, args) => {
-    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: spawned }), stderr: '' };
     if (args[0] === 'add') { added = true; return { code: 0, stdout: '{}', stderr: '' }; }
     return { code: 0, stdout: '', stderr: '' };
   };
   const runner = createZeroNewsRunner({ ensure: async () => ({ ok: true, path: '/x' }), portOf: () => 49906,
-    fetchImpl, runImpl, spawnImpl: () => ({ on() {}, unref() {} }), sleepImpl: () => Promise.resolve() });
+    fetchImpl, runImpl, spawnImpl: () => { spawned = true; return { on() {}, unref() {} }; }, sleepImpl: () => Promise.resolve() });
   const s = await runner.start();
   assert.equal(s.phase, 'connected');
   assert.equal(added, false, '已有隧道绝不重复建');
@@ -429,6 +439,7 @@ test('已有隧道不重复建（免费档只有一条额度）', async () => {
 /** 隧道复用假体：endpoints 里那条 active 的 HTTPS 隧道可带 local_port / tunnel_id，setLocal 注入改端口结果。 */
 function tunnelHarness({ localPort, port = 28787, tunnelId, setLocal } = {}) {
   const calls = [];
+  let spawned = false;
   const fetchImpl = async (url) => {
     const key = url.replace(/^https?:\/\/[^/]+/, '');
     if (key === '/healthz') return { ok: true, json: async () => ({ ok: true }) };
@@ -440,14 +451,14 @@ function tunnelHarness({ localPort, port = 28787, tunnelId, setLocal } = {}) {
   };
   const runImpl = async (_bin, args) => {
     calls.push(args.join(' '));
-    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: spawned }), stderr: '' };
     if (args[0] === 'add') return { code: 0, stdout: JSON.stringify({ public_url: 'https://new.example.com' }), stderr: '' };
     if (args[0] === 'tunnel' && typeof setLocal === 'function') return setLocal(args);
     return { code: 0, stdout: '', stderr: '' };
   };
   const runner = createZeroNewsRunner({
     ensure: async () => ({ ok: true, path: '/x' }), portOf: () => port,
-    fetchImpl, runImpl, spawnImpl: () => ({ on() {}, unref() {} }), sleepImpl: () => Promise.resolve(),
+    fetchImpl, runImpl, spawnImpl: () => { spawned = true; return { on() {}, unref() {} }; }, sleepImpl: () => Promise.resolve(),
   });
   return { runner, calls };
 }
@@ -766,10 +777,11 @@ test('断开：自己 spawn 的客户端仍按原样 kill，不再额外跑 shut
   fs.writeFileSync(binary, 'fake-binary');
   const events = [];
   let killed = 0;
+  let spawned = false;
   const runImpl = async (_bin, args) => {
     events.push(args[0]);
     // 本机没有已在跑的客户端：走自己 spawn 那条路。
-    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: spawned }), stderr: '' };
     return { code: 0, stdout: '', stderr: '' };
   };
   const runner = createZeroNewsRunner({
@@ -779,7 +791,7 @@ test('断开：自己 spawn 的客户端仍按原样 kill，不再额外跑 shut
         ? { ok: true, json: async () => ({ data: { items: [{ type: 'HTTPS', domain: 'x.example.com', status: 'active' }] } }) }
         : { ok: true, json: async () => ({}) })
       : { ok: false }),
-    spawnImpl: () => ({ on() {}, unref() {}, kill() { killed += 1; } }),
+    spawnImpl: () => { spawned = true; return { on() {}, unref() {}, kill() { killed += 1; } }; },
     sleepImpl: () => Promise.resolve(),
   });
   await runner.start();
@@ -824,9 +836,10 @@ test('断开时 shutdown 失败不抛给调用方，只记一行原因', async (
 
 test('连上后客户端意外退出：状态转 error 并回调交接线层自愈', async () => {
   let exitHandler = null;
+  let spawned = false;
   const exits = [];
   const runImpl = async (bin, args) => {
-    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: spawned }), stderr: '' };
     return { code: 0, stdout: '', stderr: '' };
   };
   const fetchImpl = async (url) => {
@@ -835,7 +848,7 @@ test('连上后客户端意外退出：状态转 error 并回调交接线层自�
     if (key === '/healthz') return { ok: true, json: async () => ({}) };
     return { ok: false };
   };
-  const spawnImpl = () => ({ on(ev, fn) { if (ev === 'exit') exitHandler = fn; }, unref() {}, kill() {} });
+  const spawnImpl = () => { spawned = true; return { on(ev, fn) { if (ev === 'exit') exitHandler = fn; }, unref() {}, kill() {} }; };
   const runner = createZeroNewsRunner({
     ensure: async () => ({ ok: true, path: '/x' }), portOf: () => 49906, fetchImpl, runImpl, spawnImpl,
     sleepImpl: () => Promise.resolve(), onUnexpectedExit: (message) => exits.push(message),
@@ -1153,7 +1166,7 @@ test('整条链的每条 CLI 都带可写的 --workdir（可执行文件所在�
     fetchImpl,
     runImpl: async (_bin, args) => {
       cli.push([...args]);
-      if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+      if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: spawned.length > 0 }), stderr: '' };
       if (args[0] === 'add') return { code: 0, stdout: JSON.stringify({ public_url: 'https://new.example.com' }), stderr: '' };
       return { code: 0, stdout: '', stderr: '' };
     },
@@ -1186,6 +1199,7 @@ test('变异证明：runner 任一 CLI 调用漏掉 --workdir 时守卫转红', 
 
 /** 建隧道失败的假体：endpoints 一直空，add 用给定的退出码和原文失败，跑完整条 start 链。 */
 function addFailHarness({ addStderr = '', addStdout = '', addCode = 1 } = {}) {
+  let spawned = false;
   const fetchImpl = async (url) => {
     const key = url.replace(/^https?:\/\/[^/]+/, '');
     if (key === '/healthz') return { ok: true, json: async () => ({ ok: true }) };
@@ -1194,13 +1208,13 @@ function addFailHarness({ addStderr = '', addStdout = '', addCode = 1 } = {}) {
     return { ok: false };
   };
   const runImpl = async (_bin, args) => {
-    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: spawned }), stderr: '' };
     if (args[0] === 'add') return { code: addCode, stdout: addStdout, stderr: addStderr };
     return { code: 0, stdout: '', stderr: '' };
   };
   return createZeroNewsRunner({
     ensure: async () => ({ ok: true, path: '/x' }), portOf: () => 49906,
-    fetchImpl, runImpl, spawnImpl: () => ({ on() {}, unref() {} }), sleepImpl: () => Promise.resolve(),
+    fetchImpl, runImpl, spawnImpl: () => { spawned = true; return { on() {}, unref() {} }; }, sleepImpl: () => Promise.resolve(),
   });
 }
 
@@ -1237,7 +1251,7 @@ test('2603 变异证明：判据必须扫 CLI 原文、不扫我们拼的 messag
 // ── 反馈 3186 / 3180：退出码 0 的 JSON error 当场判终态；已建隧道重连只回读、不重复 add ──────────────
 
 /** 建隧道假体：endpoints 默认空（地址没同步），add 回执可注入；记录 add 次数与 sleep 时长。 */
-function addJsonHarness({ addReply, endpointsAfter = Infinity } = {}) {
+function addJsonHarness({ addReply, endpointsAfter = Infinity, connected = true } = {}) {
   const counts = { add: 0, endpoints: 0 };
   const sleeps = [];
   let synced = false;
@@ -1254,7 +1268,10 @@ function addJsonHarness({ addReply, endpointsAfter = Infinity } = {}) {
     return { ok: false };
   };
   const runImpl = async (_bin, args) => {
-    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    if (args[0] === 'status') {
+      const online = typeof connected === 'function' ? connected() : connected;
+      return { code: 0, stdout: JSON.stringify({ login: true, connected: online }), stderr: '' };
+    }
     if (args[0] === 'add') {
       counts.add += 1;
       return typeof addReply === 'function' ? addReply(counts.add) : addReply;
@@ -1321,6 +1338,34 @@ test('3186d 冷启回读始终为空：维持终态 retryable=false，回读有�
   assert.ok(s.error.includes(raw), 'CLI 原文仍要透出');
   assert.equal(h.counts.add, 1);
   assert.equal(h.sleeps.filter((ms) => ms === 4000).length, 3, '回读最多 3 次，总时长有界');
+});
+
+test('起客户端后云端还没连上：不建隧道、报非终态，交给接线层退避重连', async () => {
+  // 现场：宿主重启后客户端刚起、healthz 已通，云端还没认下（上一代收尾的 shutdown 正好落在窗口里）。
+  // 这时去 add 会被条数上限拒，判成终态就十小时不自愈。
+  const h = harness({ connected: false });
+  const s = await h.runner.start();
+  assert.equal(s.phase, 'error');
+  assert.equal(s.retryable, true, '客户端没连上云端是瞬时状态，不能判成不可重试');
+  assert.match(s.error, /云端|重试/, '要说清是还没连上云端、会自己重试');
+  assert.ok(!h.calls.some((c) => c.cli && c.cli.startsWith('add ')), '没连上云端就不许进建隧道那一步');
+  assert.ok(!h.calls.some((c) => c.url && c.url.endsWith('/api/v1/endpoints')), '也不去读隧道清单');
+});
+
+test('3186e 回读为空且客户端已掉线：不判终态，retryable=true 走退避', async () => {
+  const raw = 'create tunnel failed: tunnel count limit reached for this plan';
+  let online = true;
+  const h = addJsonHarness({
+    // 连接中被上一代收尾 shutdown 掉：add 被限额拒，回读也读不到，此刻 status 已报未连。
+    addReply: () => { online = false; return { code: 0, stdout: `{"error":"${raw}"}`, stderr: '' }; },
+    connected: () => online,
+  });
+  const s = await h.runner.start();
+  assert.equal(s.phase, 'error');
+  assert.equal(s.retryable, true, '客户端没连上时的限额拒是瞬时失败，必须让接线层退避重连');
+  assert.ok(s.error.includes(raw), 'CLI 原文仍要透出');
+  assert.equal(h.counts.add, 1);
+  assert.equal(h.sleeps.filter((ms) => ms === 4000).length, 3, '仍按原节奏有界回读，不改 3186d 那套');
 });
 
 test('3180 add 成功但地址未同步：重连只回读 endpoints，不重复 add', async () => {

@@ -1,3 +1,4 @@
+// 2026-12-10：真 runner 假体的 status 按「是否已拉起客户端」报 connected，配合启动后等云端连上的新守卫。
 // 2026-12-07：客户端没在跑时彻底清理仍要成功、不因「没进程可停」抛错（未连接也能重置本机设置）。
 // 2026-12-07：落盘身份两格都空时接管本机客户端，即使没拿到地址也要把身份 + 绑定标记补落盘（notify:false）。
 // 2026-12-07：线路观察器随连接起停的守卫（连上才轮询、停用/断开/卸载即停、只写地址、不叠加定时器）。
@@ -775,6 +776,7 @@ function mountRealRunner({ preferredPort, localPort: initialLocalPort, repointOk
   const writes = [];
   const cmds = [];
   let localPort = initialLocalPort;
+  let spawned = false;
   let preferred = preferredPort;
   const fetchImpl = async (url) => {
     const key = url.replace(/^https?:\/\/[^/]+/, '');
@@ -787,7 +789,7 @@ function mountRealRunner({ preferredPort, localPort: initialLocalPort, repointOk
   };
   const runImpl = async (_bin, args) => {
     cmds.push(args.join(' '));
-    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: spawned }), stderr: '' };
     if (repointOk && args[2] === 'set-local') {
       const port = Number(args[4]);
       localPort = port; // endpoints 立刻反映新落点
@@ -804,7 +806,7 @@ function mountRealRunner({ preferredPort, localPort: initialLocalPort, repointOk
     name: 'test-real-runner',
     portOf: () => preferred,
     runnerFactory: (opts) => createZeroNewsRunner({ ...opts, fetchImpl, runImpl,
-      spawnImpl: () => ({ on() {}, unref() {} }), sleepImpl: () => Promise.resolve() }),
+      spawnImpl: () => { spawned = true; return { on() {}, unref() {} }; }, sleepImpl: () => Promise.resolve() }),
     ensure: async () => ({ ok: true, path: '/x' }),
     ...(typeof probeLoopback === 'function' ? { probeLoopback } : {}),
     ...(typeof noteLoopbackVerdict === 'function' ? { noteLoopbackVerdict } : {}),
@@ -1295,9 +1297,10 @@ test('变异证明：login 漏掉 --workdir 时守卫转红', () => {
 
 test('2603c 建隧道瞬时失败（EOF）：接线层排一次自愈重连，不永久停手', async () => {
   let starts = 0;
+  let spawned = false;
   const state = { zeroNewsEnabled: true, zeroNewsUrl: '' };
   const runImpl = async (_bin, args) => {
-    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: spawned }), stderr: '' };
     if (args[0] === 'add') { starts += 1; return { code: 1, stdout: '', stderr: 'connect to cloud server failed: EOF' }; }
     return { code: 0, stdout: '', stderr: '' };
   };
@@ -1318,7 +1321,7 @@ test('2603c 建隧道瞬时失败（EOF）：接线层排一次自愈重连，�
     portOf: () => 49906,
     retryBaseMs: 5,
     runnerFactory: (opts) => createZeroNewsRunner({ ...opts, fetchImpl, runImpl,
-      spawnImpl: () => ({ on() {}, unref() {} }), sleepImpl: () => Promise.resolve() }),
+      spawnImpl: () => { spawned = true; return { on() {}, unref() {} }; }, sleepImpl: () => Promise.resolve() }),
     ensure: async () => ({ ok: true, path: '/x' }),
   });
   await facade.start();
@@ -1329,9 +1332,10 @@ test('2603c 建隧道瞬时失败（EOF）：接线层排一次自愈重连，�
 
 test('2603c2 建隧道真配额失败：接线层不排自愈重连，只尝试一次', async () => {
   let starts = 0;
+  let spawned = false;
   const state = { zeroNewsEnabled: true, zeroNewsUrl: '' };
   const runImpl = async (_bin, args) => {
-    if (args[0] === 'status') return { code: 0, stdout: '{"login":true}', stderr: '' };
+    if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: spawned }), stderr: '' };
     if (args[0] === 'add') { starts += 1; return { code: 1, stdout: '', stderr: 'create tunnel failed: quota exceeded' }; }
     return { code: 0, stdout: '', stderr: '' };
   };
@@ -1352,7 +1356,7 @@ test('2603c2 建隧道真配额失败：接线层不排自愈重连，只尝试�
     portOf: () => 49906,
     retryBaseMs: 5,
     runnerFactory: (opts) => createZeroNewsRunner({ ...opts, fetchImpl, runImpl,
-      spawnImpl: () => ({ on() {}, unref() {} }), sleepImpl: () => Promise.resolve() }),
+      spawnImpl: () => { spawned = true; return { on() {}, unref() {} }; }, sleepImpl: () => Promise.resolve() }),
     ensure: async () => ({ ok: true, path: '/x' }),
   });
   await facade.start();
