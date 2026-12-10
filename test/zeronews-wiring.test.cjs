@@ -911,7 +911,9 @@ test('连接前主动探回环：空判据也能原地改老隧道落点，不�
 test('入口判据翻转的接线在装配层：零讯也跟着重连，不是只有 Cloudflare 兜底', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'impl.js'), 'utf8');
   assert.match(source, /onIngressVerdictChanged:[^\n]*zeroNews\.reconcile\?\.\(\)/, '判据变化要叫醒零讯');
-  const stripped = source.replace('void zeroNews.reconcile?.().catch(() => undefined)', '');
+  // 2026-12-10：门面调用统一走 settle 之后调用形状变了，变异用的字面量跟着改；
+  // 断言的语义不变——抹掉这处接线必须让上面的匹配失效。
+  const stripped = source.replace('settle(() => zeroNews.reconcile?.())', '');
   assert.doesNotMatch(stripped, /onIngressVerdictChanged:[^\n]*zeroNews\.reconcile/, '抹掉这行守卫必须转红');
 });
 
