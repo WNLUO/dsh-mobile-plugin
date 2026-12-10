@@ -177,6 +177,28 @@ test('aborts the mux subscription when the client disconnects', async () => {
   assert.equal(res.ended, true);
 });
 
+test('手机上先断开时，收尾日志要记明是响应先关的', async () => {
+  const req = request();
+  const res = response();
+  const logs = [];
+  const original = process.stderr.write;
+  process.stderr.write = (chunk) => { logs.push(String(chunk)); return true; };
+  try {
+    const ctx = { apiProxy: { events: { mux: async function* () {
+      yield { payload: { type: 'session/summary', sessionId: 's-1', summary: { sessionId: 's-1' } } };
+      await new Promise((resolve) => res.once('close', resolve));
+    } } } };
+    const pending = handleDeviceStream(ctx, req, res);
+    setImmediate(() => res.emit('close'));
+    await pending;
+  } finally {
+    process.stderr.write = original;
+  }
+  const closed = logs.find((line) => line.includes('stream closed'));
+  assert.ok(closed, '客户端断开也要留收尾日志');
+  assert.match(closed, /clientClosed=true/, '响应先关必须记明，否则分不清是谁先断的');
+});
+
 test('请求读完（req close）不算客户端断开', async () => {
   const req = request();
   let observedSignal;
@@ -228,6 +250,7 @@ test('收尾与抛错都必须留下 device/stream 日志', async () => {
   assert.match(closed, /loopEnded=true/);
   assert.match(closed, /clientGone=false/);
   assert.match(closed, /frames=0/);
+  assert.match(closed, /clientClosed=false/, '正常收尾不该被记成客户端先关');
   assert.ok(
     logs.some((line) => line.includes('mux loop threw') && line.includes('mux transport died')),
     'mux 抛错必须带原始错误信息写日志',
@@ -238,6 +261,7 @@ test('events.js 的失败路径没有裸 catch（源码契约）', () => {
   assert.ok(SOURCE.includes("logDeviceStream('mux loop threw', error)"), 'mux 抛错路径未留痕');
   assert.ok(SOURCE.includes("logDeviceStream('stream end failed', error)"), 'res.end 失败路径未留痕');
   assert.ok(SOURCE.includes('logDeviceStream(`stream closed ('), '缺少收尾日志');
+  assert.ok(SOURCE.includes('clientClosed=${clientClosed}'), '收尾日志缺「是不是响应先关的」这一项');
   assert.ok(
     !/catch\s*\{\s*\/\*\s*client disconnected or stream ended/.test(SOURCE),
     '裸 catch 又回来了：断流在宿主日志里会变成无声',

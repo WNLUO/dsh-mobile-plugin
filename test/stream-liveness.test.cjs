@@ -214,7 +214,9 @@ test('stream.js keeps no silent catch on its failure paths', () => {
   // 会被它拖住，收尾要等到下一次 tick）。设备级流同理，见 test/device-events.test.cjs。
   assert.ok(source.includes('keepAlive.unref()'), 'keepalive 定时器必须 unref');
   // close 与 error 都要 abort：Node 在连接坏掉时发的是 'error'，只绑 close 会漏。
-  assert.ok(source.includes("res.on('error', () => ac.abort())"), 'res 的 error 事件没有中止订阅');
+  // 2026-12-10：error 分支顺带把「响应先关」记进收尾日志，行为不变、只多一个标记，
+  // 所以断言按正则匹配而不钉死整行字面量。
+  assert.match(source, /res\.on\('error', \(\) => \{[^}]*ac\.abort\(\)[^}]*\}\)|res\.on\('error', \(\) => ac\.abort\(\)\)/, 'res 的 error 事件没有中止订阅');
 });
 
 // 连接坏掉时 Node 在 res 上发 'error'，不一定会发 'close'。旧实现只绑了 close，于是
