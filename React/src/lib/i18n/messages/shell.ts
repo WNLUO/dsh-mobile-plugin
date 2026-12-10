@@ -1,3 +1,4 @@
+// 2026-12-10：隧道 error 档文案从「被关闭」改成「连接失败」，与 off（未启用）分开，别再写回关闭义。
 // 2026-11-26：面板补齐第 11 门语言土耳其语（tr），新增完整 tr 文案表。
 // 2026-11-24：停用总开关的提示不再承诺手机断开，补总开关下发失败的提示。
 /**
@@ -232,7 +233,7 @@ export const STATUS: PanelMessages = {
   'zh-Hans': {
     'panel.status.connected': '已连接',
     'panel.status.connecting': '连接中',
-    'panel.status.error': '被关闭',
+    'panel.status.error': '连接失败',
     'panel.status.off': '未启用',
     'panel.lan.off': '未启用',
     'panel.lan.listening': '正在监听',
@@ -252,7 +253,7 @@ export const STATUS: PanelMessages = {
   'zh-Hant': {
     'panel.status.connected': '已連線',
     'panel.status.connecting': '連線中',
-    'panel.status.error': '被關閉',
+    'panel.status.error': '連線失敗',
     'panel.status.off': '未啟用',
     'panel.lan.off': '未啟用',
     'panel.lan.listening': '正在監聽',
@@ -272,7 +273,7 @@ export const STATUS: PanelMessages = {
   en: {
     'panel.status.connected': 'Connected',
     'panel.status.connecting': 'Connecting',
-    'panel.status.error': 'Shut down',
+    'panel.status.error': 'Connection failed',
     'panel.status.off': 'Off',
     'panel.lan.off': 'Off',
     'panel.lan.listening': 'Listening',
@@ -292,7 +293,7 @@ export const STATUS: PanelMessages = {
   ja: {
     'panel.status.connected': '接続済み',
     'panel.status.connecting': '接続中',
-    'panel.status.error': '閉じられました',
+    'panel.status.error': '接続に失敗しました',
     'panel.status.off': 'オフ',
     'panel.lan.off': 'オフ',
     'panel.lan.listening': '待ち受け中',
@@ -312,7 +313,7 @@ export const STATUS: PanelMessages = {
   ko: {
     'panel.status.connected': '연결됨',
     'panel.status.connecting': '연결 중',
-    'panel.status.error': '종료됨',
+    'panel.status.error': '연결 실패',
     'panel.status.off': '꺼짐',
     'panel.lan.off': '꺼짐',
     'panel.lan.listening': '수신 대기 중',
@@ -332,7 +333,7 @@ export const STATUS: PanelMessages = {
   de: {
     'panel.status.connected': 'Verbunden',
     'panel.status.connecting': 'Verbinden…',
-    'panel.status.error': 'Beendet',
+    'panel.status.error': 'Verbindung fehlgeschlagen',
     'panel.status.off': 'Aus',
     'panel.lan.off': 'Aus',
     'panel.lan.listening': 'Lauscht',
@@ -352,7 +353,7 @@ export const STATUS: PanelMessages = {
   es: {
     'panel.status.connected': 'Conectado',
     'panel.status.connecting': 'Conectando…',
-    'panel.status.error': 'Cerrado',
+    'panel.status.error': 'Error de conexión',
     'panel.status.off': 'Desactivado',
     'panel.lan.off': 'Desactivado',
     'panel.lan.listening': 'Escuchando',
@@ -372,7 +373,7 @@ export const STATUS: PanelMessages = {
   fr: {
     'panel.status.connected': 'Connecté',
     'panel.status.connecting': 'Connexion…',
-    'panel.status.error': 'Fermé',
+    'panel.status.error': 'Échec de la connexion',
     'panel.status.off': 'Désactivé',
     'panel.lan.off': 'Désactivé',
     'panel.lan.listening': 'En écoute',
@@ -392,7 +393,7 @@ export const STATUS: PanelMessages = {
   pt: {
     'panel.status.connected': 'Conectado',
     'panel.status.connecting': 'Conectando…',
-    'panel.status.error': 'Fechado',
+    'panel.status.error': 'Falha na conexão',
     'panel.status.off': 'Desativado',
     'panel.lan.off': 'Desativado',
     'panel.lan.listening': 'Escutando',
@@ -412,7 +413,7 @@ export const STATUS: PanelMessages = {
   ru: {
     'panel.status.connected': 'Подключено',
     'panel.status.connecting': 'Подключение…',
-    'panel.status.error': 'Закрыто',
+    'panel.status.error': 'Ошибка подключения',
     'panel.status.off': 'Выключено',
     'panel.lan.off': 'Выключено',
     'panel.lan.listening': 'Прослушивание',
@@ -432,7 +433,7 @@ export const STATUS: PanelMessages = {
   tr: {
     'panel.status.connected': 'Bağlandı',
     'panel.status.connecting': 'Bağlanıyor',
-    'panel.status.error': 'Kapatıldı',
+    'panel.status.error': 'Bağlantı başarısız',
     'panel.status.off': 'Etkin değil',
     'panel.lan.off': 'Etkin değil',
     'panel.lan.listening': 'Dinleniyor',

@@ -1,3 +1,4 @@
+// 2026-12-10：隧道 error 档文案钉成「连接失败」义，且不许与 off（未启用）撞成同一句。
 // 2026-12-05：抽键值的正则只认单引号与 [\w.] 键名，双引号写的值和带连字符的键整行漏网；改为单双引号都认、键名允许连字符，转义按字面量还原。其余断言不放宽。
 // 2026-12-03：用户要求撤掉群码入口，位置与字典断言跟着改，其余断言不放宽。
 // 2026-11-28：用户确认扩大范围——日语问诊词里不许再夹中文网络术语；其余断言不放宽。
@@ -190,6 +191,25 @@ test('停用总开关的提示只说关掉中转与局域网，不承诺手机�
   assert.match(zh, /中转/);
   assert.match(zh, /局域网/);
   assert.ok(!/手机将断开/.test(zh));
+});
+
+/**
+ * 2026-12-10：隧道连不上（ECONNREFUSED、注册超时、准入被拒）时宿主给 `error`，
+ * 文案以前与「用户自己关掉开关」共用一句「被关闭」，用户以为自己关了。
+ * error 档必须是「连接失败」义，并且与 off 档（未启用）不是同一句；逐门语言钉住。
+ */
+test('隧道 error 档文案是连接失败义，且与 off 档不同', () => {
+  const CLOSE = /关闭|關閉|[Ss]hut down|閉じられ|종료|Beendet|Cerrado|Fermé|Fechado|Закрыто|Kapatıldı/;
+  const found = [];
+  for (const language of LANGUAGES) {
+    const error = SHELL_TABLES['panel.status.error']?.[language];
+    const off = SHELL_TABLES['panel.status.off']?.[language];
+    assert.ok(error, `${language} 缺 panel.status.error`);
+    assert.ok(off, `${language} 缺 panel.status.off`);
+    if (CLOSE.test(error)) found.push(`${language} 写成了关闭义: ${error}`);
+    if (error === off) found.push(`${language} 与 off 档同一句: ${error}`);
+  }
+  assert.deepEqual(found, [], 'error 档又写回关闭义，或与 off（未启用）撞了');
 });
 
 /** 组件与 lib 里的源码（排除字典自身）。 */
