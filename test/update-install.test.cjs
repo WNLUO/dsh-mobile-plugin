@@ -1,3 +1,4 @@
+/** 2026-12-12：覆盖自动更新失败后退避重试——到点能装上、6 次封顶、成功销账。 */
 /** 2026-12-07：装载补登记——市场/手工装的版本不走自更新，也要把本体和平台包写进白名单。 */
 /** 覆盖排除清单被 pnpm 折行时的合并与插入位置。 */
 /** 覆盖更新半途改盘、依赖缺失与旧版重新安装的恢复结果。 */
@@ -41,7 +42,7 @@ const test = require('node:test');
 const PLUGIN = 'dsh-mobile-plugin';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mobile-install-'));
 
-const { installLatest, installLatestIfNeeded, declaredSource, toolSearchDirs, normalizeInvocation, runningAgentIds, profileRegistry, recordInstalledExclusions, cmdInvocation, runCommand, withProfileLock, DEFAULT_NAME, appendUpdateLog, readUpdateLog, UPDATE_LOG_KEEP_DAYS } = require('../lib/update-install.cjs');
+const { installLatest, installLatestIfNeeded, declaredSource, toolSearchDirs, normalizeInvocation, runningAgentIds, profileRegistry, recordInstalledExclusions, cmdInvocation, runCommand, withProfileLock, DEFAULT_NAME, appendUpdateLog, readUpdateLog, UPDATE_LOG_KEEP_DAYS, autoDeferral, recordAutoFailure, clearAutoFailure, AUTO_RETRY_BASE_MS, AUTO_RETRY_MAX_MS, AUTO_RETRY_MAX_ATTEMPTS } = require('../lib/update-install.cjs');
 
 /** 造一个假 profile：`<tmp>/profiles/desktop/node_modules/<插件>` 里放一个版本号。 */
 function makeProfile(label, version) {
@@ -836,6 +837,83 @@ test('自动装失败的版本本进程不再每两分钟重装：手动与新�
   }
 });
 
+test('自动装失败改为退避：窗口内让路、到点再试、连续 6 次才停手', () => {
+  const key = Symbol.for('dsh-mobile-plugin.autoFailedVersions');
+  delete globalThis[key];
+  try {
+    const nm = '/tmp/profile/backoff-nm';
+    const t0 = 1_000_000_000;
+    assert.equal(AUTO_RETRY_BASE_MS, 30 * 60 * 1000);
+    assert.equal(AUTO_RETRY_MAX_MS, 6 * 60 * 60 * 1000);
+    assert.equal(AUTO_RETRY_MAX_ATTEMPTS, 6);
+    assert.equal(autoDeferral(nm, '0.2.0', t0), null, '没失败过：直接放行');
+
+    const delays = [];
+    let now = t0;
+    for (let i = 1; i <= AUTO_RETRY_MAX_ATTEMPTS; i += 1) {
+      recordAutoFailure(nm, '0.2.0', now);
+      const entry = globalThis[key].get(`${nm}\n0.2.0`);
+      assert.equal(entry.attempts, i);
+      delays.push(entry.nextRetryAt - now);
+      const within = autoDeferral(nm, '0.2.0', entry.nextRetryAt - 1);
+      if (i < AUTO_RETRY_MAX_ATTEMPTS) {
+        assert.ok(within && within.attempts === i && within.exhausted === false, `第 ${i} 次失败：窗口内要让路`);
+      } else {
+        assert.ok(within && within.exhausted === true, '第 6 次失败后不再等窗口，直接停手');
+      }
+      const at = autoDeferral(nm, '0.2.0', entry.nextRetryAt);
+      if (i < AUTO_RETRY_MAX_ATTEMPTS) assert.equal(at, null, `第 ${i} 次失败：到点要放行再试`);
+      else assert.equal(at.exhausted, true, '连续 6 次失败才停手等下一版');
+      now = entry.nextRetryAt;
+    }
+    assert.deepEqual(delays, [30 * 60e3, 60 * 60e3, 120 * 60e3, 240 * 60e3, 360 * 60e3, 360 * 60e3]);
+    assert.equal(autoDeferral(nm, '0.3.0', now), null, '新版本 key 不同，不被旧失败挡住');
+    clearAutoFailure(nm, '0.2.0');
+    assert.equal(autoDeferral(nm, '0.2.0', now), null, '销账后重新从第 1 次算');
+  } finally {
+    delete globalThis[key];
+  }
+});
+
+test('tarball 404 恢复后自动重试能装上：不再永久卡在旧版', async () => {
+  const key = Symbol.for('dsh-mobile-plugin.autoFailedVersions');
+  delete globalThis[key];
+  try {
+    await withRegistry('0.2.0', async () => {
+      const profile = makeProfile('auto-backoff-recover', '0.1.60');
+      const fake = makeFakePnpm('auto-backoff-recover');
+      const opts = {
+        profileNodeModules: profile.nodeModules,
+        auto: true,
+        dirs: [fake.binDir],
+        env: isolatedEnv(fake.binDir, { FAKE_PNPM_MODE: 'fail' }),
+      };
+      const first = await installLatestIfNeeded(opts);
+      assert.equal(first.installed, false);
+      assert.equal(first.failure.code, 'INSTALL_FAILED');
+      assert.equal(fake.calls().length, 1);
+      assert.equal(globalThis[key].get(`${profile.nodeModules}\n0.2.0`)?.attempts, 1);
+
+      // 窗口内就算 tarball 已恢复（假 pnpm 改成 ok）也不动盘，避免每两分钟重装回滚抢写锁。
+      const within = await installLatestIfNeeded({ ...opts, env: isolatedEnv(fake.binDir) });
+      assert.equal(within.skipped, true);
+      assert.equal(within.failure.code, 'AUTO_VERSION_DEFERRED');
+      assert.match(within.failure.message, /退避到/);
+      assert.equal(fake.calls().length, 1, '窗口内不许再跑包管理器');
+
+      // 把退避时刻拨到过去 = 时间到了；tarball 此时已恢复，应自动装上。
+      globalThis[key].get(`${profile.nodeModules}\n0.2.0`).nextRetryAt = Date.now() - 1;
+      const recovered = await installLatestIfNeeded({ ...opts, env: isolatedEnv(fake.binDir) });
+      assert.equal(recovered.installed, true, 'tarball 恢复后到点要能装上，不再永久卡旧版');
+      assert.equal(recovered.installedVersion, '0.2.0');
+      assert.equal(fake.calls().length, 2);
+      assert.equal(globalThis[key].has(`${profile.nodeModules}\n0.2.0`), false, '装成要销账');
+    });
+  } finally {
+    delete globalThis[key];
+  }
+});
+
 test('等锁让路不算失败：松开锁后照常再试', async () => {
   const key = Symbol.for('dsh-mobile-plugin.autoFailedVersions');
   delete globalThis[key];
@@ -875,7 +953,7 @@ test('变异证明：去掉失败记账，自动就会每两分钟重装', async
   const { createRequire } = require('node:module');
   const file = require.resolve('../lib/update-install.cjs');
   const source = fs.readFileSync(file, 'utf8');
-  const marker = 'autoFailedVersions().add(autoFailKey(profileNodeModules, check.latestVersion))';
+  const marker = 'recordAutoFailure(profileNodeModules, check.latestVersion, now)';
   assert.ok(source.includes(marker), '变异锚点要存在');
   const mod = { exports: {} };
   vm.runInNewContext(source.replace(marker, 'void 0'), {
