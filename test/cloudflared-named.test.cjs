@@ -1,3 +1,4 @@
+// 2026-12-11：新增命名隧道 QUIC 失败只回落一次 http2、退出原因区分 429/QUIC 的守卫。
 // Cloudflare 命名隧道核心守卫：两种凭证模式、凭据隔离、API 路径约束、runner 不泄 token。
 // 不真起进程、不联网：fetch/spawn/二进制都注入假体。
 // 另钉两件事：tunnel 层 flag 必须在 run 子命令之前；退出/Usage 错误要进 error 且 token 脱敏。
@@ -391,6 +392,69 @@ test('runner：进程退出按新退避签名只排一次重启，exit/close 幂
   await new Promise(r => setImmediate(r));
   assert.equal(spawns.length, 2);
   runner.dispose();
+});
+
+test('runner：QUIC 失败只在连接超时回落一次 --protocol http2，且 flag 必须在 run 之前', async () => {
+  const timers = [];
+  let seq = 1;
+  const setTimerImpl = (fn, ms) => { const t = { id: seq++, fn, ms, cleared: false }; timers.push(t); return t; };
+  const clearTimerImpl = (t) => { if (t) t.cleared = true; };
+  let fireConnect = null;
+  const spawns = [];
+  const children = [];
+  const runner = createNamedRunner({
+    tokenOf: () => 'TOK', hostnameOf: () => 't.example.com', portOf: () => 51887,
+    ensureBin: async () => ({ path: '/bin/cloudflared' }),
+    spawnImpl: (bin, args) => { spawns.push({ bin, args }); const c = fakeChild(); children.push(c); return c; },
+    setTimerImpl, clearTimerImpl,
+    connectTimerImpl: (fn) => { fireConnect = fn; return 'connect'; },
+    clearConnectTimerImpl: () => { fireConnect = null; },
+  });
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  assert.equal(spawns[0].args.includes('--protocol'), false, '首选仍是默认 QUIC');
+
+  children[0].stderr.emit('data', 'ERR Failed to dial a quic connection error="timeout"\n');
+  fireConnect();
+  const pending = timers.filter(t => !t.cleared);
+  assert.equal(pending.length, 1, 'QUIC 失败只排一次回落重启');
+  pending[0].fn();
+  pending[0].cleared = true; // 这条已被手动触发，后续只数新排的
+  await new Promise(r => setImmediate(r));
+  assert.equal(spawns.length, 2, '退避到点起了带 http2 的新进程');
+  const runAt = spawns[1].args.indexOf('run');
+  assert.ok(spawns[1].args.slice(0, runAt).includes('--protocol'));
+  assert.ok(spawns[1].args.slice(0, runAt).includes('http2'), '回落 flag 必须在 run 子命令之前');
+
+  // 回落之后再失败：不再排第二次，别把 http2 也切掉来回折腾。
+  children[1].stderr.emit('data', 'ERR Failed to dial a quic connection error="timeout"\n');
+  fireConnect();
+  assert.equal(timers.filter(t => !t.cleared).length, 0, '只回落一次，不循环');
+  assert.equal(spawns.length, 2);
+  runner.dispose();
+});
+
+test('runner：非零退出的原因区分 429 与 QUIC/7844，口径与快隧道一致', async () => {
+  for (const [line, want, unwanted] of [
+    ['ERR Too many requests, status 429', /频率限制/, /7844/],
+    ['ERR Failed to dial a quic connection error="timeout"', /7844|代理/, /频率限制/],
+  ]) {
+    const children = [];
+    const runner = createNamedRunner({
+      tokenOf: () => 'TOK', hostnameOf: () => 't.example.com', portOf: () => 51887,
+      ensureBin: async () => ({ path: '/bin/cloudflared' }),
+      spawnImpl: () => { const c = fakeChild(); children.push(c); return c; },
+    });
+    await runner.start();
+    await new Promise(r => setImmediate(r));
+    children[0].stderr.emit('data', `${line}\n`);
+    children[0].emit('exit', 1);
+    const message = runner.status().error;
+    assert.match(message, /退出码 1/);
+    assert.match(message, want, `末行「${line}」要有对应的人话提示`);
+    assert.doesNotMatch(message, unwanted, `末行「${line}」不能串到另一类提示`);
+    runner.dispose();
+  }
 });
 
 // ── wiring：状态对外只有标识、configure 两种模式都接线 ────────────────────────

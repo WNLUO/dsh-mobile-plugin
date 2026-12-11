@@ -1,3 +1,4 @@
+// 2026-12-11：钉住 QUIC 注册失败只回落一次 http2，以及退出原因按 429 / QUIC 分两句文案。
 // 2026-12-10：本代没发布过地址时，进程退出 / 连不上放弃也要撤掉从 relay.json 继承的旧地址（反馈 3304:10144）。
 // Cloudflare 快速隧道 runner：banner 地址解析、起停状态、崩溃退避重连与用户开关标记回归。
 // 钉住进程消失的清理契约：exit 单独到也清状态撤地址重连，exit+close 幂等，spawn error 后能重新起进程。
@@ -563,6 +564,58 @@ test('只有地址、一直没连上边缘：不交地址，超时把真实原�
   assert.match(st.error, /7844/, '要指出最常见的拦截原因');
   assert.match(st.error, /Failed to dial a quic/, '要把 cloudflared 的原话带出来');
   assert.deepEqual(gone, [], '本来就没上报过地址，没有要撤的');
+});
+
+test('QUIC 注册失败只回落一次 http2：新进程带 --protocol，且不再循环切协议', async () => {
+  const clock = retryClock();
+  const connectFns = [];
+  const { runner, children, spawns } = harness({
+    port: 18787,
+    clock: {
+      ...clock,
+      connectTimerImpl: (fn) => { connectFns.push(fn); return connectFns.length; },
+      clearConnectTimerImpl: () => {},
+    },
+  });
+  await runner.start();
+  assert.equal(spawns[0].args.includes('--protocol'), false, '首选仍是默认 QUIC，回落前不带 --protocol');
+
+  children[0].stderr.emit('data', `${BANNER}\n`);
+  children[0].stderr.emit('data', '2026-11-22T10:00:05Z ERR Failed to dial a quic connection error="timeout: no recent network activity"\n');
+  connectFns[0]();
+  assert.match(runner.status().error, /7844/, '回落当时也把 7844/代理这层原因留在状态里');
+  assert.equal(clock.timers.size, 1, 'QUIC 失败只排一次回落重连');
+
+  await clock.tick();
+  assert.equal(spawns.length, 2, '退避到点真起了新进程');
+  const retried = spawns[1].args;
+  assert.ok(retried.includes('--protocol') && retried.includes('http2'), '回落进程带 --protocol http2');
+  assert.equal(retried[1], '--config');
+  assert.equal(fs.readFileSync(retried[2], 'utf8'), '', '回落仍用插件自管空配置，不能绕开 2348 的隔离');
+
+  // 回落之后再来 QUIC 失败：不再排第二次回落，别在 quic/http2 之间来回切。
+  children[1].stderr.emit('data', '2026-11-22T10:00:09Z ERR Failed to dial a quic connection error="timeout"\n');
+  connectFns[1]();
+  assert.equal(clock.timers.size, 0, '只回落一次，第二次 QUIC 失败不再排回落重连');
+  assert.equal(spawns.length, 2, '没有多协议状态机，不会反复起进程');
+  await runner.stop();
+});
+
+test('进程退出原因按最后一行区分 429 与 QUIC/7844，不让原始末行盖掉拦截提示', async () => {
+  for (const [line, want, unwanted] of [
+    ['2026-11-22T10:00:05Z ERR Too many requests, status 429', /频率限制/, /7844/],
+    ['2026-11-22T10:00:05Z ERR Failed to dial a quic connection error="timeout"', /7844|代理/, /频率限制/],
+  ]) {
+    const { runner, children } = harness({ port: 18787 });
+    await runner.start();
+    children[0].stderr.emit('data', `${line}\n`);
+    children[0].emit('exit', 1, null);
+    const message = runner.status().error;
+    assert.match(message, /cloudflared 已退出/);
+    assert.match(message, want, `末行「${line}」要有对应的人话提示`);
+    assert.doesNotMatch(message, unwanted, `末行「${line}」不能串到另一类提示`);
+    await runner.stop();
+  }
 });
 
 test('本代没发布过地址也要撤掉继承来的旧地址：进程退出时撤', async () => {
