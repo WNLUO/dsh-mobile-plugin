@@ -1,3 +1,4 @@
+// 2026-12-11：中转格认出退役的官方公用中转地址后标停用并提示换线路，不再把 ECONNREFUSED 当普通错误。
 // 2026-12-10：首次要下楼组件时单独报「正在准备组件」，不再和「正在重试」并成一档。
 // 2026-12-07：通道行改成「配过 / 真在跑」才画——没配置的通道不再拿「未配置 / 不可用 / 可用」
 // 占一行；配过的公网线路（ZeroNews、命名隧道）补上自己的行。
@@ -30,7 +31,7 @@ import type {
   ZeroNewsStatus,
 } from '../lib/api.ts'
 import { apiMessageText } from '../lib/api.ts'
-import { sidecarText, timeText, tunnelText, tunnelTone, type Tone } from '../lib/format.ts'
+import { isRetiredRelayNotice, sidecarText, timeText, tunnelText, tunnelTone, type Tone } from '../lib/format.ts'
 import { InfoList, InfoRow, ToneValue } from './InfoRow.tsx'
 import { IssueMark, type Issue } from './IssueMark.tsx'
 import { connectionFeedbackFacts } from '../lib/feedback-diagnostics.ts'
@@ -207,6 +208,13 @@ function cfNamedTone(cf: CloudflareNamedStatus): Tone {
  */
 export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, onOpenPortSettings, version, versionIssues, onStopFrp, onManageTailcat, onManageP2P, onManageCloudflare, onManageCloudflareNamed, onManageZeroNews, restartError }: Props) {
   const tunnel = status.tunnel
+  /**
+   * 退役地址残留（2026-12-11）：权威解析指回 127.0.0.1，每轮重连都是 ECONNREFUSED。
+   * 以前只按 `state` 画红字「连接失败」，用户不知道该换线路。这里只在展示层认地址：
+   * 换文案、降色调、把长说明收进问号，不拦请求也不清配置。
+   */
+  const retiredRelay = isRetiredRelayNotice(tunnel.state, status.relayUrl)
+  const tunnelToneValue = tunnelTone(tunnel.state, status.relayUrl)
   const tailcat = status.tailcat ?? null
   const p2p = status.p2p ?? null
   const cloudflare = status.cloudflare ?? null
@@ -296,10 +304,11 @@ export function ConnectionCard({ status, addressBook, busy, port, portAdjusted, 
         </InfoRow>
         <InfoRow
           label={t('panel.connection.tunnel')}
-          tone={tunnelTone(tunnel.state)}
-          labelExtra={tunnel.error ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.connection.tunnel'), detail: tunnel.error ? apiMessageText(tunnel.error) : '' }} /> : undefined}
+          tone={tunnelToneValue}
+          hint={retiredRelay ? t('panel.connection.tunnelRetiredHint') : undefined}
+          labelExtra={!retiredRelay && tunnel.error ? <IssueMark issue={{ facts: connectionFeedbackFacts(status), title: t('panel.connection.tunnel'), detail: apiMessageText(tunnel.error) }} /> : undefined}
         >
-          <ToneValue tone={tunnelTone(tunnel.state)} text={tunnelText(tunnel.state)} />
+          <ToneValue tone={tunnelToneValue} text={tunnelText(tunnel.state, status.relayUrl)} />
         </InfoRow>
         {tailcat ? (
           <InfoRow

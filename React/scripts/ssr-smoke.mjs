@@ -1,3 +1,4 @@
+// 2026-12-11：补退役中转地址的面板守卫——退役域名标停用、普通自建地址不受影响、色调降级。
 // 2026-12-03：群码入口已撤，SSR 冒烟去掉对应组件与用例。
 // 2026-11-26：两档版日夜按钮与外壳按钮组已清掉，SSR 冒烟改用三档版唯一实现。
 // 冒烟渲染：在 node 里把各张卡与配置弹窗渲染一遍，抓运行期崩（不依赖浏览器）。
@@ -333,6 +334,74 @@ if (!consoleSrc.includes("apiPost<StatusView & { applyError?: string }>('/api/re
 } else {
   console.log('ok   配置保存：下发失败仍报错，同时回填状态让开关即时生效')
 }
+
+// ── 退役中转地址：展示层标停用、提示换线路，普通自建地址完全不受影响 ──────────
+//
+// 11-29 退役只撤掉了配置写入与选路，老配置残留仍会让插件每轮重连 ECONNREFUSED。
+// 面板从前只看 `tunnel.state`，把残留报成普通「连接失败」，用户不知道该换线路。
+// 这里钉住：退役 host 精确匹配、文案/色调降级、自建地址照旧、真连着的同名自建不误报。
+const format = await server.ssrLoadModule('/src/lib/format.ts')
+const retiredHosts = ['ai-hub-de-1.wnluo.com', 'ai-hub-jd-1.wnluo.com', 'dsh.iouf.cn', 'dsh.yfyidc.cn']
+const retiredUrl = `https://${retiredHosts[0]}`
+const customUrl = 'https://my-own-relay.example.org'
+
+function guard(label, ok) {
+  if (ok) console.log(`ok   ${label}`)
+  else {
+    failed += 1
+    console.log(`FAIL ${label}`)
+  }
+}
+
+for (const host of retiredHosts) {
+  guard(`退役域名 ${host} 被识别`, format.isRetiredRelayUrl(`https://${host}/tunnel`) === true)
+}
+for (const url of [
+  `https://sub.${retiredHosts[0]}`,
+  `https://not-${retiredHosts[0]}`,
+  `https://${retiredHosts[0]}.example.org`,
+  customUrl,
+  '',
+  null,
+]) {
+  guard(`非退役地址 ${url || '(空)'} 不受影响`, format.isRetiredRelayUrl(url) === false)
+}
+guard('退役地址的 error 档色调降为 off', format.tunnelTone('error', retiredUrl) === 'off')
+guard('普通自定义地址的 error 档仍是 error', format.tunnelTone('error', customUrl) === 'error')
+guard('退役地址显示停用提示', format.tunnelText('error', retiredUrl) === t('panel.connection.tunnelRetired'))
+guard('普通自定义地址仍显示连接失败', format.tunnelText('error', customUrl) === t('panel.status.error'))
+guard('真连着的同名自建中转不误报停用', format.tunnelTone('connected', retiredUrl) === 'ok')
+
+const connectionProps = (relayUrl) => ({
+  status: {
+    ...status,
+    relayUrl,
+    tunnel: { state: 'error', error: 'tunnel register: ECONNREFUSED 127.0.0.1:443' },
+  },
+  addressBook,
+  busy: '',
+  port: 51864,
+  version: '0.5.80',
+  versionIssues: [],
+  onOpenPortSettings: noop,
+  onStopFrp: noop,
+  onManageTailcat: noop,
+  onManageP2P: noop,
+  onManageCloudflare: noop,
+  onManageCloudflareNamed: noop,
+  onManageZeroNews: noop,
+  restartError: null,
+})
+const retiredHtml = renderToString(h(ToastProvider, {}, h(Conn.ConnectionCard, connectionProps(retiredUrl))))
+const customHtml = renderToString(h(ToastProvider, {}, h(Conn.ConnectionCard, connectionProps(customUrl))))
+guard('退役地址的格子渲染出停用提示与换线说明',
+  retiredHtml.includes(t('panel.connection.tunnelRetired'))
+  && retiredHtml.includes(t('panel.connection.tunnelRetiredHint'))
+  && !retiredHtml.includes('ECONNREFUSED'))
+guard('普通自定义地址渲染仍是连接失败，且不出现换线说明',
+  customHtml.includes(t('panel.status.error'))
+  && !customHtml.includes(t('panel.connection.tunnelRetired'))
+  && !customHtml.includes(t('panel.connection.tunnelRetiredHint')))
 
 await server.close()
 process.exit(failed ? 1 : 0)
