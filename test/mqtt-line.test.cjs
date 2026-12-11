@@ -81,7 +81,7 @@ test('MQTT 连上时作为队尾 transport:mqtt 线路上报，全断即清空',
   const base = { zeroNewsUrl: 'https://zn.example', frpUrl: 'host.example:7000', customRoutes: [{ url: 'https://a.example', name: '自建', transport: 'tcp' }] };
   const lines = providerLinesOf({ ...base, mqttConnected: true, mqttUrl: BROKERS[0], mqttConnectedAt: 1000 });
   assert.equal(lines[lines.length - 1].url, BROKERS[0]);
-  assert.equal(lines[lines.length - 1].name, 'MQTT EMQX');
+  assert.equal(lines[lines.length - 1].name, 'MQTT');
   assert.equal(lines[lines.length - 1].transport, 'mqtt');
   assert.deepEqual(lines.map(line => line.transport), ['http', 'tcp', 'tcp', 'mqtt']);
   // 掉线后三格被清，线路自然消失，其它线路照旧。
@@ -89,7 +89,7 @@ test('MQTT 连上时作为队尾 transport:mqtt 线路上报，全断即清空',
   assert.equal(down.length, lines.length - 1);
   assert.ok(!down.some(line => line.transport === 'mqtt'));
 
-  // 多节点同时在线：按清单顺序各报一条，名字能分清是哪一家，全部排在其它线路之后。
+  // 多节点同时在线：按清单顺序各报一条，名字统一中性（用户不区分平台/国家），全部排在其它线路之后。
   const multi = providerLinesOf({
     ...base,
     mqttConnected: true, mqttUrl: BROKERS[0], mqttConnectedAt: 1000,
@@ -97,7 +97,7 @@ test('MQTT 连上时作为队尾 transport:mqtt 线路上报，全断即清空',
   });
   const mqtt = multi.filter(line => line.transport === 'mqtt');
   assert.deepEqual(mqtt.map(line => line.url), [BROKERS[0], BROKERS[1]]);
-  assert.deepEqual(mqtt.map(line => line.name), ['MQTT EMQX', 'MQTT HiveMQ']);
+  assert.deepEqual(mqtt.map(line => line.name), ['MQTT', 'MQTT']);
   assert.deepEqual(multi.slice(-2), mqtt);
   // 坏行丢掉、重复地址只留一条。
   const dirty = providerLinesOf({ mqttLines: [{ url: BROKERS[0], connectedAt: 1 }, { url: BROKERS[0], connectedAt: 2 }, { url: '' }, null] });
@@ -143,9 +143,9 @@ test('customRoutes 归一保留 mqtt，schema 与 configOf 接纳运行时三格
 test('broker 表有序、可替换，坏地址被规整掉', () => {
   assert.deepEqual(BROKERS, [
     'wss://broker-cn.emqx.io:8084/mqtt',
-    'wss://broker.hivemq.com:8884/mqtt',
-    'wss://test.mosquitto.org:8081/mqtt',
     'wss://broker.emqx.io:8084/mqtt',
+    'wss://broker.hivemq.com:8884/mqtt',
+    'wss://broker.connectmq.com:8084/mqtt',
   ]);
   assert.equal(normalizeBrokerUrl(' wss://a.example:8084/mqtt '), 'wss://a.example:8084/mqtt');
   assert.equal(normalizeBrokerUrl('https://a.example/mqtt'), '');
@@ -414,7 +414,7 @@ test('装配按平台各起一条会话：三家在线，互不重复', async ()
   const h = mountHarness();
   const facade = h.mountMqtt(h.mountOptions());
   assert.equal(h.sockets.sockets.length, 3, '三个平台各一条；同一平台内（EMQX）只连一个节点');
-  assert.deepEqual(h.sockets.sockets.map(s => s.url), ['wss://broker-cn.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt']);
+  assert.deepEqual(h.sockets.sockets.map(s => s.url), ['wss://broker-cn.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://broker.connectmq.com:8084/mqtt']);
 
   for (const socket of h.sockets.sockets) { socket.open(); socket.ready(); }
   await tick();
@@ -423,7 +423,7 @@ test('装配按平台各起一条会话：三家在线，互不重复', async ()
   assert.deepEqual(last.mqttLines.map(line => line.url), [
     'wss://broker-cn.emqx.io:8084/mqtt',
     'wss://broker.hivemq.com:8884/mqtt',
-    'wss://test.mosquitto.org:8081/mqtt',
+    'wss://broker.connectmq.com:8084/mqtt',
   ]);
   assert.equal(last.mqttConnected, true);
   assert.equal(last.mqttUrl, 'wss://broker-cn.emqx.io:8084/mqtt');
@@ -436,7 +436,7 @@ test('装配按平台各起一条会话：三家在线，互不重复', async ()
   const one = h.updates[h.updates.length - 1];
   assert.deepEqual(one.mqttLines.map(line => line.url), [
     'wss://broker-cn.emqx.io:8084/mqtt',
-    'wss://test.mosquitto.org:8081/mqtt',
+    'wss://broker.connectmq.com:8084/mqtt',
   ]);
   assert.equal(one.mqttConnected, true);
 });

@@ -305,13 +305,13 @@ test('provision 模块缺失：MQTT 那条跳过，其它线路照常返回，�
   });
 });
 
-test('provision 可用时 MQTT 线路仍按 labelOf 命名', () => {
+test('provision 可用时 MQTT 线路用中性名（用户不区分平台/国家）', () => {
   const lines = providerLinesOf({
     mqttConnected: true,
     mqttUrl: 'wss://broker-cn.emqx.io:8084/mqtt',
     mqttLines: [{ url: 'wss://broker.hivemq.com:8884/mqtt' }],
   });
   assert.deepEqual(lines, [
-    { url: 'wss://broker.hivemq.com:8884/mqtt', name: 'MQTT HiveMQ', transport: 'mqtt' },
-  ], '成功路径仍用 provision 的 labelOf，命名不变');
+    { url: 'wss://broker.hivemq.com:8884/mqtt', name: 'MQTT', transport: 'mqtt' },
+  ], '成功路径用 provision 的中性 labelOf，不暴露平台');
 });
