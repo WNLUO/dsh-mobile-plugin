@@ -30,7 +30,6 @@
       "purpose": "在手机上管理已配对电脑的邻座房间，向房间或电脑收件箱发送文件、提示词卡片、技能和插件包，并申请安装技能或插件。允许 App 保存草稿后，可恢复未发送的留言和提示词。",
       "sourceUrl": "https://github.com/Azhu9701/dsh-nearby",
       "publicUrl": "https://ai-hub.wnluo.com/extensions/dsh-nearby.nextseat/",
-      "ageRating": null,
       "capabilities": ["host.data", "file.pick", "file.save", "storage"]
     }
   ]
