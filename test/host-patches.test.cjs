@@ -197,7 +197,7 @@ function compatAssembly({ hasHostPackage = false, mutate = source => source, cre
   assert.ok(start >= 0 && end > start, '应能定位兼容桥装配段');
   const timers = [];
   const factory = new Function('deps', `
-    const { runtimeProvidesApiProxy, createApiProxy, createApiProxyService, installApprovalBridge, installQuestionBridge, setApprovalPushNotifier, setQuestionPushNotifier, setTimeout, clearTimeout, name, API_PROXY_GRACE_MS } = deps;
+    const { runtimeProvidesApiProxy, createApiProxy, createApiProxyService, installApprovalBridge, installQuestionBridge, setApprovalPushNotifier, setQuestionPushNotifier, installCatalogSignal, setTimeout, clearTimeout, name, API_PROXY_GRACE_MS } = deps;
     ${mutate(IMPL.slice(start, end))}
       return ctx;
     }
@@ -226,6 +226,8 @@ function compatAssembly({ hasHostPackage = false, mutate = source => source, cre
     }),
     installApprovalBridge: () => {}, installQuestionBridge: () => {},
     setApprovalPushNotifier: () => {}, setQuestionPushNotifier: () => {},
+    // 目录变更信号与兼容桥无关，装配段里会顺手装它；这里给个空实现，只求段能跑完。
+    installCatalogSignal: () => {},
     setTimeout: callback => {
       const timer = { cleared: false, unref() {} };
       timers.push(() => { if (!timer.cleared) callback(); });

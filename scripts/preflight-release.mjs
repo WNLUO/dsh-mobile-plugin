@@ -63,6 +63,8 @@ const REQUIRED_FILES = [
   // 写扩展的人只装这个包，不会去翻维护者的仓库：作者文档与样例必须随包发出去。
   // 它们住在包内的 `docs/`，不在仓库根（那里进不了包）。
   'docs/extension-authoring.md',
+  'docs/extension-distribution.md',
+  'docs/extension-balance-cutover.md',
   'docs/extension-sample/README.md',
   'docs/extension-sample/manifest.json',
   'docs/extension-sample/index.html',
