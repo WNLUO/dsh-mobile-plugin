@@ -209,6 +209,32 @@ test('MQTT 报文编解码：CONNECT/SUBSCRIBE/PUBLISH 可解析，半帧留到�
   assert.ok(!proto.subackOk({ type: 9, payload: Buffer.from([0, 1, 0x80]) }));
 });
 
+/* ---------- 换号重订阅：stop+start 后按新 instanceId 重算 topic ---------- */
+
+test('换号后重新连接，SUBSCRIBE 用的是新 instanceId 的 topic（旧 topic 不再被订阅）', async () => {
+  let id = 'old-id';
+  const { runner, sockets } = makeRunner({ instanceIdOf: () => id });
+  runner.start();
+  sockets.sockets[0].open();
+  sockets.sockets[0].ready();
+  await tick();
+  const firstSub = Buffer.concat(sockets.sockets[0].sent).toString('utf8');
+  assert.ok(firstSub.includes(proto.reqTopicOf('old-id')), '旧号时订阅旧 topic');
+
+  // 模拟换号：先 stop 再 start（rebind 的语义），instanceId 已变成新号。
+  runner.stop();
+  id = 'new-id';
+  runner.start();
+  const next = sockets.sockets[1];
+  assert.ok(next, '重连开了新 socket');
+  next.open();
+  next.ready();
+  await tick();
+  const secondSub = Buffer.concat(next.sent).toString('utf8');
+  assert.ok(secondSub.includes(proto.reqTopicOf('new-id')), '换号后订阅新 topic');
+  assert.ok(!secondSub.includes(proto.reqTopicOf('old-id')), '新连接不再订阅旧 topic');
+});
+
 /* ---------- 断线重连状态机 ---------- */
 
 test('逐个 broker：第一家拒绝换第二家，连上后断线退避重来，主动停不再连', async () => {
@@ -373,11 +399,13 @@ function mountHarness() {
   const settings = {
     update: async (patch) => { updates.push(patch); state = { ...state, ...patch }; },
   };
-  const mountOptions = () => ({
+  const mountOptions = (extra = {}) => ({
     mount: (_name, factory) => factory(), warn: () => {}, settings, getState: () => state,
     ctx: { effect: (fn) => fn() }, name: 'test',
     WebSocketImpl: sockets.FakeWs, setTimer: timers.setTimer, clearTimer: timers.clearTimer,
     now: () => 1000, random: () => 0.5,
+    brokerSources: [], // 守卫默认关掉远端拉取，保持确定性；远端刷新另有专门用例注入假源
+    ...extra,
   });
   return { mountMqtt, sockets, timers, updates, getState: () => state, mountOptions };
 }
@@ -411,6 +439,68 @@ test('装配按平台各起一条会话：三家在线，互不重复', async ()
     'wss://test.mosquitto.org:8081/mqtt',
   ]);
   assert.equal(one.mqttConnected, true);
+});
+
+test('换号 rebind：facade.rebind 强制重连，三条会话都按新号重订阅', async () => {
+  const h = mountHarness();
+  const facade = h.mountMqtt(h.mountOptions());
+  const first = h.sockets.sockets.slice(0, 3);
+  for (const socket of first) { socket.open(); socket.ready(); }
+  await tick();
+  assert.ok(first.every(s => Buffer.concat(s.sent).toString('utf8').includes(proto.reqTopicOf('abc123'))));
+
+  // 换号：state 的实例号变了，但旧连接都还在（reconcile 不会动它们）。
+  await h.mountOptions().settings.update({ instanceId: 'rotated-id' });
+  facade.rebind();
+  const fresh = h.sockets.sockets.slice(3);
+  assert.equal(fresh.length, 3, 'rebind 先停后起，三条都重建');
+  assert.ok(first.every(s => s.closed === true), '旧的三个 socket 必须先关掉');
+  for (const socket of fresh) { socket.open(); socket.ready(); }
+  await tick();
+  assert.ok(fresh.every(s => Buffer.concat(s.sent).toString('utf8').includes(proto.reqTopicOf('rotated-id'))));
+  assert.ok(fresh.every(s => !Buffer.concat(s.sent).toString('utf8').includes(proto.reqTopicOf('abc123'))));
+});
+
+test('远端清单：装配后拉到新表就停旧起新，按新 broker 重连', async () => {
+  const h = mountHarness();
+  const remote = JSON.stringify({ schema: 1, brokers: ['wss://cn.emqx.example/mqtt', 'wss://shiftr.example/mqtt'] });
+  const facade = h.mountMqtt(h.mountOptions({
+    brokerSources: ['https://x.example/list.json'],
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => remote }),
+  }));
+  // 内置表先起 3 条（装配即在、不被拉取阻塞）。
+  assert.equal(h.sockets.sockets.length, 3);
+  await tick(); await tick(); await tick();
+  const fresh = h.sockets.sockets.slice(3);
+  // 远端两张不同平台地址各成一组：新建 2 条指向远端地址。
+  assert.deepEqual(fresh.map(s => s.url), ['wss://cn.emqx.example/mqtt', 'wss://shiftr.example/mqtt']);
+  assert.deepEqual(facade.status().brokers, ['wss://cn.emqx.example/mqtt', 'wss://shiftr.example/mqtt']);
+  // 新连接能正常握手并订阅（旧连接在 connect 中被 generation 作废，不会转发重复请求）。
+  for (const socket of fresh) { socket.open(); socket.ready(); }
+  await tick();
+  assert.ok(fresh.every(s => Buffer.concat(s.sent).toString('utf8').includes(proto.reqTopicOf('abc123'))));
+});
+
+test('远端清单：内容没变/拉失败都不重建连接', async () => {
+  // 内容没变：远端给的就是内置表，不该多开 socket。
+  const h1 = mountHarness();
+  const builtin = JSON.stringify({ schema: 1, brokers: require('../lib/mqtt/provision.cjs').BROKERS });
+  h1.mountMqtt(h1.mountOptions({
+    brokerSources: ['https://x.example/list.json'],
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => builtin }),
+  }));
+  await tick(); await tick();
+  assert.equal(h1.sockets.sockets.length, 3, '内容没变不重建');
+
+  // 拉失败：保留内置表，连接不动。
+  const h2 = mountHarness();
+  h2.mountMqtt(h2.mountOptions({
+    brokerSources: ['https://x.example/list.json'],
+    fetchImpl: async () => ({ ok: false, status: 500 }),
+  }));
+  await tick(); await tick();
+  assert.equal(h2.sockets.sockets.length, 3, '拉失败不重建');
+  assert.ok(h2.sockets.sockets[0].url.includes('broker-cn.emqx.io'), '仍用内置表的第一个 broker');
 });
 
 test('重新装载先停上一代，不留重复订阅', async () => {
