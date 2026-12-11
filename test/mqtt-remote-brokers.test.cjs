@@ -108,6 +108,39 @@ test('全失败但有旧清单：继续用旧的（保底线路用旧清单比�
   assert.equal(again.revision, first.revision);
 });
 
+test('force 强制拉取：TTL 内也真去拉（全断时缓存再新也可能是失效地址）', async () => {
+  let fetches = 0;
+  let clock = 1000;
+  let brokers = [GOOD];
+  const source = createBrokerListSource({
+    sources: ['https://x.example/list.json'], ttlMs: 500, now: () => clock,
+    fetchImpl: async () => { fetches += 1; return okResponse(doc(brokers)); },
+  });
+  await source.load();                       // 拉一次
+  assert.equal(fetches, 1);
+  await source.load();                       // TTL 内命中缓存
+  assert.equal(fetches, 1);
+  brokers = [GOOD2];                         // 地址变了
+  await source.load(true);                   // force：绕过 TTL 真拉
+  assert.equal(fetches, 2, 'force 拉了远端');
+  assert.deepEqual((await source.load()).brokers, [GOOD2], '拿到新地址');
+  // force 仍保留并发去重：两个 force 同时来只拉一次
+  await Promise.all([source.load(true), source.load(true)]);
+  assert.equal(fetches, 3, '并发 force 只拉一次');
+});
+
+test('force 拉取仍回退：全失败保留旧清单', async () => {
+  let mode = 'ok';
+  const source = createBrokerListSource({
+    sources: ['https://x.example/list.json'],
+    fetchImpl: async () => mode === 'ok' ? okResponse(doc([GOOD])) : { ok: false, status: 500 },
+  });
+  await source.load();
+  mode = 'bad';
+  const forced = await source.load(true);
+  assert.deepEqual(forced.brokers, [GOOD], 'force 全失败仍用旧清单，不让保底断掉');
+});
+
 test('fetch 抛错也不崩：当这个源失败，按顺序试下一个', async () => {
   const source = createBrokerListSource({
     sources: ['https://a.example/x', 'https://b.example/x'],

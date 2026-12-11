@@ -159,6 +159,28 @@ test('broker 表有序、可替换，坏地址被规整掉', () => {
 
 /* ---------- topic 与信封 ---------- */
 
+test('未知 broker 归进同一个「其它」组，常驻连接不随清单膨胀', () => {
+  const { brokerGroupsOf } = require('../lib/mqtt/provision.cjs');
+  // 三个已知平台 + 五个全新地址。
+  const groups = brokerGroupsOf([
+    'wss://broker-cn.emqx.io:8084/mqtt',
+    'wss://broker.hivemq.com:8884/mqtt',
+    'wss://test.mosquitto.org:8081/mqtt',
+    'wss://x1.example/mqtt', 'wss://x2.example/mqtt', 'wss://x3.example/mqtt',
+    'wss://x4.example/mqtt', 'wss://x5.example/mqtt',
+  ]);
+  // 已知三组 + 一个「其它」组 = 4，不是 3+5=8。
+  assert.equal(groups.length, 4, '五个新地址只多一个组，不各自成组');
+  assert.deepEqual(groups[groups.length - 1], [
+    'wss://x1.example/mqtt', 'wss://x2.example/mqtt', 'wss://x3.example/mqtt',
+    'wss://x4.example/mqtt', 'wss://x5.example/mqtt',
+  ], '新地址全部进「其它」组当候选');
+  // 全是未知地址时也是一个组。
+  const allNew = brokerGroupsOf(['wss://a.example/mqtt', 'wss://b.example/mqtt']);
+  assert.equal(allNew.length, 1);
+  assert.deepEqual(allNew[0], ['wss://a.example/mqtt', 'wss://b.example/mqtt']);
+});
+
 test('topic 两端各自从 instanceId 派生', () => {
   assert.equal(proto.reqTopicOf('abc123'), 'dsh/abc123/mqtt/req');
   assert.equal(proto.respTopicOf('abc123'), 'dsh/abc123/mqtt/resp');
@@ -302,6 +324,37 @@ test('逐个 broker：第一家拒绝换第二家，连上后断线退避重来�
   timers.fireLast();
   await tick();
   assert.equal(sockets.length, before, '停掉之后不许再连');
+});
+
+test('换号瞬间在途请求的回包仍发到建连时的 topic（不按新号现算）', async () => {
+  let id = 'old-id';
+  // 请求进来后、upstream 返回前换号（instanceId 变成新号，但连接还没 rebind、generation 没变）。
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const upstream = async () => { await gate; return { status: 200, headers: {}, body: Buffer.from('ok') }; };
+  const h = makeRunner({ instanceIdOf: () => id, upstream });
+  h.runner.start();
+  h.sockets.sockets[0].open();
+  h.sockets.sockets[0].ready();
+  await tick();
+
+  const req = JSON.stringify({ v: 1, id: 'inflight', method: 'GET', path: '/x', headers: {}, body: '' });
+  h.sockets.sockets[0].feed([proto.publishPacket(proto.reqTopicOf('old-id'), Buffer.from(req))]);
+  await tick();
+  id = 'new-id'; // 换号发生
+  release();
+  await tick();
+
+  const publishes = h.sockets.sockets[0].sent
+    .map(b => proto.parsePackets(b).packets[0])
+    .filter(p => p && p.type === 3)
+    .map(p => proto.publishOf(p));
+  const reply = publishes.find(p => {
+    try { return JSON.parse(p.payload.toString()).id === 'inflight'; } catch { return false; }
+  });
+  assert.ok(reply, '在途请求有回包');
+  assert.equal(reply.topic, proto.respTopicOf('old-id'), '回包发到建连时的旧 topic，手机还在此监听');
+  assert.notEqual(reply.topic, proto.respTopicOf('new-id'), '不是换成新号后现算的 topic');
 });
 
 /* ---------- 转发：SSE seq 与 id 隔离 ---------- */
@@ -477,13 +530,30 @@ test('远端清单：装配后拉到新表就停旧起新，按新 broker 重连
   assert.equal(h.sockets.sockets.length, 3);
   await tick(); await tick(); await tick();
   const fresh = h.sockets.sockets.slice(3);
-  // 远端两张不同平台地址各成一组：新建 2 条指向远端地址。
-  assert.deepEqual(fresh.map(s => s.url), ['wss://cn.emqx.example/mqtt', 'wss://shiftr.example/mqtt']);
+  // 远端两张未知平台地址现在同归「其它」组：只建 1 条连接（第一条为候选），不各自成组。
+  assert.deepEqual(fresh.map(s => s.url), ['wss://cn.emqx.example/mqtt']);
   assert.deepEqual(facade.status().brokers, ['wss://cn.emqx.example/mqtt', 'wss://shiftr.example/mqtt']);
   // 新连接能正常握手并订阅（旧连接在 connect 中被 generation 作废，不会转发重复请求）。
   for (const socket of fresh) { socket.open(); socket.ready(); }
   await tick();
   assert.ok(fresh.every(s => Buffer.concat(s.sent).toString('utf8').includes(proto.reqTopicOf('abc123'))));
+});
+
+test('远端清单定时是循环的：触发一次后会再排下一次', async () => {
+  const h = mountHarness();
+  h.mountMqtt(h.mountOptions({
+    brokerSources: ['https://x.example/list.json'],
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ schema: 1, brokers: require('../lib/mqtt/provision.cjs').BROKERS }) }),
+  }));
+  await tick(); await tick();
+  // 装配后应有一个待触发的刷新定时器（6h）。
+  const before = h.timers.pending().filter(j => j.ms > 100000);
+  assert.ok(before.length >= 1, '装配后排了刷新定时器');
+  // 触发它：回调里应再排一次，而不是到此为止。
+  h.timers.fireLast();
+  await tick(); await tick();
+  const after = h.timers.pending().filter(j => j.ms > 100000);
+  assert.ok(after.length >= 1, '定时器触发后又排了下一次，循环刷新不是一次性');
 });
 
 test('远端清单：内容没变/拉失败都不重建连接', async () => {
