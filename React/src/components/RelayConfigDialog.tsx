@@ -1,3 +1,4 @@
+// 2026-12-12：中转配置加 QUIC 试点开关，沿用现有 Switch，变过才进 onSave 补丁。
 // 2026-12-10：本机组件路径从正文挪进「配置」弹窗——frpc 归 FRP 那一栏，cloudflared 归服务商页的 Cloudflare 卡。
 // 2026-12-01：「添加地址」在局域网那栏按宿主同一判据先拦，只收裸 IPv4 且必须是检测到的候选。
 // 2026-11-28：宿主状态里的错误文案不再原样显示，外文界面收成通用失败。
@@ -37,6 +38,7 @@ import { Input } from '@appica/ui-react/input'
 import { Radio } from '@appica/ui-react/radio'
 import { RadioGroup } from '@appica/ui-react/radio-group'
 import { Spinner } from '@appica/ui-react/spinner'
+import { Switch } from '@appica/ui-react/switch'
 import { useEffect, useRef, useState } from 'react'
 
 import { apiMessageText, frpConfig, importFrp, probeDirect, probeRelays, publicIp, stopFrp, type AddressBook, type ConfigPatch, type StatusView } from '../lib/api.ts'
@@ -148,7 +150,8 @@ function NetworkChoiceCard({ title, description, badge, onClick }: {
 type Props = {
   /** 首页显示网络配置时为真；离开首页（进地区 / 服务商页）置假，字段随之复位。 */
   open: boolean
-  status: StatusView
+  // QUIC 试点开关只在桌面 status 上回显；类型在这里就近补一格，不碰公共 StatusView（手机端不认它）。
+  status: StatusView & { quicPilotEnabled?: boolean }
   /** 宿主枚举的地址库（`/api/relay/addresses`）：局域网选择与手填那两条都从它预填。 */
   addressBook: AddressBook | null
   addressError?: string
@@ -222,6 +225,8 @@ export function RelayConfigDialog({
   const [localBinaryOpen, setLocalBinaryOpen] = useState<'frpc' | 'cloudflared' | null>(null)
   /** 出站协议族策略（`ipVersionPolicy`）：auto / ipv4-first / ipv4-only，默认跟随系统。 */
   const [ipVersionPolicy, setIpVersionPolicy] = useState<'auto' | 'ipv4-first' | 'ipv4-only'>(status.ipVersionPolicy ?? 'auto')
+  /** QUIC 试点开关：只认宿主回显的显式 true，缺省与坏值都是关。 */
+  const [quicPilotEnabled, setQuicPilotEnabled] = useState(status.quicPilotEnabled === true)
   /** 出站协议族设置弹窗：正文只摆一个文字按钮点开，三档在弹窗里选，保存直接落盘。 */
   const [ipVersionDialogOpen, setIpVersionDialogOpen] = useState(false)
   /** 弹窗里的草稿值，开窗时灌入当前落盘值，保存才写回，取消不碰主窗。 */
@@ -306,6 +311,7 @@ export function RelayConfigDialog({
     setRegisterSecretDialogOpen(false)
     setIpVersionPolicy(status.ipVersionPolicy ?? 'auto')
     setIpVersionDraft(status.ipVersionPolicy ?? 'auto')
+    setQuicPilotEnabled(status.quicPilotEnabled === true)
     void loadFrpConfig()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上：只认 open
   }, [open])
@@ -543,12 +549,14 @@ export function RelayConfigDialog({
       setTcpHint(t('panel.address.tcpSchemeHint'))
       return
     }
-    const patch: ConfigPatch = {}
+    const patch: ConfigPatch & { quicPilotEnabled?: boolean } = {}
     if (relayUrl.trim() !== status.relayUrl) patch.relayUrl = relayUrl.trim()
     // 注册密钥不在这里带：它在地址框的「注册密钥」按钮弹窗里单独保存（status 不回明文，
     // 主窗无从判断动没动过；空串进 patch 会被宿主当成「清空」）。
     // 出站协议族：跟落盘的现值比，真的变了才带，别每次都触发一轮隧道重建。
     if (ipVersionPolicy !== (status.ipVersionPolicy ?? 'auto')) patch.ipVersionPolicy = ipVersionPolicy
+    // QUIC 试点：只在开关真的翻过时带字段，没动就别每次保存都触发一轮下发。
+    if (quicPilotEnabled !== (status.quicPilotEnabled === true)) patch.quicPilotEnabled = quicPilotEnabled
     // 手填地址：空串是合法值（= 清掉这一条），所以这里跟 `name` 不一样，只在**真的变了**时带上，
     // 而不是「非空才带」。
     const direct = trimUrl(manualLanUrl)
@@ -967,6 +975,17 @@ export function RelayConfigDialog({
         </div>
 
         <div className={networkChoice === 'custom' ? 'flex items-center justify-end gap-2 border-t border-border-muted p-3' : 'hidden'}>
+            {/* QUIC 试点开关：默认关，跟着这份配置一起保存；样式沿用其它面板的 Switch。 */}
+            <label className="flex items-center gap-2 text-sm text-foreground-muted">
+              <span>{t('panel.network.quicPilot')}</span>
+              <Switch
+                size="md"
+                checked={quicPilotEnabled}
+                disabled={busy !== ''}
+                onCheckedChange={setQuicPilotEnabled}
+                aria-label={t('panel.network.quicPilot')}
+              />
+            </label>
             {/* 出站协议族：文字按钮带出设置弹窗，紧挨「保存配置」靠右，不占正文行。 */}
             <button
               type="button"
