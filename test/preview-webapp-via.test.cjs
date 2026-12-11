@@ -1,3 +1,4 @@
+// 2026-12-12：网页版预览写出的 via 必须被 viaChannel 认作通道，不能冲掉通道归属。
 // 验证网页版管道逐请求标记、keepalive、WS升级余留字节与关闭清理。
 'use strict';
 
@@ -8,6 +9,7 @@ const net = require('node:net');
 const { WebSocket } = require('ws');
 const { createPreviewService } = require('../lib/relay/preview');
 const { OUTPUT_DRAIN_TIMEOUT_MS } = require('../lib/relay/preview-webapp.cjs');
+const { viaChannel, withViaHeader } = require('../lib/shared/via-header');
 const { localOnly } = require('../lib/http/routing');
 const registry = require('../lib/mobile/stream-registry');
 
@@ -65,6 +67,25 @@ test('webapp每次keepalive请求都覆盖via，控制面仍被localOnly拒绝',
     phone.ws.send(request.replace('X-Dsh-Via: ', 'x-dsh-via: lan'));
     await until(() => f.seen.length === 2 && (phone.text().match(/403 Forbidden/g) || []).length === 2);
     assert.deepEqual(f.seen, ['preview-webapp', 'preview-webapp']);
+  } finally { phone.ws.terminate(); await f.close(); }
+});
+
+test('网页版预览之后通道归属仍是合法标记，不被冲成空串', async () => {
+  const channels = [];
+  const f = await fixture((req, res) => {
+    channels.push(viaChannel({ headers: req.headers }));
+    res.writeHead(200);
+    res.end('ok');
+  });
+  // 入站带着 mux 归属，预览管道覆盖成 preview-webapp；白名单必须认得覆盖后的值。
+  const forwarded = withViaHeader({ 'x-dsh-via': 'mux' }, 'preview-webapp', 'localhost:1');
+  assert.equal(viaChannel({ headers: forwarded }), 'preview-webapp');
+  const phone = await f.open();
+  try {
+    phone.ws.send('GET /channel HTTP/1.1\r\nHost: localhost\r\nX-Dsh-Via: mux\r\n\r\n');
+    await until(() => channels.length === 1);
+    assert.deepEqual(channels, ['preview-webapp']);
+    assert.deepEqual(f.seen, ['preview-webapp']);
   } finally { phone.ws.terminate(); await f.close(); }
 });
 

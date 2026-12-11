@@ -1,3 +1,4 @@
+// 2026-12-12：补协议 ping/pong 时间戳回显与未知字段忽略的守卫。
 // 2026-11-30：需求变为不接老权限缺省——测试里的凭据记录显式带全权。
 // 验证 mux 半开回收、响应头期限与吊销回执的定时边界。
 'use strict';
@@ -179,6 +180,18 @@ test('mux：闲置但持续回应协议 pong 的连接保持可用', { timeout: 
   assert.equal(client.serverWs.readyState, WebSocket.OPEN);
   client.send({ t: 'ping' });
   await client.frame((frame) => frame.t === 'pong');
+});
+
+test('mux：协议 ping 时间戳原样回显，老 ping 与未知帧照旧', { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t);
+  const client = await f.connect();
+  client.send({ t: 'ping', at: 4321, mystery: 1 });
+  const pong = await client.frame((frame) => frame.t === 'pong' && frame.at === 4321);
+  assert.equal(pong.at, 4321);
+  client.send({ t: 'mystery', id: 1, at: 999 });
+  client.send({ t: 'ping' });
+  const old = await client.frame((frame) => frame.t === 'pong' && frame.at === undefined);
+  assert.equal(old.at, undefined, '老 ping 的 pong 不补时间戳');
 });
 
 test('mux：持续上传字节不能续长响应头期限', { timeout: 10_000 }, async (t) => {

@@ -1,3 +1,4 @@
+// 2026-12-12：换代实例 ID 守卫——同密钥换代走重置、ID 不变不重置、关闭清理、旧路径不再被信任。
 'use strict'
 
 // 直连隧道宿主侧守卫：配对等待逐次回收，重复取码仍能完成；身份落盘与吊销保持一致。
@@ -312,4 +313,90 @@ test('关闭后吊销最后设备再空名单启动，新配对persist正常且�
   assert.deepEqual(disk.tailcatAllowedClients, ['newer'])
   assert.deepEqual(JSON.parse(current.replies.at(-1)), { command: 'ack', id: '3', ok: true })
   await session.stop()
+})
+
+// 换代实例 ID：密钥不变、进程代次变；旧 UDP 直连信任必须作废，先回中继，新确认才切回。
+test('同密钥换代：实例 ID 变化重置直连信任并拆掉旧会话', async () => {
+  let id = 'gen-A'
+  const { session, host, emit } = makeSession({ instanceId: () => id })
+  session.start()
+  emit({ event: 'p2pStatus', peerKey: 'nodekey:aa', path: 'direct', active: true, url: 'http://10.0.0.2:48950' })
+  assert.equal(session.trustedDirect().get('nodekey:aa').url, 'http://10.0.0.2:48950')
+  const before = session.instanceChangesOf()
+
+  id = 'gen-B'
+  assert.equal(session.status().instanceId, 'gen-B', '取值函数形式换代后，状态查询就能察觉新代次')
+  assert.equal(session.instanceChangesOf(), before + 1)
+  assert.equal(session.trustedDirect().size, 0, '换代清掉上一代客户端的 UDP 直连地址')
+  assert.equal(host.calls.closed, 1, '旧会话/进程被真正拆掉，不留后台任务')
+  assert.match(session.status().directResetReason, /^instance:/)
+})
+
+test('实例 ID 不变不重置：信任表与会话原样保留', () => {
+  const { session, host, emit } = makeSession({ instanceId: 'gen-A' })
+  session.start()
+  emit({ event: 'p2pStatus', peerKey: 'nodekey:bb', path: 'direct', active: true, url: 'http://10.0.0.3:48950' })
+  const before = session.instanceChangesOf()
+  session.status()
+  session.status()
+  assert.equal(session.observeInstance('gen-A'), false, '代次没变返回 false')
+  assert.equal(session.instanceChangesOf(), before)
+  assert.equal(session.trustedDirect().size, 1, '同代不重置，直连信任保留')
+  assert.equal(host.calls.closed, 0, '同代不拆会话')
+})
+
+test('关闭清理：停会话收掉配对等待、定时器与直连信任', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { session, host, emit } = makeSession()
+  session.start()
+  emit({ event: 'p2pStatus', peerKey: 'nodekey:cc', path: 'direct', active: true, url: 'http://10.0.0.4:48950' })
+  const pending = session.openPairingWindow(120)
+  await session.stop()
+  assert.equal(await pending, null, '关闭收掉在等的取码')
+  assert.equal(session.trustedDirect().size, 0, '关闭清掉直连信任')
+  assert.equal(host.calls.closed, 1)
+
+  t.mock.timers.tick(25000)
+  const next = session.openPairingWindow(120)
+  emit({ event: 'pairing', address: 'tcpOK', port: 48942, key: 'privkey:' + 'a'.repeat(64), proof: 'p'.repeat(43), expiresAt: 1 })
+  assert.equal((await next).address, 'tcpOK', '旧定时器已清，新的取码照常完成')
+})
+
+test('旧路径不再被信任：换代后旧 UDP 地址作废，须新代自己的直连确认才切回', () => {
+  const { session, emit } = makeSession({ instanceId: 'gen-1' })
+  session.start()
+  emit({ event: 'p2pStatus', peerKey: 'nodekey:dd', path: 'direct', active: true, url: 'http://dead-port' })
+  assert.equal(session.trustedDirect().get('nodekey:dd').url, 'http://dead-port')
+  session.observeInstance('gen-2')
+  assert.equal(session.trustedDirect().has('nodekey:dd'), false, '换代后旧地址不再可信')
+  assert.deepEqual(session.status().directPeers, [])
+
+  session.start()
+  emit({ event: 'p2pStatus', peerKey: 'nodekey:dd', path: 'punching', active: false, url: 'http://dead-port' })
+  assert.equal(session.trustedDirect().has('nodekey:dd'), false, '打洞中不算直连确认')
+  emit({ event: 'p2pStatus', peerKey: 'nodekey:dd', path: 'direct', active: true, url: 'http://fresh-port' })
+  assert.equal(session.trustedDirect().get('nodekey:dd').url, 'http://fresh-port', '新代确认后才切回直连')
+})
+
+test('同密钥换代不重造密钥：助手仍拿盘上持久化的身份', () => {
+  const disk = { tailcatEnabled: true, tailcatState: 'persisted-identity', tailcatAllowedClients: [] }
+  const seen = []
+  const session = createTailcatSession({
+    readState: () => ({ ...disk }),
+    writeState: patch => Object.assign(disk, patch),
+    localPort: 19000,
+    instanceId: 'gen-1',
+    resolveBinary: () => 'helper',
+    createHost(options) {
+      seen.push(options)
+      return { start() {}, close() { return Promise.resolve() }, status() { return { running: false } }, setAllowed() {}, ack() {} }
+    },
+  })
+  session.start()
+  assert.equal(seen[0].state, 'persisted-identity')
+  assert.equal(seen[0].instanceId, 'gen-1')
+  session.observeInstance('gen-2')
+  session.start()
+  assert.equal(seen[1].state, 'persisted-identity', '换代沿用持久身份，不给服务端多留一条客户端条目')
+  assert.equal(seen[1].instanceId, 'gen-2')
 })

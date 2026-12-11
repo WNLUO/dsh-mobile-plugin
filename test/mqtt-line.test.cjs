@@ -1,13 +1,18 @@
-// 2026-12-09：配对二维码保留 mqtt 档，wss broker 不再混进 lanUrls 的直连候选。
+// 2026-12-12：保底线路降级为唤醒/游标通知——只收小通知、不转发本机，QoS1 近端去重、wss 强制。
 // MQTT 保底线路守卫：线路形状、transport 归一、topic 派生、信封编解码（含 SSE seq）、broker 断线重连状态机。
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 
 const { BROKERS, normalizeBrokerUrl, brokersOf } = require('../lib/mqtt/provision.cjs');
 const proto = require('../lib/mqtt/protocol.cjs');
-const { createMqttRunner, MAX_BODY_BYTES } = require('../lib/mqtt/runner.cjs');
+const {
+  createMqttRunner, isWssUrl, decodeWakeup, wakeupKeyOf,
+  KEEPALIVE_SEC, MAX_KEEPALIVE_SEC, MAX_NOTICE_BYTES,
+} = require('../lib/mqtt/runner.cjs');
 const { providerLinesOf } = require('../lib/relay/provider-lines.cjs');
 const { pairingPayload } = require('../lib/relay/pairing-payload.cjs');
 const { customRoutesOf, configOf, RemoteControlSettingsSchema } = require('../lib/relay/config-store.js');
@@ -35,10 +40,24 @@ function fakeSockets() {
     terminate() {}
     open() { if (this.onopen) this.onopen(); }
     feed(packets) { if (this.onmessage) this.onmessage({ data: Buffer.concat(packets) }); }
-    /** 走完 CONNACK(0) + SUBACK(0x00) 握手。 */
+    /** 走完 CONNACK(0) + SUBACK(1) 握手；订阅请求是 QoS1。 */
     ready() {
       this.feed([Buffer.from([0x20, 0x02, 0x00, 0x00])]);
-      this.feed([Buffer.from([0x90, 0x03, 0x00, 0x01, 0x00])]);
+      this.feed([Buffer.from([0x90, 0x03, 0x00, 0x01, 0x01])]);
+    }
+    /** 模拟 broker 按 QoS1 投递一条通知：flags 0x32 = PUBLISH + QoS1。 */
+    publishQos1(topic, payload, packetId = 7, dup = false) {
+      const name = Buffer.from(topic, 'utf8');
+      const head = Buffer.alloc(2);
+      head.writeUInt16BE(name.length, 0);
+      const id = Buffer.alloc(2);
+      id.writeUInt16BE(packetId, 0);
+      const body = Buffer.concat([head, name, id, payload]);
+      this.feed([Buffer.concat([
+        Buffer.from([dup ? 0x3a : 0x32]),
+        proto.encodeRemainingLength(body.length),
+        body,
+      ])]);
     }
     reject() { this.feed([Buffer.from([0x20, 0x02, 0x00, 0x05])]); }
     drop() { if (this.onclose) this.onclose(); }
@@ -63,7 +82,6 @@ function makeRunner(extra = {}) {
   const runner = createMqttRunner({
     brokers: BROKERS.slice(),
     instanceIdOf: () => 'abc123',
-    portOf: () => 51887,
     WebSocketImpl: sockets.FakeWs,
     setTimer: timers.setTimer,
     clearTimer: timers.clearTimer,
@@ -73,6 +91,18 @@ function makeRunner(extra = {}) {
     ...extra,
   });
   return { runner, timers, sockets, statuses };
+}
+
+/** CONNECT 里的 keepalive 字段（变量头：2B 协议名长 + 4B MQTT + 1B 级别 + 1B flags + 2B keepalive）。 */
+function connectKeepaliveOf(sent) {
+  for (const buffer of sent) {
+    for (const packet of proto.parsePackets(buffer).packets) {
+      if (packet.type !== 1) continue;
+      const p = packet.payload;
+      return p.readUInt16BE(2 + p.readUInt16BE(0) + 2);
+    }
+  }
+  return -1;
 }
 
 /* ---------- 线路形状与归一 ---------- */
@@ -326,123 +356,133 @@ test('逐个 broker：第一家拒绝换第二家，连上后断线退避重来�
   assert.equal(sockets.length, before, '停掉之后不许再连');
 });
 
-test('换号瞬间在途请求的回包仍发到建连时的 topic（不按新号现算）', async () => {
-  let id = 'old-id';
-  // 请求进来后、upstream 返回前换号（instanceId 变成新号，但连接还没 rebind、generation 没变）。
-  let release;
-  const gate = new Promise((r) => { release = r; });
-  const upstream = async () => { await gate; return { status: 200, headers: {}, body: Buffer.from('ok') }; };
-  const h = makeRunner({ instanceIdOf: () => id, upstream });
-  h.runner.start();
-  h.sockets.sockets[0].open();
-  h.sockets.sockets[0].ready();
-  await tick();
-
-  const req = JSON.stringify({ v: 1, id: 'inflight', method: 'GET', path: '/x', headers: {}, body: '' });
-  h.sockets.sockets[0].feed([proto.publishPacket(proto.reqTopicOf('old-id'), Buffer.from(req))]);
-  await tick();
-  id = 'new-id'; // 换号发生
-  release();
-  await tick();
-
-  const publishes = h.sockets.sockets[0].sent
-    .map(b => proto.parsePackets(b).packets[0])
-    .filter(p => p && p.type === 3)
-    .map(p => proto.publishOf(p));
-  const reply = publishes.find(p => {
-    try { return JSON.parse(p.payload.toString()).id === 'inflight'; } catch { return false; }
+test('wss 强制：ws:// 与 tls:// 永不进连接流程，连不上只退避重试', async () => {
+  assert.equal(isWssUrl('wss://a.example:8084/mqtt'), true);
+  for (const bad of ['ws://a.example/mqtt', 'tls://a.example:8883', 'http://a.example/mqtt', 'mqtt://a.example']) {
+    assert.equal(isWssUrl(bad), false, `非 wss 不许连：${bad}`);
+  }
+  const { runner, timers, sockets } = makeRunner({
+    brokers: ['ws://plain.example/mqtt', 'tls://tcp.example/mqtt', 'wss://secure.example/mqtt'],
   });
-  assert.ok(reply, '在途请求有回包');
-  assert.equal(reply.topic, proto.respTopicOf('old-id'), '回包发到建连时的旧 topic，手机还在此监听');
-  assert.notEqual(reply.topic, proto.respTopicOf('new-id'), '不是换成新号后现算的 topic');
+  runner.start();
+  assert.equal(sockets.sockets.length, 1, '只有 wss 那条被拨，明文与裸 TLS 一条都不开');
+  assert.equal(sockets.sockets[0].url, 'wss://secure.example/mqtt');
+  sockets.sockets[0].open();
+  sockets.sockets[0].reject();
+  await tick();
+  assert.equal(runner.status().retrying, true, '全连不上只排退避，不占端口、不挡其它线路');
+  assert.equal(sockets.sockets[1], undefined);
+  timers.fireLast();
+  await tick();
+  assert.equal(sockets.sockets[1].url, 'wss://secure.example/mqtt', '退避后仍只重拨 wss');
+  runner.stop();
 });
 
 /* ---------- 转发：SSE seq 与 id 隔离 ---------- */
 
-test('请求转发：SSE 按增量分片 seq 递增，多个请求按 id 分开不串', async () => {
-  const seen = [];
-  const upstream = async (opts) => {
-    seen.push(opts);
-    if (opts.path === '/sse') {
-      return {
-        status: 200,
-        headers: { 'content-type': 'text/event-stream' },
-        stream: (async function* () {
-          yield Buffer.from('data:1\n\n');
-          yield Buffer.from('data:2\n\n');
-        })(),
-      };
-    }
-    return { status: 200, headers: { 'content-type': 'application/json' }, body: Buffer.from('{"ok":true}') };
-  };
-  const { runner, sockets } = makeRunner({ upstream });
+test('唤醒通知：只带会话号与序号，按业务 ID 近端去重后回调一次', async () => {
+  const wakeups = [];
+  let upstreamCalls = 0;
+  const { runner, sockets } = makeRunner({
+    onWakeup: (notice) => wakeups.push(notice),
+    upstream: async () => { upstreamCalls += 1; return {}; },
+  });
   runner.start();
   sockets.sockets[0].open();
   sockets.sockets[0].ready();
-
-  const reqTopic = proto.reqTopicOf('abc123');
-  const sse = JSON.stringify({ v: 1, id: 'A', method: 'GET', path: '/sse', headers: { cookie: 'session=test' }, body: '' });
-  const plain = JSON.stringify({ v: 1, id: 'B', method: 'POST', path: '/plain', headers: { authorization: 'Bearer y' }, body: Buffer.from('hi').toString('base64') });
-  sockets.sockets[0].feed([proto.publishPacket(reqTopic, Buffer.from(sse)), proto.publishPacket(reqTopic, Buffer.from(plain))]);
   await tick();
 
-  const responses = sockets.sockets[0].sent
-    .map(buffer => proto.parsePackets(buffer).packets[0])
-    .filter(packet => packet && packet.type === 3)
-    .map(packet => proto.publishOf(packet))
-    .map(pub => ({ topic: pub.topic, message: JSON.parse(pub.payload.toString('utf8')) }));
-  assert.ok(responses.every(row => row.topic === proto.respTopicOf('abc123')));
+  const topic = proto.reqTopicOf('abc123');
+  const notice = (sessionId, seq) => Buffer.from(JSON.stringify({ v: 2, sessionId, seq }));
+  sockets.sockets[0].publishQos1(topic, notice('s-1', 1), 11);
+  sockets.sockets[0].publishQos1(topic, notice('s-1', 1), 12, true); // QoS1 重投，DUP 位也带上
+  sockets.sockets[0].publishQos1(topic, notice('s-1', 2), 13);
+  sockets.sockets[0].publishQos1(topic, notice('s-2', 1), 14);
+  await tick();
 
-  const a = responses.filter(row => row.message.id === 'A').map(row => row.message);
-  const b = responses.filter(row => row.message.id === 'B').map(row => row.message);
-  assert.deepEqual(a.map(message => message.seq), [0, 1, 2]);
-  assert.deepEqual(a.map(message => message.final), [false, false, true]);
-  assert.equal(a[2].body, '');
-  assert.equal(b.length, 1);
-  assert.equal(b[0].seq, 0);
-  assert.equal(b[0].final, true);
-  assert.equal(Buffer.from(b[0].body, 'base64').toString(), '{"ok":true}');
-  // 头照原样透传，鉴权头没丢；两个请求的头没有互相串。
-  const byPath = Object.fromEntries(seen.map(opts => [opts.path, opts.headers]));
-  assert.equal(byPath['/sse'].cookie, 'session=test');
-  assert.equal(byPath['/plain'].authorization, 'Bearer y');
-  assert.equal(byPath['/sse'].authorization, undefined);
+  assert.deepEqual(wakeups.map(n => [n.sessionId, n.seq]), [['s-1', 1], ['s-1', 2], ['s-2', 1]]);
+  assert.equal(upstreamCalls, 0, '保底线路不再把任何请求转发到本机移动 API');
+  assert.equal(runner.status().notificationCount, 3);
+  assert.equal(runner.status().duplicateCount, 1);
+  assert.equal(runner.status().lastSessionId, 's-2');
+  assert.equal(runner.status().lastSeq, 1);
+  const acks = sockets.sockets[0].sent
+    .flatMap(b => proto.parsePackets(b).packets)
+    .filter(p => p.type === 4)
+    .map(p => p.payload.readUInt16BE(0));
+  assert.deepEqual(acks, [11, 12, 13, 14], '重复包也要回 PUBACK，broker 才不再重投');
 });
 
-test('超限正文：请求与响应都回 413，不把大包丢给 broker', async () => {
-  const big = Buffer.alloc(MAX_BODY_BYTES + 1, 0x61);
-  const upstream = async (opts) => opts.path === '/big'
-    ? { status: 200, headers: { 'content-type': 'application/octet-stream' }, body: big }
-    : { status: 200, headers: { 'content-type': 'application/json' }, body: Buffer.from('{"ok":true}') };
-  const { runner, sockets } = makeRunner({ upstream });
+test('换游标通知同样只回调一次：游标也算业务 ID', async () => {
+  const wakeups = [];
+  const { runner, sockets } = makeRunner({ onWakeup: (n) => wakeups.push(n) });
   runner.start();
   sockets.sockets[0].open();
   sockets.sockets[0].ready();
+  await tick();
+  const topic = proto.reqTopicOf('abc123');
+  const notice = (sessionId, cursor) => Buffer.from(JSON.stringify({ v: 2, sessionId, cursor }));
+  sockets.sockets[0].publishQos1(topic, notice('s-1', 'cursor:9'), 21);
+  sockets.sockets[0].publishQos1(topic, notice('s-1', 'cursor:9'), 21, true);
+  sockets.sockets[0].publishQos1(topic, notice('s-1', 'cursor:10'), 22);
+  await tick();
+  assert.deepEqual(wakeups.map(n => n.cursor), ['cursor:9', 'cursor:10']);
+  assert.deepEqual(wakeupKeyOf({ sessionId: 's-1', seq: 3, cursor: '' }), 's-1|seq:3');
+  assert.equal(decodeWakeup(Buffer.from(JSON.stringify({ v: 2, sessionId: 's-1', seq: 1 }))).seq, 1);
+});
 
-  const reqTopic = proto.reqTopicOf('abc123');
-  const small = JSON.stringify({ v: 1, id: 'ok', method: 'GET', path: '/small', headers: {}, body: '' });
-  const bigReq = JSON.stringify({ v: 1, id: 'bigreq', method: 'POST', path: '/small', headers: {}, body: big.toString('base64') });
-  const bigResp = JSON.stringify({ v: 1, id: 'bigresp', method: 'GET', path: '/big', headers: {}, body: '' });
-  sockets.sockets[0].feed([
-    proto.publishPacket(reqTopic, Buffer.from(small)),
-    proto.publishPacket(reqTopic, Buffer.from(bigReq)),
-    proto.publishPacket(reqTopic, Buffer.from(bigResp)),
-  ]);
+test('坏包一律不唤醒：完整请求、超长通知、缺会话/序号都不进回调', async () => {
+  const wakeups = [];
+  let upstreamCalls = 0;
+  const { runner, sockets } = makeRunner({
+    onWakeup: (n) => wakeups.push(n),
+    upstream: async () => { upstreamCalls += 1; return {}; },
+  });
+  runner.start();
+  sockets.sockets[0].open();
+  sockets.sockets[0].ready();
   await tick();
 
-  const messages = sockets.sockets[0].sent
-    .map(buffer => proto.parsePackets(buffer).packets[0])
-    .filter(packet => packet && packet.type === 3)
-    .map(packet => proto.publishOf(packet))
-    .map(pub => JSON.parse(pub.payload.toString('utf8')));
-  const byId = Object.fromEntries(messages.map(message => [message.id, message]));
-  assert.equal(byId.ok.status, 200);
-  assert.equal(byId.bigreq.status, 413);
-  assert.equal(byId.bigresp.status, 413);
-  assert.equal(byId.bigreq.final, true);
-  assert.equal(byId.bigresp.final, true);
-  // 413 的正文是小段纯文本，体积远小于上限。
-  assert.ok(Buffer.from(byId.bigresp.body, 'base64').length < 200);
+  const topic = proto.reqTopicOf('abc123');
+  const fullRequest = JSON.stringify({ v: 1, id: 'u-1', method: 'POST', path: '/api/mobile/v1/session/send', headers: { authorization: 'Bearer x' }, body: 'aGVsbG8=' });
+  const noSeq = JSON.stringify({ v: 2, sessionId: 's-1' });
+  const noSession = JSON.stringify({ v: 2, seq: 1 });
+  const oversized = JSON.stringify({ v: 2, sessionId: 's-1', seq: 1, cursor: 'x'.repeat(MAX_NOTICE_BYTES) });
+  const good = JSON.stringify({ v: 2, sessionId: 's-1', seq: 1 });
+  for (const [i, payload] of [fullRequest, noSeq, noSession, oversized, good].entries()) {
+    sockets.sockets[0].publishQos1(topic, Buffer.from(payload), 30 + i);
+  }
+  await tick();
+  assert.deepEqual(wakeups.map(n => n.seq), [1], '只有合规的小通知被接受');
+  assert.equal(upstreamCalls, 0, '完整请求绝不转发本机，哪怕对方还在发老包');
+  assert.equal(runner.status().duplicateCount, 0);
+  const published = sockets.sockets[0].sent
+    .flatMap(b => proto.parsePackets(b).packets)
+    .filter(p => p.type === 3);
+  assert.equal(published.length, 0, '不再向手机回任何正文/响应');
+});
+
+test('保活钳在 60 秒内：注入更大的值也不许越过 NAT 空闲窗', async () => {
+  const { runner, sockets } = makeRunner({ keepaliveSec: 600 });
+  runner.start();
+  sockets.sockets[0].open();
+  await tick();
+  assert.equal(runner.status().keepaliveSec, MAX_KEEPALIVE_SEC);
+  assert.equal(KEEPALIVE_SEC, MAX_KEEPALIVE_SEC);
+  assert.equal(connectKeepaliveOf(sockets.sockets[0].sent), 60);
+  // SUBSCRIBE 请求 QoS1（载荷最后一字节是 0x01），QoS2 不参与这条线路。
+  const subscribe = sockets.sockets[0].sent
+    .flatMap(b => proto.parsePackets(b).packets)
+    .find(p => p.type === 8);
+  assert.equal(subscribe, undefined, '没握手前还不会发 SUBSCRIBE');
+  sockets.sockets[0].feed([Buffer.from([0x20, 0x02, 0x00, 0x00])]); // CONNACK
+  await tick();
+  const subAfter = sockets.sockets[0].sent
+    .flatMap(b => proto.parsePackets(b).packets)
+    .find(p => p.type === 8);
+  assert.ok(subAfter, 'CONNACK 后发了 SUBSCRIBE');
+  assert.equal(subAfter.payload[subAfter.payload.length - 1], 0x01, '订阅 QoS1，靠近端去重吸收重复');
+  runner.stop();
 });
 
 /* ---------- 装配：只保持一条活动会话 ---------- */
@@ -497,6 +537,22 @@ test('装配按平台各起一条会话：三家在线，互不重复；清单�
     'wss://test.mosquitto.org:8081/mqtt',
   ]);
   assert.equal(one.mqttConnected, true);
+});
+
+test('装配把通知回调透给接线层，状态按通知口径汇总', async () => {
+  const h = mountHarness();
+  const wakeups = [];
+  const facade = h.mountMqtt(h.mountOptions({ onWakeup: (n) => wakeups.push(n) }));
+  const first = h.sockets.sockets[0];
+  first.open();
+  first.ready();
+  await tick();
+  first.publishQos1(proto.reqTopicOf('abc123'), Buffer.from(JSON.stringify({ v: 2, sessionId: 's-1', seq: 7 })), 41);
+  await tick();
+  assert.deepEqual(wakeups.map(n => [n.sessionId, n.seq]), [['s-1', 7]]);
+  assert.equal(facade.status().notificationCount, 1);
+  assert.equal(facade.status().duplicateCount, 0);
+  assert.equal(facade.status().peers.reduce((n, p) => n + p.notificationCount, 0), 1);
 });
 
 test('换号 rebind：facade.rebind 强制重连，三条会话都按新号重订阅', async () => {
@@ -589,40 +645,35 @@ test('重新装载先停上一代，不留重复订阅', async () => {
   assert.equal(h.sockets.sockets.length, 6);
 });
 
-test('SSE 途中断线：在途循环立刻退出，上游被收掉', async () => {
-  let produced = 0;
-  let closed = false;
-  let release = () => {};
-  const gate = () => new Promise((resolve) => { release = resolve; });
-  const upstream = async () => ({
-    status: 200,
-    headers: { 'content-type': 'text/event-stream' },
-    stream: (async function* () {
-      try {
-        for (;;) {
-          produced += 1;
-          yield Buffer.from(`data:${produced}\n\n`);
-          await gate();
-        }
-      } finally { closed = true; }
-    })(),
-  });
-  const { runner, sockets } = makeRunner({ upstream });
+test('断线后不再回调：在途重投被 generation 作废，近端去重集合不溢出', async () => {
+  const wakeups = [];
+  const { runner, sockets, timers } = makeRunner({ onWakeup: (n) => wakeups.push(n) });
   runner.start();
   sockets.sockets[0].open();
   sockets.sockets[0].ready();
-
-  const request = JSON.stringify({ v: 1, id: 'S', method: 'GET', path: '/sse', headers: {}, body: '' });
-  sockets.sockets[0].feed([proto.publishPacket(proto.reqTopicOf('abc123'), Buffer.from(request))]);
   await tick();
-  assert.ok(produced >= 1, '先正常吐了一片');
-
+  const topic = proto.reqTopicOf('abc123');
+  const notice = (seq) => Buffer.from(JSON.stringify({ v: 2, sessionId: 's', seq }));
+  for (let i = 1; i <= 600; i += 1) sockets.sockets[0].publishQos1(topic, notice(i), i);
+  await tick();
+  assert.equal(wakeups.length, 600, '去重集合有上限后仍逐条收新序号，不因上限卡死');
+  const before = wakeups.length;
   sockets.sockets[0].drop();
-  release();
   await tick();
-  assert.equal(closed, true, '断线后在途 SSE 必须立刻退出并收掉上游');
-  const after = produced;
-  release();
+  sockets.sockets[0].publishQos1(topic, notice(601), 601);
   await tick();
-  assert.equal(produced, after, '退出后不再继续读上游');
+  assert.equal(wakeups.length, before, '断线后旧代投递不再回调');
+  timers.fireLast();
+  await tick();
+  assert.equal(sockets.sockets.length >= 2, true);
+  runner.stop();
+});
+
+test('装配层把 MQTT 唤醒接到镜像补推：有会话号定点推，没有则走合流全量', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'impl.js'), 'utf8');
+  assert.match(source, /onMqttWakeup/);
+  assert.match(source, /mountMqtt\(\{[\s\S]{0,400}?onWakeup: onMqttWakeup/);
+  assert.match(source, /mirror\.pushMirror\(\[sessionId\]\)/);
+  assert.match(source, /mirror\.pushMirror\(\)/);
+  assert.doesNotMatch(source, /onWakeup:\s*\(\)\s*=>\s*\{\}/);
 });

@@ -254,10 +254,11 @@ test('路由表里紧跟扩展那三条之后，挂着这两条', () => {
 });
 
 /**
- * 清单里那一格 `devServer`：map 直接加载作者的开发服务器，所以宽松写法的后果是「白屏」，
- * 更坏的是把一个公网站点塞进扩展页的 WebView。判据收在宿主这一侧，App 再判一次。
+ * 清单里那一格 `devServer`：宿主只收窄形状，加载门控留给手机端（正式包 / 关开关不认公网）。
+ * 2026-12-12 起隧道地址要能透传，形状层不再限 host、也收 https；「谁能加载」在 App 的
+ * resolveDevServer 里按安装包身份 + 开关判定，宿主不知道手机状态，不能替它拒。
  */
-test('devServer 只认私网 / 回环的 http 地址，其余一律当没写', () => {
+test('devServer 形状收窄：http/https + 根路径，host 不限', () => {
   const home = makeHome();
   const previous = process.env.DSH_HOME;
   try {
@@ -271,10 +272,10 @@ test('devServer 只认私网 / 回环的 http 地址，其余一律当没写', (
       ['http://172.20.0.1:3000', 'http://172.20.0.1:3000/'],
       ['http://localhost:5173', 'http://localhost:5173/'],
       ['http://macbook.local:5173', 'http://macbook.local:5173/'],
-      // 下面这些都该被拒：公网、https、带路径 / 查询串、非字符串、空串。
-      ['http://example.com:5173', null],
-      ['http://8.8.8.8:5173', null],
-      ['https://192.168.1.5:5288', null],
+      // 2026-12-12：公网 / 隧道 / https 形状收下（加载与否由手机端按开关判），带路径 / 查询串 / 坏值仍拒。
+      ['http://example.com:5173', 'http://example.com:5173/'],
+      ['https://demo.trycloudflare.com', 'https://demo.trycloudflare.com:443/'],
+      ['https://192.168.1.5:5288', 'https://192.168.1.5:5288/'],
       ['http://192.168.1.5:5288/app/', null],
       ['http://192.168.1.5:5288/?a=1', null],
       [42, null],

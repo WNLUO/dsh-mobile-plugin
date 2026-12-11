@@ -467,13 +467,13 @@ test('devServer 透传：收窄口径与开发包那条一致，缺省 null', ()
   const root = makeRoot();
   try {
     makePackage(root, 'with-dev', { name: '带开发服务器', devServer: 'http://192.168.1.5:5173' }, { 'index.html': '<h1/>' });
-    makePackage(root, 'public-dev', { name: '公网地址', devServer: 'http://example.com:5173' }, { 'index.html': '<h1/>' });
+    makePackage(root, 'public-dev', { name: '公网隧道地址', devServer: 'https://demo.trycloudflare.com' }, { 'index.html': '<h1/>' });
     makePackage(root, 'no-dev', { name: '没写' }, { 'index.html': '<h1/>' });
     writeCatalog(root, { packages: [{ slug: 'with-dev' }, { slug: 'public-dev' }, { slug: 'no-dev' }] });
 
     const listed = listPackages(root);
     assert.equal(listed.find((entry) => entry.slug === 'with-dev').devServer, 'http://192.168.1.5:5173/');
-    assert.equal(listed.find((entry) => entry.slug === 'public-dev').devServer, null, '公网地址一律当没写');
+    assert.equal(listed.find((entry) => entry.slug === 'public-dev').devServer, 'https://demo.trycloudflare.com:443/', '隧道 https 形状收下，加载门控在手机端');
     assert.equal(listed.find((entry) => entry.slug === 'no-dev').devServer, null, '官方档本来就没有这一格');
 
     const pluginsRoot = makePluginsRoot({

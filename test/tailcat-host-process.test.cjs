@@ -1,3 +1,4 @@
+// 2026-12-12：换代实例 ID 随启动配置下发并进入状态；关闭收净在途等待。
 // 2026-11-30：需求变为不接外部组件老形状，助手事件缺 peerKey 丢弃、密钥不齐抛错。
 // 身份重启、空状态与单 peer 收尾的真实 IPC 守卫。
 // 2026-12-06：助手被系统安全策略拦下时 spawn 的异步 error 要记进状态并重试，不能卡在「正在启动」。
@@ -235,4 +236,45 @@ test('Windows ARM64 有独立平台包，助手文件名按 .exe 走', () => {
   assert.equal(binaryName('win32-arm64'), 'dsh-tailcat-host.exe');
   assert.equal(binaryName('win32-x64'), 'dsh-tailcat-host.exe');
   assert.equal(binaryName('linux-arm64'), 'dsh-tailcat-host');
+});
+
+test('换代实例 ID 随启动配置下发，同一把身份密钥不随代次重造', () => {
+  let proc;
+  const host = createTailcatHost({
+    localPort: 12345, state: 'persisted-identity', allowedClients: [], instanceId: 'gen-7',
+    resolve: () => 'helper',
+    spawn: () => {
+      proc = processFixture();
+      proc.pid = 1234;
+      return proc;
+    },
+  });
+  host.start();
+  const config = proc.commands[0];
+  assert.ok(config, '助手要拿到首行启动配置');
+  assert.equal(config.instanceId, 'gen-7', '进程代次随配置下发，助手据此认出是哪一代');
+  assert.equal(config.state, 'persisted-identity', '密钥保持持久化那份，不按代次换新');
+  assert.equal(host.status().instanceId, 'gen-7');
+});
+
+test('换代关闭时收净重拉定时器，不留后台任务', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const children = [];
+  const host = createTailcatHost({
+    localPort: 12345,
+    resolve: () => 'helper',
+    onEvent: () => {},
+    spawn: () => {
+      const proc = processFixture();
+      proc.pid = 4242;
+      children.push(proc);
+      return proc;
+    },
+  });
+  host.start();
+  children[0].emit('error', Object.assign(new Error('spawn EPERM'), { code: 'EPERM' }));
+  assert.equal(host.status().restarts, 1, '前提：失败已安排重拉');
+  await host.close();
+  t.mock.timers.tick(1000);
+  assert.equal(children.length, 1, '关闭后重拉定时器已收净，不再起新进程');
 });

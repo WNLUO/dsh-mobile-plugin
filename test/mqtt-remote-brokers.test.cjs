@@ -1,3 +1,4 @@
+// 2026-12-12：保底降级为唤醒通知，清单入口也明确挡掉 ws:// 与 tls:// 的 websocket 降级。
 // MQTT broker 远端清单守卫：形状校验/去重/限条、多源回退、https-only、revision 不变不重接、坏数据回退。
 // 2026-12-11：清单机制是保底线路「能后续更新」的核心，全程用假 fetch/假时钟，不连真网。
 'use strict';
@@ -20,6 +21,13 @@ function okResponse(text) {
 test('合法清单：wss 地址原样收下，去重、去坏值', () => {
   assert.deepEqual(parseBrokerList(doc([GOOD, GOOD2])), [GOOD, GOOD2]);
   assert.deepEqual(parseBrokerList(doc([GOOD, `  ${GOOD}  `, 'http://bad/mqtt', '', GOOD2])), [GOOD, GOOD2]);
+});
+
+test('清单只认 wss：ws:// 明文与 tls:// 裸 TCP 都不许混进来', () => {
+  for (const bad of ['ws://broker.example/mqtt', 'tls://broker.example:8883', 'http://broker.example/mqtt', 'mqtt://broker.example']) {
+    assert.throws(() => parseBrokerList(doc([bad])), `非 wss 地址必须拒：${bad}`);
+  }
+  assert.deepEqual(parseBrokerList(doc([GOOD, 'ws://bad.example/mqtt', GOOD2])), [GOOD, GOOD2]);
 });
 
 test('坏清单一律抛错：非 JSON、非对象、schema 不对、没有合法 broker', () => {
