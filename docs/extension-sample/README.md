@@ -35,8 +35,6 @@ index.html      入口页（固定这个名）
   由 App 注入，跟清单里有没有 `hostData` 无关；新写法也不用声明 `hostData` —— 页面照常
   `fetch('/api/…')`（2026-12-10 起自动接管），让**你的插件**在 `package.json` 里声明
   `dshMobileDataServices` 就行（作者须知第 5.5 节）。
-- **对话页常驻状态条（`dock`）**：清单里声明了 `dock`，点页面上的按钮发一条
-  `{ kind: 'dock', content: { revision, segments } }` 就能更新它（作者须知第 2.03 节）。
 
 ## 改的时候注意
 

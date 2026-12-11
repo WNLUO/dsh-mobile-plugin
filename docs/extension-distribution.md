@@ -76,7 +76,7 @@
       // —— 展示与声明元数据（缺省可从 manifest.json 读）——
       "iconUrl": "<base>/dsh-balance-1.0.0/icon.png",
       "releaseNotes": "…",
-      "purpose": "…", "sourceUrl": "…", "publicUrl": "…", "ageRating": null
+      "purpose": "…", "sourceUrl": "…", "publicUrl": "…"
     }
   ],
   "signature": "base64(Ed25519 over canonical JSON)"   // 可选，见 3.5
