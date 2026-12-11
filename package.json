@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.181",
+  "version": "0.5.182",
   "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x / 0.3.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
@@ -85,12 +85,12 @@
     "dsh-mobile-shell-linux-arm64": "0.1.3",
     "dsh-mobile-shell-linux-x64": "0.1.3",
     "dsh-mobile-shell-win32-x64": "0.1.3",
-    "dsh-mobile-tailcat-darwin-arm64": "1.1.11",
-    "dsh-mobile-tailcat-darwin-x64": "1.1.11",
-    "dsh-mobile-tailcat-linux-arm64": "1.1.11",
-    "dsh-mobile-tailcat-linux-x64": "1.1.11",
-    "dsh-mobile-tailcat-win32-x64": "1.1.11",
-    "dsh-mobile-tailcat-win32-arm64": "1.1.11"
+    "dsh-mobile-tailcat-darwin-arm64": "1.1.12",
+    "dsh-mobile-tailcat-darwin-x64": "1.1.12",
+    "dsh-mobile-tailcat-linux-arm64": "1.1.12",
+    "dsh-mobile-tailcat-linux-x64": "1.1.12",
+    "dsh-mobile-tailcat-win32-x64": "1.1.12",
+    "dsh-mobile-tailcat-win32-arm64": "1.1.12"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.1 || >=4.0.1-rc.1 <4.0.2-0 || >=4.0.5-alpha.1 <4.0.6-0 || >=4.0.6-alpha.1 <4.0.7-0 || >=4.2.0-alpha.1 <4.2.1-0",
@@ -119,23 +119,23 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.181",
+    "version": "0.5.182",
     "kinds": [
-      "fix",
-      "other"
+      "feature",
+      "fix"
     ],
     "notes": {
-      "zh-Hans": "- 兼容声明跟上了 DSH 0.3：宿主升到 0.3 的预发布或正式版之后，插件不会再在装载预检里被判成不兼容，也就不会出现装不上、或者装上以后整行工具被禁用的情况。\n- 同时把开发依赖与兼容范围守卫抬到同一代，下一次宿主抬代不会再漏这一处。",
-      "zh-Hant": "- 相容宣告跟上 DSH 0.3：宿主升到 0.3 的預發布或正式版之後，外掛不會再在裝載預檢裡被判成不相容，也就不會出現裝不上、或者裝上以後整列工具被停用的情況。\n- 同時把開發依賴與相容範圍守衛抬到同一代，下一次宿主抬代不會再漏這一處。",
-      "en": "- The compatibility declaration now covers DSH 0.3: once a host moves to a 0.3 pre-release or release, the plugin is no longer judged incompatible by the load check, so it neither fails to install nor has its tool rows disabled.\n- Development dependencies and the compatibility-range guard move to the same generation, so the next host bump will not miss this again.",
-      "ja": "- 互換性の宣言が DSH 0.3 に追いつきました。ホストが 0.3 のプレリリースまたは正式版になっても、読み込み前チェックで非互換と判定されなくなり、インストールできない・ツール行が無効になるといったことが起きません。\n- 開発依存と互換範囲のガードも同じ世代へ引き上げ、次回のホスト更新でこの箇所を漏らしません。",
-      "ko": "- 호환성 선언이 DSH 0.3을 따라잡았습니다. 호스트가 0.3 프리릴리스나 정식 버전이 되어도 로드 전 검사에서 호환되지 않는 것으로 판정되지 않아, 설치가 안 되거나 도구 줄이 비활성화되는 일이 없습니다.\n- 개발 의존성과 호환 범위 가드도 같은 세대로 올려, 다음 호스트 업그레이드에서 이 부분을 놓치지 않습니다.",
-      "de": "- Die Kompatibilitätserklärung deckt jetzt DSH 0.3 ab: Auch wenn der Host auf eine 0.3-Vorabversion oder ein 0.3-Release wechselt, wird das Plugin bei der Ladeprüfung nicht mehr als inkompatibel eingestuft und lässt sich installieren, ohne dass ganze Werkzeugzeilen deaktiviert werden.\n- Entwicklungsabhängigkeiten und der Kompatibilitätsbereich werden auf dieselbe Generation gehoben, damit der nächste Host-Sprung diese Stelle nicht erneut verpasst.",
-      "es": "- La declaración de compatibilidad ya cubre DSH 0.3: cuando el host pasa a una versión preliminar o final de 0.3, el plugin deja de ser rechazado por la comprobación de carga, así que no falla la instalación ni se desactivan filas de herramientas.\n- Las dependencias de desarrollo y la comprobación de rangos suben a la misma generación, para que el próximo salto del host no vuelva a pasar por alto este punto.",
-      "fr": "- La déclaration de compatibilité couvre désormais DSH 0.3 : quand l'hôte passe à une préversion ou à une version 0.3, le plugin n'est plus jugé incompatible au contrôle de chargement, donc il ne refuse plus de s'installer et ses lignes d'outils ne sont plus désactivées.\n- Les dépendances de développement et le garde-fou des plages de compatibilité passent à la même génération, pour que le prochain changement d'hôte ne manque plus ce point.",
-      "pt": "- A declaração de compatibilidade passou a cobrir o DSH 0.3: quando o hospedeiro vai para uma versão prévia ou final 0.3, o plugin deixa de ser considerado incompatível na verificação de carregamento, sem falhar a instalação nem desativar linhas de ferramentas.\n- As dependências de desenvolvimento e a verificação de intervalos de compatibilidade sobem para a mesma geração, para que a próxima mudança de hospedeiro não volte a esquecer este ponto.",
-      "ru": "- Объявление совместимости теперь охватывает DSH 0.3: когда хост переходит на предварительную или финальную версию 0.3, плагин больше не признаётся несовместимым при проверке загрузки — установка проходит, а строки инструментов не отключаются.\n- Зависимости для разработки и проверка диапазонов совместимости подняты до того же поколения, чтобы следующее обновление хоста снова не пропустило это место.",
-      "tr": "- Uyumluluk bildirimi artık DSH 0.3'ü kapsıyor: ana makine 0.3 ön sürümüne veya kararlı sürümüne geçtiğinde eklenti yükleme öncesi denetimde uyumsuz sayılmıyor, bu yüzden kurulamama ya da araç satırlarının devre dışı kalması yaşanmıyor.\n- Geliştirme bağımlılıkları ve uyumluluk aralığı denetimi de aynı nesle taşındı; bir sonraki ana makine yükseltmesinde bu nokta yine atlanmayacak."
+      "zh-Hans": "- 预览链路新增可选的 QUIC 试点：默认关闭，行为与原来的 WSS/TCP 完全一样；在中转配置里打开开关后才生效，3 秒内注册不上就自动回落到原通路，首批数据不丢、顺序不变。配套的隧道助手升到 1.1.12 才带得动这条通路。\n- 自动更新修好了「一次 404 就永久卡旧版」：装失败改成退避重试，包恢复后到点会自动再装，不用再重启 DSH 或等下一版。\n- 隧道落点转发不再让 Host 头与请求的 authority 打架，某些落点打不开的问题一并修掉。",
+      "zh-Hant": "- 預覽鏈路新增可選的 QUIC 試點：預設關閉，行為與原本的 WSS/TCP 完全一樣；在中轉設定裡打開開關後才生效，3 秒內註冊不上就自動回落到原通路，首批資料不丟、順序不變。配套的隧道助手升到 1.1.12 才帶得動這條通路。\n- 自動更新修好了「一次 404 就永久卡舊版」：裝失敗改成退避重試，套件恢復後到點會自動再裝，不用再重啟 DSH 或等下一版。\n- 隧道落點轉發不再讓 Host 頭與請求的 authority 打架，某些落點打不開的問題一併修掉。",
+      "en": "- The preview link now has an optional QUIC pilot. It is off by default and behaves exactly like the existing WSS/TCP path. Turn on the switch in relay settings to use it; if registration does not complete within three seconds it falls back to the original path, with no loss or reordering of the first bytes. The companion tunnel helper must be upgraded to 1.1.12 for this path to work.\n- Automatic updates no longer get stuck on an old version after a single 404. Failed installs are now retried with backoff, so once the package is available the update installs itself at the next attempt, with no DSH restart or next release needed.\n- Relay landing forwards no longer let the Host header conflict with the request authority, fixing landings that failed to open.",
+      "ja": "- プレビュー回線に任意の QUIC パイロットを追加しました。既定ではオフで、従来の WSS/TCP と動作はまったく同じです。リレー設定でスイッチを入れると有効になり、3 秒以内に登録できない場合は元の回線に自動で戻り、最初のデータも順序も失われません。この回線を使うには対応するトンネルヘルパーを 1.1.12 に上げる必要があります。\n- 自動更新が「404 一回で古いバージョンに永遠に留まる」問題を修正しました。失敗時はバックオフで再試行し、パッケージが復旧すると次回以降に自動でインストールされます。DSH の再起動や次のリリースは不要です。\n- リレー着地の転送で Host ヘッダーとリクエストの authority が衝突しなくなり、一部の着地先が開けない問題も修正しました。",
+      "ko": "- 미리보기 연결에 선택적인 QUIC 파일럿을 추가했습니다. 기본적으로 꺼져 있어 기존 WSS/TCP와 동작이 완전히 같습니다. 릴레이 설정에서 스위치를 켜면 활성화되며, 3초 안에 등록하지 못하면 기존 경로로 자동 전환되고 첫 데이터와 순서는 그대로 유지됩니다. 이 경로를 쓰려면 함께 터널 헬퍼를 1.1.12로 올려야 합니다.\n- 자동 업데이트가 '404 한 번으로 구버전에 영구히 머무는' 문제를 고쳤습니다. 설치 실패 시 백오프로 재시도하므로 패키지가 복구되면 다음 차례에 자동으로 설치됩니다. DSH 재시작이나 다음 릴리스를 기다릴 필요가 없습니다.\n- 릴레이 착지 전송에서 Host 헤더와 요청 authority가 충돌하지 않게 고쳐 일부 착지 주소가 열리지 않던 문제를 수정했습니다.",
+      "de": "- Der Vorschau-Link hat jetzt einen optionalen QUIC-Piloten. Er ist standardmäßig aus und verhält sich genau wie der bisherige WSS/TCP-Pfad. Erst nach dem Einschalten in den Relay-Einstellungen wird er aktiv; gelingt die Registrierung nicht innerhalb von drei Sekunden, fällt er automatisch auf den alten Pfad zurück, ohne die ersten Daten zu verlieren oder ihre Reihenfolge zu ändern. Für diesen Pfad muss der zugehörige Tunnel-Helper auf 1.1.12 angehoben werden.\n- Automatische Updates bleiben nicht mehr nach einem einzelnen 404 dauerhaft auf einer alten Version. Fehlgeschlagene Installationen werden mit Backoff erneut versucht, sodass das Update installiert wird, sobald das Paket wieder verfügbar ist - ohne DSH-Neustart und ohne auf die nächste Version zu warten.\n- Bei der Relay-Zielweiterleitung kollidiert der Host-Header nicht mehr mit der Authority der Anfrage, womit Ziele behoben sind, die sich nicht öffnen ließen.",
+      "es": "- El enlace de vista previa incorpora un piloto QUIC opcional. Está desactivado por defecto y se comporta exactamente igual que la ruta WSS/TCP anterior. Solo se activa al encender el interruptor en la configuración de relays; si el registro no se completa en tres segundos, vuelve automáticamente a la ruta original sin perder los primeros datos ni alterar su orden. Para usar esta ruta hay que actualizar el asistente de túnel a 1.1.12.\n- Las actualizaciones automáticas ya no se quedan atascadas en una versión antigua por un solo 404. Las instalaciones fallidas se reintentan con retroceso, de modo que la actualización se instala sola en cuanto el paquete vuelve a estar disponible, sin reiniciar DSH ni esperar a la siguiente versión.\n- El reenvío de destinos relay ya no hace que la cabecera Host entre en conflicto con la authority de la petición, lo que corrige destinos que no se abrían.",
+      "fr": "- Le lien d'aperçu dispose désormais d'un pilote QUIC facultatif. Il est désactivé par défaut et se comporte exactement comme l'ancien chemin WSS/TCP. Il ne s'active qu'après avoir mis l'interrupteur dans les paramètres de relais ; si l'enregistrement ne aboutit pas en trois secondes, il revient automatiquement à l'ancien chemin, sans perte ni réordonnancement des premières données. Ce chemin nécessite la mise à jour de l'assistant de tunnel vers 1.1.12.\n- Les mises à jour automatiques ne restent plus bloquées sur une ancienne version à cause d'un seul 404. Les installations échouées sont retentées avec un délai progressif, de sorte que la mise à jour s'installe dès que le paquet est de nouveau disponible, sans redémarrer DSH ni attendre la version suivante.\n- Le relais de destination ne fait plus entrer l'en-tête Host en conflit avec l'authority de la requête, ce qui corrige les destinations qui ne s'ouvraient pas.",
+      "pt": "- O link de pré-visualização agora tem um piloto QUIC opcional. Ele fica desligado por padrão e se comporta exatamente como o caminho WSS/TCP anterior. Só é ativado ao ligar a chave nas configurações de relay; se o registro não concluir em três segundos, ele volta automaticamente ao caminho original, sem perder os primeiros dados nem alterar a ordem. Para usar este caminho é preciso atualizar o auxiliar de túnel para 1.1.12.\n- As atualizações automáticas não ficam mais presas em uma versão antiga por causa de um único 404. Instalações com falha são retentadas com espera progressiva, de modo que a atualização se instala sozinha assim que o pacote volta a estar disponível, sem reiniciar o DSH nem esperar a próxima versão.\n- O encaminhamento de destino do relay não deixa mais o cabeçalho Host entrar em conflito com a authority da requisição, corrigindo destinos que não abriam.",
+      "ru": "- В канале предварительного просмотра появился дополнительный пилот QUIC. По умолчанию он выключен и ведёт себя точно так же, как прежний путь WSS/TCP. Он включается только переключателем в настройках реле; если регистрация не завершилась за три секунды, происходит автоматический возврат к прежнему пути без потери первых байтов и нарушения их порядка. Для этого пути нужна версия помощника туннеля 1.1.12.\n- Автоматические обновления больше не застревают на старой версии из-за одного 404. Неудавшиеся установки повторяются с нарастающей задержкой, поэтому обновление устанавливается само, как только пакет снова доступен, без перезапуска DSH и ожидания следующей версии.\n- При пересылке на адрес назначения реле заголовок Host больше не конфликтует с authority запроса, что исправляет адреса, которые не открывались.",
+      "tr": "- Önizleme bağlantısına isteğe bağlı bir QUIC pilotu eklendi. Varsayılan olarak kapalıdır ve eski WSS/TCP yolundan tamamen aynı şekilde davranır. Yalnızca röle ayarlarındaki anahtar açıldığında etkinleşir; kayıt üç saniye içinde tamamlanmazsa otomatik olarak eski yola döner, ilk veriler kaybolmaz ve sırası değişmez. Bu yolu kullanmak için tünel yardımcısının 1.1.12'ye yükseltilmesi gerekir.\n- Otomatik güncellemeler artık tek bir 404 yüzünden eski sürümde kalıcı olarak takılmıyor. Başarısız kurulumlar artan gecikmeyle yeniden denenir, böylece paket yeniden kullanılabilir olduğunda güncelleme kendiliğinden kurulur; DSH'yi yeniden başlatmaya veya sonraki sürümü beklemeye gerek yoktur.\n- Röle hedef iletiminde Host başlığı artık isteğin authority değeriyle çakışmıyor; böylece açılmayan bazı hedefler de düzeltilmiş oluyor."
     }
   }
 }
