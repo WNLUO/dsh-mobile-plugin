@@ -1,3 +1,4 @@
+// 2026-12-11：等云端超时守卫——文案要点明端口可能被另一份 ZeroNews 占用、透出 CLI 失败原文，retryable 仍为真（3360 问题一）。
 // 2026-12-10：起客户端后先有界等云端 connected 再建隧道，没连上不建、报非终态交接线层退避；限额拒回读为空时分「未连=可重试 / 已连=终态」两档（3186d 原语义保留，新增 3186e）。
 // 2026-12-10：冷启清单未同步时 add 被限额拒，先短间隔有界回读 endpoints：读到已有隧道就复用、读不到仍判终态（负责 3186c/3186d）。
 // 2026-12-09：3186/3180 守卫——add 退出 0 的 JSON error / ok:false 当场按 CLI 原文判终态；本轮已建隧道重连只回读、不重复 add。
@@ -1348,8 +1349,44 @@ test('起客户端后云端还没连上：不建隧道、报非终态，交给�
   assert.equal(s.phase, 'error');
   assert.equal(s.retryable, true, '客户端没连上云端是瞬时状态，不能判成不可重试');
   assert.match(s.error, /云端|重试/, '要说清是还没连上云端、会自己重试');
+  assert.match(s.error, /37271|占用|另一个 ZeroNews/, '也要说清本机端口可能被另一份 ZeroNews 占用，别只把人往云端带');
   assert.ok(!h.calls.some((c) => c.cli && c.cli.startsWith('add ')), '没连上云端就不许进建隧道那一步');
   assert.ok(!h.calls.some((c) => c.url && c.url.endsWith('/api/v1/endpoints')), '也不去读隧道清单');
+});
+
+test('等云端超时：透出 CLI 失败原文与端口占用提示，仍走退避重试', async () => {
+  // 现场：本机另装的那份 ZeroNews 占着 37271，插件这份 CLI 看不见它，status 只报未连 + 一段连接失败原文。
+  const clue = 'connect to cloud server failed: lookup zns1012 canceled: context canceled';
+  let statusCalls = 0;
+  const calls = [];
+  const runner = createZeroNewsRunner({
+    ensure: async () => ({ ok: true, path: '/cache/zeronews' }),
+    portOf: () => 49906,
+    fetchImpl: async (url) => {
+      calls.push(url);
+      const key = url.replace(/^https?:\/\/[^/]+/, '');
+      if (key === '/healthz') return { ok: true, json: async () => ({}) };
+      return { ok: false };
+    },
+    spawnImpl: () => { calls.push('spawn'); return { on() {}, unref() {} }; },
+    runImpl: async (bin, args) => {
+      calls.push(args.join(' '));
+      if (args[0] === 'status') {
+        statusCalls += 1;
+        return { code: 0, stdout: JSON.stringify({ login: true, connected: false }),
+          stderr: statusCalls > 1 ? clue : '' };
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    },
+    sleepImpl: () => Promise.resolve(),
+  });
+  const s = await runner.start();
+  assert.equal(s.phase, 'error');
+  assert.equal(s.retryable, true, '端口占用 / 身份冲突仍走退避重试，不判终态');
+  assert.match(s.error, /云端/, '保留「还没被云端认下」的说明');
+  assert.match(s.error, /37271|占用|另一个 ZeroNews/, '明确点出端口可能被另一份客户端占用');
+  assert.ok(s.error.includes(clue), 'CLI 失败原文要透出，不能被吞掉');
+  assert.ok(!calls.some((c) => c.startsWith('add ')), '没连上就不进建隧道那一步');
 });
 
 test('3186e 回读为空且客户端已掉线：不判终态，retryable=true 走退避', async () => {
