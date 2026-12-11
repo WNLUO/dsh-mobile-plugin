@@ -1,11 +1,11 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.180",
-  "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x, peers resolved by the host)",
+  "version": "0.5.181",
+  "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x / 0.3.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
   "engines": {
-    "dsh": ">=0.2.0-0"
+    "dsh": ">=0.2.0-0 || ^0.3.0-alpha.1"
   },
   "type": "module",
   "main": "lib/index.js",
@@ -92,9 +92,9 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.1 || >=4.0.1-rc.1 <4.0.2-0 || >=4.0.5-alpha.1 <4.0.6-0 || >=4.0.6-alpha.1 <4.0.7-0 || >=4.2.0-alpha.1 <4.2.1-0",
-    "@deepseek-ai/dsh-client-locale": "^0.1.1-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || ^0.2.3-alpha.1",
-    "@deepseek-ai/dsh-settings": "^0.1.1-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || ^0.2.3-alpha.1",
-    "@deepseek-ai/dsh-tools": "^0.1.1-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || ^0.2.3-alpha.1",
+    "@deepseek-ai/dsh-client-locale": "^0.1.1-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || ^0.2.3-alpha.1 || ^0.3.0-alpha.1",
+    "@deepseek-ai/dsh-settings": "^0.1.1-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || ^0.2.3-alpha.1 || ^0.3.0-alpha.1",
+    "@deepseek-ai/dsh-tools": "^0.1.1-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.2 || ^0.2.2-rc.1 || ^0.2.3-alpha.1 || ^0.3.0-alpha.1",
     "@deepseek-ai/schemastery": ">=3.18.1 || >=3.18.1-rc.1 <3.18.2-0 || >=3.18.5-alpha.1 <3.18.6-0 || >=3.18.6-alpha.1 <3.18.7-0 || >=3.20.0-alpha.1 <3.20.1-0"
   },
   "dsh": {
@@ -111,29 +111,29 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-host-directory-picker-browse": "^0.2.1-rc.3 || ^0.2.2-rc.1 || ^0.2.3-alpha.1",
-    "@deepseek-ai/dsh-tool-ask-user": "^0.2.1-rc.3 || ^0.2.2-rc.1 || ^0.2.3-alpha.1",
-    "@deepseek-ai/dsh-tool-present": "^0.2.1-rc.3 || ^0.2.2-rc.1 || ^0.2.3-alpha.1",
+    "@deepseek-ai/dsh-host-directory-picker-browse": "^0.2.1-rc.3 || ^0.2.2-rc.1 || ^0.2.3-alpha.1 || ^0.3.0-alpha.1",
+    "@deepseek-ai/dsh-tool-ask-user": "^0.2.1-rc.3 || ^0.2.2-rc.1 || ^0.2.3-alpha.1 || ^0.3.0-alpha.1",
+    "@deepseek-ai/dsh-tool-present": "^0.2.1-rc.3 || ^0.2.2-rc.1 || ^0.2.3-alpha.1 || ^0.3.0-alpha.1",
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.180",
+    "version": "0.5.181",
     "kinds": [
       "fix",
       "other"
     ],
     "notes": {
-      "zh-Hans": "- 隧道断开再连上后会自动重推一次当前会话与工作区清单，中转重启或实例被清后，手机不再一直读到空或过期的镜像。\n- 会话列表全量重建失败、改用旧快照兜底时会明确标记「可能过期」，手机会继续补拉，侧栏不再停在旧清单上换不回来。\n- 同步最新模型参数表。",
-      "zh-Hant": "- 隧道斷開再連上後會自動重推一次目前的工作階段與工作區清單，中轉重啟或實例被清後，手機不再一直讀到空白或過期的鏡像。\n- 工作階段清單完整重建失敗、改用舊快照兜底時會明確標記「可能過期」，手機會繼續補拉，側欄不再停在舊清單上換不回來。\n- 同步最新模型參數表。",
-      "en": "- After the tunnel reconnects, the current session and workspace lists are pushed again automatically, so the phone no longer keeps reading an empty or stale mirror after a relay restart or instance reset.\n- When a full session-list rebuild fails and an older snapshot is used as fallback, the response is now marked as possibly stale, so the app keeps re-fetching and the sidebar no longer gets stuck on an old list.\n- Synced the latest model parameter table.",
-      "ja": "- トンネルが切断後に再接続すると、現在のセッションとワークスペースの一覧を自動でもう一度プッシュします。中継の再起動やインスタンス消去後も、スマホが空または古いミラーを読み続けることがなくなります。\n- セッション一覧の全再構築が失敗し、古いスナップショットで代替する場合は「古い可能性」を明示するため、アプリは取得を続け、サイドバーが古い一覧のまま固定されなくなりました。\n- 最新のモデルパラメータ表を同期しました。",
-      "ko": "- 터널이 끊어졌다 다시 연결되면 현재 세션과 워크스페이스 목록을 자동으로 한 번 더 푸시합니다. 릴레이 재시작이나 인스턴스 초기화 뒤에도 휴대폰이 비어 있거나 오래된 미러를 계속 읽지 않습니다.\n- 세션 목록 전체 재구성이 실패해 오래된 스냅샷으로 대체할 때는 '최신이 아닐 수 있음'을 표시하므로, 앱이 계속 다시 가져와 사이드바가 오래된 목록에 멈추지 않습니다.\n- 최신 모델 파라미터 표를 동기화했습니다.",
-      "de": "- Nach der Wiederverbindung des Tunnels werden die aktuellen Sitzungs- und Arbeitsbereichslisten automatisch erneut übertragen, sodass das Telefon nach einem Relay-Neustart oder einer Instanzrücksetzung keine leere oder veraltete Kopie mehr dauerhaft liest.\n- Wenn ein vollständiger Neuaufbau der Sitzungsliste fehlschlägt und ein älterer Schnappschuss als Ersatz dient, wird die Antwort jetzt als möglicherweise veraltet markiert, damit die App weiter nachlädt und die Seitenleiste nicht auf einer alten Liste hängen bleibt.\n- Die aktuelle Modellparameter-Tabelle wurde synchronisiert.",
-      "es": "- Tras reconectarse el túnel, las listas actuales de sesiones y espacios de trabajo se vuelven a enviar automáticamente, para que el teléfono deje de leer un reflejo vacío u obsoleto tras reiniciar el relay o borrar la instancia.\n- Cuando falla una reconstrucción completa de la lista de sesiones y se usa una instantánea anterior como respaldo, la respuesta ahora se marca como posiblemente obsoleta, de modo que la app sigue actualizando y la barra lateral no se queda atrapada en una lista antigua.\n- Se sincronizó la tabla de parámetros de modelos más reciente.",
-      "fr": "- Après la reconnexion du tunnel, les listes actuelles des sessions et des espaces de travail sont de nouveau envoyées automatiquement, afin que le téléphone ne lise plus en permanence un miroir vide ou obsolète après un redémarrage du relais ou une réinitialisation de l'instance.\n- Lorsqu'une reconstruction complète de la liste des sessions échoue et qu'un ancien instantané sert de repli, la réponse est désormais marquée comme potentiellement obsolète, pour que l'app continue de recharger et que la barre latérale ne reste pas bloquée sur une ancienne liste.\n- La dernière table des paramètres de modèles a été synchronisée.",
-      "pt": "- Depois que o túnel se reconecta, as listas atuais de sessões e espaços de trabalho são reenviadas automaticamente, para que o telemóvel deixe de ler um espelho vazio ou desatualizado após reiniciar o relay ou limpar a instância.\n- Quando uma reconstrução completa da lista de sessões falha e um instantâneo antigo é usado como alternativa, a resposta passa a ser marcada como possivelmente desatualizada, de modo que a app continua a recarregar e a barra lateral não fica presa numa lista antiga.\n- A tabela de parâmetros de modelos mais recente foi sincronizada.",
-      "ru": "- После повторного подключения туннеля текущие списки сессий и рабочих пространств отправляются заново автоматически, чтобы телефон больше не читал пустое или устаревшее зеркало после перезапуска реле или сброса экземпляра.\n- Если полная пересборка списка сессий не удаётся и используется старый снимок как резерв, ответ теперь помечается как потенциально устаревший, чтобы приложение продолжало подгружать данные, а боковая панель не застревала на старом списке.\n- Синхронизирована актуальная таблица параметров моделей.",
-      "tr": "- Tünel yeniden bağlandığında mevcut oturum ve çalışma alanı listeleri otomatik olarak bir kez daha gönderilir; böylece röle yeniden başlatıldıktan veya örnek sıfırlandıktan sonra telefon boş veya eski bir yansımayı okumaya devam etmez.\n- Oturum listesinin tam yeniden oluşturulması başarısız olup eski bir anlık görüntü yedek olarak kullanıldığında, yanıt artık muhtemelen güncel olmayan olarak işaretlenir; böylece uygulama yeniden çekmeye devam eder ve yan panel eski bir listede takılı kalmaz.\n- En son model parametre tablosu eşitlendi."
+      "zh-Hans": "- 兼容声明跟上了 DSH 0.3：宿主升到 0.3 的预发布或正式版之后，插件不会再在装载预检里被判成不兼容，也就不会出现装不上、或者装上以后整行工具被禁用的情况。\n- 同时把开发依赖与兼容范围守卫抬到同一代，下一次宿主抬代不会再漏这一处。",
+      "zh-Hant": "- 相容宣告跟上 DSH 0.3：宿主升到 0.3 的預發布或正式版之後，外掛不會再在裝載預檢裡被判成不相容，也就不會出現裝不上、或者裝上以後整列工具被停用的情況。\n- 同時把開發依賴與相容範圍守衛抬到同一代，下一次宿主抬代不會再漏這一處。",
+      "en": "- The compatibility declaration now covers DSH 0.3: once a host moves to a 0.3 pre-release or release, the plugin is no longer judged incompatible by the load check, so it neither fails to install nor has its tool rows disabled.\n- Development dependencies and the compatibility-range guard move to the same generation, so the next host bump will not miss this again.",
+      "ja": "- 互換性の宣言が DSH 0.3 に追いつきました。ホストが 0.3 のプレリリースまたは正式版になっても、読み込み前チェックで非互換と判定されなくなり、インストールできない・ツール行が無効になるといったことが起きません。\n- 開発依存と互換範囲のガードも同じ世代へ引き上げ、次回のホスト更新でこの箇所を漏らしません。",
+      "ko": "- 호환성 선언이 DSH 0.3을 따라잡았습니다. 호스트가 0.3 프리릴리스나 정식 버전이 되어도 로드 전 검사에서 호환되지 않는 것으로 판정되지 않아, 설치가 안 되거나 도구 줄이 비활성화되는 일이 없습니다.\n- 개발 의존성과 호환 범위 가드도 같은 세대로 올려, 다음 호스트 업그레이드에서 이 부분을 놓치지 않습니다.",
+      "de": "- Die Kompatibilitätserklärung deckt jetzt DSH 0.3 ab: Auch wenn der Host auf eine 0.3-Vorabversion oder ein 0.3-Release wechselt, wird das Plugin bei der Ladeprüfung nicht mehr als inkompatibel eingestuft und lässt sich installieren, ohne dass ganze Werkzeugzeilen deaktiviert werden.\n- Entwicklungsabhängigkeiten und der Kompatibilitätsbereich werden auf dieselbe Generation gehoben, damit der nächste Host-Sprung diese Stelle nicht erneut verpasst.",
+      "es": "- La declaración de compatibilidad ya cubre DSH 0.3: cuando el host pasa a una versión preliminar o final de 0.3, el plugin deja de ser rechazado por la comprobación de carga, así que no falla la instalación ni se desactivan filas de herramientas.\n- Las dependencias de desarrollo y la comprobación de rangos suben a la misma generación, para que el próximo salto del host no vuelva a pasar por alto este punto.",
+      "fr": "- La déclaration de compatibilité couvre désormais DSH 0.3 : quand l'hôte passe à une préversion ou à une version 0.3, le plugin n'est plus jugé incompatible au contrôle de chargement, donc il ne refuse plus de s'installer et ses lignes d'outils ne sont plus désactivées.\n- Les dépendances de développement et le garde-fou des plages de compatibilité passent à la même génération, pour que le prochain changement d'hôte ne manque plus ce point.",
+      "pt": "- A declaração de compatibilidade passou a cobrir o DSH 0.3: quando o hospedeiro vai para uma versão prévia ou final 0.3, o plugin deixa de ser considerado incompatível na verificação de carregamento, sem falhar a instalação nem desativar linhas de ferramentas.\n- As dependências de desenvolvimento e a verificação de intervalos de compatibilidade sobem para a mesma geração, para que a próxima mudança de hospedeiro não volte a esquecer este ponto.",
+      "ru": "- Объявление совместимости теперь охватывает DSH 0.3: когда хост переходит на предварительную или финальную версию 0.3, плагин больше не признаётся несовместимым при проверке загрузки — установка проходит, а строки инструментов не отключаются.\n- Зависимости для разработки и проверка диапазонов совместимости подняты до того же поколения, чтобы следующее обновление хоста снова не пропустило это место.",
+      "tr": "- Uyumluluk bildirimi artık DSH 0.3'ü kapsıyor: ana makine 0.3 ön sürümüne veya kararlı sürümüne geçtiğinde eklenti yükleme öncesi denetimde uyumsuz sayılmıyor, bu yüzden kurulamama ya da araç satırlarının devre dışı kalması yaşanmıyor.\n- Geliştirme bağımlılıkları ve uyumluluk aralığı denetimi de aynı nesle taşındı; bir sonraki ana makine yükseltmesinde bu nokta yine atlanmayacak."
     }
   }
 }
