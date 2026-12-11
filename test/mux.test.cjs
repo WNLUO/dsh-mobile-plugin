@@ -11,13 +11,13 @@ const { WebSocket } = require('ws');
 const { createMuxService } = require('../lib/mobile/mux.js');
 const { permissionsForTier } = require('../lib/mobile/permissions.js');
 
-function listen(server) {
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
+function listen(server, host = '127.0.0.1') {
+  return new Promise((resolve) => server.listen(0, host, () => resolve(server.address().port)));
 }
 
 // PLUG-09 明确只允许移动 API，假体沿用同一前缀，非移动路径单独验证拒绝。
 /** 上游移动 API 假体：/echo 回显方法+路径+请求体；/stream 分两块回 SSE 文本。 */
-async function startUpstream() {
+async function startUpstream(host = '127.0.0.1') {
   const server = http.createServer((req, res) => {
     if (req.url.startsWith('/api/mobile/v1/echo')) {
       const chunks = [];
@@ -40,7 +40,7 @@ async function startUpstream() {
     }
     res.writeHead(404); res.end('no');
   });
-  const port = await listen(server);
+  const port = await listen(server, host);
   return { server, port };
 }
 
@@ -50,8 +50,8 @@ function allowAll(req) {
   return true;
 }
 
-async function startMux(upstreamPort, authorize) {
-  const svc = createMuxService({ upstream: { host: '127.0.0.1', port: upstreamPort }, authorize });
+async function startMux(upstreamPort, authorize, host = '127.0.0.1') {
+  const svc = createMuxService({ upstream: { host, port: upstreamPort }, authorize });
   const server = http.createServer();
   server.on('upgrade', (req, socket, head) => svc.handleUpgrade(req, socket, head));
   const port = await listen(server);
@@ -293,3 +293,25 @@ for (const [bodyInRequest, method] of [[true, 'POST'], [false, 'POST'], [true, '
     }
   });
 }
+
+test('mux: 宿主绑 IPv6 字面量时，上游 Host 头是带方括号的 authority', async (t) => {
+  // `http.request` 按选项算出的 authority 是 `[::1]:<port>`；Host 头若拼成 `::1:<port>`
+  // 就与它不一致，Node 26.9+ 在构造期直接抛（与 #99 同一类）。这里钉上游实际收到的形态。
+  let up;
+  try {
+    up = await startUpstream('::1');
+  } catch {
+    t.skip('本机回环没有可用于绑定的 ::1');
+    return;
+  }
+  const mux = await startMux(up.port, allowAll, '::1');
+  const { ws, waitFor, textOf } = await connect(mux.port);
+  try {
+    ws.send(JSON.stringify({ t: 'req', id: 3, method: 'GET', path: '/api/mobile/v1/echo', headers: {} }));
+    ws.send(JSON.stringify({ t: 'bodyEnd', id: 3 }));
+    await waitFor((f) => f.t === 'end' && f.id === 3);
+    assert.strictEqual(JSON.parse(textOf(3)).headers.host, `[::1]:${up.port}`);
+  } finally {
+    ws.close(); await mux.close(); await new Promise((done) => up.server.close(done));
+  }
+});

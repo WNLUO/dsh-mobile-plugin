@@ -301,7 +301,7 @@ function listenerFixture(kind, failure = 'async', mutate = source => source) {
   vm.runInNewContext(mutate(fs.readFileSync(file, 'utf8')), {
     module: loaded, exports: loaded.exports,
     require: name => name === (kind === 'ingress' ? 'node:net' : 'node:http')
-      ? { createServer: () => new FakeServer() } : anchored(name),
+      ? { ...anchored(name), createServer: () => new FakeServer() } : anchored(name),
   }, { filename: file });
   return { servers, create: kind === 'ingress' ? loaded.exports.createLoopbackIngress : loaded.exports.createTunnelForwarder };
 }

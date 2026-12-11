@@ -328,3 +328,80 @@ test('升级请求的 Host 头也固定回环：宿主绑在非回环地址时�
     await new Promise((done) => host.close(done));
   }
 });
+
+test('转发请求的 authority 必须与 Host 头一致：宿主绑非回环地址时也不能让构造期抛死', async (t) => {
+  // Node 26.9+ 在 `http.request()` 构造期校验 Host 头与请求 authority 一致（nodejs/node#64108）。
+  // 落点代理拨的是宿主绑定地址、Host 写的却是回环，两者天然不等；构造期是同步抛出，
+  // 接不住就是整个宿主进程消失（#99）。这条不变量不依赖运行时 Node 版本，直接抓构造选项来钉。
+  let host;
+  try {
+    host = await startHost('::1');
+  } catch {
+    t.skip('本机回环没有可用于绑定的 ::1');
+    return;
+  }
+  const forwarder = createTunnelForwarder({
+    upstreamPort: () => host.port,
+    upstreamHost: () => '::1',
+    log: () => {},
+  });
+  const port = await forwarder.start();
+  const realRequest = http.request;
+  const seen = [];
+  http.request = function patched(options, callback) {
+    seen.push(options);
+    return realRequest.call(this, options, callback);
+  };
+  try {
+    // 客户端这条走原来的 http.request：否则它自己也会被记进 seen，测到的不是落点代理那一条。
+    const mobile = await new Promise((resolve, reject) => {
+      const req = realRequest({ host: '127.0.0.1', port, path: '/api/mobile/v1/status', agent: false }, (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(mobile.status, 200, '拨号仍要落到宿主实际绑定的地址');
+    assert.equal(seen.length, 1);
+    const options = seen[0];
+    assert.equal(options.hostname, '127.0.0.1', 'Host 头仍必须写回环，和远端写的 Origin 对齐');
+    assert.equal(options.headers.host, `${options.hostname}:${options.port}`,
+      '请求 authority 与 Host 头不一致时 Node 26.9+ 构造期就抛，宿主进程随之消失');
+    assert.ok(options.agent, '拨号地址不能放回请求选项，得由独立 agent 拨出去');
+  } finally {
+    http.request = realRequest;
+    forwarder.close();
+    await new Promise((done) => host.server.close(done));
+  }
+});
+
+test('构造期抛错只回 502，不带走宿主进程', { timeout: 3000 }, async () => {
+  // #99 的致命点是「同步抛出 + 没有任何 catch」，这条把兜底钉住：换掉 http.request 让它抛。
+  const host = await startHost();
+  const forwarder = createTunnelForwarder({ upstreamPort: () => host.port, log: () => {} });
+  const port = await forwarder.start();
+  const realRequest = http.request;
+  http.request = () => { throw new Error('authority mismatch'); };
+  try {
+    // 客户端这条不能走被换掉的 http.request，否则测的是它而不是落点代理。
+    const answer = await new Promise((resolve, reject) => {
+      const req = realRequest({ host: '127.0.0.1', port, path: '/api/mobile/v1/status', agent: false }, (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      });
+      req.on('error', reject);
+      // 没有兜底时这条请求永远等不到回应：超时即判红，不把整轮守卫挂死。
+      req.setTimeout(1500, () => req.destroy(new Error('落点代理没有回应')));
+      req.end();
+    });
+    assert.equal(answer.status, 502);
+    assert.match(answer.body, /authority mismatch/);
+  } finally {
+    http.request = realRequest;
+    forwarder.close();
+    await new Promise((done) => host.server.close(done));
+  }
+});
