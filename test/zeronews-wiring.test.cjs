@@ -1,3 +1,4 @@
+// 2026-12-11：自动恢复撞云端僵住（进程活着但没认下）有界停一次再重拉的守卫，含次数上限与 id=23 边界。
 // 2026-12-11：重启后自动恢复卡 login 档要退避重试的守卫（有身份才排，手动点不排）。
 // 2026-12-10：真 runner 假体的 status 按「是否已拉起客户端」报 connected，配合启动后等云端连上的新守卫。
 // 2026-12-07：客户端没在跑时彻底清理仍要成功、不因「没进程可停」抛错（未连接也能重置本机设置）。
@@ -255,6 +256,90 @@ test('重启后自动恢复卡在 login 档：有身份就退避重试，连上�
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'wiring.cjs'), 'utf8');
   assert.match(source, /automatic === true && getState\(\)\.zeroNewsBound === true && result && result\.phase === 'login'\) \{ stopWatcher\(\); scheduleRetry\(\); \}/,
     '自动恢复 + 已绑定身份 + login 要排退避重试');
+});
+
+test('自动恢复撞云端僵住：进程活着但没被云端认下时有界停一次再重拉，连上后写回地址', async (t) => {
+  // 缺陷 3336 待拍板 1：client 进程活着（healthz 通）、云端一直没认下，runner 报
+  // phase=error + errorReason=cloud-timeout + retryable=true，常规退避 3s→60s 反复跑同一份僵住的
+  // 进程，永远连不回。旧写法只 scheduleRetry，不停进程 → 卡死。
+  let calls = 0;
+  let stops = 0;
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: '', zeroNewsBound: true };
+  const runner = {
+    start: async () => {
+      calls += 1;
+      return calls === 1
+        ? { phase: 'error', errorReason: 'cloud-timeout', retryable: true, running: true, error: '客户端已启动，但还没被云端认下' }
+        : { phase: 'connected', url: 'https://healed.example.com', running: true };
+    },
+    stop: () => { stops += 1; return { phase: 'off' }; },
+    status: () => ({ phase: 'off' }),
+  };
+  const env = mountWith(runner, { state }); // effect 立即自动 start(undefined, true)
+  t.after(env.cleanup);
+  await tick(60);
+  assert.equal(stops, 1, '僵住时只停一次插件自己那份客户端，再重拉');
+  assert.equal(calls, 2, '停后重拉一次并连上');
+  assert.ok(env.updates.some((p) => p.zeroNewsUrl === 'https://healed.example.com'), '重拉连上后写回域名');
+  await tick(60);
+  assert.equal(stops, 1, '连上后不再停起');
+  assert.equal(calls, 2, '连上后不再续拍');
+});
+
+test('云端一直没认下时停起有上限：只停一次，之后交回常规退避，不无限重拉', async (t) => {
+  let calls = 0;
+  let stops = 0;
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: '', zeroNewsBound: true };
+  const runner = {
+    start: async () => { calls += 1; return { phase: 'error', errorReason: 'cloud-timeout', retryable: true, running: true }; },
+    stop: () => { stops += 1; return { phase: 'off' }; },
+    status: () => ({ phase: 'off' }),
+  };
+  const env = mountWith(runner, { state });
+  t.after(env.cleanup);
+  await tick(120);
+  assert.equal(stops, 1, '不管僵多久只停一次，防止无限停起循环');
+  assert.ok(calls >= 2, '停一次后仍按常规退避继续重试');
+});
+
+test('手动点连接撞云端僵住不主动停起，维持用户手动流程', async () => {
+  let calls = 0;
+  let stops = 0;
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: '', zeroNewsBound: true };
+  const runner = {
+    start: async () => { calls += 1; return { phase: 'error', errorReason: 'cloud-timeout', retryable: true, running: true }; },
+    stop: () => { stops += 1; return { phase: 'off' }; },
+    status: () => ({ phase: 'off' }),
+  };
+  const facade = mountZeroNews({
+    mount: (_name, run) => run(),
+    settings: { update: async () => {} },
+    getState: () => state,
+    control: {}, warn: () => {},
+    ctx: { effect: () => () => {} }, // 不让 mount 自动起连接，这里手动点
+    name: 'test-manual-cloud-stall',
+    portOf: () => 18787,
+    retryBaseMs: 5,
+    runnerFactory: () => runner,
+    ensure: async () => ({ ok: true, path: '/x' }),
+  });
+  await facade.start(); // automatic 默认 false
+  assert.equal(stops, 0, '手动这一拍不主动停插件客户端，用户自己决定下一步');
+  assert.equal(calls, 1, '手动这一拍只跑一次，不主动重拉');
+  await facade.stop(); // 收掉常规退避定时器，别影响后面的用例
+});
+
+test('变异证明：云端僵住自愈只认 runner 的 cloud-timeout + 判活，只调 runner.stop()/重拉，不碰外部进程与云端隧道（id=23）', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'wiring.cjs'), 'utf8');
+  assert.match(source, /result\.errorReason === 'cloud-timeout' && result\.running === true/, '按 runner 现成原因 + 进程判活认出僵住，不臆造 heuristic');
+  const selfHeal = source.match(/else if \(automatic === true && stalledInCloud && stallRecoveryLeft > 0\) \{([\s\S]*?)\n    \}/);
+  assert.ok(selfHeal, '存在自动恢复路径的有界僵住自愈分支');
+  assert.match(selfHeal[1], /runner\.stop\(\)/, '只停插件自己那份客户端');
+  assert.match(selfHeal[1], /start\(undefined, true\)/, '停后重拉一次');
+  assert.doesNotMatch(selfHeal[1], /execFile|spawnImpl|spawn\(|'add |'delete |'remove |rmSync/, '不扫进程、不删建云端隧道、不碰用户自装的另一份');
+  // 3351 的 login 分支不能放宽：仍须「自动恢复 + 已绑定 + login + 退避」原样在。
+  assert.match(source, /automatic === true && getState\(\)\.zeroNewsBound === true && result && result\.phase === 'login'\) \{ stopWatcher\(\); scheduleRetry\(\); \}/,
+    '3351 login 分支原样保留');
 });
 
 test('手动点连接撞 login 档不自动重试，维持用户手动流程', async () => {
