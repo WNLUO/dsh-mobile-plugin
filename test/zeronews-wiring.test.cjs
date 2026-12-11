@@ -694,6 +694,18 @@ test('login 直接撞上客户端数量上限：prepare 把原文翻成可操作
   cleanup();
 });
 
+test('login 阶段客户端起不来（被系统拦）：prepare 翻成中文可操作提示，不甩英文原文', async () => {
+  const { facade, cleanup } = mountLogin({
+    loginFlow: async () => ({ already: false, url: '', error: 'could not start login: EACCES: An Application Control policy has blocked this file' }),
+    openUrl: async () => true,
+  });
+  const result = await facade.prepare();
+  assert.equal(result.ok, false);
+  assert.match(result.error, /智能应用控制|启动失败|Cloudflare/, '要给出系统拦 / 换快隧道的可操作提示');
+  assert.doesNotMatch(result.error, /could not start login/i, '不要把英文内部串直接甩给用户');
+  cleanup();
+});
+
 test('端口失配：清掉状态里的旧地址，配对码整串都不带失效线路', async () => {
   const writes = [];
   let starts = 0;

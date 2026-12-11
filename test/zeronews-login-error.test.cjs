@@ -44,6 +44,21 @@ test('原有 quota / expired / invalid / failed 分类不变', () => {
   assert.equal(loginErrorHint('something unknown'), '登录失败：something unknown', '枚举兜底原样带出');
 });
 
+test('客户端起不来（被系统拦）：归到启动失败可操作提示，且先于目录权限', () => {
+  for (const raw of ['could not start login', 'could not start login: EACCES: permission denied',
+    'An Application Control policy has blocked this file', 'could not start login: UNKNOWN: spawn ENOENT']) {
+    const hint = friendlyAuthError(raw);
+    assert.match(hint, /智能应用控制|启动失败|Cloudflare/, `${raw} 要提示系统拦 / 换快隧道`);
+    assert.doesNotMatch(hint, /工作目录不可写/, `${raw} 不能被当成目录权限`);
+  }
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'login-error.cjs'), 'utf8');
+  const atStart = source.indexOf('return HINTS.start;');
+  const atWorkdir = source.indexOf('return HINTS.workdir;');
+  assert.ok(atStart > 0 && atStart < atWorkdir, '启动失败分支必须排在目录权限之前');
+  const mutated = source.replace(/if \(\/could not start login[^\n]*HINTS\.start;/, '');
+  assert.doesNotMatch(mutated, /return HINTS\.start;/, '抹掉该分支后守卫必须转红');
+});
+
 test('变异证明：把 permission denied 分支还原成 denied，守卫必须转红', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'login-error.cjs'), 'utf8');
   assert.match(source, /return HINTS\.workdir;/, '本机目录提示要在分类表里');
