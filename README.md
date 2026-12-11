@@ -1,4 +1,4 @@
-<!-- 移动端插件功能、连接设置与开发说明。2026-12-09：合作平台首位加 ModelGo 横幅与介绍。2026-12-07：安卓下载统一为全语言包。2026-12-07：合作平台加模真真横幅与介绍。2026-12-04：合作方对外名称补上「 AI」。 -->
+<!-- 移动端插件功能、连接设置与开发说明。2026-12-11：移除 iOS TestFlight 测试版下载徽章。2026-12-09：合作平台首位加 ModelGo 横幅与介绍。2026-12-07：安卓下载统一为全语言包。2026-12-07：合作平台加模真真横幅与介绍。2026-12-04：合作方对外名称补上「 AI」。 -->
 <h3 align="center">AI-HUB 移动端插件</h3>
 
 ![AI-HUB：手机和平板上的 DeepSeek Harness 会话界面](https://raw.githubusercontent.com/WNLUO/dsh-mobile-plugin/main/assets/banner.jpg)
@@ -7,7 +7,6 @@
   <a href="https://app.wnluo.com/api/public/apps/14/download-latest"><img alt="安卓 分发下载" src="https://img.shields.io/badge/%E5%AE%89%E5%8D%93-%E5%88%86%E5%8F%91%E4%B8%8B%E8%BD%BD-3DDC84?style=for-the-badge&logo=android&logoColor=white"></a>
   <a href="https://github.com/WNLUO/dsh-mobile-plugin/releases/latest/download/ai-hub-android-cn.apk"><img alt="安卓 GitHub 简繁中文版" src="https://img.shields.io/badge/%E5%AE%89%E5%8D%93-GitHub%E4%B8%AD%E6%96%87%E7%89%88-181717?style=for-the-badge&logo=github"></a>
   <a href="https://ai-hub.wnluo.com/ios"><img alt="App Store" src="https://img.shields.io/badge/App_Store-%E4%B8%8B%E8%BD%BD-black?style=for-the-badge&logo=appstore&logoColor=white"></a>
-  <a href="https://testflight.apple.com/join/4fn5PCMD"><img alt="苹果测试版 下载" src="https://img.shields.io/badge/%E8%8B%B9%E6%9E%9C%E6%B5%8B%E8%AF%95%E7%89%88-%E4%B8%8B%E8%BD%BD-0D96F6?style=for-the-badge&logo=apple&logoColor=white"></a>
   <a href="https://app.wnluo.com/api/public/harmony/download-latest"><img alt="鸿蒙内测 下载" src="https://img.shields.io/badge/%E9%B8%BF%E8%92%99%E5%86%85%E6%B5%8B-%E4%B8%8B%E8%BD%BD-C7000B?style=for-the-badge&logo=huawei&logoColor=white"></a>
 </p>
 

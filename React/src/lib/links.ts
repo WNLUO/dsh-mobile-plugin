@@ -1,3 +1,4 @@
+// 2026-12-11：移除 iOS TestFlight 测试版渠道，苹果组只剩 App Store。
 // 2026-12-09：ModelGo 注册入口收在这里，合作面板与顶栏共用一条链接。
 // 2026-12-07：安卓下载渠道设在国内平台与 GitHub 两个入口。
 // 2026-12-02：撤掉爱发电入口（赞助窗改放微信赞赏码图），删掉不再用的链接常量。
@@ -25,13 +26,6 @@ export const RELAY_REPO_URL = 'https://github.com/WNLUO/dsh-mobile-server'
  * 求 star 求的是这条 —— 仓库页一打开，右上角那颗 Star 就在原地。
  */
 export const PLUGIN_REPO_URL = 'https://github.com/WNLUO/dsh-mobile-plugin'
-
-/**
- * 苹果测试版的 TestFlight 邀请链接。
- *
- * 唯一消费：下载渠道弹窗里的「TestFlight」那条。改地址只改这一行。
- */
-export const TESTFLIGHT_URL = 'https://testflight.apple.com/join/4fn5PCMD'
 
 /**
  * ModelGo 的入口，带这一处的投放标记（utm 里写明来自插件面板的合作卡）。
@@ -72,8 +66,8 @@ export type DownloadPlatform = 'android' | 'apple' | 'harmony'
  * 「下载 APP」弹窗里的五条渠道，按平台分三组。
  *
  * 分组不能省：安卓包装不进 iPhone，鸿蒙也不走前两家的包，先报平台再报来源才不会让人点错。
- * 安卓两条渠道（平台高速 + GitHub 官方源）对所有语言一致，同一个全语言包。苹果是 App Store，
- * TestFlight 给「想拿更早 / 更新的构建」的人；鸿蒙目前只有邀请测试这一条。
+ * 安卓两条渠道（平台高速 + GitHub 官方源）对所有语言一致，同一个全语言包。苹果与鸿蒙各只有
+ * 一条入口（App Store / 邀请测试）；2026-12-11 移除 iOS TestFlight 测试版渠道。
  */
 /**
  * 2026-12-09：安卓下载渠道统一为一份全语言包，不再分流。
@@ -109,11 +103,6 @@ export const DOWNLOAD_CHANNELS: { platform: DownloadPlatform; channels: Download
         // 走官网的地区跳转入口：不带地区的 apps.apple.com/app/id… 在桌面浏览器会被苹果
         // 转到门店首页（Today 页），海外与国内的门店也不同，交给那一页按访问者地区落。
         url: 'https://ai-hub.wnluo.com/ios',
-      },
-      {
-        name: 'TestFlight',
-        hintKey: 'panel.links.testFlight',
-        url: TESTFLIGHT_URL,
       },
     ],
   },

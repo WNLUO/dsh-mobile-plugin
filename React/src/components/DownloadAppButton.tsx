@@ -1,3 +1,4 @@
+// 2026-12-11：移除 iOS TestFlight 渠道卡及其苹果标分支。
 // 2026-12-10：顶栏那颗的文案由「下载 APP」收成 APP，靠图标表达下载。
 // 2026-12-07：安卓下载渠道设在国内平台与 GitHub 两个入口。
 /**
@@ -7,8 +8,9 @@
  * 按钮原来是一条直链，跳到官网首页再让人自己挑；现在点开就在面板里挑。弹窗按平台分组：
  * 安卓、苹果、鸿蒙三组，弹窗放宽后三列一行排开。分组理由是**平台不能选错**：安卓的
  * 包装不进 iPhone，鸿蒙也不走那两家的包，所以先报平台、再报渠道。组内顺序也不是随意的：
- * 分发平台那条与商店那条是绝大多数人要的，GitHub 与 TestFlight 是「想拿更早 / 更新的构建」
- * 才会走；鸿蒙目前只有邀请测试一条。安卓两条渠道给同一份全语言包。
+ * 分发平台那条与商店那条是绝大多数人要的，GitHub 是「想拿更早 / 更新的构建」才会走；
+ * 苹果与鸿蒙各只有一条入口。2026-12-11 移除 iOS TestFlight 渠道后不再有那条测试入口。
+ * 安卓两条渠道给同一份全语言包。
  *
  * 图标一律手写内联 SVG（Android / Apple / GitHub 用 Simple Icons 的 CC0 路径，鸿蒙用华为花瓣标）：
  * 插件产物是单文件内联，引不到仓外资源，也不值得为一个标多带一个图标库。App 自己的
@@ -45,8 +47,6 @@ type Props = {
 function channelGlyph(channel: DownloadChannel) {
   if (channel.name === 'GitHub') return <GithubMark />
   if (channel.name === 'App Store') return <AppleMark />
-  // TestFlight 也用苹果标：它是苹果自家的测试分发渠道，单画一颗纸飞机反而让人以为是别家。
-  if (channel.name === 'TestFlight') return <AppleMark />
   if (channel.name === 'HarmonyOS') return <HarmonyMark />
   return <DownloadMark />
 }

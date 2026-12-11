@@ -22,6 +22,7 @@
 // 2026-11-24：ZeroNews 加「彻底清理」三条文案（按钮 / 确认 / 完成），十门语言逐键对齐。
 // 2026-11-26：服务商线路标题补「更快的接入网络」，十一门语言同步。
 // 用途：面板各区文案（含就地反馈的按钮、失败摘要与同意提示），十一门语言逐键对齐。
+// 2026-12-11：移除 iOS TestFlight 渠道后，panel.links.testFlight 键十门语言一并删除。
 // 固定端口提示在所有面板语言中一致。
 // 网络文案区分本地恢复、FRP 应用时机、上报目的地与地址读取失败。
 // Cloudflare 兜底隧道文案（标题/状态/可用/运行中/错误/当前地址）跟着 panel.frp.* 的写法走。
@@ -3328,7 +3329,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.domesticRecommended': '中国下载推荐',
     'panel.links.overseasRecommended': '海外下载推荐',
     'panel.links.appStore': '正式版，稳定',
-    'panel.links.testFlight': '测试版，更新多',
     'panel.links.sponsor': '赞助',
     'panel.links.sponsorTitle': '赞助开发者',
     'panel.links.sponsorIntro': '如果这个插件帮到了你，可以请开发者喝杯咖啡。',
@@ -3390,7 +3390,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.domesticRecommended': '中國下載推薦',
     'panel.links.overseasRecommended': '海外下載推薦',
     'panel.links.appStore': '正式版，穩定',
-    'panel.links.testFlight': '測試版，更新多',
     'panel.links.sponsor': '贊助',
     'panel.links.sponsorTitle': '贊助開發者',
     'panel.links.sponsorIntro': '如果這個外掛幫到了你，可以請開發者喝杯咖啡。',
@@ -3452,7 +3451,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.domesticRecommended': 'Recommended in China',
     'panel.links.overseasRecommended': 'Recommended overseas',
     'panel.links.appStore': 'Release build, stable',
-    'panel.links.testFlight': 'Beta, more builds',
     'panel.links.sponsor': 'Sponsor',
     'panel.links.sponsorTitle': 'Sponsor the developer',
     'panel.links.sponsorIntro': 'If this plugin has been useful, you can buy the developer a coffee.',
@@ -3514,7 +3512,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.domesticRecommended': '中国国内向けの推奨',
     'panel.links.overseasRecommended': '海外向けの推奨',
     'panel.links.appStore': '正式版・安定版',
-    'panel.links.testFlight': 'ベータ版、更新が多い',
     'panel.links.sponsor': '支援',
     'panel.links.sponsorTitle': '開発者を支援',
     'panel.links.sponsorIntro': 'このプラグインが役に立ったら、開発者にコーヒーを一杯おごれます。',
@@ -3576,7 +3573,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.domesticRecommended': '중국 내 다운로드 권장',
     'panel.links.overseasRecommended': '해외 다운로드 권장',
     'panel.links.appStore': '정식 버전, 안정',
-    'panel.links.testFlight': '베타, 업데이트 많음',
     'panel.links.sponsor': '후원',
     'panel.links.sponsorTitle': '개발자 후원',
     'panel.links.sponsorIntro': '이 플러그인이 도움이 되었다면 개발자에게 커피 한 잔을 사 주세요.',
@@ -3638,7 +3634,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.domesticRecommended': 'Empfehlung für China',
     'panel.links.overseasRecommended': 'Empfehlung fürs Ausland',
     'panel.links.appStore': 'Release-Version, stabil',
-    'panel.links.testFlight': 'Beta, mehr Builds',
     'panel.links.sponsor': 'Unterstützen',
     'panel.links.sponsorTitle': 'Entwickler unterstützen',
     'panel.links.sponsorIntro': 'Wenn dir dieses Plugin geholfen hat, kannst du dem Entwickler einen Kaffee spendieren.',
@@ -3700,7 +3695,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.domesticRecommended': 'Recomendado en China',
     'panel.links.overseasRecommended': 'Recomendado en el extranjero',
     'panel.links.appStore': 'Versión estable',
-    'panel.links.testFlight': 'Beta, más actualizaciones',
     'panel.links.sponsor': 'Patrocinar',
     'panel.links.sponsorTitle': 'Patrocina al desarrollador',
     'panel.links.sponsorIntro': 'Si este complemento te ha sido útil, puedes invitar al desarrollador a un café.',
@@ -3762,7 +3756,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.domesticRecommended': 'Recommandé en Chine',
     'panel.links.overseasRecommended': 'Recommandé à l\'étranger',
     'panel.links.appStore': 'Version stable',
-    'panel.links.testFlight': 'Bêta, plus de mises à jour',
     'panel.links.sponsor': 'Soutenir',
     'panel.links.sponsorTitle': 'Soutenir le développeur',
     'panel.links.sponsorIntro': 'Si ce plugin vous a été utile, vous pouvez offrir un café au développeur.',
@@ -3824,7 +3817,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.domesticRecommended': 'Recomendado na China',
     'panel.links.overseasRecommended': 'Recomendado no exterior',
     'panel.links.appStore': 'Versão estável',
-    'panel.links.testFlight': 'Beta, mais atualizações',
     'panel.links.sponsor': 'Apoiar',
     'panel.links.sponsorTitle': 'Apoie o desenvolvedor',
     'panel.links.sponsorIntro': 'Se este plugin foi útil, você pode pagar um café ao desenvolvedor.',
@@ -3886,7 +3878,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.domesticRecommended': 'Рекомендуем в Китае',
     'panel.links.overseasRecommended': 'Рекомендуем за рубежом',
     'panel.links.appStore': 'Стабильная версия',
-    'panel.links.testFlight': 'Бета, больше сборок',
     'panel.links.sponsor': 'Поддержать',
     'panel.links.sponsorTitle': 'Поддержать разработчика',
     'panel.links.sponsorIntro': 'Если этот плагин оказался полезен, вы можете угостить разработчика кофе.',
@@ -3948,7 +3939,6 @@ export const CHANNELS: PanelMessages = {
     'panel.links.domesticRecommended': 'Çin\'de önerilen',
     'panel.links.overseasRecommended': 'Yurt dışında önerilen',
     'panel.links.appStore': 'Resmî sürüm, kararlı',
-    'panel.links.testFlight': 'Beta sürüm, daha sık güncelleme',
     'panel.links.sponsor': 'Destek ol',
     'panel.links.sponsorTitle': 'Geliştiriciyi destekle',
     'panel.links.sponsorIntro': 'Bu eklenti işinize yaradıysa geliştiriciye bir kahve ısmarlayabilirsiniz.',
