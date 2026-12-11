@@ -1,3 +1,5 @@
+// 2026-12-09：分流器先过探针回显（`dsh-p2p-probe:<token>` → `dsh-p2p-ack:<token>`），
+// 它只回包、不改任何状态，见 probe.go。
 // 2026-12-08：TCP 兜底的 PSK 改用 X25519 共享秘密，两端算出的值才一致。
 // 2026-12-05：打洞改为后台无上限可取消重试（退避封顶），出口候选并入多家 STUN 与端口映射。
 // 装配 UDP 与 WireGuard；会合新目标取消旧轮并从同一 socket 继续有限打洞。
@@ -7,6 +9,7 @@
 // 真数据一个字节都不动」。所以这里只有一个 UDP socket，上面挂一个分流器：
 //
 //   - 探测包（hole / keepalive）→ 在这里吃掉，顺带确认洞开了、对方从哪个地址来；
+//   - 探针（probe）→ 同一个端口原路回一个 ack，不置状态；
 //   - 其余所有包 → 交给 WireGuard（握手、数据、重传）。
 //
 // 手机侧与电脑侧跑的是同一份代码，区别只有谁主动拨（手机）谁等着被拨（电脑）。
@@ -273,6 +276,12 @@ func demux(socket *net.UDPConn, bind *punchedBind, dev *device.Device, peerKey [
 		// STUN 的回包先问一句是不是查询在等的那一家：是就转交（它不能进 WireGuard，
 		// 那是一条没被任何密钥认过的报文），不是再往下走。
 		if tunnel.stun.offer(from, buf[:n]) {
+			continue
+		}
+		// 探针只有一种动作：从同一个端口回一个 ack。**不改任何状态** —— 不置 holeOpen、
+		// 不动 sentAt / selector / endpoint，所以它既不会把隧道说成 direct，也不会延长或
+		// 缩短健康窗口。格式不对的探针照样落到下面的原逻辑（最终由 WireGuard 丢掉）。
+		if tunnel.echoProbe(socket, from, buf[:n]) {
 			continue
 		}
 		switch text := string(buf[:n]); text {

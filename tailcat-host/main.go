@@ -1,5 +1,8 @@
 // 手机入站与远程电脑出站隧道共用的助手，停止回执按设备隔离。
 //
+// quic-pilot 子命令是旁挂试点：stdin 字节经一条 QUIC 数据流转发出去，stdout 只写服务端回显，
+// 注册信号（ready / fallback）只走 stderr，不污染回显字节。
+//
 // 由移动端插件作为子进程拉起：stdin 第一行给配置，之后是命令；stdout 只写事件。
 // 两条流都是 JSON 行，不混日志（日志走 stderr）。隧道里只开一个固定端口，进来
 // 的连接一律转到本机回环的插件端口，所以插件不用为它改任何路由或鉴权。
@@ -20,7 +23,9 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
+	"dshmobile.local/tailcat-host/quicpilot"
 	"github.com/tailscale/tailcat"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
@@ -106,6 +111,9 @@ type runtime struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "quic-pilot" {
+		os.Exit(runQUICPilot(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	if err := Run(os.Stdin, os.Stdout, Option{Signals: signals}); err != nil {
@@ -339,4 +347,117 @@ func (r *runtime) emitReady() error {
 		address = r.normal.Address()
 	}
 	return r.emit(map[string]any{"event": "ready", "address": address})
+}
+
+const pilotUsage = "用法: tailcat-host quic-pilot --relay <中转 UDP 地址> --instance <实例号> --secret <密钥> [--path <WS 路径>]\n" +
+	"也可位置参数: tailcat-host quic-pilot <中转 UDP 地址> <实例号> <密钥> [--path <WS 路径>]\n" +
+	"stdin 的字节经一条数据流转发出去，服务端回显写到 stdout；信号只走 stderr：\n" +
+	"  quic-pilot-ready <instanceId>   注册成功\n" +
+	"  quic-pilot-fallback <code>      失败，随后非零退出\n" +
+	"退出码: 0 成功 / 2 参数 / 3 注册超时 / 4 注册被拒 / 5 其他错误。\n"
+
+// runQUICPilot 不启动任何服务、不开端口：只拨中转的旁挂 UDP 地址，stdin→一条数据流转发出去，
+// stdout 收服务端回显。stderr 的 ready/fallback 是给接线方的判据，不混进回显字节。
+func runQUICPilot(args []string, in io.Reader, out io.Writer, errOut io.Writer) int {
+	var relayAddr, instanceID, secret, path string
+	seen := map[string]bool{}
+	keys := map[string]string{
+		"--relay": "relay", "-relay": "relay",
+		"--instance": "instance", "-instance": "instance",
+		"--secret": "secret", "-secret": "secret",
+		"--path": "path", "-path": "path",
+	}
+	var positional []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" {
+			_, _ = io.WriteString(errOut, pilotUsage)
+			return 0
+		}
+		name, value := arg, ""
+		if strings.HasPrefix(arg, "--") && strings.Contains(arg, "=") {
+			parts := strings.SplitN(arg, "=", 2)
+			name, value = parts[0], parts[1]
+		}
+		if key, ok := keys[name]; ok {
+			if value == "" {
+				i++
+				if i >= len(args) {
+					return pilotFail(errOut, quicpilot.CodeArgs, 2)
+				}
+				value = args[i]
+			}
+			switch key {
+			case "relay":
+				relayAddr = value
+			case "instance":
+				instanceID = value
+			case "secret":
+				secret = value
+			case "path":
+				path = value
+			}
+			seen[key] = true
+			continue
+		}
+		positional = append(positional, arg)
+	}
+
+	if len(seen) > 0 || path != "" {
+		if len(positional) != 0 || !seen["relay"] || !seen["instance"] || !seen["secret"] {
+			return pilotFail(errOut, quicpilot.CodeArgs, 2)
+		}
+	} else {
+		if len(positional) != 3 {
+			return pilotFail(errOut, quicpilot.CodeArgs, 2)
+		}
+		relayAddr, instanceID, secret = positional[0], positional[1], positional[2]
+	}
+	if relayAddr == "" || instanceID == "" {
+		return pilotFail(errOut, quicpilot.CodeArgs, 2)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	conn, err := quicpilot.DialWithPath(ctx, relayAddr, instanceID, secret, path)
+	if err != nil {
+		return pilotFailFor(errOut, err)
+	}
+	defer conn.Close()
+	_, _ = fmt.Fprintln(errOut, "quic-pilot-ready "+instanceID)
+
+	stream, err := conn.OpenDataStream(ctx)
+	if err != nil {
+		return pilotFailFor(errOut, err)
+	}
+	if _, err := io.Copy(stream, in); err != nil {
+		return pilotFailFor(errOut, err)
+	}
+	if err := stream.Close(); err != nil { // 只关发送方向，服务端据此回显并给 FIN
+		return pilotFailFor(errOut, err)
+	}
+	_ = stream.SetReadDeadline(time.Now().Add(30 * time.Second))
+	if _, err := io.Copy(out, stream); err != nil {
+		return pilotFailFor(errOut, err)
+	}
+	return 0
+}
+
+func pilotFail(w io.Writer, code string, exit int) int {
+	_, _ = fmt.Fprintln(w, "quic-pilot-fallback "+code)
+	return exit
+}
+
+func pilotFailFor(w io.Writer, err error) int {
+	code := quicpilot.CodeOf(err)
+	switch {
+	case code == quicpilot.CodeArgs:
+		return pilotFail(w, code, 2)
+	case quicpilot.IsTimeout(err):
+		return pilotFail(w, code, 3)
+	case quicpilot.IsRejected(err):
+		return pilotFail(w, code, 4)
+	default:
+		return pilotFail(w, code, 5)
+	}
 }

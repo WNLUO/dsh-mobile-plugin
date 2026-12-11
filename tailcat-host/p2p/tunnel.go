@@ -1,3 +1,4 @@
+// 2026-12-09：同一块 socket 上加探针回显（不参与路径判定，见 probe.go）。
 // 2026-12-05：候选并入多家 STUN / 端口映射地址，打洞改为后台无上限可取消重试、退避封顶。
 // 点对点隧道在原 socket 更新会合目标，保持认证直连与本机候选端口一致。
 //
@@ -162,6 +163,8 @@ type Tunnel struct {
 	}
 	// stun 是「这块 socket 上 STUN 回包归谁」的登记处：分流器是唯一读者，STUN 靠它转交。
 	stun *stunWaiter
+	// probe 是探针应答的每秒配额（见 probe.go）。它只是防回显风暴，不参与任何路径判断。
+	probe probeLimiter
 	// attempts 是已经打过几轮（诊断用：能让「它到底还在试还是已经放弃」一眼看出来）。
 	attempts int
 	// log 把路径级事实写到 stderr：每行 JSON，不写密钥。stdout 留给助手的协议事件。
