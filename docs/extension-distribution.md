@@ -8,6 +8,12 @@
 > 模板指向它们）。本文早先写的「四处副本 / 分发平台托管」已作废，下方相关段落按此口径修改。
 > 安装主路径走**整包 zip + 本地解压**（与设备插件同构，用 `fflate`），不是逐文件下载。
 >
+> **取数口径（2026-12-12 用户定，覆盖原多源合并）**：清单节点**并发请求、谁先拿到整份清单
+> 谁就先返回**。不再等多来源合并、不再跨来源挑最大构建号、不再做唯一性 / 内容冲突拒绝。
+> 单条条目的收窄（slug、https 下载地址等）保留，那是「能不能装」的判据，不在这次推翻范围内。
+> 清单产物还没发布，当前竞速里唯一在线上有真实条目的是分发系统 `/api/public/extensions`；
+> 这是过渡源，不发布任何线上清单或节点配置，GitHub `ext` / 平台静态清单发布后自动参与竞速。
+>
 > 关联文档：`docs/extension-market.md`、`dsh-mobile-extensions/docs/extension-authoring.md`（作者须知第 14 节）。
 
 ## 1. 背景
@@ -28,7 +34,7 @@
 | 线路清单 | `lines.json` 发 6 处并签名 | 复用 `lines.json` 的 `artifacts.extension` 模板 |
 | 清单 | `app-release*.json` / `ota-release*.json` 静态自描述 | `extensions-catalog.json` 静态自描述 |
 | 安装 | 整包 APK / OTA，分片 + sha + 签名 | 整包 zip + 本地解压 + 逐文件 sha |
-| 更新 | 多源取最新构建号 | 按 `buildNumber` 取最新，手动点 |
+| 更新 | 多节点并发竞速，先到先用 | 按 `buildNumber` 比，手动点 |
 | 镜像节点 | `mirror-node/` 同步 APK/OTA/lines | `sync_extensions()` 从 GitHub ext 同步，对外 `/e/` |
 
 ## 3. 目标架构
@@ -84,8 +90,8 @@
 ```
 
 清单里 `url` 可以是绝对地址；发布到不同分发点时由发布脚本按各自 base 前缀改写（或用同一份
-相对路径 + 各点 base）。**同一扩展在多份清单里 `slug`/`buildNumber`/`sha256` 必须一致**，
-否则按「来源不可信」处理。
+相对路径 + 各点 base）。各节点清单独立：取数时并发请求，**第一个成功返回的整份清单直接胜出**，
+不再跨来源比对 `slug` / `buildNumber` / `sha256`，也不因内容不一致拒绝条目（2026-12-12 口径）。
 
 ### 3.3 两处副本（APP 插件不进分发系统）
 
@@ -102,11 +108,13 @@ gh-proxy / 各镜像的 `/e/{asset}`），随 lines 签名发 6 处；App 取最
 
 - **渠道**：`stable` / `beta`，跟随 App。起步只做 `stable`；字段先留好，避免以后加字段动清单 schema。
 - **版本比较**：沿用 `app/src/services/updates/version.ts` 的 `parseBuildNumber` / `isNewer`；
-  扩展更新按 `buildNumber` 比（同号按「GitHub 主、镜像备」，与 App 整包口径一致）。`versionName`
-  继续作为展示用名字。
-- **多源取最新**：App 把 GitHub 与各镜像的 `extensions-catalog.json` 全部拉、按线路取最新；
-  同 slug 取 `buildNumber` 最大，同号 GitHub 优先，内容对不上按来源不可信拒绝。已实现于
-  `app/src/services/extensions/app-catalog.ts` / `app-catalog-source.ts`。
+  扩展更新按 `buildNumber` 比（用户自己点更新），`versionName` 继续作为展示用名字。
+- **多节点并发竞速**：App 把各节点清单地址并发发出，**第一个成功返回且能解析的清单胜出**，
+  直接用它自己的条目；失败 / 超时 / HTTP 错的那几路直接判负，不拖住胜出的一路，全失败就
+  显示空态。不再做多源合并、同号优先级与内容冲突拒绝（用户 2026-12-12 明确推翻旧设计）。
+  已实现于 `app/src/services/extensions/app-catalog.ts` / `app-catalog-source.ts`。过渡期线上
+  唯一有真实条目的是分发系统 `/api/public/extensions`（老 `{data:[…]}` 形状，只有逐文件地址），
+  它被收窄成同一种条目参与竞速；正式清单发布后不用再改取数代码。
 
 ### 3.5 完整性
 
@@ -132,7 +140,7 @@ gh-proxy / 各镜像的 `/e/{asset}`），随 lines 签名发 6 处；App 取最
 镜像节点自动 `sync_extensions()` 拉取、按 sha 校验 → `lines.json` 的 `artifacts.extension`
 模板已指向两处，随 lines 签名发 6 处。**不碰分发系统、不注册应用、不托管散文件。**
 
-**手机更新（App）**：多源取最新 catalog → 与已装 `buildNumber` 比 → 用户点安装/更新 →
+**手机更新（App）**：并发取清单、第一个成功的整份直接用 → 与已装 `buildNumber` 比 → 用户点安装/更新 →
 按线路取整包 zip → 本地 `unzipSync` 解压 → 逐文件 sha 校验 → `stageAndCommit` 转正、留 previous。
 
 ## 6. 兼容与过渡
@@ -148,8 +156,8 @@ gh-proxy / 各镜像的 `/e/{asset}`），随 lines 签名发 6 处；App 取最
 
 已实现（市场页 `ExtensionMarketScreen` 分两块、APP / 设备两个列表页）：
 
-1. `app/src/services/extensions/app-catalog.ts` / `app-catalog-source.ts`：清单收窄、多源合并
-   （按 `buildNumber` 取最新、同号 GitHub 优先、内容冲突按不可信拒绝）与并发取数。
+1. `app/src/services/extensions/app-catalog.ts` / `app-catalog-source.ts`：单条收窄（两种线上
+   清单形状）与多节点并发竞速（先到先用，不做多源合并 / 唯一性 / 冲突拒绝）。
 2. `app/src/components/AppExtensionListScreen.tsx`：APP 插件列表，安装走整包 zip + 本地解压。
 3. `app/src/components/DeviceExtensionListScreen.tsx`：设备插件列表，装到一台或多台电脑 DSH。
 4. 设置页加两个子页路由；11 种语言补齐文案。
@@ -172,7 +180,8 @@ gh-proxy / 各镜像的 `/e/{asset}`），随 lines 签名发 6 处；App 取最
 2. ~~打包/发布工具~~ —— `tools/extension-publish.mjs` / `extension-release.mjs` 已完成并自检通过。
 3. ~~镜像节点 `sync_extensions()` + `/e/` 路由 + `lines` 模板~~ —— 已实现（`mirror-node/`、
    `lines.json` 的 `artifacts.extension`）。
-4. ~~App 侧多源取数 / 安装 / 市场分页~~ —— 已实现（见第 7 节）。
-5. **发 GitHub `ext` release**（`tools/extension-release.mjs --apply`，镜像自动同步）——待发。
+4. ~~App 侧并发竞速取数 / 安装 / 市场分页~~ —— 已实现（见第 7 节）。
+5. **发 GitHub `ext` release**（`tools/extension-release.mjs --apply`，镜像自动同步）——待发；
+   未发布期间不发布线上清单、不改节点配置，市场靠 `/api/public/extensions` 过渡源读现有条目。
 6. 真机验证：市场页装余额扩展、`account.read` 读余额。
-7. App 侧多源取数/安装（暂缓，另行评估）。
+7. 清单发布后把镜像节点地址追加进默认竞速表（不改取数代码）。
