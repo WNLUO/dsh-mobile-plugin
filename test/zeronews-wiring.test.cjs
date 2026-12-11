@@ -1,3 +1,4 @@
+// 2026-12-11：重启后自动恢复卡 login 档要退避重试的守卫（有身份才排，手动点不排）。
 // 2026-12-10：真 runner 假体的 status 按「是否已拉起客户端」报 connected，配合启动后等云端连上的新守卫。
 // 2026-12-07：客户端没在跑时彻底清理仍要成功、不因「没进程可停」抛错（未连接也能重置本机设置）。
 // 2026-12-07：落盘身份两格都空时接管本机客户端，即使没拿到地址也要把身份 + 绑定标记补落盘（notify:false）。
@@ -225,6 +226,60 @@ test('启动失败会按退避自动重试，连上后把地址写回状态', as
   assert.ok(starts.length >= 2, '一次失败后会自动再试并连上');
   assert.ok(env.updates.some((p) => p.zeroNewsUrl === 'https://ok.example.com'), '连上后写回隧道地址');
   env.cleanup();
+});
+
+test('重启后自动恢复卡在 login 档：有身份就退避重试，连上后写回地址并停手', async (t) => {
+  // 缺陷 3351：重启后那次自动恢复撞上 runner 读不到登录态（phase=login、没拉客户端），
+  // 旧写法落到 else stopWatcher() 就永久不再重试，手机离线一整夜。
+  let calls = 0;
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: '', zeroNewsBound: true };
+  const runner = {
+    start: async () => {
+      calls += 1;
+      return calls === 1
+        ? { phase: 'login', running: false }
+        : { phase: 'connected', url: 'https://recovered.example.com', running: true };
+    },
+    stop: () => ({ phase: 'off' }),
+    status: () => ({ phase: 'off' }),
+  };
+  const env = mountWith(runner, { state }); // effect 立即自动 start(undefined, true)
+  t.after(env.cleanup);
+  await tick(60);
+  assert.equal(calls, 2, '首次自动恢复撞 login 也要排退避重试，不能卡死不再连');
+  assert.ok(env.updates.some((p) => p.zeroNewsUrl === 'https://recovered.example.com'), '第二次连上后写回域名');
+  await tick(60);
+  assert.equal(calls, 2, '连上就重置退避、不再续拍');
+
+  // 变异证明：抹掉 login 这一档的自动重试分支，首次 login 后就再无动作，守卫转红。
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'wiring.cjs'), 'utf8');
+  assert.match(source, /automatic === true && getState\(\)\.zeroNewsBound === true && result && result\.phase === 'login'\) \{ stopWatcher\(\); scheduleRetry\(\); \}/,
+    '自动恢复 + 已绑定身份 + login 要排退避重试');
+});
+
+test('手动点连接撞 login 档不自动重试，维持用户手动流程', async () => {
+  let calls = 0;
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: '', zeroNewsBound: true };
+  const runner = {
+    start: async () => { calls += 1; return { phase: 'login', running: false }; },
+    stop: () => ({ phase: 'off' }),
+    status: () => ({ phase: 'off' }),
+  };
+  const facade = mountZeroNews({
+    mount: (_name, run) => run(),
+    settings: { update: async () => {} },
+    getState: () => state,
+    control: {}, warn: () => {},
+    ctx: { effect: () => () => {} }, // 不让 mount 自动起连接，这里手动点
+    name: 'test-manual-login',
+    portOf: () => 18787,
+    retryBaseMs: 5,
+    runnerFactory: () => runner,
+    ensure: async () => ({ ok: true, path: '/x' }),
+  });
+  await facade.start(); // automatic 默认 false
+  await tick(60);
+  assert.equal(calls, 1, '手动流程撞 login 不排队自动重试，用户自己决定下一步');
 });
 
 test('第一次接入：装好客户端后跑 login 并打开确认链接（不再要 token）；身份落盘后算已接好', async () => {
