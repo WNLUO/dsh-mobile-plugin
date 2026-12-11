@@ -3,6 +3,7 @@
 // 2026-11-25：壳熬过宽限后才崩的，经清单轮询取一次性标记补开浏览器；正常关窗不带标记。
 // 2026-11-27：面板补回临期手动续期与停止访问，契约补 renew / stop 两条 POST（路由已在宿主侧）。
 // 2026-12-01：新增 REMOTE_NO_ROUTE 到 errorNoRoute 的文案映射。
+// 2026-12-11：桌面壳没起来时透传后端的原因码，按权限 / 运行库选可执行提示，其余沿用通用兜底。
 import { ApiError, apiGet, apiPost } from './api.ts'
 import { t } from './i18n/index.ts'
 
@@ -52,7 +53,16 @@ export type RemoteComputerInvite = { ok: boolean; invite: string; expiresAt: num
  * 打开结果：`shellOpened:false` 表示桌面壳没起来（已退回浏览器），`shellMissing:true` 表示本机压根
  * 没装桌面端（同样已退回浏览器）——两种情况界面提示不同，不能混成一种静默。
  */
-type RemoteComputerOpen = { ok: boolean; url: string; expiresAt: number; shellOpened?: boolean; shellMissing?: boolean }
+type RemoteComputerOpen = { ok: boolean; url: string; expiresAt: number; shellOpened?: boolean; shellMissing?: boolean; shellFailReason?: string }
+
+/**
+ * 桌面端没起来时浏览器回退的提示按原因分叉：权限 / 运行库两类给可执行指引，其余沿用通用那句。
+ */
+export function shellFallbackKey(reason?: string): string {
+  if (reason === 'shell-permission') return 'panel.remote.shellPermission'
+  if (reason === 'shell-webview') return 'panel.remote.shellWebview'
+  return 'panel.remote.shellFellBack'
+}
 
 /** 远程模块仅按错误码取词，不把服务端原始错误文本带进其他语言。 */
 export function remoteErrorText(error: unknown): string {
@@ -129,7 +139,7 @@ export async function openRemoteComputer(id: string): Promise<RemoteComputerOpen
     const result = await remoteComputers.openShell(id)
     trustedRemoteUrl(result.url)
     // 壳进程没起来（闪退 / 缺运行库）仍是 200，不当作错误：直接转浏览器打开，并带上标记让界面提示。
-    if (result.shellOpened === false) return { ...(await openInBrowser(id)), shellOpened: false }
+    if (result.shellOpened === false) return { ...(await openInBrowser(id)), shellOpened: false, shellFailReason: result.shellFailReason }
     return result
   } catch (error) {
     if (!shellUnavailable(error)) throw error

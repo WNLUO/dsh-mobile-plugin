@@ -1,3 +1,4 @@
+// 2026-12-11：补桌面壳启动失败原因码守卫——按原因选文案、通用兜底、11 门语言键齐。
 // 2026-12-11：补退役中转地址的面板守卫——退役域名标停用、普通自建地址不受影响、色调降级。
 // 2026-12-03：群码入口已撤，SSR 冒烟去掉对应组件与用例。
 // 2026-11-26：两档版日夜按钮与外壳按钮组已清掉，SSR 冒烟改用三档版唯一实现。
@@ -402,6 +403,29 @@ guard('普通自定义地址渲染仍是连接失败，且不出现换线说明'
   customHtml.includes(t('panel.status.error'))
   && !customHtml.includes(t('panel.connection.tunnelRetired'))
   && !customHtml.includes(t('panel.connection.tunnelRetiredHint')))
+
+// ── 桌面壳启动失败：按原因码给可执行提示，通用兜底仍在，11 门语言键齐 ────────────
+// 壳的 panic 正文不外发，只有归类后的原因码到前端；这里钉住映射、兜底与文案本身。
+const remote = await server.ssrLoadModule('/src/lib/remote-computers.ts')
+const { REMOTE_COMPUTERS: RC } = await server.ssrLoadModule('/src/lib/i18n/messages/remote-computers.ts')
+guard('权限失败归到权限文案键', remote.shellFallbackKey('shell-permission') === 'panel.remote.shellPermission')
+guard('WebView 运行库失败归到 WebView 文案键', remote.shellFallbackKey('shell-webview') === 'panel.remote.shellWebview')
+guard('未知原因与没原因都走通用兜底',
+  remote.shellFallbackKey('shell-generic') === 'panel.remote.shellFellBack'
+  && remote.shellFallbackKey(undefined) === 'panel.remote.shellFellBack'
+  && remote.shellFallbackKey('whatever') === 'panel.remote.shellFellBack')
+// 卡片确实按原因码挑文案，不是写死通用那句。
+const cardSrc = await readFile(new URL('../src/components/RemoteComputersCard.tsx', import.meta.url), 'utf8')
+guard('卡片按原因码选回退文案', cardSrc.includes('t(shellFallbackKey(result.shellFailReason))'))
+// 11 门语言都要有这两条新文案，且不是空串；简中那两条得真给可执行指引。
+for (const key of ['panel.remote.shellPermission', 'panel.remote.shellWebview']) {
+  const missing = Object.entries(RC).filter(([, table]) => !table[key]).map(([language]) => language)
+  guard(`${key} 多语言键齐（缺：${missing.join(',') || '无'}）`, missing.length === 0 && Object.keys(RC).length === 11)
+}
+guard('权限文案含换目录与停客户端指引',
+  RC['zh-Hans']['panel.remote.shellPermission'].includes('目录')
+  && RC['zh-Hans']['panel.remote.shellPermission'].includes('客户端'))
+guard('WebView2 文案含运行库修复指引', RC['zh-Hans']['panel.remote.shellWebview'].includes('WebView2'))
 
 await server.close()
 process.exit(failed ? 1 : 0)

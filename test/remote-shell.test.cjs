@@ -1,8 +1,9 @@
 'use strict';
-// 远程电脑桌面端启动出口：平台识别、可执行文件定位与固定启动参数。
+// 远程电脑桌面端启动出口：平台识别、可执行文件定位与固定启动参数，以及 stderr 尾部有界留档。
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const Module = require('node:module');
 const os = require('node:os');
@@ -85,8 +86,31 @@ test('launchShell 只把两个固定参数交给可执行文件，不经 shell',
   assert.equal(calls[0].args.length, 2);
   assert.ok(!calls[0].options.shell);
   assert.equal(calls[0].options.detached, true);
-  assert.deepEqual(calls[0].options.stdio, ['pipe', 'ignore', 'ignore']);
+  assert.deepEqual(calls[0].options.stdio, ['pipe', 'ignore', 'pipe']);
   assert.equal(String(calls[0].stdinWrites[0]).split('\n')[0], LOCAL_URL);
+});
+
+test('壳 stderr 末尾有界留档，spawn 失败路径与没有 stderr 的占位子进程不受影响', () => {
+  const child = new EventEmitter();
+  child.pid = 4242;
+  child.stderr = new EventEmitter();
+  child.stdin = { on() {}, end() {} };
+  child.unref = () => {};
+  launchShell({ url: LOCAL_URL }, { resolve: () => BINARY, spawn: () => child });
+  assert.equal(child.shellStderrTail, '');
+  // 先灌一大段旧文本，再给末尾关键字：只留最后几行、且不超 2KB，关键字必须还在。
+  const lines = Array.from({ length: 20 }, (_, i) => `line-${i}-${'x'.repeat(400)}`);
+  child.stderr.emit('data', `${lines.join('\n')}\nthread panic: ACCESS_DENIED (os error 5)`);
+  assert.ok(child.shellStderrTail.length <= 2048);
+  assert.ok(child.shellStderrTail.split('\n').length <= 8);
+  assert.match(child.shellStderrTail, /ACCESS_DENIED/);
+  assert.ok(!child.shellStderrTail.includes('line-0-'));
+  // 占位子进程没有 stderr 也照旧返回，spawn 同步抛错仍报 SHELL_UNAVAILABLE。
+  const plain = launchShell({ url: LOCAL_URL }, { resolve: () => BINARY, spawn: fakeSpawn([]) });
+  assert.equal(plain.shellStderrTail, '');
+  assert.throws(() => launchShell({ url: LOCAL_URL }, {
+    resolve: () => BINARY, spawn: () => { throw new Error('ENOENT'); },
+  }), error => error.code === SHELL_UNAVAILABLE);
 });
 
 test('平台包不可用或进程起不来时报 SHELL_UNAVAILABLE，不启动别的进程', () => {

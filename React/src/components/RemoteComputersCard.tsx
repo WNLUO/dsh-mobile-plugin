@@ -5,6 +5,7 @@
 // 2026-11-22：线路名的 keys 补上 cloudflare，兜底隧道路由能显示成档。
 // 2026-11-25：清单轮询里取到壳晚崩的一次性标记就补开浏览器，正常关窗不带标记。
 // 2026-11-27：补回临期续期与停止访问，两段列表各自成节；危险动作统一走确认弹窗，不再用 window.confirm。
+// 2026-12-11：桌面壳没起来时按原因码挑回退文案，权限 / 运行库给可执行指引，其余沿用通用。
 import {
   AlertDialog,
   AlertDialogBody,
@@ -37,6 +38,7 @@ import {
   remoteErrorText,
   remoteLease,
   remoteModes,
+  shellFallbackKey,
   type RemoteComputer,
   type RemoteComputerDiagnoseRoute,
   type RemoteComputerInvite,
@@ -282,9 +284,9 @@ export function RemoteComputersCard() {
   function open(device: RemoteComputer) {
     void act(`open:${device.id}`, async () => {
       const result = await openRemoteComputer(device.id)
-      // 桌面端回退到浏览器有两种原因：本机没装桌面端、或壳没起来——分开说清，不是出错。
+      // 桌面端回退到浏览器有三种原因：没装桌面端、权限/占用、运行库/资源；分开说清，不是出错。
       if (result.shellMissing) notify('ok', t('panel.remote.shellUnavailable'))
-      else if (result.shellOpened === false) notify('ok', t('panel.remote.shellFellBack'))
+      else if (result.shellOpened === false) notify('ok', t(shellFallbackKey(result.shellFailReason)))
     })
   }
 

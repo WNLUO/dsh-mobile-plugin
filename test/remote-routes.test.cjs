@@ -1,6 +1,6 @@
 'use strict';
 // 管理动作不按来源拦截，只拒绝经中转 / 局域网代理转发来的请求；来访电脑清单与撤销响应不得包含密钥。
-// 桌面壳入口带专属标记，普通浏览器入口保持原样。
+// 桌面壳入口带专属标记，普通浏览器入口保持原样；壳没起来时按原因码提示，原始 stderr 不外发。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
@@ -36,6 +36,17 @@ function setup() {
   const host = { mintInvite: async () => ({ invite: 'invite', expiresAt: 1000 }), revoke: id => calls.push('closed:' + id) };
   const credentials = { listRemoteComputers: () => records.filter(row => row.remoteWeb).map(row => ({ deviceId: row.deviceId, name: row.name, platform: '', lastSeenAt: 0, createdAt: row.createdAt })), revokeDevice: (instance, id) => { calls.push(instance + ':' + id); return 1; } };
   return { routes: createRemoteRoutes({ controller, host, credentials, instanceId: 'A', now: () => 100, launch: args => launches.push(args) }), calls, launches };
+}
+/** 起手就退出的壳进程，可带一段 stderr 尾部；没有参数时模拟没有 stderr 的占位子进程。 */
+function crashedRoutes(stderrTail) {
+  const child = new EventEmitter();
+  child.exitCode = null;
+  if (stderrTail !== undefined) child.shellStderrTail = stderrTail;
+  setTimeout(() => { child.exitCode = 1; child.emit('exit', 1); }, 5);
+  const controller = { list: async () => [], open: async () => ({ url: 'http://127.0.0.1:4321/', expiresAt: 5000 }), diagnose: async () => [], watchWindow: () => { throw new Error('不该记窗口'); } };
+  const host = { mintInvite: async () => ({}), revoke: () => {} };
+  const credentials = { listRemoteComputers: () => [], revokeDevice: () => 1 };
+  return createRemoteRoutes({ controller, host, credentials, instanceId: 'A', now: () => 100, launch: () => child });
 }
 test('同源本机可查看来访电脑，结果不包含手机或凭据，能按设备撤销', async () => {
   const { routes, calls } = setup();
@@ -90,6 +101,31 @@ test('桌面壳进程起手就退出时回 shellOpened:false，让前端退回�
   const response = await invoke(routes, '/open-shell', { body: { id: 'A' } });
   assert.equal(response.status, 200);
   assert.equal(response.body.shellOpened, false);
+});
+
+test('壳没起来时按 stderr 归类给原因码，原始 stderr 不外发', async () => {
+  for (const [tail, reason] of [
+    ['thread panic: ACCESS_DENIED (os error 5) at C:\\Users\\me\\AppData', 'shell-permission'],
+    ['拒绝访问 dsh-mobile-shell.exe', 'shell-permission'],
+    ['WebView2 0x800700AA resource busy', 'shell-webview'],
+    ['some other crash', 'shell-generic'],
+  ]) {
+    const response = await invoke(crashedRoutes(tail), '/open-shell', { body: { id: 'A' } });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.shellOpened, false);
+    assert.equal(response.body.shellFailReason, reason);
+    assert.doesNotMatch(JSON.stringify(response.body), /ACCESS_DENIED|os error 5|WebView2|0x800700AA|拒绝访问|AppData/);
+  }
+});
+
+test('没有 stderr 的闪退子进程给通用原因码，既有占位 child 照旧判为起来', async () => {
+  const response = await invoke(crashedRoutes(), '/open-shell', { body: { id: 'A' } });
+  assert.equal(response.body.shellOpened, false);
+  assert.equal(response.body.shellFailReason, 'shell-generic');
+  const { routes, launches } = setup();
+  const ok = await invoke(routes, '/open-shell', { body: { id: 'A' } });
+  assert.equal(ok.body.shellOpened, true);
+  assert.equal(launches.length, 1);
 });
 
 test('GET不能触发续期，表单不能触发打开，错误不反射凭据', async () => {
