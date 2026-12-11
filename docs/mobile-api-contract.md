@@ -375,6 +375,17 @@ hex 还是 base64），先修到全绿再联调。
 - `/api/mobile/v1/session/stats`、`/stats/overview`、`/session/search`
 - `/api/mobile/v1/session/goal`、`/session/queue/update`、`/commands`
 - `/api/mobile/v1/session/stream`（流式响应）、`/events/stream`（设备事件流）
+
+**目录缓存与变更信号**
+
+- `/api/mobile/v1/commands` 的 `sessionId` 可以省略：不带时回这台设备最近一次问到的命令目录
+  副本（一条都没问过就是空表）。命令注册表变更后副本作废，下次再问就重新攒。
+- 带会话号时，如果这条会话当前不是活动 Agent（闲置对话），宿主命令注册表查不到它。插件会
+  先把它按需恢复成活动 Agent（与打开一条会话同一条路，`session/follow` 带 `activate`）再取
+  目录；同一个会话有冷却，不会反复唤醒。恢复不了就照旧回空表。
+- 设备事件流会推 `device/catalog-changed`：`{ kinds: ['commands' | 'models'], at }`，只说哪几类
+  目录变了、不带内容。客户端收到把对应缓存作废；正开着相关面板的再回源一次即可。这条信号
+  只来自电脑上的真实变更（装 / 卸插件、加模型渠道），没有轮询。
 - `/api/mobile/v1/question/respond`、`/approval/respond`
 
 **agent 预设**

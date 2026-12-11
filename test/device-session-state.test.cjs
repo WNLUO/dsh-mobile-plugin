@@ -1,3 +1,4 @@
+// 2026-12-11：首次出现不再算「变了」、重连补发只带最近一段（真机 5768 帧/2 秒的回归）。
 // 2026-12-09：新增「每行状态」直推通道的守卫（替代只能等清单的旧路径）。
 'use strict';
 
@@ -18,7 +19,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createSessionStatusSignal, statusOf } = require('../lib/shared/session-status-signal.js');
+const {
+  createSessionStatusSignal, statusOf, REPLAY_LIMIT, REPLAY_WINDOW_MS,
+} = require('../lib/shared/session-status-signal.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -28,7 +31,7 @@ const EVENTS = read('lib/mobile/events.js');
 
 const row = (sessionId, extra = {}) => ({ sessionId, running: false, completed: false, ...extra });
 
-test('首次同步把每条都广播一遍（手机连上就有答案）', () => {
+test('首次同步一帧都不打：首次出现不是「变化」，清单本来带着每行状态', () => {
   const signal = createSessionStatusSignal();
   const seen = [];
   signal.onChange((event) => seen.push(event));
@@ -36,11 +39,46 @@ test('首次同步把每条都广播一遍（手机连上就有答案）', () =>
     row('a', { running: true }),
     row('b', { completed: true, lastTurn: { turn: 1, endedAt: 5, status: 'completed' } }),
   ]);
-  assert.equal(count, 2);
-  assert.deepEqual(seen.map((event) => event.sessionId), ['a', 'b']);
-  assert.equal(seen[0].status.running, true);
-  assert.equal(seen[1].status.completed, true);
-  assert.equal(seen[1].status.lastTurn.turn, 1);
+  assert.equal(count, 0);
+  assert.deepEqual(seen, []);
+  // 答案仍然留着：重连补发按它取，不用等下一份清单。
+  assert.deepEqual(signal.snapshot().map((entry) => entry.sessionId), ['a', 'b']);
+  // 但「第一次见到」的行不进补发窗口：它们由清单负责，否则每十分钟都会撞上限额。
+  assert.deepEqual(signal.recent(), []);
+  signal.sync([row('a', { running: true }), row('b', { completed: true })]);
+  const recent = signal.recent();
+  assert.deepEqual(recent.map((entry) => entry.sessionId), ['b']);
+  assert.equal(recent[0].status.completed, true);
+});
+
+test('大清单首次同步不打帧（真机 5768 帧的现场：上万条也只是一次 sync）', () => {
+  const signal = createSessionStatusSignal();
+  let calls = 0;
+  signal.onChange(() => { calls += 1; });
+  const items = Array.from({ length: 5000 }, (_, i) => row(`s${i}`, { running: i % 7 === 0 }));
+  assert.equal(signal.sync(items), 0);
+  assert.equal(calls, 0, '首次出现就开始逐条推，重连一次就是几千帧');
+  signal.sync([row('s1', { running: true }), ...items.slice(1)]);
+  assert.equal(calls, 1, '真变了才推，而且只推那一条');
+});
+
+test('重连补发只带最近一段：窗口外的老状态不补，条数封顶，新的在前', () => {
+  const signal = createSessionStatusSignal();
+  const oldAt = Date.now() - REPLAY_WINDOW_MS - 60000;
+  const realNow = Date.now;
+  try {
+    Date.now = () => oldAt;
+    signal.sync([row('old', { running: true }), row('kept', { running: false })]);
+    Date.now = realNow;
+    signal.sync([row('old', { running: true }), row('kept', { running: true })]);
+  } finally {
+    Date.now = realNow;
+  }
+  const recent = signal.recent();
+  assert.deepEqual(recent.map((entry) => entry.sessionId), ['kept'], '窗口外的 old 不该补发');
+  const capped = signal.recent({ windowMs: REPLAY_WINDOW_MS, limit: 1 });
+  assert.equal(capped.length, 1);
+  assert.equal(REPLAY_LIMIT <= 500 && REPLAY_LIMIT > 0, true, '补发上限必须在个位数百以内');
 });
 
 test('内容没变一条都不推（每 500ms 构建一次清单，不能变成每拍一帧）', () => {
@@ -49,9 +87,11 @@ test('内容没变一条都不推（每 500ms 构建一次清单，不能变成�
   signal.onChange(() => { calls += 1; });
   const items = [row('a', { running: true }), row('b')];
   signal.sync(items);
-  assert.equal(calls, 2);
+  assert.equal(calls, 0, '首次出现不是变化');
   signal.sync(items.map((item) => ({ ...item })));
-  assert.equal(calls, 2);
+  assert.equal(calls, 0);
+  signal.sync([{ ...items[0], running: false }, items[1]]);
+  assert.equal(calls, 1, '真变了才推');
 });
 
 test('只推变了的那一行，别的行不跟着重发', () => {
@@ -85,7 +125,8 @@ test('订阅者抛错不拖垮推送方（调用方是 500ms 的镜像推送链�
   const seen = [];
   signal.onChange(() => { throw new Error('bad subscriber'); });
   signal.onChange((event) => seen.push(event.sessionId));
-  assert.equal(signal.sync([row('a')]), 1);
+  signal.sync([row('a')]);
+  assert.equal(signal.sync([row('a', { running: true })]), 1);
   assert.deepEqual(seen, ['a']);
 });
 
@@ -107,8 +148,8 @@ test('设备流：订阅状态总线、按 device/session-state 写帧、连上�
   );
   assert.match(
     EVENTS,
-    /for \(const entry of sharedStatusSignal\.snapshot\(\)\)[\s\S]{0,200}type: 'device\/session-state'/,
-    '这条流没有 Last-Event-ID，重连必须补发当前状态',
+    /sharedStatusSignal\.recent\(\{[\s\S]{0,80}windowMs: STATUS_REPLAY_WINDOW_MS, limit: STATUS_REPLAY_LIMIT,[\s\S]{0,160}type: 'device\/session-state'/,
+    '这条流没有 Last-Event-ID，重连必须补发，但只补最近一段并封顶',
   );
   assert.match(EVENTS, /unsubscribeStatus\(\);/, '收尾不退订会让断掉的连接继续被回调');
 });

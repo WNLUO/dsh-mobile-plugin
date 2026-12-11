@@ -1613,3 +1613,84 @@ export function apply(ctx) {
   **插件卸载后宿主不会自动清掉旧处理函数**：在 `dispose` 里 `unregister`，否则要重启宿主才干净。
 - 调用路径不变：扩展页发 `{ kind: 'action', action: 'doThing', params }`，App 按 slug 调
   `/extension/action`，宿主按「扩展 slug + 动作名」查表；没登记仍是 `extension-action-unknown`。
+
+## 14. 两种发布形态：塞进插件包，或直接分发给 App
+
+前面第 8 节讲的是**把扩展塞进一个 DSH 插件包**发布 —— 用户装插件到电脑上，手机从那台电脑
+把扩展拉下来。这是老路，仍然可用。除此之外现在还有一条新路：**扩展作为独立产物直接分发到
+手机，不需要任何 DSH 插件、也不需要一台连着的电脑**。两条路的扩展源码（第 2 节那套
+`manifest.json` + `index.html` + 资源）完全一样，区别只在「怎么送进手机」和「数据从哪来」。
+
+### 14.1 新路：纯 APP 扩展产物
+
+新路里没有 `package.json`、没有 `cordis.patch.yml`、没有 `index.js`、没有宿主路由。你交出来的
+就是一个扩展目录（第 2 节那套），用本仓根目录的发布工具打成三件套：
+
+```
+node tools/extension-publish.mjs --ext <扩展目录> --out <产物目录> \
+  --channel stable --build 1 --base-url https://你的托管/ext/
+node tools/extension-publish.mjs --src <含多个扩展子目录的根> --out <产物目录> --check
+```
+
+产物是：
+
+- `<slug>-<version>.zip`：自包含整包，解压后根就是 `manifest.json` / `index.html` / 资源，
+  zip 内路径即落盘路径；
+- `<slug>-<version>.files.json`：逐文件清单（`path` / `size` / `sha256`），形状与 App 现有安装
+  器认的那份一致（见第 8 节末尾那条机械判据）；
+- `extensions-catalog.json`：目录清单，一条扩展一格，带 `slug` / `versionName` / `apiVersion` /
+  能力 / 展示元数据，以及 `archive`（整包地址 + size + sha256）与 `files`（逐文件清单地址）。
+  它同时保留 `manifestUrl` / `assetBaseUrl` / `fileCount` 三个旧字段，好让 App 现有安装路径
+  不改也能装。
+
+`slug` 取 `manifest.json` 的 `id`（没有就取目录名），收窄到字母数字点横线下划线、最长 64。
+版本取 `versionName` 或 `version`。整包 ≤ 20 MB、文件数 ≤ 400、单文件 ≤ 8 MB，入口页固定
+根目录 `index.html` —— 与第 8 节那套机械判据一字不差。`--check` 会核对产物与源码是否一致，
+发布前务必跑一遍。
+
+产物只发两处：**GitHub 固定预发布 tag `ext`（主源）**，以及从它自动同步的**镜像节点（加速）**。
+APP 插件**不进 APP 分发系统** —— 那套要注册应用、托管散文件，不便为扩展引入。`tools/extension-release.mjs`
+是发布编排（默认演练；加 `--apply` 且本机 `gh` 已登录才真发到 GitHub `ext`，镜像随后自动同步）。
+安装主路径是整包 zip + 本地解压；同一扩展在多份清单里 `slug` / `buildNumber` / `sha256` 必须一致，
+否则按来源不可信处理。
+
+### 14.2 新路的数据从哪来：`account.read`
+
+老路的整页扩展靠 `host.data`（第 5.5 节）从电脑上的插件取数。新路没有电脑侧插件，所以需要
+取数的扩展要换一种数据源。App 为此加了同意档能力 **`account.read`**：读**当前配对电脑上 DSH
+登录的 DeepSeek 账号余额**，只回余额与两条官方链接，不回资料、账号 ID 或任何凭据。
+
+页面侧入口（能力已授予时才存在，先判存在再画按钮）：
+
+```js
+if (!window.__dshExtension?.account) { /* 没这项能力，按钮别画 */ }
+const r = await window.__dshExtension.account.balance({
+  locale: navigator.language,
+  timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
+});
+// r: { ok, status, balance: { wallets, bonusWallets } | { status: 'failed' }, links: { usageUrl, topUpUrl } }
+```
+
+`account.read` 与 `host.data` 一样是同意档：第一次真正调用时 App 问用户一次，同意后按扩展记住、
+可在设置里撤销；撤销后 `account` 方法不再注入。电脑没连、未登录、账号服务不可用都会回带
+`code` 的失败响应，按第 5.5 节那套「先判形状再画人话」处理，别转圈。
+
+余额扩展（`ext-plugins/dsh-balance-plugin/`）是走这条路的样板：它的页面取数做了双通道 ——
+优先 `window.__dshExtension.account.balance(...)`，缺失时回退 `window.__dshHostFetch(...)`，
+所以旧插件形态下也能用，切到新产物后同一份页面直接走新通道。要照着做就抄它。
+
+### 14.3 现在的状态（动手前先看清）
+
+写扩展的人只需要知道：两条路都能用，扩展源码不用为分发形态改结构。但**新路目前还在落地中**：
+
+- 发布工具与发布编排脚本、账号能力 `account.read`、App 侧多源取数与安装都已实现；扩展市场
+  已拆成入口页 + APP / 设备两个列表页；
+- **还没发布上线**：GitHub `ext` tag 未发，所以本仓里还没有真正产出的 `extensions-catalog.json`
+  下发到用户。等发布后用户就能在扩展市场「装在 APP」那一档看到并直接装余额扩展；
+- 清单里保留的 `manifestUrl` / `assetBaseUrl` / `fileCount` 三个逐文件字段只是兜底 —— 安装主路径
+  走整包 zip，逐文件那条需要分发系统托管散文件，APP 插件不走它。
+
+所以：现在照第 8 节把扩展塞进插件包发布，用户能立刻用上；照本节做纯产物，产物能打出来、
+校验能过，但要等 App 多源安装上线后用户才能在市场里直接装。维护仓库的人看
+`docs/extension-distribution.md`（多源分发设计稿）与 `docs/extension-balance-cutover.md`
+（余额扩展切换清单）了解落地进度。

@@ -401,6 +401,44 @@ test('注册服务经 reflect.provide 挂上；没有 reflect 的上下文静默
   assert.doesNotThrow(() => installHostActionBridge({}), '精简宿主没有 reflect 时不该装不上插件');
 });
 
+test('换代不重复 provide：旧代服务还在就沿用，服务内部立刻读新 ctx（插件更新不再要求重启）', () => {
+  const profilesRoot = makeActionProfile();
+  const store = new Map();
+  const makeHotCtx = (root) => ({
+    get: (name) => (name === 'dshMobilePluginRuntime' ? { status: () => ({ profileNodeModules: root }) } : null),
+    logger: { warn: () => {} },
+    reflect: {
+      provide: (name, value) => {
+        // 与 cordis 同口径：同名服务还挂在旧 fiber 上时再 provide 会抛。
+        if (store.has(name)) throw new Error(`service "${name}" has been registered at <dsh-mobile-plugin>`);
+        store.set(name, value);
+      },
+    },
+  });
+  const shared = globalThis.__dshMobileHostActionsShared;
+  const saved = shared ? { ...shared } : null;
+  if (shared) { shared.provided = false; shared.ctx = null; }
+  try {
+    const first = makeHotCtx(null);
+    assert.doesNotThrow(() => installHostActionBridge(first));
+    const service = store.get('dshMobileHostActions');
+    assert.equal(typeof service.register, 'function');
+
+    // 换代：同一个进程里再装一次，provide 会抛「已经注册过」；这一代不许因此装载失败。
+    const second = makeHotCtx(profilesRoot);
+    assert.doesNotThrow(() => installHostActionBridge(second), '插件更新换代被重复注册挡回去，就只能靠重启 DSH');
+    assert.equal(store.get('dshMobileHostActions'), service, '服务对象不换，换代只换它里面读的 ctx');
+
+    // 声明白名单来自「当前这一代」的 ctx：走旧服务也要按新 ctx 查，否则换代后动作登记不上。
+    assert.equal(service.register('ext-host.alpha', 'doThing', async () => ({ ok: 1 })), true);
+    assert.deepEqual(actionsFor('ext-host.alpha'), ['doThing']);
+  } finally {
+    if (shared && saved) Object.assign(shared, saved);
+    resetHostActions();
+    fs.rmSync(profilesRoot, { recursive: true, force: true });
+  }
+});
+
 test('动作路由：登记过的动作回 200 + result，没登记的仍是 403', async () => {
   const profilesRoot = makeActionProfile();
   try {

@@ -388,7 +388,10 @@ test('sessions.js 只剩会话列表，每个子模块各守一个领域', () =>
     'recent-failures.js': ['mergeFailedTurn', 'pendingFailedTurns'],
     'session-models.js': ['buildModelsSnapshot', 'handleModels', 'handleSelectModel', 'safeModelsValue'],
     'session-search.js': ['sanitizeSearchQuery', 'handleSessionSearch'],
-    'session-send.js': ['promptOnce', 'handleSend', 'handleCommands', 'handleFork', 'handleSessionAttachment'],
+    'session-send.js': ['promptOnce', 'handleSend', 'handleFork', 'handleSessionAttachment'],
+    // 2026-12-11：命令目录连同「空闲会话按需恢复再问一次」单列成一个模块（session-send 只转出），
+    // 那条按需恢复的逻辑放回 session-send 会把 280 行的上限顶爆。
+    'command-catalog.js': ['handleCommands', 'listEffectiveCommands'],
     'session-snapshot.js': ['eventSeqOf', 'buildMessagesSnapshot', 'handleMessages'],
     'session-head.js': ['sessionMessageHead', 'handleSessionHead'],
     'session-stats.js': ['buildStatsSnapshot', 'statsProjections'],
@@ -401,6 +404,7 @@ test('sessions.js 只剩会话列表，每个子模块各守一个领域', () =>
     'attachments.js': 130, 'completion.js': 130, 'session-last-turn.js': 100, 'session-models.js': 220,
     'recent-failures.js': 60,
     'session-search.js': 70, 'session-send.js': 280, 'session-snapshot.js': 160,
+    'command-catalog.js': 150,
     'session-head.js': 70,
     'session-stats.js': 60,
     'session-mirror.js': 150, 'session-goal.js': 60, 'session-presets.js': 60,

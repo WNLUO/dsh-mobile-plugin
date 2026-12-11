@@ -29,7 +29,7 @@
 | HiveMQ | `broker.hivemq.com:8884` | MQTT HiveMQ |
 | Mosquitto | `test.mosquitto.org:8081` | MQTT Mosquitto |
 
-这样国内用户和海外用户拿到的都是同一份池子：手机逐条实测，谁快走谁；某一家挂了或变慢，另外两家还在，不用重新配对。分组表在 `lib/mqtt/provision.cjs` 的 `BROKER_GROUPS`，候选顺序在同一文件的 `BROKERS`；要加自建 broker，往 `BROKERS` 加一条、它会单独成组。地址必须是 `wss://` 开头的 MQTT over WSS 端点。第一版没有做面板配置项。
+这样国内用户和海外用户拿到的都是同一份池子：手机逐条实测，谁快走谁；某一家挂了或变慢，另外两家还在，不用重新配对。分组表在 `lib/mqtt/provision.cjs` 的 `BROKER_GROUPS`，候选顺序在同一文件的 `BROKERS`；要加公共 broker，往 `BROKERS` 加一条即可——若它是已知平台就进对应组，否则统一进「其它」组当候选，不会单独多占一条常驻连接。地址必须是 `wss://` 开头的 MQTT over WSS 端点。第一版没有做面板配置项。
 
 热重载时装配层会先停掉上一代的所有会话再起新的 —— 旧会话不 stop 会继续占着 broker 订阅，同样会造成一条请求被转两遍。
 

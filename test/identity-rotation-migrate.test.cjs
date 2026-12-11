@@ -137,7 +137,8 @@ test('迁移后的SSE清理回调删除新scope，不留下空登记', () => {
 });
 test('装配迁移当前三类登记，旧外壳mux无迁移方法时清掉更早scope', () => {
   const source = fs.readFileSync(path.join(__dirname, '../lib/impl.js'), 'utf8');
-  const match = source.match(/migrateConnections: (\(fromId, toId\) => \{[^\n]+\}) \}\)/);
+  // 非贪婪匹配到 migrateConnections 闭包的第一个结束括号；impl.js 在这行后面还挂了 onIdentityChanged。
+  const match = source.match(/migrateConnections: (\(fromId, toId\) => \{[^\n]+? \})/);
   assert.ok(match, '装配必须注入连接迁移钩子');
   const scopes = new Set(['first', 'second', 'current']);
   const calls = [];
@@ -149,6 +150,12 @@ test('装配迁移当前三类登记，旧外壳mux无迁移方法时清掉更�
   migration('current', 'next');
   assert.equal(scopes.size, 0);
   assert.deepEqual(calls, [['sse', 'current', 'next'], ['preview', 'current', 'next']]);
+});
+test('装配在换号回调里叫 MQTT rebind（换 topic 订阅），失败不影响换号', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../lib/impl.js'), 'utf8');
+  assert.ok(source.includes('onIdentityChanged: () => { try { mqttFacade?.rebind?.() } catch {} }'),
+    '换号后必须重连 MQTT 让订阅 topic 按新号重算');
+  assert.ok(/mqttFacade = mqtt/.test(source), 'MQTT facade 必须在装配后交给换号回调');
 });
 test('变异：删除换号连接迁移钩子会被真实登记行为拒绝', async () => {
   const file = path.join(__dirname, '../lib/relay/identity-rotate.cjs');
