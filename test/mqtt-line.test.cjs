@@ -145,7 +145,11 @@ test('broker 表有序、可替换，坏地址被规整掉', () => {
     'wss://broker-cn.emqx.io:8084/mqtt',
     'wss://broker.emqx.io:8084/mqtt',
     'wss://broker.hivemq.com:8884/mqtt',
+    'wss://test.mosquitto.org:8081/mqtt',
+    'wss://mqtt.eclipseprojects.io:443/mqtt',
     'wss://broker.connectmq.com:8084/mqtt',
+    'wss://broker.mqttx.io:8084/mqtt',
+    'wss://broker.codenow.cn:8084/mqtt',
   ]);
   assert.equal(normalizeBrokerUrl(' wss://a.example:8084/mqtt '), 'wss://a.example:8084/mqtt');
   assert.equal(normalizeBrokerUrl('https://a.example/mqtt'), '');
@@ -410,11 +414,12 @@ function mountHarness() {
   return { mountMqtt, sockets, timers, updates, getState: () => state, mountOptions };
 }
 
-test('装配按平台各起一条会话：三家在线，互不重复', async () => {
+test('装配按平台各起一条会话：三家在线，互不重复；清单再长常驻也只 3 条', async () => {
   const h = mountHarness();
   const facade = h.mountMqtt(h.mountOptions());
-  assert.equal(h.sockets.sockets.length, 3, '三个平台各一条；同一平台内（EMQX）只连一个节点');
-  assert.deepEqual(h.sockets.sockets.map(s => s.url), ['wss://broker-cn.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://broker.connectmq.com:8084/mqtt']);
+  // 内置表 8 条，但只有 3 组 → 恒 3 条常驻连接，不随清单膨胀。
+  assert.equal(h.sockets.sockets.length, 3, '三个平台组各一条；组内多条只是候选');
+  assert.deepEqual(h.sockets.sockets.map(s => s.url), ['wss://broker-cn.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt']);
 
   for (const socket of h.sockets.sockets) { socket.open(); socket.ready(); }
   await tick();
@@ -423,20 +428,20 @@ test('装配按平台各起一条会话：三家在线，互不重复', async ()
   assert.deepEqual(last.mqttLines.map(line => line.url), [
     'wss://broker-cn.emqx.io:8084/mqtt',
     'wss://broker.hivemq.com:8884/mqtt',
-    'wss://broker.connectmq.com:8084/mqtt',
+    'wss://test.mosquitto.org:8081/mqtt',
   ]);
   assert.equal(last.mqttConnected, true);
   assert.equal(last.mqttUrl, 'wss://broker-cn.emqx.io:8084/mqtt');
   assert.equal(facade.status().connections.length, 3);
   assert.equal(facade.status().brokerUrl, 'wss://broker-cn.emqx.io:8084/mqtt');
 
-  // 断一家只摘它自己那条，其它平台不受影响。
+  // 断一家只摘它自己那条，其它组不受影响。
   h.sockets.sockets[1].drop();
   await tick();
   const one = h.updates[h.updates.length - 1];
   assert.deepEqual(one.mqttLines.map(line => line.url), [
     'wss://broker-cn.emqx.io:8084/mqtt',
-    'wss://broker.connectmq.com:8084/mqtt',
+    'wss://test.mosquitto.org:8081/mqtt',
   ]);
   assert.equal(one.mqttConnected, true);
 });
@@ -482,7 +487,6 @@ test('远端清单：装配后拉到新表就停旧起新，按新 broker 重连
 });
 
 test('远端清单：内容没变/拉失败都不重建连接', async () => {
-  // 内容没变：远端给的就是内置表，不该多开 socket。
   const h1 = mountHarness();
   const builtin = JSON.stringify({ schema: 1, brokers: require('../lib/mqtt/provision.cjs').BROKERS });
   h1.mountMqtt(h1.mountOptions({
