@@ -14,7 +14,8 @@
  * `lib/shell/*`），它们在进程启动时被 Node 缓存。`--only` 只拷指定文件、不落安装声明，
  * 重启会退回声明里那一份。端口默认扫本机监听端口，挑答得出 `/api/relay/status` 的宿主。
  *
- * 用法：`--dry-run` 只看会做什么、`--only <文件…>` 只推几个文件、`--port <端口>` 指定宿主。
+ * 用法：`--dry-run` 只看会做什么、`--only <文件…>` 只推几个文件、`--port <端口>` 指定宿主、
+ * `--allow-stale-native` 明确承认本机助手产物是旧的（默认会拦住）。
  */
 
 import fs from 'node:fs'
@@ -23,6 +24,7 @@ import os from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { describeDrift, verifyReload } from './lib/reload-verdict.mjs'
+import { checkTailcatDrift } from './lib/native-drift.mjs'
 import { shellFiles } from '../lib/shell/loaded-files.js'
 
 const PLUGIN_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -45,6 +47,7 @@ const onlyFiles = () => args.reduce((out, item, index) => {
   return out
 }, [])
 const DRY_RUN = hasFlag('dry-run')
+const ALLOW_STALE_NATIVE = hasFlag('allow-stale-native')
 const PARTIAL = onlyFiles().length > 0
 
 const say = message => process.stdout.write(`${message}\n`)
@@ -531,6 +534,16 @@ async function main() {
     diskVersion: packageVersion(installedDir()),
     installVersion: installSpecVersion(),
   })) say(line)
+
+  // 助手源码改过却没重编，是最容易「重载成功但功能没变」的一类。默认路、--only 都查：
+  // --only 虽然只推几个文件，助手仍会被那条链路调用，旧二进制照样骗人。
+  const drift = checkTailcatDrift({
+    workspace: path.dirname(PLUGIN_ROOT),
+    platform: `${process.platform}-${process.arch}`,
+    allowStale: ALLOW_STALE_NATIVE,
+  })
+  for (const line of drift.lines) warn(line)
+  if (drift.fatal) fail('助手源码与本机产物不一致，这次不重载。')
 
   // 前端改了而产物没重建，是「热重载成功、界面没变」最常见的来源。默认路自己管这一步，
   // 不再靠调用方记得。`--only` 不动面板，所以也不重建。

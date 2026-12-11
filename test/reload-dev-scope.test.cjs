@@ -186,16 +186,18 @@ test('--only 只收包白名单里的路径：构建源码 / 测试 / 包外的�
     }
   };
 
+  // 助手漂移是另一道闸：这些用例只验包白名单，统一显式放行旧助手，别让无关检查盖住原因。
+  const NATIVE_OK = '--allow-stale-native';
   try {
-    const outside = runScript(['--only', 'React/src/demo/host.ts', '--dry-run']);
+    const outside = runScript(['--only', 'React/src/demo/host.ts', '--dry-run', NATIVE_OK]);
     assert.notEqual(outside.code, 0, 'React/ 里的文件不在包白名单里，必须拒掉');
     assert.match(outside.out, /白名单/, '拒掉时要说明原因（不在包白名单里）');
 
-    const missing = runScript(['--only', 'lib/pack-excludes-me.js', '--dry-run']);
+    const missing = runScript(['--only', 'lib/pack-excludes-me.js', '--dry-run', NATIVE_OK]);
     assert.notEqual(missing.code, 0, '仓库里没有的路径必须拒掉');
     assert.match(missing.out, /仓库里没有这个文件/);
 
-    const inside = runScript(['--only', 'lib/impl.js', '--dry-run']);
+    const inside = runScript(['--only', 'lib/impl.js', '--dry-run', NATIVE_OK]);
     assert.equal(inside.code, 0, '包里有的文件要能走这条快路');
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
