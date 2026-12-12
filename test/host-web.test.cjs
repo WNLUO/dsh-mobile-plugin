@@ -160,9 +160,24 @@ test('entry-url 兜底取不到的各种形状都回 null，不抛', async () =>
   assert.deepEqual(res.body, { ok: true, available: false, reason: 'no-launch-token' })
 })
 
-test('emit 抛异常时回 null，不把能力探测变成 500', async () => {
+test('emit 没填入口就抛异常时回 null，不把能力探测变成 500', async () => {
   const ctx = newHostCtx({ port: 3080, emit: () => { throw new Error('listener exploded') } })
   assert.equal(launchTokenOf(ctx), null)
   const res = await call(ctx)
   assert.deepEqual(res.body, { ok: true, available: false, reason: 'no-launch-token' })
+})
+
+test('cordis 4.2 的 emit 填好入口后才抛 AggregateError，令牌照样拿到', async () => {
+  const ctx = newHostCtx({
+    port: 3080,
+    emit: (_thisArg, _name, _baseUrl, collected) => {
+      collected.push({ url: 'http://127.0.0.1:3080/?token=despite-error' })
+      throw new AggregateError([new Error('other listener exploded')], 'one or more listeners failed')
+    },
+  })
+  assert.equal(launchTokenOf(ctx), 'despite-error')
+  const res = await call(ctx)
+  assert.deepEqual(res.body, {
+    ok: true, available: true, port: 3080, token: 'despite-error', pluginPages: true,
+  })
 })
