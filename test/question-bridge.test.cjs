@@ -212,6 +212,30 @@ test('手机答了：钩子拿到同一批回答，卡当场收掉，agent 才�
   assert.equal(resolved.questionRpcId, card.rpcId, 'App 按 questionRpcId 清面板');
 });
 
+test('回执丢了以后同一道题同一份答案重发：认成已接收，不再回 409', async () => {
+  // 手机那头发完请求超时了，但答案已经交回宿主；卡已经收掉，用户再点只会从通知/侧栏回来。
+  // 这时候同一 rpcId 第二次提交必须回 accepted，否则用户看着就像第一次白点了。
+  const { ctx, frames, watch } = setup();
+  watch('s-1');
+  void runHook(ctx, ask(), HOLD);
+  await flush();
+  const card = frames.find((frame) => frame.type === 'question/requested');
+  const answer = { answers: [{ id: 'q1', selected: ['9000'] }] };
+  const first = jsonResponse();
+  await questions.handleQuestionRespond(ctx, jsonRequest({ rpcId: card.rpcId, sessionId: 's-1', answer }), first);
+  assert.equal(first.body.accepted, true);
+  const replay = jsonResponse();
+  await questions.handleQuestionRespond(ctx, jsonRequest({ rpcId: card.rpcId, sessionId: 's-1', answer }), replay);
+  assert.equal(replay.status, 200, '同一份答案重发不能回 409');
+  assert.equal(replay.body.accepted, true);
+  const changed = jsonResponse();
+  await questions.handleQuestionRespond(ctx, jsonRequest({
+    rpcId: card.rpcId, sessionId: 's-1', answer: { answers: [{ id: 'q1', selected: ['8787'] }] },
+  }), changed);
+  assert.equal(changed.status, 409, '换了答案仍按「已不在等待」处理，不能悄悄替宿主改答案');
+  watch();
+});
+
 test('回答批次必须每题恰好一条（缺一题就 400，别把半个回答交给模型）', async () => {
   const { ctx, frames, watch } = setup();
   watch('s-1');
