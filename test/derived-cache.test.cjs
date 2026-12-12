@@ -1,3 +1,4 @@
+// 2026-12-13：补一条「原始正文先折、内联正文后折」不许共用缓存的守卫。
 'use strict';
 
 /**
@@ -19,7 +20,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createDerivedCache } = require('../lib/shared/derived-cache.js');
-const { deriveMessages } = require('../lib/mobile/history-derive.js');
+const { deriveMessages, INLINED_PROJECTION } = require('../lib/mobile/history-derive.js');
 const { rememberToolResults, clearToolResults } = require('../lib/mobile/tool-result-cache.js');
 const ledger = require('../lib/mobile/stats-ledger.cjs');
 
@@ -41,6 +42,18 @@ function assistantCallEvent(callId, seq) {
       turn: 1,
       step: 1,
       message: { role: 'assistant', content: [{ type: 'tool-call', id: callId, name: 'image', arguments: '{}' }] },
+    },
+  };
+}
+
+function assistantTextEvent(text, seq) {
+  return {
+    type: 'assistant/message',
+    seq,
+    time: 1700000000000 + Number(seq || 0),
+    data: {
+      turn: 1,
+      message: { id: `a-${seq}`, role: 'assistant', content: [{ type: 'text', text }] },
     },
   };
 }
@@ -75,6 +88,21 @@ test('缓存：每个桶有版本上限，桶数也有上限，超出按最久�
   cache.set('s3', 'a', 5);
   assert.equal(cache.get('s1', 'b'), undefined, '桶数超上限时挤掉最久没用的那个桶');
   assert.equal(cache.get('s3', 'a'), 5);
+});
+
+test('deriveMessages：水位折过的原始正文不许顶掉下发正文里的图片编号', () => {
+  const sessionId = `projection-${Date.now()}`;
+  const raw = '看这张：![鸿蒙](</tmp/now-hm.jpeg>)';
+  const inlined = '看这张：![鸿蒙](dsh-local-image:8fd830e23eb71fa4?w=1084&h=2412)';
+  const events = (text) => [
+    { type: 'turn/start', seq: 1, data: { turn: 1 } },
+    assistantTextEvent(text, 2),
+  ];
+  const head = deriveMessages(events(raw), sessionId);
+  const body = deriveMessages(events(inlined), sessionId, null, INLINED_PROJECTION);
+  assert.equal(head.find((m) => m.role === 'assistant').text, raw, '水位那一路折的是原文');
+  assert.equal(body.find((m) => m.role === 'assistant').text, inlined, '下发正文必须拿到改写后的编号');
+  assert.notEqual(body, head, '两条投影不许共用同一份缓存结果');
 });
 
 test('deriveMessages：同一段事件折出来的就是同一份（数组按引用复用）', () => {
