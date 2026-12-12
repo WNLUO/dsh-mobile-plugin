@@ -1,3 +1,4 @@
+// 2026-12-13：钉住开发机热重载脚本依赖的三条本机路由声明 auth:anonymous，免得宿主登录网关又把脚本挡回去。
 // 2026-12-07：钉住每次装载都补登记冷静期排除项——市场/手工装的版本也要把本体和平台包写进白名单。
 // 2026-11-30：桌面 config 收 ipVersionPolicy，三档枚举拒非法值，status 回显已存值。
 // 2026-11-27：二维码回归一次性门票——隧道段只在唯一通路进码、点对点只带身份，并守住最坏载荷仍能出码。
@@ -48,6 +49,18 @@ const NO_LOCAL_ONLY = new Map([
   ['/api/relay/internal/rotate-pairing', '旁路子进程配对成功后换码换票据的唯一通道：状态文件只有主进程能写，身份靠 sidecarToken'],
   ['/api/relay/internal/pairing', '旁车子进程解手机配对请求前，向主进程现取当前配对码 / 票据 / 实例号的内部通道；身份靠 sidecarToken，没有本机 socket'],
 ]);
+
+/**
+ * 开发机热重载脚本（`scripts/reload-dev.mjs`）靠裸 HTTP 访问的本机路由：探端口、读重载状态、
+ * 触发重载。它们仍然过 localOnly，本机守卫没变；这里只是钉住它们对宿主层声明匿名 ——
+ * 新版宿主把未声明 auth 的路由按 required 处理，脚本没有桌面会话会被网关层 401 拦掉，
+ * 表现成「热重载永远报旧外壳、逼人重启」（与反馈 #39 同一类）。
+ */
+const RELOAD_DEV_LOCAL_ROUTES = [
+  '/api/relay/status',
+  '/api/relay/update/status',
+  '/api/relay/reload-implementation',
+];
 
 /** 不随网页管理窗口关闭的控制面通道：必须逐条说明用途。 */
 const NO_WEB_ACCESS = new Map([
@@ -179,6 +192,17 @@ test('不挂 localOnly 的内部路由对宿主层声明匿名，身份仍靠 si
     const slice = byPath.get(route);
     assert.ok(slice, `${route} 找不到`);
     assert.match(slice, /auth:\s*'anonymous'/, `${route} 必须对宿主层声明 auth: 'anonymous'`);
+  }
+});
+
+test('热重载脚本的本机路由对宿主层声明匿名，本机守卫仍是 localOnly', () => {
+  const source = fs.readFileSync(CONTROL_PLANE, 'utf8');
+  const byPath = new Map(registrations(source).map((r) => [r.path, r.handler]));
+  for (const route of RELOAD_DEV_LOCAL_ROUTES) {
+    const slice = byPath.get(route);
+    assert.ok(slice, `${route} 找不到`);
+    assert.match(slice, /localOnly\(/, `${route} 必须保留 localOnly 本机守卫`);
+    assert.match(slice, /auth:\s*'anonymous'/, `${route} 必须对宿主层声明 auth: 'anonymous'，否则热重载脚本被登录网关拦掉`);
   }
 });
 
