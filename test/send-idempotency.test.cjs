@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { promptOnce, sendIdempotencyStateOf } = require('../lib/mobile/sessions.js');
-const { wasHostAccepted, DELIVERY_RECEIPT_TTL_MS } = require('../lib/mobile/session-cache.js');
+const { wasHostAccepted, DELIVERY_RECEIPT_TTL_MS } = require('../lib/mobile/delivery-receipts.js');
 
 const ctxWith = (prompt) => {
   const ctx = { apiProxy: { sessions: { prompt } } };
