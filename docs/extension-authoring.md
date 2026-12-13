@@ -1645,9 +1645,8 @@ const r = await window.__dshExtension.account.balance({
 `account.read` 与 `host.data` 一样装完就有。电脑没连、未登录、账号服务不可用都会回带
 `code` 的失败响应，按第 5.5 节那套「先判形状再画人话」处理，别转圈。
 
-余额扩展（`ext-plugins/dsh-balance-plugin/`）是走这条路的样板：它的页面取数做了双通道 ——
-优先 `window.__dshExtension.account.balance(...)`，缺失时回退 `window.__dshHostFetch(...)`，
-所以旧插件形态下也能用，切到新产物后同一份页面直接走新通道。要照着做就抄它。
+余额扩展（`ext-plugins/dsh-balance-plugin/`）是走这条路的样板：它的页面只走
+`window.__dshExtension.account.balance(...)` 这一条账号通道，没有宿主数据回退。要照着做就抄它。
 
 ### 14.3 现在的状态（动手前先看清）
 

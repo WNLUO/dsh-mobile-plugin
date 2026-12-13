@@ -1,8 +1,8 @@
 # 余额扩展：从 npm 插件切到新分发产物（切换清单）
 
-> 配套 `docs/extension-distribution.md`。目标是把这个余额扩展从当前的「npm DSH 插件 + 宿主数据接口」
-> 形态，迁到「独立扩展产物 + App 账号能力」。**App 侧改动暂缓**；本文把切换所需的步骤、App 需要补的
-> 能力、以及现在就能先做的部分写清楚，等 App 那步拍板即可一步到位。
+> 配套 `docs/extension-distribution.md`。这份清单记录了把这个余额扩展从「npm DSH 插件 +
+> 宿主数据接口」迁到「独立扩展产物 + App 账号能力」的切换。切换已完成：App 的 `account.read`
+> 能力已上线、扩展页只走账号通道、npm 骨架已移除，扩展按 GitHub `ext` release 分发。
 
 ## 1. 现在这个插件承担了两件事
 
@@ -22,7 +22,7 @@
   （主源），镜像节点自动同步作加速。**不进 APP 分发系统、不注册应用、不托管散文件。**
 - `manifest.json` 删除 `hostData`（不再走宿主数据通道）；`window` / `entry` / 展示字段不变。
 
-## 3. App 需要补的能力（App 侧，暂缓）
+## 3. App 的账号能力（已上线）
 
 扩展页要把余额画出来，必须有 App 这一项兜住。两种实现方式，建议第一种：
 
@@ -41,20 +41,16 @@
 
 > 二选一由 App 侧拍板；扩展页对两套都可适配（见第 4 节写法）。
 
-## 4. 扩展页改动（已先做了一半，不破坏现状）
+## 4. 扩展页改动（已切完）
 
-`extensions/balance/index.html` 的取数已改成**双通道**：
-
-1. 优先 `window.__dshExtension.account.balance(...)`（新模型目标通道；App 未上线时它不存在）；
-2. 回退 `window.__dshHostFetch('dsh-balance', …)`（当前插件的宿主数据通道）。
-
-所以现在装上旧插件时照常能取数；将来 App 上了 `account` 能力，同一份页面直接走新通道，不用再改。
-若最终 App 选了方式 B（走 action），只需把 `fetchData()` 里第一分支换成发一条 `action` 并等回执。
+`extensions/balance/index.html` 的取数已只走**账号通道**这一条：
+`window.__dshExtension.account.balance(...)`。旧的 `window.__dshHostFetch` 回退已删除，
+App 的 `account.read` 能力已上线，页面不再为旧插件形态保留第二通道。
 
 ## 5. 切换顺序（可回滚）
 
-1. ~~App 侧把账号能力做出来（方式 A）~~ —— 已实现：`account.read` 同意档能力在 App 里已落地。
-2. 扩展页确认走新通道（第 4 节双通道已就位，优先 `account.balance`）。
+1. ~~App 侧把账号能力做出来（方式 A）~~ —— 已实现：`account.read` 随安装给到，页面打开即有。
+2. 扩展页只走账号通道（见第 4 节，`account.balance`）。
 3. 用 `tools/extension-publish.mjs` 产新产物；`--check` 通过后用 `tools/extension-release.mjs --apply`
    发到 GitHub `ext` release，镜像节点自动同步。
 4. 确认手机从扩展市场（APP 那一档）装到新版并能读余额后，**再**移除 npm 插件骨架
@@ -64,7 +60,7 @@
 
 ## 6. 现在就能做、不依赖 App 的
 
-- 扩展页双通道（**已完成**）。
+- 扩展页账号通道（**已完成**）。
 - 发布配置与命令：对扩展目录跑
   `node tools/extension-publish.mjs --ext <扩展目录> --out <产物目录> --channel stable --build <n> --base-url <前缀>`，
   再用 `--check` 自检。
