@@ -1,0 +1,52 @@
+{
+  "name": "dsh-caileme",
+  "repo": "https://github.com/Azhu9701/dsh-caileme",
+  "owner": "Azhu9701",
+  "title": {
+    "zh-Hans": "采了么",
+    "zh-Hant": "採了麼",
+    "en": "CaiLeMe",
+    "ja": "CaiLeMe",
+    "ko": "CaiLeMe",
+    "de": "CaiLeMe",
+    "es": "CaiLeMe",
+    "fr": "CaiLeMe",
+    "pt": "CaiLeMe",
+    "ru": "CaiLeMe",
+    "tr": "CaiLeMe"
+  },
+  "description": {
+    "zh-Hans": "通过配对电脑查找公开的 AI 福利，在手机上按周期筛选免费额度，查看官方规则并前往官网自行领券。",
+    "zh-Hant": "透過已配對的電腦查找公開的 AI 優惠，在手機上按週期篩選免費額度，查看官方規則並前往官網自行領券。",
+    "en": "Find public AI offers through your paired computer. On your phone, filter free allowances by period, check the terms and follow the provider’s link to claim a coupon.",
+    "ja": "ペアリングしたパソコンで公開中の AI 特典を検索します。スマートフォンで無料利用枠を期間別に絞り込み、条件を確認して公式サイトでクーポンを受け取れます。",
+    "ko": "연결된 컴퓨터로 공개된 AI 혜택을 찾습니다. 휴대폰에서 무료 이용 한도를 주기별로 필터링하고 조건을 확인한 뒤 공식 사이트에서 직접 쿠폰을 받으세요.",
+    "de": "Finde über deinen gekoppelten Computer öffentliche KI-Angebote. Filtere auf dem Smartphone kostenlose Kontingente nach Zeitraum, prüfe die Bedingungen und hol dir Gutscheine direkt beim Anbieter.",
+    "es": "Busca ofertas públicas de IA a través del ordenador vinculado. En el móvil, filtra las cuotas gratuitas por periodo, consulta las condiciones y solicita cupones en la web oficial del proveedor.",
+    "fr": "Trouvez les offres publiques d’IA via l’ordinateur associé. Sur votre téléphone, filtrez les quotas gratuits par période, consultez les conditions et obtenez des bons de réduction sur le site officiel du fournisseur.",
+    "pt": "Encontre ofertas públicas de IA pelo computador pareado. No celular, filtre as cotas gratuitas por período, confira as condições e obtenha cupons no site oficial do provedor.",
+    "ru": "Ищите общедоступные предложения ИИ-сервисов через подключённый компьютер. На телефоне отфильтруйте бесплатные лимиты по периоду, изучите условия и получите купоны на официальном сайте сервиса.",
+    "tr": "Eşleştirilmiş bilgisayarınız üzerinden herkese açık yapay zekâ tekliflerini bulun. Telefonunuzda ücretsiz kotaları döneme göre filtreleyin, koşulları inceleyin ve kuponları sağlayıcının resmî sitesinden alın."
+  },
+  "category": "tools",
+  "icon": "https://raw.githubusercontent.com/Azhu9701/dsh-caileme/main/extensions/caileme/icon.png",
+  "capabilities": [
+    "host.data"
+  ],
+  "added": "2026-12-14",
+  "version": "0.5.1",
+  "purpose": "从配对电脑查询公开 AI 福利，筛选额度和周期，查看官方领券入口。不会读取个人台账、密钥或提交领取。",
+  "publicUrl": "https://ai-hub.wnluo.com/extensions/dsh-caileme.caileme/",
+  "extensions": [
+    {
+      "slug": "dsh-caileme.caileme",
+      "name": "采了么 CaiLeMe",
+      "purpose": "从配对电脑查询公开 AI 福利，筛选额度和周期，查看官方领券入口。不会读取个人台账、密钥或提交领取。",
+      "sourceUrl": "https://github.com/Azhu9701/dsh-caileme",
+      "publicUrl": "https://ai-hub.wnluo.com/extensions/dsh-caileme.caileme/",
+      "capabilities": [
+        "host.data"
+      ]
+    }
+  ]
+}
