@@ -11,8 +11,9 @@
 > **取数口径（2026-12-12 用户定，覆盖原多源合并）**：清单节点**并发请求、谁先拿到整份清单
 > 谁就先返回**。不再等多来源合并、不再跨来源挑最大构建号、不再做唯一性 / 内容冲突拒绝。
 > 单条条目的收窄（slug、https 下载地址等）保留，那是「能不能装」的判据，不在这次推翻范围内。
-> 清单产物还没发布，当前竞速里唯一在线上有真实条目的是分发系统 `/api/public/extensions`；
-> 这是过渡源，不发布任何线上清单或节点配置，GitHub `ext` / 平台静态清单发布后自动参与竞速。
+> 清单产物已发布到 GitHub `ext`（余额扩展 1.0.1 / build 3），镜像节点自动同步。
+> APP 插件不进 APP 分发系统；过渡期接进来的 `/api/public/extensions` 已移除——它停在旧版本且
+> 响应更快，会赢下竞速挡住正式更新。默认清单源只有 GitHub `ext`。
 >
 > 关联文档：`docs/extension-market.md`、`dsh-mobile-extensions/docs/extension-authoring.md`（作者须知第 14 节）。
 
@@ -112,9 +113,8 @@ gh-proxy / 各镜像的 `/e/{asset}`），随 lines 签名发 6 处；App 取最
 - **多节点并发竞速**：App 把各节点清单地址并发发出，**第一个成功返回且能解析的清单胜出**，
   直接用它自己的条目；失败 / 超时 / HTTP 错的那几路直接判负，不拖住胜出的一路，全失败就
   显示空态。不再做多源合并、同号优先级与内容冲突拒绝（用户 2026-12-12 明确推翻旧设计）。
-  已实现于 `app/src/services/extensions/app-catalog.ts` / `app-catalog-source.ts`。过渡期线上
-  唯一有真实条目的是分发系统 `/api/public/extensions`（老 `{data:[…]}` 形状，只有逐文件地址），
-  它被收窄成同一种条目参与竞速；正式清单发布后不用再改取数代码。
+  已实现于 `app/src/services/extensions/app-catalog.ts` / `app-catalog-source.ts`。默认清单源是
+  GitHub `ext` 正式清单，镜像地址就绪后追加进默认表即可，取数代码不用改。
 
 ### 3.5 完整性
 
@@ -181,7 +181,7 @@ gh-proxy / 各镜像的 `/e/{asset}`），随 lines 签名发 6 处；App 取最
 3. ~~镜像节点 `sync_extensions()` + `/e/` 路由 + `lines` 模板~~ —— 已实现（`mirror-node/`、
    `lines.json` 的 `artifacts.extension`）。
 4. ~~App 侧并发竞速取数 / 安装 / 市场分页~~ —— 已实现（见第 7 节）。
-5. **发 GitHub `ext` release**（`tools/extension-release.mjs --apply`，镜像自动同步）——待发；
-   未发布期间不发布线上清单、不改节点配置，市场靠 `/api/public/extensions` 过渡源读现有条目。
+5. ~~发 GitHub `ext` release~~ —— 已发（余额扩展 1.0.1 / build 3，镜像自动同步）。
+   过渡期那条 `/api/public/extensions` 已从默认清单源移除。
 6. 真机验证：市场页装余额扩展、`account.read` 读余额。
 7. 清单发布后把镜像节点地址追加进默认竞速表（不改取数代码）。
