@@ -6,7 +6,7 @@
  * 这条功能的坏法都很安静：开关读成开（默认必须关，它会往用户对话里塞消息、花 token）、
  * 每一步都开口（一句 90 秒、一轮最多三句）、把提醒造错了来源（`kind: 'user'` 会让它在
  * 手机上冒充成用户自己发的气泡），或者干脆没挂上钩子（界面上开关能拨，但模型一声不吭）。
- * 所以这里两头都钉：纯判据真跑一遍，钩子用假 payload 真调一次。
+ * 所以这里三头都钉：纯判据真跑一遍，钩子用假 payload 真调一次，装配层那行挂载在源码里核一遍。
  *
  * 不钉正文措辞 —— 那句话要跟着用户口味改。钉的是「什么时候说、说几次、说的是什么来源」。
  */
@@ -121,6 +121,11 @@ test('这条路由挂上了（读与写同一条路径）', () => {
   );
   // 两条都要经 `route()`：那里裹着 guarded（鉴权边界），裸挂会被 mobile-routes 判红。
   assert.ok(table.includes(`const narration = require('../mobile/narration.js')`), '路由表没引入 narration 模块');
+});
+
+test('装配层把钩子挂上了（只调安装函数不够，没挂照样一声不吭）', () => {
+  const impl = fs.readFileSync(path.join(__dirname, '..', 'lib', 'impl.js'), 'utf8');
+  assert.match(impl, /mount\('过程播报'[^\n]*installNarration\(ctx\)/);
 });
 
 test('GET 回当前值，POST 拨开关，非布尔回 400', async () => {
