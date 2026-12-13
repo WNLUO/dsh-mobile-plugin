@@ -145,6 +145,14 @@ test('清单验签：规范串逐字对齐；占位签名、篡改、坏 version
   assert.throws(() => parseManifest(JSON.stringify({ ...doc, version: 'bad' }), testPublicKey));
   assert.throws(() => parseManifest(JSON.stringify({ ...doc, schema: 2 }), testPublicKey));
   assert.deepEqual(parseManifest(signManifest([]), testPublicKey).lines, [], '空清单合法 = 休眠');
+  // 全是 enabled:false 也是合法关停，必须返回空表，不能抛错——抛错会让多源拉取回退旧缓存，
+  // 运营发了关停清单插件反而继续连着旧服务器。
+  assert.deepEqual(parseManifest(signManifest([line('r1', 'https://a.example', false)]), testPublicKey).lines, [],
+    '只有一个禁用项 = 休眠，不是坏表');
+  const allOff = [line('r1', 'https://a.example', false), line('r2', 'https://b.example', false)];
+  assert.deepEqual(parseManifest(signManifest(allOff), testPublicKey).lines, [], '全部禁用 = 休眠');
+  // 有启用项却全被形状过滤掉仍是坏表，回退旧缓存（保护保底线路不被一张坏表关掉）。
+  assert.throws(() => parseManifest(signManifest([{ ...line('r1'), url: 'ftp://bad.example' }]), testPublicKey));
 });
 
 test('清单源：多源取 updated_at 最新；全失败且从没成功过回内置空表', async () => {
