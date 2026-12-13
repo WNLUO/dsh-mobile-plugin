@@ -402,6 +402,24 @@ test('换网 lost:true 只断开已打开设备的连接，不改状态也不探
   assert.deepEqual((await controller.list()).map((row) => row.state), before, '丢网不改状态');
 });
 
+test('丢网后的心跳不再对着空网探活、不把状态改成离线', async (t) => {
+  const { createRemoteController, state } = injectControllerDeps(t);
+  const transport = { pairComputer: async () => ({ id: 'A', instanceId: 'A', name: '电脑A', routes: [] }) };
+  const controller = createRemoteController({ store: memoryStore(), transport, name: '本机' });
+  t.after(() => controller.close());
+  await controller.add('invite');
+  await controller.open('A');
+  await new Promise(setImmediate);
+  await state.network.onChange({ reason: 'network', lost: true });
+  const callsBefore = state.routerCalls.length;
+  const before = (await controller.list()).map((row) => row.state);
+  // 推进超过一个心跳周期再触发 onTick：真实链路里它每 30 秒来一次。
+  await state.network.onTick(Date.now() + 60_000);
+  await new Promise(setImmediate);
+  assert.equal(state.routerCalls.length, callsBefore, '丢网后心跳不得调用 probe');
+  assert.deepEqual((await controller.list()).map((row) => row.state), before, '丢网后心跳不得把状态改成离线');
+});
+
 test('换网非 lost 让所有绑定（含没打开过的）都重选线路', async (t) => {
   const { createRemoteController, state } = injectControllerDeps(t);
   let n = 0;

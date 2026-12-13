@@ -142,7 +142,7 @@ test('所有操作按钮实际接线；复制失败仍保留可手动复制的�
 
 test('每设备一行：窗口连着才算打开，线路位与按钮按设备各管各', () => {
   // 打开态以「桌面窗口还连着」为准：关掉后回到未打开（2026-11-15）。
-  assert.match(component, /const opened = device\.attached/);
+  assert.match(component, /const opened = device\.attached && !expired/);
   assert.match(component, /\{opened \? \(/);
   // busy 用数组按设备键区分：一台在忙不连累别的设备，也不再整张列表一起变灰（2026-11-15）。
   assert.match(component, /const deviceBusy = \(id: string\) => busy\.some\(/);
@@ -172,7 +172,7 @@ test('租期判定：有效/到期/撤权，临期提示与剩余时间按新需
   assert.doesNotMatch(component, /panel\.remote\.remaining/);
   assert.match(component, /panel\.remote\.expiringSoon/, '临期提示须回到面板');
   assert.match(component, /lease\.warning/, '临期判定须由 remoteLease 的 warning 驱动');
-  assert.match(component, /const opened = device\.attached/);
+  assert.match(component, /const opened = device\.attached && !expired/);
   assert.match(component, /next\.serverNow - Date\.now\(\)/);
 });
 

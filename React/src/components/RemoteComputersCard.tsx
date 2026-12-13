@@ -365,8 +365,9 @@ export function RemoteComputersCard() {
               const expiresAt = device.expiresAt ?? 0
               const expired = device.state === 'expired' || (expiresAt > 0 && expiresAt <= now)
               const state = device.state === 'revoked' ? 'revoked' : expired ? 'expired' : device.state
-              // 桌面窗口连着才算「已打开」；关掉窗口后这里会回到未打开，打开图标重新出现。
-              const opened = device.attached && device.state !== 'revoked'
+              // 桌面窗口连着才算「已打开」；到期后网关已关，即使壳窗口集合没清也不能算打开，
+              // 否则只给续期/停止按钮，"请重新打开"却点不了。关窗或到期都要让打开图标回来。
+              const opened = device.attached && !expired && device.state !== 'revoked'
               const lease = remoteLease(device, now)
               const rowBusy = deviceBusy(device.id)
               const minutesLeft = Math.max(0, Math.ceil(lease.remainingMs / 60_000))

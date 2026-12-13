@@ -1487,8 +1487,9 @@ test('电脑图标插在设置那一行、手机图标右边，显示器图形�
   assert.equal(remote.children[0].children.length, 3, '显示器图形：屏幕 + 底座 + 中柱');
   assert.match(remote.children[0].children[0].attrs.d, /^M4\.5 3\.5h15/);
   assert.equal(remote.attrs['aria-label'], '打开远程电脑');
-  // 网页环境电脑图标同样走同源：宿主地址是 Host 头拼出的回环，挂到 href 上点开打不开（反馈 2917）。
-  assert.equal(remote.attrs.href, panelPageOf());
+  // 网页环境电脑图标走同源远程电脑页：宿主地址是 Host 头拼出的回环，挂到 href 上点开打不开（反馈 2917）；
+  // href 还得是远程电脑独立页而非控制台基页，否则中键/新标签打开进错页。
+  assert.equal(remote.attrs.href, remotePageOf());
   assert.equal(remote.attrs.target, '_blank');
   // 展开态下电脑图标不该同时在自己那一行里画第二颗。
   assert.equal(env.renderRemoteFooter(), null);

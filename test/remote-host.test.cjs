@@ -43,6 +43,34 @@ test('没有可用线路时生成端拒绝出码，且仍先调用 onInvite', as
   } finally { host.close(); }
 });
 
+test('邀请线路按解析端上限截断：线路配多了也能自家生成自家解开', async () => {
+  const { MAX_INVITE_ROUTES } = require('../lib/remote/crypto.cjs');
+  const { parseInvitation } = require('../lib/remote/transport.cjs');
+  const many = Array.from({ length: MAX_INVITE_ROUTES + 20 }, (_, i) => ({ url: `http://127.0.0.1:${49152 + i}`, channel: 'lan' }));
+  const host = createRemoteHost({
+    state: { instanceId: 'A', name: 'A' }, credentials: {},
+    routesOf: async () => many,
+    getUpstreamPort: async () => 1, getWebPort: () => 1, getLaunchToken: () => 'token',
+    getConnectionInfo: async () => undefined,
+  });
+  try {
+    const { invite } = await host.mintInvite();
+    const parsed = parseInvitation(invite);
+    assert.equal(parsed.routes.length, MAX_INVITE_ROUTES, '邀请最多带解析端认得出的条数');
+    assert.equal(parsed.routes[0].url, many[0].url, '截断保留前面的线路，按原顺序');
+  } finally { host.close(); }
+});
+
+test('入站配对成功后通知装配层重算局域网开关', deadline, async () => {
+  let paired = 0;
+  const f = await fixture({ onPaired: async () => { paired += 1; } });
+  try {
+    await pairComputer(await f.invite(), { deviceId: 'b' });
+    await new Promise(setImmediate);
+    assert.equal(paired, 1, '授权写进凭据库后要回调一次，让手机关直连时局域网口不提前关');
+  } finally { await f.close(); }
+});
+
 test('邀请10分钟、单次有效；仅显式邀请签发remoteWeb且移动权限为空', deadline, async () => {
   const f = await fixture();
   try {
