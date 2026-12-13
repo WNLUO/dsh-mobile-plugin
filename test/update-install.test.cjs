@@ -1,3 +1,4 @@
+/** 2026-12-14：旧代留在进程上的失败账是 Set，新代不能因此每拍抛错。 */
 /** 2026-12-12：覆盖自动更新失败后退避重试——到点能装上、6 次封顶、成功销账。 */
 /** 2026-12-07：装载补登记——市场/手工装的版本不走自更新，也要把本体和平台包写进白名单。 */
 /** 覆盖排除清单被 pnpm 折行时的合并与插入位置。 */
@@ -831,6 +832,30 @@ test('自动装失败的版本本进程不再每两分钟重装：手动与新�
       });
       assert.equal(outcome.installed, true, '新版本不该被旧版本的失败记录挡住');
       assert.equal(outcome.installedVersion, '0.3.0');
+    });
+  } finally {
+    delete globalThis[key];
+  }
+});
+
+test('旧代留在进程上的 Set 不会卡死自动更新', async () => {
+  // 0.5.181 及更早把失败账记成 Set；热更到新代后进程上留着的还是那个 Set。
+  const key = Symbol.for('dsh-mobile-plugin.autoFailedVersions');
+  delete globalThis[key];
+  try {
+    await withRegistry('0.2.0', async () => {
+      const profile = makeProfile('legacy-set', '0.1.60');
+      const fake = makeFakePnpm('legacy-set');
+      globalThis[key] = new Set([`${profile.nodeModules}\n0.2.0`]);
+      const outcome = await installLatestIfNeeded({
+        profileNodeModules: profile.nodeModules,
+        auto: true,
+        dirs: [fake.binDir],
+        env: isolatedEnv(fake.binDir),
+      });
+      assert.equal(outcome.installed, true, '旧 Set 不该把自动更新打成 TypeError');
+      assert.equal(outcome.installedVersion, '0.2.0');
+      assert.ok(globalThis[key] instanceof Map, '旧账要被换成新账本');
     });
   } finally {
     delete globalThis[key];
