@@ -1,3 +1,4 @@
+// 2026-12-14（反馈 3616）：代理客户端自建命名的 TUN（Wintun 的 vgate0）不进局域网候选，物理网卡不误伤。
 // 2026-12-10（反馈 3197）：host 网络容器能看到宿主真实网卡，私网候选保留（bridge0 进清单）；桥接容器（仅 lo+eth0）仍为空。
 // 2026-12-06（反馈 2832）：热点私网 + 真公网时两份候选都在、LAN 在前，公网兜底不误标 lan。
 // 2026-12-06（反馈 2820）：ZodAccess-TUN 这类带厂商前缀的 TUN 网卡不进候选，物理网卡名不误伤。
@@ -250,6 +251,20 @@ test('反馈 2820：带厂商前缀的 TUN/tap 网卡不进候选，物理网卡
   assert.equal(lanUrls(18787, host).includes('http://172.19.0.1:18787'), false)
   // 物理网卡 / 互联网共享 / 真实 LAN 桥一个都不许被认成 TUN。
   for (const name of ['en0', 'eth0', 'Ethernet', 'Wi-Fi', 'bridge100', 'ap1', 'br-lan', 'wlan0', 'enp3s0']) {
+    assert.equal(isVpnInterface(name), false, name)
+  }
+})
+
+test('反馈 3616：代理 TUN（vgate0）不进局域网候选，物理网卡一个都不误伤', () => {
+  // Wintun 给代理软件建的网卡叫 `vgate0`：不以 tun/tap 开头，名字里也没有 tun/tap 这一段，
+  // 挂的 172.30/16 fake-IP 会跟着地址判据进 lanUrls。手机拿到它只能白试一次。
+  for (const name of ['vgate0', 'Wintun', 'Clash Verge', 'Mihomo']) {
+    assert.equal(isVpnInterface(name), true, name)
+  }
+  const host = ifaces({ vgate0: '172.30.205.19', '以太网': '10.234.101.216' })
+  assert.deepEqual(lanUrls(18787, host), ['http://10.234.101.216:18787'])
+  assert.equal(lanUrls(18787, host).includes('http://172.30.205.19:18787'), false)
+  for (const name of ['以太网', 'Ethernet', 'Wi-Fi', 'wlan0', 'enp3s0']) {
     assert.equal(isVpnInterface(name), false, name)
   }
 })
