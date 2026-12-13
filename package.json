@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.185",
+  "version": "0.5.186",
   "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x / 0.3.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
@@ -119,24 +119,23 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.185",
+    "version": "0.5.186",
     "kinds": [
-      "feature",
       "fix",
       "other"
     ],
     "notes": {
-      "zh-Hans": "- 插件内置公用中转保底线路，按设备限流；清单未启用时保持休眠，不连任何服务器\n- 公用中转全禁用清单按休眠处理，不再抛错回退旧缓存\n- 网页版入口撤掉「电脑插件」页面，只提供端口与一次性令牌\n- 修复用量账本重复计入与采集游标丢失",
-      "zh-Hant": "- 外掛內建公用中繼保底線路，依裝置限流；清單未啟用時維持休眠，不連任何伺服器\n- 公用中繼全停用清單按休眠處理，不再拋錯回退舊快取\n- 網頁版入口移除「電腦外掛」頁面，只提供連接埠與一次性權杖\n- 修正用量帳本重複計入與採集游標遺失",
-      "en": "- The plugin ships built-in public relay fallback lines with per-device rate limiting; while the manifest is disabled they stay dormant and connect to no server.\n- A fully disabled public-relay manifest is treated as dormant instead of throwing an error and falling back to a stale cache.\n- The web entry drops the \"desktop plugin\" page and hands out only the port and a one-time token.\n- Fixed double counting in the usage ledger and a lost collection cursor.",
-      "ja": "- プラグインに公共リレーの予備回線を内蔵し、デバイス単位でレート制限します。マニフェストが無効の間は休眠し、どのサーバーにも接続しません。\n- 全無効の公共リレーマニフェストを休眠として扱い、エラーで古いキャッシュへ戻さないようにしました。\n- Web 入口から「デスクトッププラグイン」ページを削除し、ポートとワンタイムトークンのみを渡します。\n- 利用統計台帳の二重計上と収集カーソルの消失を修正しました。",
-      "ko": "- 플러그인에 공용 릴레이 예비 회선을 내장하고 기기별로 속도를 제한합니다. 매니페스트가 꺼져 있는 동안은 휴면 상태로 두며 어떤 서버에도 연결하지 않습니다.\n- 공용 릴레이 매니페스트가 전부 비활성일 때 오류로 이전 캐시로 되돌리지 않고 휴면으로 처리합니다.\n- 웹 진입점에서 \"컴퓨터 플러그인\" 페이지를 없애고 포트와 일회용 토큰만 넘깁니다.\n- 사용량 원장의 중복 집계와 수집 커서 유실을 수정했습니다.",
-      "de": "- Das Plugin bringt jetzt Ausweichleitungen für das öffentliche Relay mit, pro Gerät ratenbegrenzt; solange das Manifest deaktiviert ist, bleiben sie ruhend und verbinden zu keinem Server.\n- Ein vollständig deaktiviertes Public-Relay-Manifest gilt als ruhend, statt einen Fehler zu werfen und auf einen alten Cache zurückzufallen.\n- Der Web-Einstieg entfernt die Seite „Desktop-Plugin“ und übergibt nur noch Port und Einmal-Token.\n- Doppelzählung im Nutzungsjournal und ein verlorener Erfassungscursor behoben.",
-      "es": "- El plugin incorpora líneas de respaldo del relé público con límite de tasa por dispositivo; mientras el manifiesto está desactivado permanecen inactivas y no conectan a ningún servidor.\n- Un manifiesto de relé público totalmente desactivado se trata como inactivo, sin lanzar error ni volver a una caché antigua.\n- La entrada web elimina la página «complemento de escritorio» y solo entrega el puerto y un token de un solo uso.\n- Se corrigieron el doble conteo en el registro de uso y la pérdida del cursor de recolección.",
-      "fr": "- Le plugin embarque désormais des lignes de secours pour le relais public, limitées par appareil ; tant que le manifeste est désactivé, elles restent en veille et ne se connectent à aucun serveur.\n- Un manifeste de relais public entièrement désactivé est traité comme en veille, sans lever d'erreur ni revenir à un cache obsolète.\n- L'entrée web supprime la page « plugin bureau » et ne fournit plus que le port et un jeton à usage unique.\n- Double comptage corrigé dans le registre d'usage et curseur de collecte perdu.",
-      "pt": "- O plugin passa a trazer linhas de reserva do relay público, com limite por dispositivo; enquanto o manifesto está desativado elas ficam dormentes e não conectam a servidor algum.\n- Um manifesto de relay público totalmente desativado é tratado como dormente, sem lançar erro nem voltar a um cache antigo.\n- A entrada web remove a página \"plugin de desktop\" e entrega apenas a porta e um token de uso único.\n- Corrigidos a contagem dupla no registro de uso e a perda do cursor de coleta.",
-      "ru": "- Плагин теперь содержит резервные линии публичного релея с ограничением по устройствам; пока манифест выключен, они спят и ни к каким серверам не подключаются.\n- Полностью отключённый манифест публичного релея считается спящим: ошибка не возникает и старый кэш не подставляется.\n- В веб-входе убрана страница «плагин для компьютера»; остаются только порт и одноразовый токен.\n- Исправлены двойной учёт в журнале использования и потеря курсора сбора.",
-      "tr": "- Eklenti artık genel aktarma için yedek hatlar içeriyor ve cihaz bazında hız sınırı uyguluyor; bildirim devre dışıyken bu hatlar uykuda kalır ve hiçbir sunucuya bağlanmaz.\n- Tamamen devre dışı bir genel aktarma bildirimi artık uyku durumu olarak ele alınıyor; hata fırlatıp eski önbelleğe dönmüyor.\n- Web girişinde \"masaüstü eklentisi\" sayfası kaldırıldı; yalnızca port ve tek kullanımlık belirteç veriliyor.\n- Kullanım defterindeki çift sayım ve toplama imlecinin kaybı giderildi."
+      "zh-Hans": "- 从 0.5.181 及更早版本热更过来后，自动更新不再被旧格式的失败账卡死\n- 代理软件自建的 TUN 网卡不再进局域网候选，配对二维码里不再带拨不通的地址\n- 扩展目录收录采了么 CaiLeMe 0.4.0，技术罗盘更新到 1.8.0",
+      "zh-Hant": "- 從 0.5.181 及更早版本熱更過來後，自動更新不再被舊格式的失敗帳卡死\n- 代理軟體自建的 TUN 網卡不再進區域網路候選，配對 QR 碼裡不再帶撥不通的位址\n- 擴充目錄收錄采了么 CaiLeMe 0.4.0，技術羅盤更新到 1.8.0",
+      "en": "- After a hot reload from 0.5.181 or earlier, automatic updates no longer stall on a failure ledger written in the old format.\n- TUN adapters created by proxy clients are no longer treated as LAN candidates, so pairing QR codes stop carrying unreachable addresses.\n- The extension registry now includes CaiLeMe 0.4.0 and updates Stack Compass to 1.8.0.",
+      "ja": "- 0.5.181 以前からホットリロードした後も、旧形式の失敗記録で自動更新が止まらなくなりました。\n- プロキシソフトが作る TUN アダプタを LAN 候補から外し、ペアリング QR コードにつながらないアドレスが入らなくなりました。\n- 拡張カタログに CaiLeMe 0.4.0 を収録し、Stack Compass を 1.8.0 に更新しました。",
+      "ko": "- 0.5.181 이하에서 핫 리로드한 뒤에도 예전 형식의 실패 장부 때문에 자동 업데이트가 멈추지 않습니다.\n- 프록시 프로그램이 만든 TUN 어댑터를 LAN 후보에서 제외해, 페어링 QR 코드에 연결되지 않는 주소가 더 이상 들어가지 않습니다.\n- 확장 카탈로그에 CaiLeMe 0.4.0을 추가했고 Stack Compass를 1.8.0으로 올렸습니다.",
+      "de": "- Nach einem Hot-Reload von 0.5.181 oder älter hängt die automatische Aktualisierung nicht mehr an einer Fehlerliste im alten Format.\n- Vom Proxy-Client erzeugte TUN-Adapter gelten nicht mehr als LAN-Kandidaten; Pairing-QR-Codes enthalten keine unerreichbaren Adressen mehr.\n- Der Erweiterungskatalog enthält jetzt CaiLeMe 0.4.0 und Stack Compass 1.8.0.",
+      "es": "- Tras recargar en caliente desde 0.5.181 o anterior, la actualización automática ya no se queda bloqueada por un registro de fallos en el formato antiguo.\n- Los adaptadores TUN creados por clientes proxy ya no cuentan como candidatos de LAN, así que los códigos QR de emparejamiento dejan de incluir direcciones inalcanzables.\n- El catálogo de extensiones incorpora CaiLeMe 0.4.0 y actualiza Stack Compass a 1.8.0.",
+      "fr": "- Après un rechargement à chaud depuis 0.5.181 ou antérieur, la mise à jour automatique ne reste plus bloquée par un registre d'échecs à l'ancien format.\n- Les adaptateurs TUN créés par les clients proxy ne sont plus retenus comme candidats LAN ; les QR codes d'appairage ne contiennent plus d'adresses injoignables.\n- Le catalogue d'extensions accueille CaiLeMe 0.4.0 et met Stack Compass à jour en 1.8.0.",
+      "pt": "- Depois de recarregar a quente a partir da 0.5.181 ou anterior, a atualização automática não fica mais travada por um registro de falhas no formato antigo.\n- Adaptadores TUN criados por clientes de proxy deixam de ser candidatos de LAN, então os QR codes de pareamento não trazem mais endereços inacessíveis.\n- O catálogo de extensões passa a incluir CaiLeMe 0.4.0 e atualiza Stack Compass para 1.8.0.",
+      "ru": "- После горячей перезагрузки с 0.5.181 или более ранней версии автообновление больше не застревает из-за журнала неудач в старом формате.\n- TUN-адаптеры, созданные прокси-клиентами, больше не попадают в кандидаты локальной сети, и QR-коды сопряжения не содержат недоступных адресов.\n- Каталог расширений пополнился CaiLeMe 0.4.0, Stack Compass обновлён до 1.8.0.",
+      "tr": "- 0.5.181 veya önceki bir sürümden sıcak yeniden yükleme sonrası otomatik güncelleme, eski biçimli hata defteri yüzünden artık takılmıyor.\n- Proxy istemcilerinin oluşturduğu TUN adaptörleri artık LAN adayı sayılmıyor; eşleştirme QR kodlarında ulaşılamayan adresler yer almıyor.\n- Eklenti kataloğuna CaiLeMe 0.4.0 eklendi, Stack Compass 1.8.0'e güncellendi."
     }
   }
 }
