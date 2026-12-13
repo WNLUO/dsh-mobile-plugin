@@ -1,4 +1,5 @@
 // 2026-12-13：钉住开发机热重载脚本依赖的三条本机路由声明 auth:anonymous，免得宿主登录网关又把脚本挡回去。
+// 2026-12-13：钉住面板五条路由（含远程电脑页）声明 auth:anonymous，免得宿主登录网关把管理入口挡成 401。
 // 2026-12-07：钉住每次装载都补登记冷静期排除项——市场/手工装的版本也要把本体和平台包写进白名单。
 // 2026-11-30：桌面 config 收 ipVersionPolicy，三档枚举拒非法值，status 回显已存值。
 // 2026-11-27：二维码回归一次性门票——隧道段只在唯一通路进码、点对点只带身份，并守住最坏载荷仍能出码。
@@ -60,6 +61,15 @@ const RELOAD_DEV_LOCAL_ROUTES = [
   '/api/relay/status',
   '/api/relay/update/status',
   '/api/relay/reload-implementation',
+];
+
+/** 面板五条路由：本机管理入口，含远程电脑独立页。本机守卫仍是 localOnly，这里只钉住宿主层的匿名声明。 */
+const PANEL_ROUTES = [
+  '/api/relay/panel',
+  '/api/relay/panel/setup',
+  '/api/relay/panel/settings',
+  '/api/relay/panel/console',
+  '/api/relay/panel/remote',
 ];
 
 /** 不随网页管理窗口关闭的控制面通道：必须逐条说明用途。 */
@@ -203,6 +213,19 @@ test('热重载脚本的本机路由对宿主层声明匿名，本机守卫仍�
     assert.ok(slice, `${route} 找不到`);
     assert.match(slice, /localOnly\(/, `${route} 必须保留 localOnly 本机守卫`);
     assert.match(slice, /auth:\s*'anonymous'/, `${route} 必须对宿主层声明 auth: 'anonymous'，否则热重载脚本被登录网关拦掉`);
+  }
+});
+
+test('面板五条路由对宿主层声明匿名，本机守卫仍是 localOnly', () => {
+  // 新版宿主把未声明 auth 的路由按 required 处理。面板页没有桌面会话（浏览器直接打开、
+  // 桌面壳自定义协议打开都会中招），不声明匿名就被网关层 401 拦掉，页面表现为打不开。
+  const source = fs.readFileSync(CONTROL_PLANE, 'utf8');
+  const byPath = new Map(registrations(source).map((r) => [r.path, r.handler]));
+  for (const route of PANEL_ROUTES) {
+    const slice = byPath.get(route);
+    assert.ok(slice, `${route} 找不到`);
+    assert.match(slice, /localOnly\(/, `${route} 必须保留 localOnly 本机守卫`);
+    assert.match(slice, /auth:\s*'anonymous'/, `${route} 必须对宿主层声明 auth: 'anonymous'，否则浏览器被登录网关挡回 401、页面打不开`);
   }
 });
 
