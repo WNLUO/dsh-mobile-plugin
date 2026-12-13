@@ -17,21 +17,25 @@
  *   4. 插件更新说明：这一版必须有说明、格式对、版本号与包一致
  *   5. 作者文档/样例跟来源仓库一致：唯一来源是本仓顶层的 dsh-mobile-extensions，
  *      本机没有那个检出时跳过（公开仓库单独检出与跨仓对账同一口径）
- *   6. 面板产物跟得上源码：拿当前源码真重建一次，与盘上那份对不上就停在这一步
- *   7. 整套测试（在主仓里跑才包含跨仓对账）
- *   8. 真打一次包：关键产物在不在、有没有把源码和测试带出去、版本号对不对；
+ *   6. 桌面端契约联动：读主仓桌面连接器那份包内路径/导出清单，核对本包源码逐条对上；
+ *      主仓没有 dsh-desktop 检出时跳过（与跨仓对账同一口径）
+ *   7. 面板产物跟得上源码：拿当前源码真重建一次，与盘上那份对不上就停在这一步
+ *   8. 整套测试（在主仓里跑才包含跨仓对账）
+ *   9. 真打一次包：关键产物在不在、有没有把源码和测试带出去、版本号对不对；
  *      随包的扩展清单里每个登记包有没有 manifest.json 与 index.html（入口页固定叫这个，
  *      缺了的话包装到用户手机上能装却打不开）
- *   9. 宿主兼容范围：现在 npm 上能装到的 DSH，我们声明的 peer 还接不接得住
+ *  10. 宿主兼容范围：现在 npm 上能装到的 DSH，我们声明的 peer 还接不接得住
  *      （接不住的后果是插件在用户那儿装不上或整行被禁用，不是我们这边报错）
- *   10. 公开仓库的 issue：列出来给人看（只提醒，连不上就跳过，不挡发版）
+ *  11. 公开仓库的 issue：列出来给人看（只提醒，连不上就跳过，不挡发版）
  *
  * 跑完打印接下来那三步。README 的发版流程第一步就是它。
  */
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+// 只读加载主仓桌面端的 CJS 契约清单，不在插件侧抄第二份路径表。
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -74,7 +78,9 @@ const FORBIDDEN_PREFIXES = ['React/', 'test/', 'scripts/', 'node_modules/'];
 /** 用户提 issue 的地方：插件在 npm 上的公开仓库。 */
 const PUBLIC_REPO = 'WNLUO/dsh-mobile-plugin';
 
-const TOTAL = 10;
+const TOTAL = 11;
+/** 桌面契约改版抬号时这里必须同步抬；两边对不上就停，不靠"应该差不多"糊过去。 */
+const EXPECTED_CONTRACT_VERSION = 1;
 
 class Stop extends Error {
   constructor(reason, hint) {
@@ -242,8 +248,48 @@ function checkAuthorDocs() {
   ok('作者文档与样例跟来源一致（本机没有来源检出时已跳过）');
 }
 
+/**
+ * 桌面连接器按包内路径直接装载插件内部模块：路径或工厂导出一改，桌面端会静默坏掉。
+ * 契约清单住在主仓 dsh-desktop，这里读同一份、拿它校验本包源码，不在插件侧另抄一份。
+ * 公开仓库单独检出没有主仓 dsh-desktop 时跳过，与第 1 步/第 5 步的跨仓对账同一口径。
+ */
+function checkDesktopContract() {
+  step(`6/${TOTAL} 桌面端契约联动`);
+  const contractFile = path.join(REPO, 'dsh-desktop', 'core', 'src', 'plugin-contract.js');
+  if (!fs.existsSync(contractFile)) {
+    process.stdout.write('  · 主仓没有 dsh-desktop 检出（公开仓库单独检出），跳过这一条\n');
+    return;
+  }
+  let contract;
+  try {
+    contract = createRequire(import.meta.url)(contractFile);
+  } catch (error) {
+    throw new Stop(
+      '桌面端契约清单读不出来',
+      `先看 ${path.relative(REPO, contractFile)} 能不能单独 require：${error.message}`,
+    );
+  }
+  if (contract.CONTRACT_VERSION !== EXPECTED_CONTRACT_VERSION) {
+    throw new Stop(
+      `桌面端契约版本 ${contract.CONTRACT_VERSION} 与预检钉住的 ${EXPECTED_CONTRACT_VERSION} 不一致`,
+      '两边一起抬：改 dsh-desktop/core/src/plugin-contract.js 的版本号，同时改本脚本的 EXPECTED_CONTRACT_VERSION。',
+    );
+  }
+  const result = contract.validatePluginContract(PLUGIN);
+  if (!result || result.ok !== true) {
+    const problems = result && Array.isArray(result.errors)
+      ? result.errors.map((entry) => (entry && entry.message) || String(entry)).join('\n  ')
+      : '契约校验结果异常';
+    throw new Stop(
+      `本包源码与桌面端契约对不上：\n  ${problems}`,
+      '按上面点出的文件/导出补齐插件源码，或改桌面端契约清单里那条已不再使用的路径（两边一起改）。',
+    );
+  }
+  ok(`${result.checked} 条包内路径与导出都对得上（契约版本 ${EXPECTED_CONTRACT_VERSION}）`);
+}
+
 function checkPanelArtifact() {
-  step(`6/${TOTAL} 面板产物`);
+  step(`7/${TOTAL} 面板产物`);
   if (!fs.existsSync(path.join(PLUGIN, PANEL_ARTIFACT))) {
     throw new Stop(
       `包里缺 ${PANEL_ARTIFACT}`,
@@ -277,7 +323,7 @@ function checkPanelArtifact() {
 }
 
 function runTests() {
-  step(`7/${TOTAL} 整套测试`);
+  step(`8/${TOTAL} 整套测试`);
   const result = spawnSync('npm', ['test'], { cwd: PLUGIN, stdio: 'inherit' });
   if (result.status !== 0) {
     throw new Stop(
@@ -289,7 +335,7 @@ function runTests() {
 }
 
 function checkPackage(version) {
-  step(`8/${TOTAL} 真打一次包`);
+  step(`9/${TOTAL} 真打一次包`);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-release-'));
   try {
     const packed = sh('npm', ['pack', '--json', '--pack-destination', dir], { cwd: PLUGIN });
@@ -375,7 +421,7 @@ function fetchOpenIssues() {
  * 拿不到网络就跳过：发版被网络抖一下拦下来比漏检更亏，下次联网跑预检会补上。
  */
 function checkHostRange() {
-  step(`9/${TOTAL} 宿主兼容范围`);
+  step(`10/${TOTAL} 宿主兼容范围`);
   const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN, 'package.json'), 'utf8'));
   const peers = peerRanges(manifest);
   if (peers.length === 0) {
@@ -398,7 +444,7 @@ function checkHostRange() {
 }
 
 function checkPublicIssues() {
-  step(`10/${TOTAL} 公开仓库的 issue（只提醒，不挡发版）`);
+  step(`11/${TOTAL} 公开仓库的 issue（只提醒，不挡发版）`);
   const issues = fetchOpenIssues();
   if (issues === null) {
     process.stdout.write('  · 连不上 GitHub 或本机没有 gh，跳过这一条\n');
@@ -432,6 +478,7 @@ function main() {
   checkClean();
   checkReleaseNotes(version);
   checkAuthorDocs();
+  checkDesktopContract();
   checkPanelArtifact();
   runTests();
   checkPackage(version);
