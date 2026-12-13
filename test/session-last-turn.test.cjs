@@ -224,6 +224,56 @@ test('记一笔已读会同时写进圆盘台账（桌面端绿点靠它）', ()
   assert.ok(readReceipt.readAtOf(PERSISTED) > 0, '读过之后台账里必须留下水位');
 });
 
+// 宿主 0.3 起自己维护「读到第几轮」的已读水位，桌面绿点从它算。手机这边读完必须也去推
+// 这一格，否则桌面那颗绿点不会灭 —— 以前清的只是渲染进程里的内存态。
+const nextTick = () => new Promise((resolve) => setImmediate(resolve));
+
+function ctxWithGateway(invoke) {
+  return {
+    get(name) {
+      return name === 'typertGateway' ? { invoke } : undefined;
+    },
+  };
+}
+
+test('手机读过：把宿主的已读水位一起推进（0.3 起的 sessionStatus/mark）', async () => {
+  const calls = [];
+  const ctx = ctxWithGateway(async (request) => {
+    calls.push(request);
+  });
+  assert.equal(recordSessionRead(ctx, SID, 700), true);
+  await nextTick();
+  assert.equal(calls.length, 1, '一笔读只同步一次');
+  assert.equal(`${calls[0].namespace}/${calls[0].method}`, 'sessionStatus/mark');
+  assert.equal(calls[0].args.sessionId, SID);
+  assert.equal(calls[0].args.action.type, 'read');
+  // 传大数让宿主自己夹到它记的 completedTurn：我们这边不必也存一份轮次表。
+  assert.equal(typeof calls[0].args.action.throughTurn, 'number');
+  assert.ok(calls[0].args.action.throughTurn >= 1);
+});
+
+test('水位没前进就不重复推宿主（每 2s 的重复上报不许打一次宿主）', async () => {
+  const calls = [];
+  const ctx = ctxWithGateway(async (request) => {
+    calls.push(request);
+  });
+  recordSessionRead(ctx, SID, 800);
+  assert.equal(recordSessionRead(ctx, SID, 800), false);
+  assert.equal(recordSessionRead(ctx, SID, 700), false);
+  await nextTick();
+  assert.equal(calls.length, 1);
+});
+
+test('老宿主没有 sessionStatus：读照样成功，报错吞在旁路里', async () => {
+  const ctx = ctxWithGateway(async () => {
+    throw Object.assign(new Error('no such service'), { code: 'gateway/invocation-unavailable' });
+  });
+  recordLastTurn(ctx, SID, { turn: 2, endedAt: 100, status: 'completed' });
+  assert.equal(recordSessionRead(ctx, SID, 900), true);
+  await nextTick();
+  assert.equal(lastTurnOf(ctx, SID).readAt, 900, '同步失败不许影响本地水位');
+});
+
 test('settleOutcome：assistant 必须是本轮已落定的那条', () => {
   const end = { seq: 5, time: 50, data: { turn: 1, reason: { kind: 'completed' } } };
   assert.equal(settleOutcome({ turn: 1, end, assistant: { seq: 4, data: {} } }).status, 'completed');
