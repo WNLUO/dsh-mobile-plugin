@@ -8,12 +8,14 @@
 > 模板指向它们）。本文早先写的「四处副本 / 分发平台托管」已作废，下方相关段落按此口径修改。
 > 安装主路径走**整包 zip + 本地解压**（与设备插件同构，用 `fflate`），不是逐文件下载。
 >
-> **取数口径（2026-12-12 用户定，覆盖原多源合并）**：清单节点**并发请求、谁先拿到整份清单
-> 谁就先返回**。不再等多来源合并、不再跨来源挑最大构建号、不再做唯一性 / 内容冲突拒绝。
-> 单条条目的收窄（slug、https 下载地址等）保留，那是「能不能装」的判据，不在这次推翻范围内。
+> **取数口径（2026-12-14 用户定，覆盖 12-12 的「先到先用」）**：清单节点**并发请求，在所有
+> 成功返回的清单里取 buildNumber 最高的那份**。镜像节点从 GitHub 自动同步、进度天然不齐，
+> 先到先用会让停在旧版的镜像先返回、把旧版本推给全体用户，故改为取最高构建号。不做跨来源
+> 条目合并、不做唯一性 / 内容冲突拒绝 —— 被推翻的那套复杂防御没有回来。单条条目的收窄
+> （slug、https 下载地址等）保留，那是「能不能装」的判据。
 > 清单产物已发布到 GitHub `ext`（余额扩展 1.0.1 / build 3），镜像节点自动同步。
-> APP 插件不进 APP 分发系统；过渡期接进来的 `/api/public/extensions` 已移除——它停在旧版本且
-> 响应更快，会赢下竞速挡住正式更新。默认清单源只有 GitHub `ext`。
+> APP 插件不进 APP 分发系统；过渡期接进来的 `/api/public/extensions` 已移除。默认清单源是
+> GitHub `ext` + 已同步的 de / de-cdn / us-1 三台镜像。
 >
 > 关联文档：`docs/extension-market.md`、`dsh-mobile-extensions/docs/extension-authoring.md`（作者须知第 14 节）。
 
@@ -35,7 +37,7 @@
 | 线路清单 | `lines.json` 发 6 处并签名 | 复用 `lines.json` 的 `artifacts.extension` 模板 |
 | 清单 | `app-release*.json` / `ota-release*.json` 静态自描述 | `extensions-catalog.json` 静态自描述 |
 | 安装 | 整包 APK / OTA，分片 + sha + 签名 | 整包 zip + 本地解压 + 逐文件 sha |
-| 更新 | 多节点并发竞速，先到先用 | 按 `buildNumber` 比，手动点 |
+| 更新 | 多节点并发取，取 `buildNumber` 最高的清单 | 按 `buildNumber` 比，手动点 |
 | 镜像节点 | `mirror-node/` 同步 APK/OTA/lines | `sync_extensions()` 从 GitHub ext 同步，对外 `/e/` |
 
 ## 3. 目标架构
@@ -91,8 +93,8 @@
 ```
 
 清单里 `url` 可以是绝对地址；发布到不同分发点时由发布脚本按各自 base 前缀改写（或用同一份
-相对路径 + 各点 base）。各节点清单独立：取数时并发请求，**第一个成功返回的整份清单直接胜出**，
-不再跨来源比对 `slug` / `buildNumber` / `sha256`，也不因内容不一致拒绝条目（2026-12-12 口径）。
+相对路径 + 各点 base）。各节点清单独立：取数时并发请求，**在所有成功清单里取 buildNumber 最高
+的那份**（2026-12-14 口径）。不做跨来源条目合并、也不因内容不一致拒绝条目；只比目录构建号。
 
 ### 3.3 两处副本（APP 插件不进分发系统）
 
@@ -157,7 +159,7 @@ gh-proxy / 各镜像的 `/e/{asset}`），随 lines 签名发 6 处；App 取最
 已实现（市场页 `ExtensionMarketScreen` 分两块、APP / 设备两个列表页）：
 
 1. `app/src/services/extensions/app-catalog.ts` / `app-catalog-source.ts`：单条收窄（两种线上
-   清单形状）与多节点并发竞速（先到先用，不做多源合并 / 唯一性 / 冲突拒绝）。
+   清单形状）与多节点并发取（取 buildNumber 最高的清单，不做多源合并 / 唯一性 / 冲突拒绝）。
 2. `app/src/components/AppExtensionListScreen.tsx`：APP 插件列表，安装走整包 zip + 本地解压。
 3. `app/src/components/DeviceExtensionListScreen.tsx`：设备插件列表，装到一台或多台电脑 DSH。
 4. 设置页加两个子页路由；11 种语言补齐文案。
