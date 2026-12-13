@@ -306,7 +306,7 @@ test('会话消失（归档后清理）之后历史数字还在，只标成已�
   assert.equal(sorted.sessions[1].gone, true);
 });
 
-test('记录池上限只删最老的整条；卡片条数就是真实会话数，没有展示上限', () => {
+test('已清理记录池只按上限删最老；卡片条数就是真实会话数，没有展示上限', () => {
   const book = { version: 1, updatedAt: 0, days: {}, sessions: {}, composition: null };
   const baseAt = Date.UTC(2026, 9, 1);
   const total = ledger.MAX_RECORDS + 12;
@@ -316,11 +316,11 @@ test('记录池上限只删最老的整条；卡片条数就是真实会话数�
       at: baseAt + index * 60000,
       delta: usage({ uncachedInputTokens: 1 }),
     });
-    // 采集会把宿主累计值记成水位；删记录时它跟着一起没，所以这道上限必须抬得够高。
-    book.sessions[`s${index}`].watermark = usage({ uncachedInputTokens: 1 });
+    // 已清理的那些才会被上限裁掉；活记录有游标，一条都不能删。
+    book.sessions[`s${index}`].gone = true;
   }
   ledger.trim(book);
-  assert.equal(Object.keys(book.sessions).length, ledger.MAX_RECORDS, '记录池按上限留');
+  assert.equal(Object.keys(book.sessions).length, ledger.MAX_RECORDS, '已清理记录按上限留');
   assert.equal(book.sessions.s0, undefined, '最老的那条真删');
   assert.ok(book.sessions[`s${total - 1}`], '最新的还在');
   const overview = ledger.summarize(book, 'all', baseAt + 60 * 86400000);
@@ -882,6 +882,7 @@ test('构成快照跟着会话走，取最近活跃的那条', () => {
   const overview = ledger.summarize(book, '7d', now);
   assert.equal(overview.compositionSessionId, 'b', '取最后有动作的那条，不是谁后回是谁');
   assert.equal(overview.composition.systemTokens, 100);
+  assert.equal(overview.compositionAt, now, '观测时刻跟着这份快照一起下发，页面才能说「什么时候」');
 });
 
 test('全 0 的构成不算观测：最新那条空会话不顶掉别人的快照', () => {
@@ -905,6 +906,7 @@ test('一份非 0 构成都没有时整块不报（页面不画 0 的环）', ()
   const overview = ledger.summarize(book, '7d', now);
   assert.equal(overview.composition, undefined, '全 0 的快照不进总览');
   assert.equal(overview.compositionSessionId, undefined);
+  assert.equal(overview.compositionAt, undefined, '没有快照就没有观测时刻');
 });
 
 test('采集只把非 0 的构成写进记录', async () => {
@@ -1442,20 +1444,21 @@ test('读盘：老账本 daily 缺 requests 时不补 0，撤销才能按 steps 
   assert.equal(fresh.sessions.s2.daily[day].requests, 3, '新账本的 requests 原样读回');
 });
 
-// ── 2026-11-10：记录池淘汰先删「日志还在」的那些 ────────────────────────────────
-// 用户反馈「归档之后有时还会删除，删掉之后那些数据就没了」。`gone` 的记录背后已经
-// 没有任何日志，删了就是永久丢；活着的会话删了还能从日志重采。所以淘汰顺序换成
-// 「先删活的、最老先走」，`gone` 只在超过一半上限时才开始动。
-test('记录池淘汰：先删活的记录，已删除会话（gone）排在后面', () => {
+// ── 2026-12-14：淘汰只动「已清理」的记录，活记录永远不按条数删 ────────────────────
+// 2026-11-10 那版是「先删活的、保住 gone」，理由是 gone 背后没日志。代价是 gone 迟早
+// 占满上限，此后每轮采集新建的活记录都在保存前被删掉，采集游标跟着丢，下轮整段重折、
+// 按天总账越滚越大（现场：4000 条全 gone，按天账滚到 9.4 万亿）。现在活记录一条不删：
+// 记录是游标的唯一载体；`MAX_RECORDS` 只封顶已清理的那批。
+test('记录池淘汰：只删超出上限的已清理记录，活记录一条不动', () => {
   const book = { version: 1, updatedAt: 0, days: {}, sessions: {}, composition: null };
   const baseAt = Date.UTC(2026, 9, 1);
   const half = ledger.MAX_RECORDS;
-  // 一半 gone（日志已经没有了，删了就永久丢）+ 一半活的，都塞到超上限。
-  for (let index = 0; index < half; index += 1) {
+  // gone 比上限还多 12 条，另有 12 条活的：这正是会滚雪球的现场。
+  for (let index = 0; index < half + 12; index += 1) {
     ledger.applyDelta(book, { sessionId: `gone${index}`, at: baseAt + index * 60000, delta: usage({ uncachedInputTokens: 1 }) });
     book.sessions[`gone${index}`].gone = true;
   }
-  for (let index = 0; index < half + 12; index += 1) {
+  for (let index = 0; index < 12; index += 1) {
     ledger.applyDelta(book, { sessionId: `live${index}`, at: baseAt + index * 60000, delta: usage({ uncachedInputTokens: 1 }) });
   }
   const total = Object.keys(book.sessions).length;
@@ -1463,18 +1466,31 @@ test('记录池淘汰：先删活的记录，已删除会话（gone）排在后�
 
   ledger.trim(book);
 
-  assert.equal(Object.keys(book.sessions).length, ledger.MAX_RECORDS, '仍然只留上限那么多条');
+  assert.equal(Object.keys(book.sessions).length, ledger.MAX_RECORDS + 12, 'gone 封顶，活记录另算');
   const remaining = Object.keys(book.sessions);
-  assert.equal(remaining.filter((id) => id.startsWith('live')).length, 0,
-    '活的记录先被删干净（它们有日志，删了还能重采）');
+  assert.equal(remaining.filter((id) => id.startsWith('live')).length, 12,
+    '活的记录一条不删：它们是采集游标的唯一载体，删了就会整段重折');
   assert.equal(remaining.filter((id) => id.startsWith('gone')).length, ledger.MAX_RECORDS,
-    'gone 的记录一条不动：它们的日志已经没了，删掉就是永久丢');
-  assert.ok(book.sessions.gone0, '最老的 gone 也留着');
-  assert.equal(book.sessions.live0, undefined, '最老的活的先走');
+    'gone 只留上限那么多条，按最老先走');
+  assert.equal(book.sessions.gone0, undefined, '最老的 gone 先走');
+  assert.ok(book.sessions.gone12, '较新的 gone 先留着');
 });
 
-// 全账本都是 gone 时仍要有个封顶，否则长期使用会被永不变化的记录填满。
-test('记录池淘汰：gone 超过一半上限时才开始按最老先删，且留住最新的那一半', () => {
+test('记录池淘汰：活记录超过上限也不按条数删（游标不能丢）', () => {
+  const book = { version: 1, updatedAt: 0, days: {}, sessions: {}, composition: null };
+  const baseAt = Date.UTC(2026, 9, 1);
+  const total = ledger.MAX_RECORDS + 40;
+  for (let index = 0; index < total; index += 1) {
+    ledger.applyDelta(book, { sessionId: `live${index}`, at: baseAt + index * 60000, delta: usage({ uncachedInputTokens: 1 }) });
+  }
+
+  ledger.trim(book);
+
+  assert.equal(Object.keys(book.sessions).length, total, '一条都不删，体积交给 62 天瘦身控制');
+  assert.ok(book.sessions.live0, '最老的活记录也留着');
+});
+
+test('记录池淘汰：全账本都是 gone 时仍按上限封顶，留下最新的那批', () => {
   const book = { version: 1, updatedAt: 0, days: {}, sessions: {}, composition: null };
   const baseAt = Date.UTC(2026, 9, 1);
   const total = ledger.MAX_RECORDS + 100;
