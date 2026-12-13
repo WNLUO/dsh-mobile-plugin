@@ -4,7 +4,7 @@
 'use strict';
 
 /**
- * 客户端行为测试覆盖控制台与电脑插件目录，两套界面的词条保持中英对应。
+ * 客户端行为测试覆盖控制台，两套界面的词条保持中英对应。
  * 本机与局域网直接进入管理页，只有公网入口开启两小时窗口。
  *
  * 它是整个仓库唯一「拆不开」的源文件：注册进 `window.__ModuleLoader__`，工厂收到的
@@ -1128,7 +1128,7 @@ test('字典覆盖两张界面，中英一一对应', () => {
     'footerPending', 'footerRemoteOpen', 'footerSidecarBad', 'footerTunnelBad',
     'heading', 'iconComputer', 'iconHidden', 'iconKeepOne', 'iconPhone', 'iconSaveFailed',
     'iconShown', 'iconsHint', 'iconsTitle', 'loadFailed', 'nav', 'openFailed', 'openHint', 'openPanel', 'panelMissing', 'panelPending',
-    'pluginPageMissing', 'pluginPages', 'pluginPagesEmpty', 'pluginPagesHint', 'remoteConsoleTitle',
+    'remoteConsoleTitle',
     'restartNoticeBody', 'restartNoticeButton', 'restartNoticeClose', 'restartNoticeHint', 'restartNoticeTitle'
   ]);
   assert.equal(env.effects.some((e) => String(e.label).includes('dictionaries')), true);
