@@ -1,3 +1,5 @@
+// 2026-12-14：三端各只留一个下载入口——安卓走官网下载页（线路在页面里自动探测），
+// 苹果走 App Store 地区跳转页，鸿蒙走应用市场邀请测试；GitHub 直链不再出现在面板里。
 // 2026-12-11：移除 iOS TestFlight 测试版渠道，苹果组只剩 App Store。
 // 2026-12-09：ModelGo 注册入口收在这里，合作面板与顶栏共用一条链接。
 // 2026-12-07：安卓下载渠道设在国内平台与 GitHub 两个入口。
@@ -43,9 +45,18 @@ export const MODELGO_SIGNUP_URL = 'https://modelgo.ai/?utm_source=dsh-mobile-plu
  */
 export const HARMONY_URL = 'https://app.wnluo.com/api/public/harmony/download-latest'
 
+/**
+ * 安卓的官网下载页（分发平台固定入口之上的那层静态页）。
+ *
+ * 唯一消费：下载渠道弹窗里的「安卓」那一条。页面自己按访问者网络实测几条线路再给下载按钮，
+ * 所以面板只把平台说清楚，不替用户挑线路；直接给分发平台直链会绕过那页的线路选择，
+ * 给 GitHub 资产则在 GitHub 不稳的地方点了没反应。
+ */
+export const ANDROID_DOWNLOAD_PAGE_URL = 'https://ai-hub.wnluo.com/android/'
+
 /** 一个下载渠道：名字 + 一句话说明它是什么，`url` 是直链。 */
 export type DownloadChannel = {
-  /** 品牌名，原样显示（GitHub / App Store / TestFlight 这类商标不翻）。 */
+  /** 品牌名，原样显示（App Store / HarmonyOS 这类商标不翻）。 */
   name?: string
   /** 描述性名字的字典键；`name` 有值时忽略它。 */
   nameKey?: string
@@ -63,36 +74,24 @@ export type DownloadChannel = {
 export type DownloadPlatform = 'android' | 'apple' | 'harmony'
 
 /**
- * 「下载 APP」弹窗里的五条渠道，按平台分三组。
+ * 「下载 APP」弹窗里的三条渠道，按平台分三组。
  *
  * 分组不能省：安卓包装不进 iPhone，鸿蒙也不走前两家的包，先报平台再报来源才不会让人点错。
- * 安卓两条渠道（平台高速 + GitHub 官方源）对所有语言一致，同一个全语言包。苹果与鸿蒙各只有
- * 一条入口（App Store / 邀请测试）；2026-12-11 移除 iOS TestFlight 测试版渠道。
+ * 每个平台只留一条：安卓到官网下载页，苹果到 App Store，鸿蒙到应用市场邀请测试。
+ * 2026-12-11 移除 iOS TestFlight；2026-12-14 安卓收起 GitHub 直链那条——三个入口对应用户
+ * 实际能装的三种包，GitHub 上的两个资产名只留给老包做更新检查。
  */
-/**
- * 2026-12-09：安卓下载渠道统一为一份全语言包，不再分流。
- *
- * 两条渠道指向同一份二进制：平台高速入口、GitHub 官方源。GitHub 的两个资产名
- * （ai-hub-android.apk / ai-hub-android-cn.apk）都保留给老用户的更新检查用，
- * 这里只给新下载一个名字即可；安装后可在 App 里选择界面语言。
- */
-const ANDROID_CHANNELS: DownloadChannel[] = [
-  {
-    nameKey: 'panel.links.distPlatform',
-    hintKey: 'panel.links.domesticRecommended',
-    url: 'https://app.wnluo.com/api/public/apps/14/download-latest',
-  },
-  {
-    name: 'GitHub',
-    hintKey: 'panel.links.overseasRecommended',
-    url: 'https://github.com/WNLUO/dsh-mobile-plugin/releases/latest/download/ai-hub-android.apk',
-  },
-]
 
 export const DOWNLOAD_CHANNELS: { platform: DownloadPlatform; channels: DownloadChannel[] }[] = [
   {
     platform: 'android',
-    channels: ANDROID_CHANNELS,
+    channels: [
+      {
+        nameKey: 'panel.links.androidPage',
+        hintKey: 'panel.links.autoLine',
+        url: ANDROID_DOWNLOAD_PAGE_URL,
+      },
+    ],
   },
   {
     platform: 'apple',
@@ -120,7 +119,7 @@ export const DOWNLOAD_CHANNELS: { platform: DownloadPlatform; channels: Download
 ]
 
 /**
- * 2026-12-09：安卓两条渠道对所有语言一致；苹果与鸿蒙两组也不随语言变。
+ * 2026-12-14：三个平台各一条入口，都不随语言变。
  * 参数保留是为了不改调用方签名。
  */
 export function downloadChannels(_language: string): typeof DOWNLOAD_CHANNELS {

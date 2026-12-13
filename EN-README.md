@@ -1,4 +1,4 @@
-<!-- Mobile plugin README in English. 2026-12-11: remove the iOS TestFlight beta download badge. 2026-12-09: add the ModelGo partner banner and intro as the first entry. 2026-12-07: Android download points to one all-language build. 2026-12-07: add the Mozhenzhen partner banner and intro. -->
+<!-- Mobile plugin README in English. 2026-12-14: one download badge per platform; Android points to the official download page. 2026-12-11: remove the iOS TestFlight beta download badge. 2026-12-09: add the ModelGo partner banner and intro as the first entry. 2026-12-07: Android download points to one all-language build. 2026-12-07: add the Mozhenzhen partner banner and intro. -->
 <h3 align="center">AI-HUB mobile plugin</h3>
 
 <p align="center">
@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/WNLUO/dsh-mobile-plugin/releases/latest/download/ai-hub-android.apk"><img alt="Android GitHub" src="https://img.shields.io/badge/Android-GitHub-181717?style=for-the-badge&logo=github"></a>
+  <a href="https://ai-hub.wnluo.com/android/"><img alt="Android download" src="https://img.shields.io/badge/Android-Download-3DDC84?style=for-the-badge&logo=android&logoColor=white"></a>
   <a href="https://ai-hub.wnluo.com/ios"><img alt="App Store" src="https://img.shields.io/badge/App_Store-Download-black?style=for-the-badge&logo=appstore&logoColor=white"></a>
   <a href="https://app.wnluo.com/api/public/harmony/download-latest"><img alt="HarmonyOS beta" src="https://img.shields.io/badge/HarmonyOS_Beta-Download-C7000B?style=for-the-badge&logo=huawei&logoColor=white"></a>
 </p>

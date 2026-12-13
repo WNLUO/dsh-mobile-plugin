@@ -1,4 +1,4 @@
-<!-- README на русском. 2026-12-10: первый русский README; ссылки те же, что в README.md и EN-README.md. -->
+<!-- README на русском. 2026-12-14: по одной ссылке на платформу, Android ведёт на страницу загрузки, добавлена ссылка HarmonyOS. 2026-12-10: первый русский README; ссылки те же, что в README.md и EN-README.md. -->
 <h3 align="center">AI-HUB — плагин для телефона</h3>
 
 <p align="center">
@@ -7,8 +7,9 @@
 
 <p align="center">
   <a href="https://ai-hub.wnluo.com/ru/"><img alt="Сайт" src="https://img.shields.io/badge/{{SECRET_pgq2mznv}}?style=for-the-badge"></a>
-  <a href="https://github.com/WNLUO/dsh-mobile-plugin/releases/latest/download/ai-hub-android.apk"><img alt="Android" src="https://img.shields.io/badge/Android-APK-3DDC84?style=for-the-badge&logo=android&logoColor=white"></a>
+  <a href="https://ai-hub.wnluo.com/android/"><img alt="Android" src="https://img.shields.io/badge/Android-APK-3DDC84?style=for-the-badge&logo=android&logoColor=white"></a>
   <a href="https://ai-hub.wnluo.com/ios"><img alt="App Store" src="https://img.shields.io/badge/App_Store-black?style=for-the-badge&logo=appstore&logoColor=white"></a>
+  <a href="https://app.wnluo.com/api/public/harmony/download-latest"><img alt="HarmonyOS beta" src="https://img.shields.io/badge/HarmonyOS_Beta-Download-C7000B?style=for-the-badge&logo=huawei&logoColor=white"></a>
   <a href="https://www.npmjs.com/package/dsh-mobile-plugin"><img alt="npm" src="https://img.shields.io/npm/v/dsh-mobile-plugin?style=flat-square"></a>
   <a href="README.md"><img alt="中文" src="https://img.shields.io/badge/README-%E4%B8%AD%E6%96%87-2f81f7?style=flat-square"></a>
   <a href="EN-README.md"><img alt="English" src="https://img.shields.io/badge/README-English-999999?style=flat-square"></a>
