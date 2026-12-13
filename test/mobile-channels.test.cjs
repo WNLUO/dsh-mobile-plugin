@@ -1,3 +1,4 @@
+// 2026-12-14：GPT-5 的公开档位随快照去掉 minimal，模型能力断言跟着快照走。
 // 2026-11-27：渠道契约收窄——插件不读不写 Key，只动 providers 那一段。
 // 新增模型自动识别公开能力，编辑已有模型保留用户能力与扩展字段。
 'use strict';
@@ -463,7 +464,8 @@ test('新增模型自动匹配公开参数，已有模型连扩展字段一起�
   assert.equal(fresh.models[0].contextWindow, 400000);
   assert.equal(fresh.models[0].maxTokens, 128000);
   assert.deepEqual(fresh.models[0].input, ['text', 'image']);
-  assert.deepEqual(Object.keys(fresh.models[0].reasoningEfforts), ['minimal', 'low', 'medium', 'high']);
+  // 2026-12-14 快照同步：GPT-5 的公开档位已不含 minimal，这里跟着当前快照断言。
+  assert.deepEqual(Object.keys(fresh.models[0].reasoningEfforts), ['low', 'medium', 'high']);
   assert.equal(fresh.models[1].reasoningEfforts, false);
   const table = require('../lib/mobile/model-meta.js').fullModelMeta().items;
   const offId = Object.keys(table).find((key) => table[key].w?.off === 'none');
