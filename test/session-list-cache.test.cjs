@@ -36,7 +36,9 @@ const {
   invalidateSessionList,
 } = require('../lib/mobile/sessions.js');
 const { handleArchiveSession, handleMoveSession } = require('../lib/mobile/workspaces.js');
-const { dropSessionListCache, completionGenerationOf, sessionListProjectionOf } = require('../lib/mobile/session-cache.js');
+const {
+  dropSessionListCache, sessionListProjectionOf, markDeviceRead, deviceReadAtOf,
+} = require('../lib/mobile/session-cache.js');
 
 function makeReq(body, deviceHeader) {
   const req = Readable.from([Buffer.from(JSON.stringify(body || {}))]);
@@ -271,22 +273,20 @@ test('有构建在飞时失效，旧构建不会把过期数据写回缓存', as
 
 /**
  * 下面两条针对「桌面侧自己动的手」（会话跑完、标题被桌面改掉……）：这类变更没有经过
- * 插件的任何 handler，所以既不会被 invalidateSessionList 清掉，也不该抬完成态朝代号
- * （generation 一变，sessions.js 就不再折叠 completed / lastTurnError，红点永远不亮）。
- * 唯一的清缓存入口是变更信号总线调用的 dropSessionListCache。
+ * 插件的任何 handler，所以既不会被 invalidateSessionList 清掉，也不该抹掉这台手机的
+ * 已读水位。唯一的清缓存入口是变更信号总线调用的 dropSessionListCache。
  */
-test('变更信号丢缓存：手机下一次拉列表立刻看到桌面改的内容，且不动完成态朝代号', async () => {
+test('变更信号丢缓存：手机下一次拉列表立刻看到桌面改的内容，且不动已读水位', async () => {
   const ctx = makeCtx();
   await readSessions(ctx);                                     // 先填上这层 10s 缓存
-  const generation = completionGenerationOf(ctx, 'legacy');
+  markDeviceRead(ctx, 'legacy', 'session-a', 12345);
   ctx.state.items = [retitle(ctx.state.items[0], '桌面改的标题'), ctx.state.items[1]];
 
   dropSessionListCache(ctx);
 
   assert.deepEqual(titlesOf(await readSessions(ctx)), ['桌面改的标题', '留下的会话'],
     '变更信号到了却没丢缓存：手机要等满 10 秒才看得到');
-  assert.equal(completionGenerationOf(ctx, 'legacy'), generation,
-    '丢缓存绝不能抬完成态朝代号，否则 completed / lastTurnError 永远不会被折出来');
+  assert.equal(deviceReadAtOf(ctx, 'legacy', 'session-a'), 12345, '丢缓存绝不能抹掉已读水位');
 });
 
 test('变更信号挡住在飞构建把变更前的清单写回缓存', async () => {
@@ -486,7 +486,7 @@ async function detachedConstructionContract(drop = dropSessionListCache, handler
   let release;
   const old = new Promise((resolve) => { release = resolve; });
   const state = sessionListProjectionOf(ctx);
-  const generation = completionGenerationOf(ctx, 'legacy');
+  markDeviceRead(ctx, 'legacy', 'session-a', 12345);
   // 变更信号之后紧跟着又有一条构建在飞：投影已失效，旧的构建引用必须被清掉。
   state.buildPromise = old;
   drop(ctx);
@@ -497,7 +497,7 @@ async function detachedConstructionContract(drop = dropSessionListCache, handler
   try {
     for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve));
     assert.ok(response, '变更后的新请求不能再搭旧构建');
-    assert.equal(completionGenerationOf(ctx, 'legacy'), generation, '不能为清缓存抹掉完成态');
+    assert.equal(deviceReadAtOf(ctx, 'legacy', 'session-a'), 12345, '不能为清缓存抹掉已读水位');
   } finally {
     release({ status: 200, body: { ok: true, items: [], revision: 'old' } });
     await pending;

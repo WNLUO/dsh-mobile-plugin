@@ -14,9 +14,12 @@
  */
 
 const test = require('node:test');
+const { beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { buildSessionsResponse } = require('../lib/mobile/sessions.js');
-const { lastTurnOf, settleOutcome, recordLastTurn, recordSessionRead } = require('../lib/mobile/session-last-turn.js');
+const {
+  lastTurnOf, settleOutcome, recordLastTurn, recordSessionRead, recordDeviceRead, PROCESS_STARTED_AT,
+} = require('../lib/mobile/session-last-turn.js');
 const readReceipt = require('../lib/read-receipt.cjs');
 const { handleSessionRead } = require('../lib/mobile/sessions.js');
 const { Readable } = require('node:stream');
@@ -29,7 +32,9 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-last-turn-'));
 process.env.DSH_HOME = home;
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 
-const SID = 'session-last-turn';
+let SID = 'session-last-turn';
+let sidSeq = 0;
+beforeEach(() => { SID = `session-last-turn-${++sidSeq}`; });
 
 function makeCtx() {
   const current = { events: [], running: false, updatedAt: 0 };
@@ -56,13 +61,14 @@ function makeCtx() {
   return ctx;
 }
 
-const turnStart = (turn) => ({ event: { type: 'turn/start', seq: 1, time: 10, data: { turn } } });
+const BASE = PROCESS_STARTED_AT + 1;
+const turnStart = (turn) => ({ event: { type: 'turn/start', seq: 1, time: BASE - 2, data: { turn } } });
 const assistant = (turn, seq = 2) => ({
-  event: { type: 'assistant/message', seq, time: 11, data: { turn, message: { role: 'assistant', content: [{ type: 'text', text: '…' }] } } },
+  event: { type: 'assistant/message', seq, time: BASE - 1, data: { turn, message: { role: 'assistant', content: [{ type: 'text', text: '…' }] } } },
 });
-const turnEnd = (turn, reason, at = 12) => ({ event: { type: 'turn/end', seq: 3, time: at, data: { turn, reason } } });
-const SUCCEEDED = [turnStart(7), assistant(7), turnEnd(7, { kind: 'completed' }, 12)];
-const FAILED = [turnStart(8), assistant(8), turnEnd(8, { kind: 'error', error: { code: 'AUTH', message: '额度不足' } }, 34)];
+const turnEnd = (turn, reason, at = BASE) => ({ event: { type: 'turn/end', seq: 3, time: at, data: { turn, reason } } });
+const SUCCEEDED = [turnStart(7), assistant(7), turnEnd(7, { kind: 'completed' })];
+const FAILED = [turnStart(8), assistant(8), turnEnd(8, { kind: 'error', error: { code: 'AUTH', message: '额度不足' } }, BASE + 22)];
 
 async function step(ctx, events, { running, updatedAt }) {
   ctx.current.events = events;
@@ -89,7 +95,7 @@ test('成功收尾：行上带 lastTurn（turn / endedAt / status）', async () 
   const ctx = makeCtx();
   await step(ctx, SUCCEEDED, { running: true, updatedAt: 10 });
   const row = await step(ctx, SUCCEEDED, { running: false, updatedAt: 11 });
-  assert.deepEqual(row.lastTurn, { turn: 7, endedAt: 12, status: 'completed' });
+  assert.deepEqual(row.lastTurn, { turn: 7, endedAt: BASE, status: 'completed' });
   assert.equal(row.completed, true, '这台设备没读过，提醒那一份照旧亮着');
 });
 
@@ -99,7 +105,7 @@ test('失败收尾：事实里带错误码，行上同时有提醒的 lastTurnEr
   const row = await step(ctx, FAILED, { running: false, updatedAt: 21 });
   assert.equal(row.lastTurn.status, 'failed');
   assert.equal(row.lastTurn.code, 'AUTH');
-  assert.equal(row.lastTurn.endedAt, 34);
+  assert.equal(row.lastTurn.endedAt, BASE + 22);
   assert.equal(row.lastTurn.message, '额度不足');
 });
 
@@ -130,7 +136,7 @@ test('已读之后：事实还在，只是不再算这台设备的未读提醒',
     { turn: before.lastTurn.turn, endedAt: before.lastTurn.endedAt, status: before.lastTurn.status },
     '事实不随已读消失 —— App 靠它自己算点',
   );
-  assert.ok(after.lastTurn.readAt > 0, '这次读过还会留一条设备无关水位（另一台设备/桌面读也走这条）');
+  assert.equal(after.lastTurn.readAt, undefined, '手机读只推进本机水位，不冒充桌面读过的全局水位');
 });
 
 test('同一轮重复折叠：结束时刻只前进不后退', () => {
@@ -196,7 +202,7 @@ test('只有一个已读水位、没有轮次事实时不下发（重启后还�
 test('重启后从圆盘台账补回已读水位：上一轮读过的不再算未读', () => {
   const RESTORED = 'session-restored-from-receipts';
   const readAt = Date.now() - 3_600_000;
-  readReceipt.recordRead(RESTORED, readAt);
+  readReceipt.recordAllRead(RESTORED, readAt);
   const ctx = {};
   recordLastTurn(ctx, RESTORED, { turn: 5, endedAt: readAt - 1000, status: 'completed' });
   assert.equal(lastTurnOf(ctx, RESTORED).readAt, readAt, '上一轮在读过之前结束，水位要从台账补回来');
@@ -208,7 +214,7 @@ test('重启后从圆盘台账补回已读水位：上一轮读过的不再算�
 test('台账里的水位不会吞掉之后结束的那一轮', () => {
   const LATER = 'session-restored-then-new-turn';
   const readAt = Date.now() - 3_600_000;
-  readReceipt.recordRead(LATER, readAt);
+  readReceipt.recordAllRead(LATER, readAt);
   const ctx = {};
   recordLastTurn(ctx, LATER, { turn: 6, endedAt: readAt + 5000, status: 'completed' });
   assert.equal(lastTurnOf(ctx, LATER).readAt, readAt);
@@ -238,14 +244,15 @@ function ctxWithGateway(invoke) {
 
 test('手机读过：把宿主的已读水位一起推进（0.3 起的 sessionStatus/mark）', async () => {
   const calls = [];
+  const SESSION_ID = 'session-host-sync';
   const ctx = ctxWithGateway(async (request) => {
     calls.push(request);
   });
-  assert.equal(recordSessionRead(ctx, SID, 700), true);
+  assert.equal(recordDeviceRead(ctx, 'phone-a', SESSION_ID, 700), true);
   await nextTick();
   assert.equal(calls.length, 1, '一笔读只同步一次');
   assert.equal(`${calls[0].namespace}/${calls[0].method}`, 'sessionStatus/mark');
-  assert.equal(calls[0].args.sessionId, SID);
+  assert.equal(calls[0].args.sessionId, SESSION_ID);
   assert.equal(calls[0].args.action.type, 'read');
   // 传大数让宿主自己夹到它记的 completedTurn：我们这边不必也存一份轮次表。
   assert.equal(typeof calls[0].args.action.throughTurn, 'number');
@@ -254,12 +261,13 @@ test('手机读过：把宿主的已读水位一起推进（0.3 起的 sessionSt
 
 test('水位没前进就不重复推宿主（每 2s 的重复上报不许打一次宿主）', async () => {
   const calls = [];
+  const SESSION_ID = 'session-host-sync-repeat';
   const ctx = ctxWithGateway(async (request) => {
     calls.push(request);
   });
-  recordSessionRead(ctx, SID, 800);
-  assert.equal(recordSessionRead(ctx, SID, 800), false);
-  assert.equal(recordSessionRead(ctx, SID, 700), false);
+  recordDeviceRead(ctx, 'phone-a', SESSION_ID, 800);
+  assert.equal(recordDeviceRead(ctx, 'phone-a', SESSION_ID, 800), false);
+  assert.equal(recordDeviceRead(ctx, 'phone-a', SESSION_ID, 700), false);
   await nextTick();
   assert.equal(calls.length, 1);
 });

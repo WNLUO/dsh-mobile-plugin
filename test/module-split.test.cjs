@@ -226,7 +226,7 @@ test('任何 mobile 模块解构的东西，被依赖方都必须真的导出', 
     'buildMessagesSnapshot', 'buildStatsSnapshot', 'buildSingleSessionMirror',
     'buildMirrorWarmSnapshots', 'buildModelsSnapshot', 'promptOnce',
     'promptErrorObject', 'MODEL_UNAVAILABLE_ERROR', 'sendIdempotencyStateOf',
-    'completionStateOf', 'sessionModelsStateOf', 'invalidateSessionModels',
+    'sessionModelsStateOf', 'invalidateSessionModels',
     'invalidateSessionList', 'listTitle', 'deriveMessages',
     'resolveEventAttachments', 'unwrap', 'handleSessions', 'handleSession',
     'handleMessages', 'handleSend', 'handleCommands', 'handleSessionRead',
@@ -296,13 +296,13 @@ test('按 ctx 隔离的可变状态只在 session-cache.js 与 rpc.js 里', () =
   // 2026-11-26：加进第二十一张表 —— 学习画像的变化检测节流（`device-profile.js`）。它挂在
   // 会话 / 工作区清单帧上，同样每台宿主各算各的，串了就是「A 宿主算过，B 宿主这一轮跳过」。
   // 2026-12-15：按设备的清单快照与响应缓存合并成一份全局清单投影（一张表）。
-  assert.equal(owners.get('session-cache.js'), 21, '会话侧的二十一张表（含已删除会话 ID、上一轮事实、代发轮次、直播过程副本、写入者与清单接收器、隔离树回收节流、交付声明补格、直播工作流、学习画像刷新节流、全局清单投影）：状态均按 ctx 隔离');
+  assert.equal(owners.get('session-cache.js'), 22, '会话侧的二十二张表（含设备已读水位、最近成功收尾、事实采集暂存、已删除会话 ID、上一轮事实、代发轮次、直播过程副本、写入者与清单接收器、隔离树回收节流、交付声明补格、直播工作流、学习画像刷新节流、全局清单投影）：状态均按 ctx 隔离');
   // session-cache.js 是叶子：它不许反过来依赖任何会话模块。
   assert.doesNotMatch(read(path.join(MOB, 'session-cache.js')), /require\(/);
-  // 对外路径不变：这五个访问器仍从 sessions.js 转出。
+  // 对外路径不变：这几个访问器仍从 sessions.js 转出。
   const sessions = read(path.join(MOB, 'sessions.js'));
   assert.match(sessions, /require\('\.\/session-cache\.js'\)/);
-  for (const name of ['invalidateSessionList', 'invalidateSessionModels', 'completionStateOf', 'sessionModelsStateOf', 'sendIdempotencyStateOf']) {
+  for (const name of ['invalidateSessionList', 'invalidateSessionModels', 'sessionModelsStateOf', 'sendIdempotencyStateOf']) {
     assert.match(sessions, new RegExp(`^  ${name},$`, 'm'), `sessions.js 的导出面应当继续转出 ${name}`);
   }
 });
@@ -381,7 +381,7 @@ test('sessions.js 只剩会话列表，每个子模块各守一个领域', () =>
 
   const HOME = {
     'attachments.js': ['resolveEventAttachments'],
-    'completion.js': ['observeCompletionEvent', 'updateCompletionStates', 'confirmCompletionFromHistory'],
+    'completion.js': ['observeCompletionEvent', 'recordTurnFromHistory', 'reminderOf', 'applyReminderFields'],
     'session-last-turn.js': ['settleOutcome', 'recordLastTurn', 'lastTurnOf'],
     'recent-failures.js': ['mergeFailedTurn', 'pendingFailedTurns'],
     'session-models.js': ['buildModelsSnapshot', 'handleModels', 'handleSelectModel', 'safeModelsValue'],
@@ -431,7 +431,7 @@ test('sessions.js 只剩会话列表，每个子模块各守一个领域', () =>
     'callSessions', 'buildSessionsResponse', 'SESSIONS_PREVIEW_LIMIT', 'buildMessagesSnapshot',
     'buildStatsSnapshot', 'buildSingleSessionMirror', 'buildMirrorWarmSnapshots', 'buildModelsSnapshot',
     'promptOnce', 'promptErrorObject', 'MODEL_UNAVAILABLE_ERROR', 'sendIdempotencyStateOf',
-    'completionStateOf', 'sessionModelsStateOf', 'invalidateSessionModels', 'invalidateSessionList',
+    'sessionModelsStateOf', 'invalidateSessionModels', 'invalidateSessionList',
     'listTitle', 'deriveMessages', 'resolveEventAttachments', 'unwrap', 'handleSessions',
     'handleSession', 'handleMessages', 'handleSend', 'handleCommands', 'handleSessionRead',
     'handleSessionAttachment',
