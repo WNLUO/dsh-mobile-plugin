@@ -276,7 +276,21 @@ export function AISetupPage() {
                 <p className="text-foreground-muted">服务器和网络都由阿里云提供。阿里云是阿里巴巴旗下的云计算平台，国内数一数二的服务器大厂，稳定性和安全保障都靠谱。我们和阿里云没有任何关系，只是帮你完成配置，不经手你的钱。</p>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <span className="block text-base font-medium text-foreground-strong">关于服务器</span>
-                  <span className="mt-2 block text-sm leading-6 text-foreground-muted">配置不高，但只给你一个人用，完全够用。整个流程都在你自己的账号下操作，密钥只留在本机，用完会提醒你删掉临时账号，安全由你自己掌握。</span>
+                  <div className="mt-3 grid grid-cols-3 gap-3">
+                    <div className="rounded-lg border border-border px-3 py-3 text-center">
+                      <p className="text-xl font-semibold text-foreground-strong">2 核</p>
+                      <p className="mt-1 text-xs text-foreground-muted">0.5G 内存</p>
+                    </div>
+                    <div className="rounded-lg border border-border px-3 py-3 text-center">
+                      <p className="text-xl font-semibold text-foreground-strong">1G</p>
+                      <p className="mt-1 text-xs text-foreground-muted">ESSD 硬盘</p>
+                    </div>
+                    <div className="rounded-lg border border-border px-3 py-3 text-center">
+                      <p className="text-xl font-semibold text-foreground-strong">200Mbps</p>
+                      <p className="mt-1 text-xs text-foreground-muted">带宽</p>
+                    </div>
+                  </div>
+                  <span className="mt-3 block text-sm leading-6 text-foreground-muted">只给你一个人用，完全够用。整个流程都在你自己的账号下操作，密钥只留在本机，用完会提醒你删掉临时账号，安全由你自己掌握。</span>
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <p className="text-base font-medium text-foreground-strong">
@@ -329,7 +343,9 @@ export function AISetupPage() {
                   <p className="mt-2 text-xs text-error">到时候用着不满意，可以去阿里云那边退款，在「费用与成本 - 资源退订」申请，约 2 个工作日到账。</p>
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
-                  <p className="text-base font-medium text-foreground-strong">流量 · 国内海外二选一，不叠加</p>
+                  <p className="text-base font-medium text-foreground-strong">
+                    流量<span className="font-semibold">（后续配置你可以选国内线路或者海外线路，流量超出都一样，都是 8 毛一个 G）</span>
+                  </p>
                   <div className="mt-3 flex items-stretch overflow-hidden rounded-lg border border-border">
                     <div className="flex-1 px-3 py-3 text-center">
                       <p className="text-xl font-semibold text-foreground-strong">20G</p>
@@ -344,10 +360,11 @@ export function AISetupPage() {
                     </div>
                     <span className="flex items-center text-3xl text-foreground-muted">/</span>
                     <div className="flex-1 px-3 py-3 text-center">
-                      <p className="text-xl font-semibold text-foreground-strong">0.8 元</p>
-                      <p className="mt-1 text-xs text-foreground-strong">超出后每 GB</p>
+                      <p className="text-xl font-semibold text-foreground-strong">0.8 元/G</p>
+                      <p className="mt-1 text-xs text-foreground-strong">超出后每 GB 费用</p>
                     </div>
                   </div>
+                  <p className="mt-3 text-xs text-foreground-muted">用得越多单价越低，超出部分按阶梯计费，流量大的话会更便宜。</p>
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <p className="text-base font-medium text-foreground-strong">接下来要做的</p>
