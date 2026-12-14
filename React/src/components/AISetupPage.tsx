@@ -88,6 +88,20 @@ const POLICIES = [
   'AliyunEIPFullAccess',
 ]
 
+const REGIONS = {
+  cn: [
+    { id: 'cn-chengdu', name: '成都', note: '示例价 5 年 168 元，每月 20G 流量' },
+    { id: 'cn-hangzhou', name: '杭州', note: '华东地区常用' },
+    { id: 'cn-beijing', name: '北京', note: '华北地区常用' },
+    { id: 'cn-shanghai', name: '上海', note: '华东地区常用' },
+  ],
+  oversea: [
+    { id: 'cn-hongkong', name: '中国香港', note: '离大陆近，电信线路通常较好' },
+    { id: 'ap-southeast-1', name: '新加坡', note: '流量便宜，移动/联通有时更稳' },
+    { id: 'ap-northeast-1', name: '日本东京', note: '移动/联通有时更稳' },
+  ],
+}
+
 const INITIAL: State = {
   step: 0, scope: 'cn', billing: 'five-years', region: 'cn-chengdu', workspace: '', model: '',
   instanceId: 'i-uf6e2x9k7m3n4p5q6r8s', orderId: '2010052880690997', imageId: 'm-uf6a1b2c3d4e5f6g7h8',
@@ -618,24 +632,60 @@ export function AISetupPage() {
 
             {state.step === 5 && (
               <>
-                <p>AI 会按 IP 预查一次地区，但代理会导致结果不准，最终由你确认。</p>
-                <Field label="地域 ID" value={state.region} placeholder="例如 cn-chengdu" onChange={(region) => patch({ region })} />
+                <p className="text-foreground-muted">先选国内还是海外，再挑地域和带宽。这一步决定服务器开在哪里，直接关系到你后面上网的快慢和价格。</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => patch({ scope: 'cn', region: REGIONS.cn[0].id })}
+                    className={`rounded-xl border p-4 text-left transition-all ${state.scope === 'cn' ? 'border-primary bg-background-muted ring-1 ring-primary' : 'border-border hover:border-primary hover:bg-background-muted'}`}
+                  >
+                    <span className="block text-base font-medium text-foreground-strong">国内服务器</span>
+                    <span className="mt-2 block text-sm leading-6 text-foreground-muted">5 年 168 元最划算，大厂 BGP 网络，每月 20G 免费流量，适合稳定使用。</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => patch({ scope: 'oversea', region: REGIONS.oversea[0].id })}
+                    className={`rounded-xl border p-4 text-left transition-all ${state.scope === 'oversea' ? 'border-primary bg-background-muted ring-1 ring-primary' : 'border-border hover:border-primary hover:bg-background-muted'}`}
+                  >
+                    <span className="block text-base font-medium text-foreground-strong">海外服务器</span>
+                    <span className="mt-2 block text-sm leading-6 text-foreground-muted">每月 200G 流量，但机器贵得多，没有 5 年 168 那个价；线路因运营商而异。</span>
+                  </button>
+                </div>
                 <div className="rounded-xl border border-border p-4 text-left">
-                  <p className="text-base font-medium text-foreground-strong">开多大的带宽</p>
-                  <p className="mt-1 text-xs text-foreground-muted">从 1Mbps 到 200Mbps 都能选，选你想要的多大。</p>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {[10, 50, 100, 200].map((mbps) => (
+                  <p className="text-base font-medium text-foreground-strong">选地域</p>
+                  <p className="mt-1 text-xs text-foreground-muted">不按 IP 自动判断（代理会不准），你自己挑离你近的就行。</p>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    {REGIONS[state.scope].map((region) => (
                       <button
-                        key={mbps}
+                        key={region.id}
                         type="button"
-                        onClick={() => patch({ bandwidth: mbps })}
-                        className={`rounded-lg border px-4 py-2 text-sm transition-colors ${state.bandwidth === mbps ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-foreground-strong hover:border-primary'}`}
+                        onClick={() => patch({ region: region.id })}
+                        className={`rounded-lg border p-3 text-left transition-colors ${state.region === region.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
                       >
-                        {mbps}Mbps
+                        <span className="block text-sm font-medium">{region.name}</span>
+                        <span className={`mt-1 block text-xs ${state.region === region.id ? 'text-primary-foreground/80' : 'text-foreground-muted'}`}>{region.note}</span>
                       </button>
                     ))}
                   </div>
-                  <p className="mt-3 text-xs leading-6 text-foreground-muted">你的账号能开到的带宽以阿里云为准；如果开不了你选的大小，AI 会按这个账号能开的最高规格来开，实际带宽可能低于你选的值。</p>
+                  {state.scope === 'oversea' ? (
+                    <p className="mt-3 text-xs leading-6 text-error">海外地域走哪家运营商更快，只是网上的测评参考，线路随时会变，不保证一定如此：电信通常走香港更好，移动和联通有时日本、新加坡更稳。以你实测为准。</p>
+                  ) : null}
+                </div>
+                <div className="rounded-xl border border-border p-4 text-left">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="text-base font-medium text-foreground-strong">开多大的带宽</p>
+                    <span className="text-lg font-semibold text-foreground-strong">{state.bandwidth} Mbps</span>
+                  </div>
+                  <p className="mt-1 text-xs text-foreground-muted">拖动选，国内至高 200Mbps，海外看账号能开多少。</p>
+                  <input
+                    type="range"
+                    min={1}
+                    max={200}
+                    value={Math.min(state.bandwidth, 200)}
+                    onChange={(event) => patch({ bandwidth: Number(event.target.value) })}
+                    className="mt-4 w-full accent-primary"
+                  />
+                  <p className="mt-3 text-xs leading-6 text-foreground-muted">账号能开到的带宽以阿里云为准；开不了你选的大小时，AI 会按该账号能开的最高规格来开，实际带宽可能低于你选的值。</p>
                 </div>
               </>
             )}
