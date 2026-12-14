@@ -1,4 +1,4 @@
-// 2026-12-15：顶栏「语音输入」文字按钮换成话筒图标按钮，保留原 aria-label / title。
+// 2026-12-15：一键搭建网络入口移到外壳右下角，顶栏不再放它；顶栏「语音输入」文字按钮换成话筒图标按钮，保留原 aria-label / title。
 // 2026-12-09：顶栏中间那块空区放 ModelGo 入口（合作卡的缩略版），点开直接去注册页。
 // 2026-12-03：撤掉群码入口，顶栏这一排只剩 Star 与赞助两颗。
 // 2026-11-29：端口设置入口挪到连接卡局域网端口那行的图标按钮，顶栏文字按钮撤掉。
@@ -51,7 +51,6 @@ import { PanelWindowActions } from './components/PanelWindowActions.tsx'
 import { ConsoleThemeToggle } from './components/ThemeToggle.tsx'
 import { DevicesCard } from './components/DevicesCard.tsx'
 import { FloatingActions } from './components/FloatingActions.tsx'
-import { AISetupLaunch } from './components/AISetupLaunch.tsx'
 import { InboxCard } from './components/InboxCard.tsx'
 import type { Issue } from './components/IssueMark.tsx'
 import { PairingCard } from './components/PairingCard.tsx'
@@ -454,7 +453,6 @@ export function Console() {
           </span>
         ) : null}
         <div className="ml-auto flex flex-wrap items-center gap-1">
-          <AISetupLaunch />
           {/* 顶栏中间那块一直空着，2026-12-09 用户要求专门拿来放 ModelGo 的入口：
               排在右侧这组最前面，宽屏正好落在空区里；窄屏跟着这组一起换行，不会挤成一团。 */}
           <ModelGoTopBarEntry />

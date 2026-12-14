@@ -1,4 +1,4 @@
-// 2026-12-15：引导页整页不显示右侧赞助合作入口；一键搭建网络页不挂全局公告、赞助入口和 AI 网络排查悬浮按钮。
+// 2026-12-15：引导页整页不显示右侧赞助合作入口；一键搭建网络改成右下角悬浮入口；一键搭建网络页不挂全局公告、赞助入口和 AI 网络排查悬浮按钮。
 /**
  * 2026-12-03：撤掉群码入口，顶栏这一排只剩 Star 与赞助两颗。
  * 面板的页面外壳：把「引导页 / 主页」和右上角那组按钮放在一起，**两个入口共用这一份**。
@@ -18,6 +18,7 @@
 import { useEffect, useState } from 'react'
 
 import { AiDiagnosisFab } from './components/AiDiagnosisFab.tsx'
+import { AISetupLaunch } from './components/AISetupLaunch.tsx'
 import { PartnerRail } from './components/PartnerRail.tsx'
 import { t } from './lib/i18n/index.ts'
 import { usePanelLanguage } from './lib/i18n/use-language.ts'
@@ -64,6 +65,8 @@ export function Shell() {
         <>
           {/* 全局 AI 问诊入口：引导页和主页共用这一层，所以两页都在（2026-11-24 用户要求）。 */}
           <AiDiagnosisFab />
+          {/* 一键搭建网络：跟 AI 问诊同层，落在右下角。 */}
+          <AISetupLaunch />
           {/* 右侧合作推广入口：竖排刘海 + 点开的合作平台面板，主页显示，引导页通过开关隐藏。 */}
           {partnerRailVisible ? <PartnerRail /> : null}
         </>
