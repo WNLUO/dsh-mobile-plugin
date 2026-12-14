@@ -260,17 +260,54 @@ export function AISetupPage() {
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <p className="text-base font-medium text-foreground-strong">关于费用</p>
-                  <p className="mt-2 text-sm leading-6 text-foreground-muted">钱直接付给阿里云，我们不收一分钱，也不经手。怎么买、买多久，到付款那一步按自己的预算选就行：</p>
-                  <div className="mt-3 space-y-2 text-sm leading-6 text-foreground-muted">
-                    <p><span className="font-medium text-foreground-strong">包年包月：</span>一个月大概 9 元，也可以买一年、两年、三年；5 年 168 元最划算。中途不想用了可以退：新买 5 天内全额退，超过 5 天按用了多久扣掉一部分，剩下的退回来。在阿里云控制台「费用与成本 - 资源退订」里申请，一般两个工作日到账。</p>
-                    <p><span className="font-medium text-foreground-strong">抢占式：</span>更便宜，但价格随行情浮动，资源紧张时可能被回收，适合先尝鲜、能接受偶尔中断的情况；不用了直接释放就停止计费。</p>
-                    <p><span className="font-medium text-foreground-strong">只想试试：</span>可以先充 100 元按量用，不想用了余额可以提现；包年包月按上面的规则退。</p>
-                    <p><span className="font-medium text-foreground-strong">流量：</span>两种方式一样，都走阿里云 CDN 网络，国内每月 20G，海外每月 200G。</p>
+                  <p className="mt-1 text-sm leading-6 text-foreground-muted">钱直接付给阿里云，我们不收一分钱，也不经手。两种方式怎么选，到付款那一步按预算决定：</p>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-lg border border-border p-4">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-base font-medium text-foreground-strong">包年包月</span>
+                        <span className="text-xs text-foreground-muted">长期稳定</span>
+                      </div>
+                      <p className="mt-3 text-2xl font-semibold text-foreground-strong">168 元 <span className="text-sm font-normal text-foreground-muted">/ 5 年</span></p>
+                      <p className="mt-1 text-sm text-foreground-muted">也可 1 个月约 9 元，或 1 / 2 / 3 年</p>
+                      <div className="mt-3 border-t border-border pt-3 text-xs leading-6 text-foreground-muted">
+                        <p>5 天内全额退，超 5 天按已用时长扣费退余款</p>
+                        <p>控制台「费用与成本 - 资源退订」，约 2 个工作日到账</p>
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-border p-4">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-base font-medium text-foreground-strong">抢占式</span>
+                        <span className="text-xs text-foreground-muted">先尝鲜</span>
+                      </div>
+                      <p className="mt-3 text-2xl font-semibold text-foreground-strong">约 1 折 <span className="text-sm font-normal text-foreground-muted">/ 按量价</span></p>
+                      <p className="mt-1 text-sm text-foreground-muted">价格随行情浮动，资源紧张时会回收</p>
+                      <div className="mt-3 border-t border-border pt-3 text-xs leading-6 text-foreground-muted">
+                        <p>可先充 100 元按量用，不想用了余额可提现</p>
+                        <p>不用了直接释放实例就停止计费</p>
+                      </div>
+                    </div>
                   </div>
+                  <p className="mt-3 text-xs text-foreground-muted">流量两种方式一样：走阿里云 CDN，国内每月 20G，海外每月 200G。</p>
                 </div>
-                <div className="rounded-lg border border-border p-4 text-sm leading-7 text-foreground-muted">
-                  <p>接下来你要做的：注册阿里云账号、完成实名认证、按提示创建一个临时子账号（这是让网页和 AI 帮你操作的账号，用完就删）、最后付款。地域怎么选、机器怎么建、服务怎么装、配置怎么写，这些技术活都由网页和 AI 完成。</p>
-                  <p className="mt-2">走完这一套，你就拥有了自己专属的网络线路。你可以先看清楚，再决定要不要往下走。</p>
+                <div className="rounded-xl border border-border p-4 text-left">
+                  <p className="text-base font-medium text-foreground-strong">接下来要做的</p>
+                  <div className="mt-4 flex flex-wrap items-stretch gap-2">
+                    {[
+                      ['1', '注册账号'],
+                      ['2', '实名认证'],
+                      ['3', '创建临时子账号'],
+                      ['4', '付款'],
+                    ].map(([num, label], i) => (
+                      <div key={num} className="flex flex-1 items-center gap-2">
+                        <div className="flex min-w-24 flex-1 flex-col items-center rounded-lg border border-border px-3 py-3 text-center">
+                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-xs font-medium text-primary-foreground">{num}</span>
+                          <span className="mt-2 text-xs text-foreground-strong">{label}</span>
+                        </div>
+                        {i < 3 ? <span className="text-foreground-muted">→</span> : null}
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-xs leading-6 text-foreground-muted">临时子账号是让网页和 AI 帮你操作的，用完就删。地域、建机器、装服务、写配置这些技术活都由网页和 AI 完成，走完你就有了专属网络线路。先看清楚，再决定要不要往下走。</p>
                 </div>
               </>
             )}
