@@ -86,14 +86,6 @@ const INITIAL: State = {
 const KEY = 'dsh-ai-setup-state'
 const LINK = 'https://www.aliyun.com/minisite/goods?userCode=ze2wkbeo'
 
-const LAUNCH_PROMPT = [
-  '用户已打开一键搭建网络页面。请先阅读 docs/aliyun-cn-1g-frp-guide.md。',
-  '从现在起把网页当作唯一交互入口：每步只在对话里回一句短提示，不在对话里提问，也不要让用户把网页操作再发一遍。',
-  '用户确认由页面按钮完成；你每步读写 /api/relay/agent/setup-state 判断当前阶段，按页面阶段执行。',
-  '先在本机装好阿里云 CLI、开好终端；不要再跑交互式 configure，凭证由网页直接写入本机 CLI 配置。不要索要、回显或记录 Secret。',
-  '在用户选地域前先做一次 IP 归属预查当提示，最终由页面确认。',
-].join('\n')
-
 function Field({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (value: string) => void; placeholder: string }) {
   return (
     <label className="block text-sm">
@@ -163,8 +155,6 @@ export function AISetupPage() {
 
   const workspaceName = options?.workspaces?.find((w) => (w.workspaceId || w.path || w.title) === selectedWorkspace)
     ?.title || options?.workspaces?.find((w) => (w.workspaceId || w.path || w.title) === selectedWorkspace)?.path || '未选择工作区'
-  const [modelProvider, ...modelIdParts] = selectedModel.split('/')
-  const modelId = modelIdParts.join('/')
   const modelName = options?.models?.flatMap((g) => g.models.map((m) => ({ key: `${g.provider}/${m.id}`, label: `${g.displayName} · ${m.name}` })))
     .find((m) => m.key === selectedModel)?.label || '未选择模型'
 
@@ -173,20 +163,8 @@ export function AISetupPage() {
       window.alert('还没读到可用的工作区或模型，请稍后再试。')
       return false
     }
-    const message = `我已帮你选择工作区是 ${workspaceName}，模型是 ${modelName}，我们将为你开启一个对话，方便出现问题时让 AI 及时处理。`
+    const message = `已选择工作区：${workspaceName}，模型：${modelName}。`
     if (!window.confirm(message)) return false
-    try {
-      const sent = await apiPost<{ ok: boolean; error?: { message?: string } }>('/api/relay/ai-diagnosis/launch', {
-        workspaceId: selectedWorkspace,
-        provider: modelProvider,
-        model: modelId,
-        prompt: LAUNCH_PROMPT,
-      })
-      if (!sent.ok) throw new Error(sent.error?.message || '启动对话失败')
-    } catch (error) {
-      window.alert(`对话启动失败：${errorText(error)}`)
-      return false
-    }
     return true
   }
 
@@ -449,7 +427,7 @@ export function AISetupPage() {
 
             {state.step === 1 && (
               <>
-                <p className="leading-7 text-foreground-muted">接下来会在一个工作区里，用选好的模型开一个 AI 对话，全程盯着这次配置。</p>
+                <p className="leading-7 text-foreground-muted">请选着一个工作区和模型，让你的AI全程盯着这次配置。</p>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <label className="block rounded-lg border border-border p-4 text-sm">
                     <span className="mb-2 block font-medium text-foreground-strong">工作区</span>
@@ -481,7 +459,7 @@ export function AISetupPage() {
                     </select>
                   </label>
                 </div>
-                <p className="leading-7 text-foreground-muted">假如流程出问题，你的 AI 会帮你解决。</p>
+                <p className="leading-7 text-foreground-muted">为了避免自动化流程出问题，你的 AI 会帮你解决。</p>
               </>
             )}
 
