@@ -89,31 +89,9 @@ const POLICIES = [
   'AliyunEIPFullAccess',
 ]
 
-const REGIONS = {
-  cn: [
-    { id: 'cn-chengdu', name: '成都', note: '示例价 5 年 168 元，每月 20G 流量' },
-    { id: 'cn-hangzhou', name: '杭州', note: '华东地区常用' },
-    { id: 'cn-beijing', name: '北京', note: '华北地区常用' },
-    { id: 'cn-shanghai', name: '上海', note: '华东地区常用' },
-  ],
-  oversea: [
-    { id: 'cn-hongkong', name: '中国香港', note: '离大陆近，电信线路通常较好' },
-    { id: 'ap-southeast-1', name: '新加坡', note: '流量便宜，移动/联通有时更稳' },
-    { id: 'ap-northeast-1', name: '日本东京', note: '移动/联通有时更稳' },
-  ],
-}
-
 type RegionPrices = { terms: Record<string, number>; hourly: number | null }
 type Region = { id: string; name: string; scope: 'cn' | 'oversea'; note: string; prices?: RegionPrices }
-
-// 开发期接口不可达时的兜底价，仍是 CLI 实查的目录价，不是拍脑袋写的。
-const CN_PRICES: RegionPrices = { terms: { '1m': 9, '1y': 71.4, '2y': 120.6, '3y': 140.58, '5y': 168 }, hourly: 0.03105 }
-const HK_PRICES: RegionPrices = { terms: { '1m': 20.7, '1y': 211.12, '2y': 347.71, '3y': 408.78, '5y': 475.97 }, hourly: 0.0474196 }
-const SG_PRICES: RegionPrices = { terms: { '1m': 18.91, '1y': 192.84, '2y': 317.62, '3y': 373.4, '5y': 434.76 }, hourly: 0.047336 }
-const FALLBACK_REGIONS: Region[] = [
-  ...REGIONS.cn.map((r) => ({ ...r, scope: 'cn' as const, prices: CN_PRICES })),
-  ...REGIONS.oversea.map((r) => ({ ...r, scope: 'oversea' as const, prices: r.id === 'cn-hongkong' ? HK_PRICES : r.id === 'ap-southeast-1' ? SG_PRICES : HK_PRICES })),
-]
+type Catalog = { cn: Record<'PrePaid' | 'PostPaid', Region[]>; oversea: Record<'PrePaid' | 'PostPaid', Region[]> }
 
 const TERMS = [
   { id: '1m', label: '1 个月', months: 1 },
@@ -164,7 +142,7 @@ export function AISetupPage() {
   const [cliSteps, setCliSteps] = useState<string[]>([])
   const [selectedWorkspace, setSelectedWorkspace] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
-  const [availableRegions, setAvailableRegions] = useState<Region[] | null>(null)
+  const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [regionsLoading, setRegionsLoading] = useState(false)
   const restored = useRef(false)
   const devSkipWrite = useRef(false)
@@ -226,8 +204,9 @@ export function AISetupPage() {
 
   const patch = (next: Partial<State>) => setState((current) => ({ ...current, ...next }))
 
-  const selectedRegion = (availableRegions || FALLBACK_REGIONS).find((r) => r.id === state.region)
-    || (availableRegions || FALLBACK_REGIONS).find((r) => r.scope === state.scope)
+  const chargeType = state.billing === 'payg' ? 'PostPaid' : 'PrePaid'
+  const currentRegions = catalog?.[state.scope]?.[chargeType]
+  const selectedRegion = currentRegions?.find((r) => r.id === state.region) || currentRegions?.[0]
   const selectedPrices = selectedRegion?.prices
   const termPrice = selectedPrices?.terms?.[state.term]
   const hourlyPrice = selectedPrices?.hourly
@@ -236,17 +215,19 @@ export function AISetupPage() {
     if (state.step !== 5) return
     let alive = true
     setRegionsLoading(true)
-    const chargeType = state.billing === 'payg' ? 'PostPaid' : 'PrePaid'
-    void apiGet<{ ok: boolean; regions?: Region[] }>(`/api/relay/agent/setup-regions?chargeType=${chargeType}`)
+    void apiGet<{ ok: boolean; cn?: Catalog['cn']; oversea?: Catalog['oversea'] }>('/api/relay/agent/setup-regions')
       .then((reply) => {
         if (!alive) return
-        if (reply.ok && reply.regions?.length) setAvailableRegions(reply.regions)
-        else setAvailableRegions(FALLBACK_REGIONS)
+        if (reply.ok && reply.cn && reply.oversea) {
+          setCatalog({ cn: reply.cn, oversea: reply.oversea })
+          return
+        }
+        setCatalog({ cn: { PrePaid: [], PostPaid: [] }, oversea: { PrePaid: [], PostPaid: [] } })
       })
-      .catch(() => { if (alive) setAvailableRegions(FALLBACK_REGIONS) })
+      .catch(() => { if (alive) setCatalog({ cn: { PrePaid: [], PostPaid: [] }, oversea: { PrePaid: [], PostPaid: [] } }) })
       .finally(() => { if (alive) setRegionsLoading(false) })
     return () => { alive = false }
-  }, [state.step, state.billing])
+  }, [state.step])
 
   const notifyFailure = (message: string) => {
     void apiPost<{ ok: boolean }>('/api/relay/agent/setup-notify', { notice: message }).catch(() => {})
@@ -687,7 +668,7 @@ export function AISetupPage() {
                       key={scope}
                       type="button"
                       onClick={() => {
-                        const first = availableRegions?.find((r) => r.scope === scope)
+                        const first = catalog?.[scope]?.[chargeType]?.[0]
                         patch({ scope, bandwidth: scope === 'cn' ? Math.min(state.bandwidth, 200) : state.bandwidth, ...(first ? { region: first.id } : {}) })
                       }}
                       className={`-mb-px border-b-2 px-4 py-2 text-sm transition-all ${state.scope === scope ? 'border-foreground-strong font-semibold text-foreground-strong' : 'border-transparent text-foreground-muted hover:text-foreground-strong'}`}
@@ -707,14 +688,14 @@ export function AISetupPage() {
                       <div className="space-y-2">
                         <button
                           type="button"
-                          onClick={() => { patch({ billing: 'five-years' }); setRegionsLoading(true); setAvailableRegions(null) }}
+                          onClick={() => patch({ billing: 'five-years' })}
                           className={`w-full rounded-lg border px-3 py-3 text-left text-sm transition-colors ${state.billing === 'five-years' ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
                         >
                           <span className="block font-medium">包年包月</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => { patch({ billing: 'payg' }); setRegionsLoading(true); setAvailableRegions(null) }}
+                          onClick={() => patch({ billing: 'payg' })}
                           className={`w-full rounded-lg border px-3 py-3 text-left text-sm transition-colors ${state.billing === 'payg' ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
                         >
                           <span className="block font-medium">按量付费</span>
@@ -732,7 +713,7 @@ export function AISetupPage() {
                         </div>
                       ) : (
                         <div className="space-y-2">
-                          {(availableRegions || FALLBACK_REGIONS).filter((r) => r.scope === state.scope).map((region) => (
+                          {(currentRegions || []).map((region) => (
                             <button
                               key={region.id}
                               type="button"
@@ -764,19 +745,27 @@ export function AISetupPage() {
 
                     <div className={`bg-background p-4 ${state.billing === 'payg' ? 'sm:col-span-2' : ''}`}>
                       <p className="mb-3 text-sm font-medium text-foreground-strong">套餐</p>
-                      <div className="rounded-lg bg-background-muted p-3">
-                        <p className="text-xs text-foreground-muted">这套配置算下来</p>
-                        <p className="mt-1 text-2xl font-semibold text-foreground-strong">
-                          {state.billing === 'payg'
-                            ? (hourlyPrice ? `${hourlyPrice.toFixed(4)} 元/小时` : '按量计费')
-                            : (termPrice ? `${termPrice} 元` : '价格查询中')}
-                        </p>
-                        <p className="mt-1 text-xs text-foreground-muted">
-                          {state.billing === 'payg'
-                            ? '按实际用量计费，先充 100 元'
-                            : `${TERMS.find((t) => t.id === state.term)?.label || '1 个月'} · 一次性付清`}
-                        </p>
-                      </div>
+                      {regionsLoading ? (
+                        <div className="space-y-2 rounded-lg bg-background-muted p-3">
+                          <div className="h-3 w-20 animate-pulse rounded bg-border" />
+                          <div className="h-8 w-28 animate-pulse rounded bg-border" />
+                          <div className="h-3 w-24 animate-pulse rounded bg-border" />
+                        </div>
+                      ) : (
+                        <div className="rounded-lg bg-background-muted p-3">
+                          <p className="text-xs text-foreground-muted">这套配置算下来</p>
+                          <p className="mt-1 text-2xl font-semibold text-foreground-strong">
+                            {state.billing === 'payg'
+                              ? (hourlyPrice ? `${hourlyPrice.toFixed(4)} 元/小时` : '价格查询中')
+                              : (termPrice ? `${termPrice} 元` : '价格查询中')}
+                          </p>
+                          <p className="mt-1 text-xs text-foreground-muted">
+                            {state.billing === 'payg'
+                              ? '按实际用量计费，先充 100 元'
+                              : `${TERMS.find((t) => t.id === state.term)?.label || '1 个月'} · 一次性付清`}
+                          </p>
+                        </div>
+                      )}
                       <div className="mt-3">
                         <p className="text-xs text-foreground-muted">带宽 {state.bandwidth} Mbps</p>
                         <input type="range" min={1} max={state.scope === 'cn' ? 200 : 2000} value={state.bandwidth} onChange={(event) => patch({ bandwidth: Number(event.target.value) })} className="mt-2 w-full accent-primary" />

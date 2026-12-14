@@ -98,18 +98,19 @@ function devSetupRegionsPlugin() {
     name: 'dsh-dev-setup-regions',
     configureServer(server) {
       server.middlewares.use('/api/relay/agent/setup-regions', async (req, res) => {
-        const chargeType = new URL(req.url || '/', 'http://127.0.0.1').searchParams.get('chargeType') || 'PrePaid'
-        if (chargeType !== 'PrePaid' && chargeType !== 'PostPaid') {
-          res.statusCode = 400
-          res.setHeader('Content-Type', 'application/json')
-          return res.end(JSON.stringify({ ok: false, error: { message: 'chargeType 只接受 PrePaid / PostPaid' } }))
-        }
-        const stock = await Promise.all(DEV_REGIONS.map((r) => devRegionStock(r.id, chargeType)))
-        const available = DEV_REGIONS.filter((_, i) => stock[i])
-        const regions = await Promise.all(available.map(async (r) => ({ ...r, prices: await devPricesOf(r.id) })))
+        const [prepaid, postpaid] = await Promise.all([
+          Promise.all(DEV_REGIONS.map((r) => devRegionStock(r.id, 'PrePaid'))),
+          Promise.all(DEV_REGIONS.map((r) => devRegionStock(r.id, 'PostPaid'))),
+        ])
+        const withStock = DEV_REGIONS.map((r, i) => ({ ...r, index: i })).filter((r) => prepaid[r.index] || postpaid[r.index])
+        const priced = await Promise.all(withStock.map(async (r) => ({ region: { ...r, prices: await devPricesOf(r.id) }, index: r.index })))
+        const group = (scope) => ({
+          PrePaid: priced.filter((e) => e.region.scope === scope && prepaid[e.index]).map((e) => e.region),
+          PostPaid: priced.filter((e) => e.region.scope === scope && postpaid[e.index]).map((e) => e.region),
+        })
         res.statusCode = 200
         res.setHeader('Content-Type', 'application/json')
-        res.end(JSON.stringify({ ok: true, regions, chargeType, checkedAt: Date.now() }))
+        res.end(JSON.stringify({ ok: true, cn: group('cn'), oversea: group('oversea'), checkedAt: Date.now() }))
       })
     },
   }
