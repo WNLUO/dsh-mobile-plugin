@@ -130,6 +130,11 @@ export function AISetupPage() {
   const [selectedWorkspace, setSelectedWorkspace] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
   const restored = useRef(false)
+  const devSkipWrite = useRef(false)
+
+  // 只在 dev 支持 ?step=N 直接落到第 N 步（1 起），方便前端走流程；正式构建里 DEV 恒 false，
+  // 这段被摇掉，不带这个入口，也不用事后清 mock。跳步时只覆盖 step，其余字段仍读本机状态。
+  const devStep = import.meta.env.DEV ? Number(new URLSearchParams(window.location.search).get('step')) : NaN
 
   useEffect(() => {
     let alive = true
@@ -150,18 +155,25 @@ export function AISetupPage() {
       })
       .catch(() => {})
     void (async () => {
+      let current: State = INITIAL
       try {
         const reply = await apiGet<StateReply>('/api/relay/agent/setup-state')
         if (alive && reply.ok && reply.state) {
-          setState(normalize(reply.state))
-          restored.current = true
-          return
+          current = normalize(reply.state)
+          setState(current)
         }
       } catch { /* 接口未挂时用本地状态 */ }
-      try {
-        const raw = localStorage.getItem(KEY)
-        if (alive && raw) setState(normalize(JSON.parse(raw)))
-      } catch { /* 状态坏了就从头 */ }
+      if (current === INITIAL) {
+        try {
+          const raw = localStorage.getItem(KEY)
+          if (alive && raw) { current = normalize(JSON.parse(raw)); setState(current) }
+        } catch { /* 状态坏了就从头 */ }
+      }
+      if (Number.isInteger(devStep) && devStep >= 1 && devStep <= STEPS.length) {
+        current = { ...current, step: devStep - 1 }
+        setState(current)
+        devSkipWrite.current = true
+      }
       restored.current = true
     })()
     return () => { alive = false }
@@ -170,6 +182,7 @@ export function AISetupPage() {
   useEffect(() => {
     // 恢复完成前不要写，否则首次渲染的初始值会先把已存的进度覆盖掉。
     if (!restored.current) return
+    if (devSkipWrite.current) return
     try { localStorage.setItem(KEY, JSON.stringify(state)) } catch { /* 隐私模式 */ }
     void apiPost<StateReply>('/api/relay/agent/setup-state', state).catch(() => {})
   }, [state])
