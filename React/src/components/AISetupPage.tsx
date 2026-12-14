@@ -260,7 +260,7 @@ export function AISetupPage() {
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <p className="text-base font-medium text-foreground-strong">
-                    关于费用<span className="font-semibold">（钱直接付阿里云，我们不收一分钱，也不经手）</span>
+                    关于费用<span className="font-semibold text-error">（钱都交给阿里云，我们一分不收）</span>
                   </p>
                   <div className="mt-3 grid gap-3 sm:grid-cols-2">
                     <div className="rounded-lg border border-border p-4">
@@ -283,9 +283,12 @@ export function AISetupPage() {
                             <span className="font-medium text-foreground-strong">{price}</span>
                           </div>
                         ))}
-                        <div className="flex items-center justify-between gap-2 rounded-md bg-background-muted px-2 py-1">
-                          <span className="text-foreground-strong">5 年</span>
-                          <span className="font-semibold text-foreground-strong">168 元 · 最划算</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-2">
+                            <span className="text-foreground-strong">5 年</span>
+                            <span className="rounded bg-primary px-1.5 py-0.5 text-xs font-medium text-primary-foreground">最划算</span>
+                          </span>
+                          <span className="font-semibold text-foreground-strong">168 元</span>
                         </div>
                       </div>
                     </div>
@@ -296,32 +299,35 @@ export function AISetupPage() {
                       </div>
                       <p className="mt-3 text-lg font-semibold text-foreground-strong">需要预充值 100 元 <span className="text-xs font-normal text-foreground-muted">（阿里云规则）</span></p>
                       <div className="mt-3 flex flex-wrap gap-1.5">
-                        {['余额可提现', '不用可退款', '机器可能随时被阿里云停用'].map((tag) => (
+                        {['余额可提现', '不用可退款'].map((tag) => (
                           <span key={tag} className="rounded border border-border px-2 py-0.5 text-xs text-foreground-muted">{tag}</span>
                         ))}
                       </div>
+                      <p className="mt-3 text-sm font-semibold text-error">机器可能随时被阿里云停用，选这种方式前请先想清楚。</p>
                     </div>
                   </div>
                   <p className="mt-2 text-xs text-error">到时候用着不满意，可以去阿里云那边退款，在「费用与成本 - 资源退订」申请，约 2 个工作日到账。</p>
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-base font-medium text-foreground-strong">流量</p>
-                    <span className="text-xs text-foreground-muted">国内或海外，二选一，不叠加</span>
-                  </div>
-                  <div className="mt-3 grid grid-cols-2 gap-3">
-                    <div className="rounded-lg border border-border px-4 py-3 text-center">
-                      <p className="text-2xl font-semibold text-foreground-strong">20G</p>
-                      <p className="mt-1 text-sm text-foreground-strong">国内 BGP 网络</p>
+                  <p className="text-base font-medium text-foreground-strong">流量 · 国内海外二选一，不叠加</p>
+                  <div className="mt-3 flex items-stretch overflow-hidden rounded-lg border border-border">
+                    <div className="flex-1 px-3 py-3 text-center">
+                      <p className="text-xl font-semibold text-foreground-strong">20G</p>
+                      <p className="mt-1 text-xs text-foreground-strong">国内 BGP 网络</p>
                       <p className="mt-1 text-xs text-foreground-muted">大厂线路，最稳定</p>
                     </div>
-                    <div className="rounded-lg border border-border px-4 py-3 text-center">
-                      <p className="text-2xl font-semibold text-foreground-strong">200G</p>
-                      <p className="mt-1 text-sm text-foreground-strong">海外普通网络</p>
+                    <span className="flex items-center text-3xl text-foreground-muted">/</span>
+                    <div className="flex-1 px-3 py-3 text-center">
+                      <p className="text-xl font-semibold text-foreground-strong">200G</p>
+                      <p className="mt-1 text-xs text-foreground-strong">海外普通网络</p>
                       <p className="mt-1 text-xs text-foreground-muted">流量大，线路没那么稳</p>
                     </div>
+                    <span className="flex items-center text-3xl text-foreground-muted">/</span>
+                    <div className="flex-1 px-3 py-3 text-center">
+                      <p className="text-xl font-semibold text-foreground-strong">0.8 元</p>
+                      <p className="mt-1 text-xs text-foreground-strong">超出后每 GB</p>
+                    </div>
                   </div>
-                  <p className="mt-3 rounded-md border border-border px-3 py-2 text-sm text-foreground-strong">超出后 <span className="font-semibold">0.8 元 / GB</span></p>
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <p className="text-base font-medium text-foreground-strong">接下来要做的</p>
