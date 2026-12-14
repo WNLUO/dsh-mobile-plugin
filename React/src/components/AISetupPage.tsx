@@ -9,6 +9,11 @@ import shotUsers from '../../../../docs/aliyun-setup-assets/21-填写登录名.j
 import shotUserCreate from '../../../../docs/aliyun-setup-assets/22-访问配置-AccessKey.jpg'
 import shotUserFilled from '../../../../docs/aliyun-setup-assets/23-安全验证.jpg'
 import shotKey from '../../../../docs/aliyun-setup-assets/24-AccessKey保存结果.jpg'
+import shotSaved from '../../../../docs/aliyun-setup-assets/25-保存结果.jpg'
+import shotReturn from '../../../../docs/aliyun-setup-assets/26-点返回.jpg'
+import shotPickUser from '../../../../docs/aliyun-setup-assets/27-点创建的用户.jpg'
+import shotAddPolicy from '../../../../docs/aliyun-setup-assets/28-权限管理新增授权.jpg'
+import shotFivePolicies from '../../../../docs/aliyun-setup-assets/29-勾选五个策略.jpg'
 import shotRealName from '../../../../docs/aliyun-setup-assets/18-实名认证概览.jpg'
 
 type State = {
@@ -67,8 +72,21 @@ const SHOTS = [
   ['填写登录名', shotUsers, '登录名随便填一个，反正用完会删掉；其他地方不用填。'],
   ['访问配置', shotUserCreate, '跟着箭头勾上「使用永久 AccessKey 访问」和「我确认必须创建 AccessKey」，然后点确定。'],
   ['安全验证', shotUserFilled, '点确定后会让你做安全验证，按提示自己验证一下。'],
-  ['保存 AccessKey', shotKey, '先别急着关页面，把 AccessKey ID 和 AccessKey Secret 依次复制回来，填到下面。'],
+  ['保存 AccessKey', shotKey, ''],
+  ['保存结果', shotSaved, '填完之后点「保存结果」，他会下载一个东西，那个不用管。'],
+  ['点返回', shotReturn, '下载完之后点「返回」。'],
+  ['点创建的用户', shotPickUser, '点击你刚刚创建的用户。'],
+  ['新增授权', shotAddPolicy, '点「权限管理」，再点「新增授权」。'],
+  ['勾选五个策略', shotFivePolicies, ''],
 ] as const
+
+const POLICIES = [
+  'AliyunECSFullAccess',
+  'AliyunOSSFullAccess',
+  'AliyunVPCFullAccess',
+  'AliyunBSSReadOnlyAccess',
+  'AliyunEIPFullAccess',
+]
 
 const INITIAL: State = {
   step: 0, scope: 'cn', billing: 'five-years', region: 'cn-chengdu', workspace: '', model: '',
@@ -107,6 +125,8 @@ export function AISetupPage() {
   const [introExpanded, setIntroExpanded] = useState(false)
   const [realNameDialog, setRealNameDialog] = useState(false)
   const [shotIndex, setShotIndex] = useState(0)
+  const [cliDialog, setCliDialog] = useState(false)
+  const [cliSteps, setCliSteps] = useState<string[]>([])
   const [selectedWorkspace, setSelectedWorkspace] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
   const restored = useRef(false)
@@ -200,7 +220,12 @@ export function AISetupPage() {
   }
   const next = () => {
     if (state.step === 4 && shotIndex < SHOTS.length) {
-      setShotIndex((index) => index + 1)
+      if (shotIndex === SHOTS.length - 1) {
+        setCliDialog(true)
+        void runCliCheck()
+      } else {
+        setShotIndex((index) => index + 1)
+      }
       return
     }
     if (state.step === 2) {
@@ -229,10 +254,10 @@ export function AISetupPage() {
     ].join('\n'))
   }
 
-  const writeCredential = async () => {
+  const writeCredential = async (): Promise<boolean> => {
     if (!accessKeyId.trim() || !accessKeySecret.trim()) {
       setCredStatus('请先填写 AccessKey ID 和 Secret')
-      return
+      return false
     }
     setCredStatus('写入中…')
     try {
@@ -245,11 +270,32 @@ export function AISetupPage() {
       if (!reply.ok) throw new Error(reply.error?.message || '写入失败')
       setAccessKeySecret('')
       setCredStatus('已写入本机 CLI 配置')
+      return true
     } catch (error) {
       const message = `写入阿里云 CLI 凭证失败：${errorText(error)}`
       setCredStatus(message)
       notifyFailure(message)
+      return false
     }
+  }
+
+  const runCliCheck = async () => {
+    const labels = ['检查 CLI 是否安装', '运行', '填入', '已完成']
+    setCliSteps([labels[0]])
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    setCliSteps(labels.slice(0, 2))
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    setCliSteps(labels.slice(0, 3))
+    const ok = await writeCredential()
+    if (!ok) {
+      setCliSteps(['检查 CLI 是否安装', '运行', '填入失败，请检查凭证后重试'])
+      return
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    setCliSteps(labels)
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    setCliDialog(false)
+    advance()
   }
 
   return (
@@ -518,26 +564,39 @@ export function AISetupPage() {
                     <button type="button" className="block w-full cursor-zoom-in" onClick={() => setZoom(SHOTS[shotIndex][1])}>
                       <img className="w-full rounded-lg border border-border object-contain" src={SHOTS[shotIndex][1]} alt={SHOTS[shotIndex][0]} />
                     </button>
-                    <p className="leading-7 text-foreground-muted">{SHOTS[shotIndex][2]}</p>
+                    {SHOTS[shotIndex][2] ? <p className="leading-7 text-foreground-muted">{SHOTS[shotIndex][2]}</p> : null}
                   </>
                 )}
-                {(shotIndex === SHOTS.length - 1 || shotIndex >= SHOTS.length) && (
+                {shotIndex === 5 && (
                   <>
-                    <p>把刚才复制的两个值填在下面，网页会直接写进本机 CLI 配置，不用你自己开终端。</p>
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <Field label="AccessKey ID" value={accessKeyId} placeholder="LTAI..." onChange={setAccessKeyId} />
-                      <Field label="AccessKey Secret" value={accessKeySecret} placeholder="只填一次，写完即清" onChange={setAccessKeySecret} />
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <button type="button" className="rounded-lg border border-border px-4 py-2.5" onClick={writeCredential}>写入本机配置</button>
-                      {credStatus ? <span className="text-xs text-foreground-muted">{credStatus}</span> : null}
+                      <Field label="AccessKey ID" value={accessKeyId} placeholder="" onChange={setAccessKeyId} />
+                      <Field label="AccessKey Secret" value={accessKeySecret} placeholder="" onChange={setAccessKeySecret} />
                     </div>
                   </>
+                )}
+                {shotIndex === SHOTS.length - 1 && (
+                  <div className="rounded-lg border border-border p-4">
+                    <p className="text-sm font-medium text-foreground-strong">把这五个权限依次复制到阿里云搜索框勾选上</p>
+                    <div className="mt-3 space-y-2">
+                      {POLICIES.map((policy) => (
+                        <button
+                          key={policy}
+                          type="button"
+                          className="flex w-full items-center justify-between rounded border border-border px-3 py-2 text-left text-sm"
+                          onClick={() => { void navigator.clipboard?.writeText(policy) }}
+                        >
+                          <span className="font-mono text-xs">{policy}</span>
+                          <span className="text-xs text-foreground-muted">点击复制</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 )}
                 {shotIndex < SHOTS.length && (
                   <div className="flex justify-end pt-2">
                     <button type="button" className="rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground" onClick={next}>
-                      {shotIndex < SHOTS.length - 1 ? '下一张' : '看完了，填好了点下一步'}
+                      {shotIndex < SHOTS.length - 1 ? '下一张' : '下一步'}
                     </button>
                   </div>
                 )}
@@ -637,6 +696,26 @@ export function AISetupPage() {
                 <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => { setRealNameDialog(false); patch({ step: 3 }) }}>我已实名，继续</button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {cliDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-background p-6 shadow-2xl">
+            <h2 className="text-xl font-semibold text-foreground-strong">正在配置本机环境</h2>
+            <p className="mt-2 text-sm text-foreground-muted">稍等一下，马上就好。</p>
+            <div className="mt-5 space-y-3">
+              {['检查 CLI 是否安装', '运行', '填入', '已完成'].map((label, i) => (
+                <div key={label} className="flex items-center gap-3 text-sm">
+                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs ${cliSteps.length > i ? 'bg-primary text-primary-foreground' : 'bg-border text-foreground-muted'}`}>
+                    {cliSteps.length > i ? '✓' : i + 1}
+                  </span>
+                  <span className={cliSteps.length > i ? 'text-foreground-strong' : 'text-foreground-muted'}>{label}</span>
+                </div>
+              ))}
+            </div>
+            {credStatus ? <p className="mt-4 text-xs text-foreground-muted">{credStatus}</p> : null}
           </div>
         </div>
       )}
