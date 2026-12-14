@@ -50,6 +50,7 @@ import { PanelWindowActions } from './components/PanelWindowActions.tsx'
 import { ConsoleThemeToggle } from './components/ThemeToggle.tsx'
 import { DevicesCard } from './components/DevicesCard.tsx'
 import { FloatingActions } from './components/FloatingActions.tsx'
+import { AISetupLaunch } from './components/AISetupLaunch.tsx'
 import { InboxCard } from './components/InboxCard.tsx'
 import type { Issue } from './components/IssueMark.tsx'
 import { PairingCard } from './components/PairingCard.tsx'
@@ -433,6 +434,7 @@ export function Console() {
           </span>
         ) : null}
         <div className="ml-auto flex flex-wrap items-center gap-1">
+          <AISetupLaunch />
           {/* 顶栏中间那块一直空着，2026-12-09 用户要求专门拿来放 ModelGo 的入口：
               排在右侧这组最前面，宽屏正好落在空区里；窄屏跟着这组一起换行，不会挤成一团。 */}
           <ModelGoTopBarEntry />

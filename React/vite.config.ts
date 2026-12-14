@@ -34,6 +34,8 @@ export async function createConfig() {
       host: '127.0.0.1',
       port: 5273,
       strictPort: true,
+      // 开发预览要读仓库里的教程截图；只放开工作区父目录，构建产物不引用它。
+      fs: { allow: ['..'] },
       proxy: {
         '/api': { target },
       },

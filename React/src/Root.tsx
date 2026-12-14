@@ -3,7 +3,8 @@
  *
  * 几条地址由宿主吐同一份 HTML（`lib/routes/control-plane.js` 那几条 `/api/relay/panel*`），
  * 差别全在这里：`/panel` 自己问宿主配过没有、`/panel/setup` 强制引导、`/panel/settings`
- * 强制主页、`/panel/remote` 进远程电脑页。原先还有 `/panel/debug` 调试页，2026-11-17 删除；
+ * 强制主页、`/panel/remote` 进远程电脑页、`/setup-network` 进一键搭建网络页。原先还有
+ * `/panel/debug` 调试页，2026-11-17 删除；
  * `/panel/im` 随自研 IM 一起下线，2026-12-06 删除（官方 IM 插件接管）。
  *
  * **主页只有控制台这一版**（`Console.tsx`）：原先另有一版网页设置页（`App.tsx`），
@@ -16,6 +17,7 @@ import { Spinner } from '@appica/ui-react/spinner'
 import { useEffect, useState } from 'react'
 
 import { Console } from './Console.tsx'
+import { AISetupPage } from './components/AISetupPage.tsx'
 import { Onboarding } from './Onboarding.tsx'
 import { Remote } from './Remote.tsx'
 import { apiGet, errorText, type StatusView } from './lib/api.ts'
@@ -42,8 +44,10 @@ export function Root() {
   const forcedSettings = path.endsWith('/settings')
   /** `/api/relay/panel/remote`：远程电脑独立页（桌面端那颗电脑图标点开的那一窗）。 */
   const forcedRemote = path.endsWith('/remote')
-  /** 除强制引导 / 强制主页 / 远程电脑页之外（含根地址与 `/console`）都要先问宿主配过没有。 */
-  const needsStatus = !forcedSetup && !forcedSettings && !forcedRemote
+  /** `/setup-network`：一键搭建网络预览页（开发地址 `/setup-network`，正式地址后续接宿主路由）。 */
+  const forcedAISetup = path.endsWith('/setup-network')
+  /** 除强制引导 / 强制主页 / 远程电脑页 / 一键搭建页之外（含根地址与 `/console`）都要先问宿主配过没有。 */
+  const needsStatus = !forcedSetup && !forcedSettings && !forcedRemote && !forcedAISetup
   /** null = 首屏状态尚未返回；请求失败时显示错误与重新载入入口。强制主页直接当作已配过。 */
   const [configured, setConfigured] = useState<boolean | null>(forcedSettings ? true : null)
   /** null = 还没问到。真 = 第一次装进正在跑的 DSH、还没完整重启：只给「请重启」拦截页。 */
@@ -112,6 +116,8 @@ export function Root() {
   }
 
   if (forcedRemote) return <Remote />
+
+  if (forcedAISetup) return <AISetupPage />
 
   if (forcedSetup) return entered ? <Console /> : <Onboarding onDone={() => setEntered(true)} />
 

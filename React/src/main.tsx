@@ -1,3 +1,4 @@
+// 2026-12-15：一键搭建网络页不弹全局公告。
 /**
  * 面板的正式入口：挂全局的胶囊提示，再把整页交给 `Shell`。主题跟着 DSH 父窗口走。
  *
@@ -24,10 +25,12 @@ prepareEmbeddedRendering()
 // `<html>` 写 light/dark，跑在跟随 effect 之后，把「跟着父窗口」那套白写。这一窗也不摆日夜
 // 按钮，不需要 Provider 管自己的主题。原先调试页是唯一例外，那页删了之后不再有分支。
 function Page() {
+  const path = window.location.pathname.replace(/\/+$/, '')
+  const quietPage = path.endsWith('/setup-network')
   return (
     <>
       <Shell />
-      <NoticeDialog />
+      {!quietPage && <NoticeDialog />}
       <Toaster position="top-right" />
     </>
   )
