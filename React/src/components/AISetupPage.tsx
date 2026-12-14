@@ -386,13 +386,13 @@ export function AISetupPage() {
                   </p>
                   <div className="mt-3 flex items-stretch overflow-hidden rounded-lg border border-border">
                     <div className="flex-1 px-3 py-3 text-center">
-                      <p className="text-xl font-semibold text-foreground-strong">20G</p>
+                      <p className="text-xl font-semibold text-foreground-strong">免费 20G <span className="text-xs font-normal text-foreground-muted">/月</span></p>
                       <p className="mt-1 text-xs text-foreground-strong">国内 BGP 网络</p>
                       <p className="mt-1 text-xs text-foreground-muted">大厂线路，最稳定</p>
                     </div>
                     <span className="flex items-center text-3xl text-foreground-muted">/</span>
                     <div className="flex-1 px-3 py-3 text-center">
-                      <p className="text-xl font-semibold text-foreground-strong">200G</p>
+                      <p className="text-xl font-semibold text-foreground-strong">免费 200G <span className="text-xs font-normal text-foreground-muted">/月</span></p>
                       <p className="mt-1 text-xs text-foreground-strong">海外普通网络</p>
                       <p className="mt-1 text-xs text-foreground-muted">流量大，线路没那么稳</p>
                     </div>
