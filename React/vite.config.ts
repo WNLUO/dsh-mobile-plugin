@@ -57,6 +57,42 @@ function devRegionStock(id, chargeType) {
   })
 }
 
+function devPriceOf(id, unit, period) {
+  return new Promise((resolve) => {
+    execFile('aliyun', [
+      'ecs', 'DescribePrice',
+      '--RegionId', id,
+      '--InstanceType', 'ecs.t6-c4m1.large',
+      '--SystemDisk.Category', 'cloud_essd',
+      '--SystemDisk.PerformanceLevel', 'PL0',
+      '--SystemDisk.Size', '1',
+      '--PriceUnit', unit,
+      '--Period', String(period),
+      '--profile', 'opc-test',
+    ], { encoding: 'utf8', timeout: 8000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+      if (error) return resolve(null)
+      try {
+        const price = JSON.parse(stdout)?.PriceInfo?.Price
+        resolve(price && typeof price.TradePrice === 'number' ? price.TradePrice : null)
+      } catch { resolve(null) }
+    })
+  })
+}
+
+const DEV_TERMS = [
+  ['1m', 'Month', 1], ['1y', 'Year', 1], ['2y', 'Year', 2], ['3y', 'Year', 3], ['5y', 'Year', 5],
+]
+
+async function devPricesOf(id) {
+  const [termVals, hourly] = await Promise.all([
+    Promise.all(DEV_TERMS.map(([, unit, period]) => devPriceOf(id, unit, period))),
+    devPriceOf(id, 'Hour', 1),
+  ])
+  const terms = {}
+  DEV_TERMS.forEach(([termId], i) => { if (termVals[i] !== null) terms[termId] = termVals[i] })
+  return { terms, hourly }
+}
+
 function devSetupRegionsPlugin() {
   return {
     name: 'dsh-dev-setup-regions',
@@ -69,7 +105,8 @@ function devSetupRegionsPlugin() {
           return res.end(JSON.stringify({ ok: false, error: { message: 'chargeType 只接受 PrePaid / PostPaid' } }))
         }
         const stock = await Promise.all(DEV_REGIONS.map((r) => devRegionStock(r.id, chargeType)))
-        const regions = DEV_REGIONS.filter((_, i) => stock[i])
+        const available = DEV_REGIONS.filter((_, i) => stock[i])
+        const regions = await Promise.all(available.map(async (r) => ({ ...r, prices: await devPricesOf(r.id) })))
         res.statusCode = 200
         res.setHeader('Content-Type', 'application/json')
         res.end(JSON.stringify({ ok: true, regions, chargeType, checkedAt: Date.now() }))

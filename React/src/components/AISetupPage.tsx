@@ -103,10 +103,16 @@ const REGIONS = {
   ],
 }
 
-type Region = { id: string; name: string; scope: 'cn' | 'oversea'; note: string }
+type RegionPrices = { terms: Record<string, number>; hourly: number | null }
+type Region = { id: string; name: string; scope: 'cn' | 'oversea'; note: string; prices?: RegionPrices }
+
+// 开发期接口不可达时的兜底价，仍是 CLI 实查的目录价，不是拍脑袋写的。
+const CN_PRICES: RegionPrices = { terms: { '1m': 9, '1y': 71.4, '2y': 120.6, '3y': 140.58, '5y': 168 }, hourly: 0.03105 }
+const HK_PRICES: RegionPrices = { terms: { '1m': 20.7, '1y': 211.12, '2y': 347.71, '3y': 408.78, '5y': 475.97 }, hourly: 0.0474196 }
+const SG_PRICES: RegionPrices = { terms: { '1m': 18.91, '1y': 192.84, '2y': 317.62, '3y': 373.4, '5y': 434.76 }, hourly: 0.047336 }
 const FALLBACK_REGIONS: Region[] = [
-  ...REGIONS.cn.map((r) => ({ ...r, scope: 'cn' as const })),
-  ...REGIONS.oversea.map((r) => ({ ...r, scope: 'oversea' as const })),
+  ...REGIONS.cn.map((r) => ({ ...r, scope: 'cn' as const, prices: CN_PRICES })),
+  ...REGIONS.oversea.map((r) => ({ ...r, scope: 'oversea' as const, prices: r.id === 'cn-hongkong' ? HK_PRICES : r.id === 'ap-southeast-1' ? SG_PRICES : HK_PRICES })),
 ]
 
 const TERMS = [
@@ -116,9 +122,6 @@ const TERMS = [
   { id: '3y', label: '3 年', months: 36 },
   { id: '5y', label: '5 年', months: 60 },
 ]
-
-// 按 CLI 查到的包年包月目录价（cn-chengdu，2026-12 查），按量按小时估。仅用于展示估价。
-const TERM_PRICES: Record<string, number> = { '1m': 9, '1y': 71.4, '2y': 120.6, '3y': 140.58, '5y': 168 }
 
 const INITIAL: State = {
   step: 0, scope: 'cn', billing: 'five-years', region: 'cn-chengdu', workspace: '', model: '',
@@ -222,6 +225,12 @@ export function AISetupPage() {
   }, [state])
 
   const patch = (next: Partial<State>) => setState((current) => ({ ...current, ...next }))
+
+  const selectedRegion = (availableRegions || FALLBACK_REGIONS).find((r) => r.id === state.region)
+    || (availableRegions || FALLBACK_REGIONS).find((r) => r.scope === state.scope)
+  const selectedPrices = selectedRegion?.prices
+  const termPrice = selectedPrices?.terms?.[state.term]
+  const hourlyPrice = selectedPrices?.hourly
 
   useEffect(() => {
     if (state.step !== 5) return
@@ -762,10 +771,14 @@ export function AISetupPage() {
                       <div className="rounded-lg bg-background-muted p-3">
                         <p className="text-xs text-foreground-muted">这套配置算下来</p>
                         <p className="mt-1 text-2xl font-semibold text-foreground-strong">
-                          {state.billing === 'payg' ? '按量' : `${TERM_PRICES[state.term] || 9} 元`}
+                          {state.billing === 'payg'
+                            ? (hourlyPrice ? `${hourlyPrice.toFixed(4)} 元/小时` : '按量计费')
+                            : (termPrice ? `${termPrice} 元` : '价格查询中')}
                         </p>
                         <p className="mt-1 text-xs text-foreground-muted">
-                          {state.billing === 'payg' ? '按实际用量计费，先充 100 元' : `${TERMS.find((t) => t.id === state.term)?.label || '1 个月'} · 一次性付清`}
+                          {state.billing === 'payg'
+                            ? '按实际用量计费，先充 100 元'
+                            : `${TERMS.find((t) => t.id === state.term)?.label || '1 个月'} · 一次性付清`}
                         </p>
                       </div>
                       <div className="mt-3">
@@ -776,7 +789,7 @@ export function AISetupPage() {
                     </div>
                   </div>
                 </div>
-                <p className="text-xs text-foreground-muted">{state.scope === 'cn' ? '5 年 168 元最划算，大厂 BGP，每月 20G 流量，超出后 8 毛 1G。' : '每月 200G 流量，机器贵得多，线路因运营商而异。'}</p>
+                <p className="text-xs text-foreground-muted">{state.scope === 'cn' ? '大厂 BGP 网络，每月 20G 流量，超出后 8 毛 1G。' : '每月 200G 流量，线路因运营商而异。'}</p>
                 <p className="text-xs leading-6 text-foreground-muted">价格是查到的目录价估的，最终以下单页为准。切换付费模式时会重新查一次可用地域，哪种模式能开的地域多就显示哪种。</p>
               </>
             )}
