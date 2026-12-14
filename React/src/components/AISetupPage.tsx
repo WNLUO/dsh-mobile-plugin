@@ -1,5 +1,5 @@
 // 2026-12-15：一键搭建网络引导页：逐步引导布局，状态读写本机接口，截图点击放大。
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { apiGet, apiPost, errorText } from '../lib/api.ts'
 
@@ -97,7 +97,7 @@ function Choice({ active, title, detail, onClick }: { active: boolean; title: st
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-xl border p-4 text-left transition-all ${active ? 'border-primary bg-primary/5 ring-2 ring-primary/20' : 'border-border hover:border-primary hover:bg-primary/5'}`}
+      className={`rounded-xl border p-4 text-left transition-all ${active ? 'border-primary bg-background-muted ring-1 ring-primary' : 'border-border hover:border-primary hover:bg-background-muted'}`}
     >
       <span className="block text-base font-medium text-foreground-strong">{title}</span>
       <span className="mt-2 block text-sm leading-6 text-foreground-muted">{detail}</span>
@@ -122,6 +122,7 @@ export function AISetupPage() {
   const [accessKeySecret, setAccessKeySecret] = useState('')
   const [credStatus, setCredStatus] = useState('')
   const [options, setOptions] = useState<Options | null>(null)
+  const restored = useRef(false)
 
   useEffect(() => {
     let alive = true
@@ -135,18 +136,24 @@ export function AISetupPage() {
     void (async () => {
       try {
         const reply = await apiGet<StateReply>('/api/relay/agent/setup-state')
-        if (alive && reply.ok && reply.state) setState(normalize(reply.state))
-        return
+        if (alive && reply.ok && reply.state) {
+          setState(normalize(reply.state))
+          restored.current = true
+          return
+        }
       } catch { /* 接口未挂时用本地状态 */ }
       try {
         const raw = localStorage.getItem(KEY)
         if (alive && raw) setState(normalize(JSON.parse(raw)))
       } catch { /* 状态坏了就从头 */ }
+      restored.current = true
     })()
     return () => { alive = false }
   }, [])
 
   useEffect(() => {
+    // 恢复完成前不要写，否则首次渲染的初始值会先把已存的进度覆盖掉。
+    if (!restored.current) return
     try { localStorage.setItem(KEY, JSON.stringify(state)) } catch { /* 隐私模式 */ }
     void apiPost<StateReply>('/api/relay/agent/setup-state', state).catch(() => {})
   }, [state])
@@ -235,7 +242,7 @@ export function AISetupPage() {
   }
 
   return (
-    <main className="min-h-screen bg-gradient-to-br from-primary/8 via-background to-background px-4 py-10 text-sm">
+    <main className="min-h-screen bg-background px-4 py-10 text-sm">
       <div className="mx-auto w-full max-w-4xl">
         <div className="mb-8">
           <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground-strong">{STEPS[state.step]}</h1>
