@@ -31,9 +31,16 @@ type State = {
 }
 
 type StateReply = { ok: boolean; state?: Partial<State>; error?: { message?: string } }
+type Options = {
+  ok: boolean
+  defaultModel: { provider: string; model: string } | null
+  workspaces?: { workspaceId: string; title: string; path: string; isDefault: boolean }[]
+  error?: { message?: string }
+}
 
 const STEPS = [
-  '介绍与选择',
+  '开始之前',
+  '开启对话',
   '注册或登录',
   '实名与关联',
   '子账号与终端',
@@ -44,8 +51,9 @@ const STEPS = [
 ]
 
 const NEXT_LABELS = [
-  '我选好了，下一步',
-  '我已登录或注册',
+  '开始配置',
+  '开启对话并下一步',
+  '我已注册或登录',
   '我已实名，下一步',
   '凭证已写入，下一步',
   '地域已确认',
@@ -69,11 +77,20 @@ const SHOTS = [
 ] as const
 
 const INITIAL: State = {
-  step: 0, scope: 'cn', billing: 'five-years', region: '', workspace: '', model: '',
-  instanceId: '', orderId: '', imageId: '', serverIp: '', frpPorts: [51887], done: false,
+  step: 0, scope: 'cn', billing: 'five-years', region: 'cn-chengdu', workspace: '', model: '',
+  instanceId: 'i-uf6e2x9k7m3n4p5q6r8s', orderId: '2010052880690997', imageId: 'm-uf6a1b2c3d4e5f6g7h8',
+  serverIp: '47.108.123.45', frpPorts: [51887], done: false,
 }
 const KEY = 'dsh-ai-setup-state'
 const LINK = 'https://www.aliyun.com/minisite/goods?userCode=ze2wkbeo'
+
+const LAUNCH_PROMPT = [
+  '用户已打开一键搭建网络页面。请先阅读 docs/aliyun-cn-1g-frp-guide.md。',
+  '从现在起把网页当作唯一交互入口：每步只在对话里回一句短提示，不在对话里提问，也不要让用户把网页操作再发一遍。',
+  '用户确认由页面按钮完成；你每步读写 /api/relay/agent/setup-state 判断当前阶段，按页面阶段执行。',
+  '先在本机装好阿里云 CLI、开好终端；不要再跑交互式 configure，凭证由网页直接写入本机 CLI 配置。不要索要、回显或记录 Secret。',
+  '在用户选地域前先做一次 IP 归属预查当提示，最终由页面确认。',
+].join('\n')
 
 function Choice({ active, title, detail, onClick }: { active: boolean; title: string; detail: string; onClick: () => void }) {
   return (
@@ -104,9 +121,13 @@ export function AISetupPage() {
   const [accessKeyId, setAccessKeyId] = useState('')
   const [accessKeySecret, setAccessKeySecret] = useState('')
   const [credStatus, setCredStatus] = useState('')
+  const [options, setOptions] = useState<Options | null>(null)
 
   useEffect(() => {
     let alive = true
+    void apiGet<Options>('/api/relay/ai-diagnosis/options')
+      .then((reply) => { if (alive && reply.ok) setOptions(reply) })
+      .catch(() => {})
     void (async () => {
       try {
         const reply = await apiGet<StateReply>('/api/relay/agent/setup-state')
@@ -127,14 +148,45 @@ export function AISetupPage() {
   }, [state])
 
   const patch = (next: Partial<State>) => setState((current) => ({ ...current, ...next }))
+
+  const defaultWorkspace = options?.workspaces?.find((w) => w.isDefault)
+    || options?.workspaces?.[0]
+  const workspaceName = defaultWorkspace?.title || defaultWorkspace?.path || '默认工作区'
+  const model = options?.defaultModel
+    ? `${options.defaultModel.provider} / ${options.defaultModel.model}`
+    : '默认模型'
+
+  const launchConversation = async () => {
+    const message = `我已帮你选择工作区是 ${workspaceName}，模型是 ${model}，我们将为你开启一个对话，方便出现问题时让 AI 及时处理。`
+    if (!window.confirm(message)) return false
+    try {
+      const sent = await apiPost<{ ok: boolean; error?: { message?: string } }>('/api/relay/ai-diagnosis/launch', {
+        ...(options?.defaultModel ? options.defaultModel : {}),
+        prompt: LAUNCH_PROMPT,
+      })
+      if (!sent.ok) throw new Error(sent.error?.message || '启动对话失败')
+    } catch (error) {
+      window.alert(`对话启动失败：${errorText(error)}`)
+      return false
+    }
+    return true
+  }
+
   const next = () => {
     if (state.step >= STEPS.length - 1) return
+    if (state.step === 1) {
+      void launchConversation().then((started) => {
+        if (!started) return
+        patch({ step: 2 })
+      })
+      return
+    }
     const step = state.step + 1
     patch({
       step,
       done: step === STEPS.length - 1,
-      region: step === 4 && !state.region ? 'cn-chengdu' : state.region,
-      serverIp: step === 6 && !state.serverIp ? '<公网 IP>' : state.serverIp,
+      region: step === 5 && !state.region ? 'cn-chengdu' : state.region,
+      serverIp: step === 7 && !state.serverIp ? '47.108.123.45' : state.serverIp,
     })
   }
   const back = () => patch({ step: Math.max(0, state.step - 1), done: false })
@@ -182,9 +234,7 @@ export function AISetupPage() {
     <main className="min-h-screen bg-gradient-to-br from-accent/8 via-background to-background px-4 py-10 text-sm">
       <div className="mx-auto w-full max-w-4xl">
         <div className="mb-8">
-          <p className="text-sm font-medium tracking-wide text-accent">DSH · 一键搭建网络</p>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground-strong">{STEPS[state.step]}</h1>
-          <p className="mt-2 text-sm text-foreground-muted">第 {state.step + 1} / {STEPS.length} 步，按页面提示完成这一步即可。</p>
         </div>
 
         <div className="mb-6 overflow-hidden rounded-xl border border-border bg-background px-4 py-3">
@@ -204,28 +254,36 @@ export function AISetupPage() {
           <div className="min-h-72 space-y-5 text-base">
             {state.step === 0 && (
               <>
-                <p className="text-foreground-muted">先选服务器放在哪、怎么付费。后面所有步骤都按这个选择走。</p>
+                <p className="text-foreground-muted">这个页面会带你开一台 1G 硬盘的小服务器，装好内网穿透，让手机在外面也能连回这台电脑。全程按页面点就行，遇到异常会有 AI 在旁边盯着。</p>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Choice active={state.scope === 'cn'} title="国内" detail="5 年 168 元，网络好；每月 20GB 免费流量，超出约 0.8 元/GB。" onClick={() => patch({ scope: 'cn' })} />
-                  <Choice active={state.scope === 'oversea'} title="海外" detail="免费流量多，但同规格五年是几百元量级，不是 168。" onClick={() => patch({ scope: 'oversea' })} />
-                  <Choice active={state.billing === 'five-years'} title="包 5 年" detail="一次付款，长期稳定，适合正式使用。" onClick={() => patch({ billing: 'five-years' })} />
-                  <Choice active={state.billing === 'payg'} title="按量付费" detail="按小时扣费，先充值；抢占式可能被回收。" onClick={() => patch({ billing: 'payg' })} />
+                  <Choice active={state.scope === 'cn'} title="国内服务器" detail="5 年 168 元，网络稳定。每月 20GB 免费流量，超出约 0.8 元/GB。" onClick={() => patch({ scope: 'cn' })} />
+                  <Choice active={state.billing === 'five-years'} title="一次付款" detail="包 5 年，长期稳定，不用每月惦记续费。" onClick={() => patch({ billing: 'five-years' })} />
                 </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="工作区（可选）" value={state.workspace} placeholder="默认工作区" onChange={(workspace) => patch({ workspace })} />
-                  <Field label="模型（可选）" value={state.model} placeholder="默认模型" onChange={(model) => patch({ model })} />
+                <div className="rounded-lg border border-border p-4 text-sm leading-7 text-foreground-muted">
+                  <p>你需要自己做的只有三件事：注册阿里云、实名认证、付款或充值。其余的地域选择、建机器、装服务、写配置，都由网页和 AI 完成。</p>
+                  <p className="mt-2">服务器归你所有，私钥只留在本机。流程结束后会提醒你删掉临时子账号。</p>
                 </div>
               </>
             )}
 
             {state.step === 1 && (
               <>
+                <p>点击「开启对话并下一步」后，会用已选好的工作区和模型开一个对话，专门盯这次配置。过程中不用再回对话里重复操作。</p>
+                <div className="rounded-lg border border-border p-4 text-sm leading-7 text-foreground-muted">
+                  <p>工作区：{workspaceName}</p>
+                  <p>模型：{model}</p>
+                </div>
+              </>
+            )}
+
+            {state.step === 2 && (
+              <>
                 <p>没有阿里云账号就先注册；已有账号就直接登录。走推广链接注册下单，作者能拿到官方返佣，不影响你的价格；不想走也可以自己进控制台。</p>
                 <a className="inline-block rounded-lg border border-border px-4 py-2.5" href={LINK} target="_blank" rel="noreferrer">打开推广链接</a>
               </>
             )}
 
-            {state.step === 2 && (
+            {state.step === 3 && (
               <>
                 <p>新用户注册完，请再点一次链接建立关联；然后在控制台确认或完成实名。</p>
                 <a className="inline-block rounded-lg border border-border px-4 py-2.5" href={LINK} target="_blank" rel="noreferrer">再次打开推广链接</a>
@@ -233,7 +291,7 @@ export function AISetupPage() {
               </>
             )}
 
-            {state.step === 3 && (
+            {state.step === 4 && (
               <>
                 <p>按截图创建 RAM 子账号，给 ECS、OSS、VPC、BSS 只读、EIP 五个权限。把 AccessKey 填在下面，网页会直接写进本机 CLI 配置，不用再去终端粘贴。</p>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -255,20 +313,28 @@ export function AISetupPage() {
               </>
             )}
 
-            {state.step === 4 && (
+            {state.step === 5 && (
               <>
                 <p>AI 会按 IP 预查一次地区，但代理会导致结果不准，最终由你确认。</p>
                 <Field label="地域 ID" value={state.region} placeholder="例如 cn-chengdu" onChange={(region) => patch({ region })} />
               </>
             )}
 
-            {state.step === 5 && (
-              <p>{state.billing === 'five-years' ? 'AI 已生成未支付订单，请到阿里云控制台「我的订单」按订单号付款。' : '按量付费需要先保证账户余额足够，付款或充值由你完成。'}</p>
+            {state.step === 6 && (
+              <>
+                <p>{state.billing === 'five-years' ? 'AI 已生成未支付订单，请到阿里云控制台「我的订单」按订单号付款。' : '按量付费需要先保证账户余额足够，付款或充值由你完成。'}</p>
+                {state.billing === 'five-years' && state.orderId ? (
+                  <div className="rounded-lg border border-border p-4 text-sm">
+                    <p>订单号：{state.orderId}</p>
+                    <p className="mt-1 text-foreground-muted">应付 168 元</p>
+                  </div>
+                ) : null}
+              </>
             )}
 
-            {state.step === 6 && <p>AI 正在下载镜像、建机器、绑公网 IP、装 frps，并把配置写回插件。这一步会显示进度。</p>}
+            {state.step === 7 && <p>AI 正在下载镜像、建机器、绑公网 IP、装 frps，并把配置写回插件。这一步会显示进度。</p>}
 
-            {state.step === 7 && (
+            {state.step === 8 && (
               <>
                 <div className="space-y-2">
                   <p className="text-foreground-strong">配置已完成</p>
