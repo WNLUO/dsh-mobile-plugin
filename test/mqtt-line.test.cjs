@@ -1,3 +1,4 @@
+// 2026-12-14：mqttFallback 显式关掉保底的守卫——不建连接、不拉清单、清残留状态。
 // 2026-12-12：保底线路降级为唤醒/游标通知——只收小通知、不转发本机，QoS1 近端去重、wss 强制。
 // MQTT 保底线路守卫：线路形状、transport 归一、topic 派生、信封编解码（含 SSE seq）、broker 断线重连状态机。
 'use strict';
@@ -168,6 +169,15 @@ test('customRoutes 归一保留 mqtt，schema 与 configOf 接纳运行时三格
   // 坏值不冒充就绪。
   assert.equal(configOf({ mqttConnected: 'yes', mqttConnectedAt: -1 }).mqttConnected, false);
   assert.equal(configOf({ mqttConnected: true, mqttConnectedAt: -1 }).mqttConnectedAt, 0);
+});
+
+test('mqttFallback：缺省开、显式 false 关，坏值按开且被 schema 拒', () => {
+  assert.equal(configOf({}).mqttFallback, true, '老配置与缺项按开');
+  assert.equal(configOf({ mqttFallback: 'no' }).mqttFallback, true, '坏值按开');
+  assert.equal(configOf({ mqttFallback: false }).mqttFallback, false, '只有显式 false 算关');
+  assert.equal(RemoteControlSettingsSchema({}).mqttFallback, true);
+  assert.equal(RemoteControlSettingsSchema({ mqttFallback: false }).mqttFallback, false);
+  assert.throws(() => RemoteControlSettingsSchema({ mqttFallback: 'no' }), '坏值不能冒充开关');
 });
 
 test('broker 表有序、可替换，坏地址被规整掉', () => {
@@ -645,6 +655,42 @@ test('重新装载先停上一代，不留重复订阅', async () => {
   assert.equal(h.sockets.sockets.length, 6);
 });
 
+test('显式关掉保底：不建连接、不拉清单，门面报 off', async () => {
+  const h = mountHarness();
+  let fetched = false;
+  const facade = h.mountMqtt(h.mountOptions({
+    enabled: false,
+    brokerSources: ['https://x.example/list.json'],
+    fetchImpl: async () => { fetched = true; return { ok: false, status: 500 }; },
+  }));
+  await tick(); await tick();
+  assert.equal(h.sockets.sockets.length, 0, '一条 broker 连接都不建');
+  assert.equal(fetched, false, '远端清单一次都不拉');
+  assert.equal(facade.status().phase, 'off');
+  assert.equal(facade.status().ready, false);
+  assert.equal(facade.status().brokerUrl, '');
+  assert.equal(h.timers.pending().length, 0, '不排任何刷新定时器');
+});
+
+test('显式关掉保底：停上一代、清掉残留的线路状态', async () => {
+  const h = mountHarness();
+  // 上一代连着，relay.json 里留了线路状态。
+  h.mountMqtt(h.mountOptions());
+  const first = h.sockets.sockets.slice(0, 3);
+  for (const socket of first) { socket.open(); socket.ready(); }
+  await tick();
+  assert.ok(first.every((s) => s.closed === false));
+
+  const facade = h.mountMqtt(h.mountOptions({ enabled: false }));
+  assert.ok(first.every((s) => s.closed === true), '上一代的连接必须先停掉');
+  const cleared = h.updates[h.updates.length - 1];
+  assert.equal(cleared.mqttConnected, false);
+  assert.equal(cleared.mqttUrl, '');
+  assert.equal(cleared.mqttConnectedAt, 0);
+  assert.deepEqual(cleared.mqttLines, [], '残留线路清空，手机不再收到拨不通的候选');
+  assert.equal(facade.status().phase, 'off', '门面切到 off，不再报上一代的就绪状态');
+});
+
 test('断线后不再回调：在途重投被 generation 作废，近端去重集合不溢出', async () => {
   const wakeups = [];
   const { runner, sockets, timers } = makeRunner({ onWakeup: (n) => wakeups.push(n) });
@@ -673,6 +719,7 @@ test('装配层把 MQTT 唤醒接到镜像补推：有会话号定点推，没�
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'impl.js'), 'utf8');
   assert.match(source, /onMqttWakeup/);
   assert.match(source, /mountMqtt\(\{[\s\S]{0,400}?onWakeup: onMqttWakeup/);
+  assert.match(source, /enabled: settings\.get\(\)\.mqttFallback !== false/);
   assert.match(source, /mirror\.pushMirror\(\[sessionId\]\)/);
   assert.match(source, /mirror\.pushMirror\(\)/);
   assert.doesNotMatch(source, /onWakeup:\s*\(\)\s*=>\s*\{\}/);

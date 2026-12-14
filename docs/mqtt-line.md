@@ -29,7 +29,11 @@
 | HiveMQ | `broker.hivemq.com:8884` | MQTT HiveMQ |
 | Mosquitto | `test.mosquitto.org:8081` | MQTT Mosquitto |
 
-这样国内用户和海外用户拿到的都是同一份池子：手机逐条实测，谁快走谁；某一家挂了或变慢，另外两家还在，不用重新配对。分组表在 `lib/mqtt/provision.cjs` 的 `BROKER_GROUPS`，候选顺序在同一文件的 `BROKERS`；要加公共 broker，往 `BROKERS` 加一条即可——若它是已知平台就进对应组，否则统一进「其它」组当候选，不会单独多占一条常驻连接。地址必须是 `wss://` 开头的 MQTT over WSS 端点。第一版没有做面板配置项。
+这样国内用户和海外用户拿到的都是同一份池子：手机逐条实测，谁快走谁；某一家挂了或变慢，另外两家还在，不用重新配对。分组表在 `lib/mqtt/provision.cjs` 的 `BROKER_GROUPS`，候选顺序在同一文件的 `BROKERS`；要加公共 broker，往 `BROKERS` 加一条即可——若它是已知平台就进对应组，否则统一进「其它」组当候选，不会单独多占一条常驻连接。地址必须是 `wss://` 开头的 MQTT over WSS 端点。没有面板配置项。
+
+## 关掉这条线路
+
+自建中转 / 局域网直连、明确不需要兜底的用户，在本机 `~/.dsh/relay.json` 里加 `"mqttFallback": false` 并重启 DeepSeek Harness 即可：装配层不建 runner、不拉远端 broker 清单、不连公共 broker，上次连着留下的线路状态也会清掉，手机不会再收到拨不通的 MQTT 候选。只有显式 `false` 算关，老配置和坏值都按开——没有中转的用户照旧保留这条保底。不要改包里的 `provision.cjs` / `wiring.cjs`，插件自动更新会覆盖；这个开关落在 relay.json，升级不会丢。
 
 热重载时装配层会先停掉上一代的所有会话再起新的 —— 旧会话不 stop 会继续占着 broker 订阅，同样会造成一条请求被转两遍。
 
