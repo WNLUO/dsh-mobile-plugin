@@ -27,6 +27,7 @@ type State = {
   imageId: string
   serverIp: string
   frpPorts: number[]
+  bandwidth: number
   done: boolean
 }
 
@@ -79,7 +80,7 @@ const SHOTS = [
 const INITIAL: State = {
   step: 0, scope: 'cn', billing: 'five-years', region: 'cn-chengdu', workspace: '', model: '',
   instanceId: 'i-uf6e2x9k7m3n4p5q6r8s', orderId: '2010052880690997', imageId: 'm-uf6a1b2c3d4e5f6g7h8',
-  serverIp: '47.108.123.45', frpPorts: [51887], done: false,
+  serverIp: '47.108.123.45', frpPorts: [51887], bandwidth: 100, done: false,
 }
 const KEY = 'dsh-ai-setup-state'
 const LINK = 'https://www.aliyun.com/minisite/goods?userCode=ze2wkbeo'
@@ -257,10 +258,10 @@ export function AISetupPage() {
                   <button
                     type="button"
                     onClick={() => setIntroExpanded((expanded) => !expanded)}
-                    className="flex w-full flex-col items-center gap-2 rounded-lg py-1 text-foreground-muted transition-colors hover:text-foreground-strong"
+                    className="relative flex w-full items-center justify-center rounded-t-2xl bg-background-muted pt-6 pb-3 text-foreground-muted transition-colors hover:text-foreground-strong"
                   >
-                    <span className="h-1 w-10 rounded-full bg-border" />
-                    <span className="text-xs">{introExpanded ? '点击收起说明' : '想在外面也能稳定连接设备？点这里看说明'}</span>
+                    <span className="absolute inset-x-0 top-0 mx-auto h-4 w-40 rounded-b-2xl border-x border-b border-border bg-background" />
+                    <span className="text-sm font-semibold text-error">{introExpanded ? '点击收起说明' : '想了解更多，建议你点我'}</span>
                   </button>
                   {introExpanded && (
                     <div className="space-y-5">
@@ -277,10 +278,10 @@ export function AISetupPage() {
                   推荐的是买国内的服务器，
                   <strong className="font-semibold text-error">5 年只要 168 元，算下来一个月 2.8 元，然后每个月免费 20G 流量，超出后就是 8 毛 / G</strong>
                   ，流量超了也可以按量付费。
-                  <strong className="font-semibold text-error">大厂 BGP 网络，带宽至高 100Mbps，稳定的一批</strong>
+                  <strong className="font-semibold text-error">大厂 BGP 网络，带宽至高 200Mbps，稳定的一批</strong>
                   。
                 </p>
-                <p className="text-sm text-foreground-muted">带宽从 1Mbps 往上可选，具体能开到多少看账号，新账号不一定能开满 100Mbps，以控制台实际可选项为准。</p>
+                <p className="text-sm text-foreground-muted">带宽从 1Mbps 往上可选，具体能开到多少看账号，以控制台实际可选项为准。</p>
                 <p className="leading-7 text-foreground-muted">
                   我觉得这个方案已经可以
                   <strong className="font-semibold text-error">吊打市面上所有的网络方案</strong>
@@ -299,7 +300,7 @@ export function AISetupPage() {
                       <p className="mt-1 text-xs text-foreground-muted">ESSD 硬盘</p>
                     </div>
                     <div className="rounded-lg border border-border px-3 py-3 text-center">
-                      <p className="text-xl font-semibold text-foreground-strong">100Mbps</p>
+                      <p className="text-xl font-semibold text-foreground-strong">200Mbps</p>
                       <p className="mt-1 text-xs text-foreground-muted">至高带宽</p>
                     </div>
                   </div>
@@ -479,6 +480,23 @@ export function AISetupPage() {
               <>
                 <p>AI 会按 IP 预查一次地区，但代理会导致结果不准，最终由你确认。</p>
                 <Field label="地域 ID" value={state.region} placeholder="例如 cn-chengdu" onChange={(region) => patch({ region })} />
+                <div className="rounded-xl border border-border p-4 text-left">
+                  <p className="text-base font-medium text-foreground-strong">开多大的带宽</p>
+                  <p className="mt-1 text-xs text-foreground-muted">从 1Mbps 到 200Mbps 都能选，选你想要的多大。</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {[10, 50, 100, 200].map((mbps) => (
+                      <button
+                        key={mbps}
+                        type="button"
+                        onClick={() => patch({ bandwidth: mbps })}
+                        className={`rounded-lg border px-4 py-2 text-sm transition-colors ${state.bandwidth === mbps ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-foreground-strong hover:border-primary'}`}
+                      >
+                        {mbps}Mbps
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-xs leading-6 text-foreground-muted">你的账号能开到的带宽以阿里云为准；如果开不了你选的大小，AI 会按这个账号能开的最高规格来开，实际带宽可能低于你选的值。</p>
+                </div>
               </>
             )}
 
