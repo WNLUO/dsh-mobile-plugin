@@ -50,10 +50,10 @@ test('引导页是四页：下载 App → 选个方式 → 配网络 → 扫码�
   assert.equal((page.match(/\{step === [1234] \? \(/g) || []).length, 4, '四页各一段，别多出一页');
 });
 
-test('引导页第二页不显示右侧赞助合作入口', () => {
-  // 2026-12-15 需求：第二页（选个方式）不挂右侧「赞助·合作」入口，其他页照旧。
+test('引导页整页不显示右侧赞助合作入口', () => {
+  // 2026-12-15 需求：引导页（四步全局）不挂右侧「赞助·合作」入口，进控制台后恢复。
   const shell = read('React', 'src', 'Shell.tsx');
-  assert.match(page, /usePartnerRailVisibility\(step !== 2\)/, '第二页要把合作入口关掉');
+  assert.match(page, /usePartnerRailVisibility\(false\)/, '引导页整页要把合作入口关掉');
   assert.match(shell, /PartnerRailVisibilityContext\.Provider/, '外壳要接页面给的显示开关');
   assert.match(shell, /partnerRailVisible \? <PartnerRail \/> : null/, '外壳要按开关决定挂不挂合作入口');
 });
