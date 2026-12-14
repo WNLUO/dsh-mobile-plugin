@@ -20,6 +20,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const MODULE = require.resolve('../lib/read-receipt.cjs');
+const { MAX_FAILED_TURNS } = require('../lib/mobile/recent-failures.js');
 
 /** 换一个全新的 DSH_HOME 并重新加载模块，拿到没有记忆的实例。 */
 function fresh(home) {
@@ -170,4 +171,26 @@ test('形状不对的上一轮事实一律丢弃，不抛错', () => {
   for (const bad of ['noTurn', 'noEnd', 'noStatus', 'badStatus', 'zeroEnd']) {
     assert.equal(receipt.turnOf(bad), undefined, `${bad} 应当被丢弃`);
   }
+});
+
+
+test('跨轮失败账与最近成功时刻随事实落盘，旧形状兼容且失败账有上限', () => {
+  const home = makeHome();
+  const receipt = fresh(home);
+  const failedTurns = Array.from({ length: MAX_FAILED_TURNS + 3 }, (_, index) => ({
+    turn: index + 1, endedAt: 1000 + index, code: `E${index}`, message: `第${index}次`,
+  }));
+  assert.equal(receipt.recordTurn('session-a', {
+    turn: 9, endedAt: 5000, status: 'completed', failedTurns, lastSuccessAt: 5000,
+  }), true);
+  const saved = fresh(home).turnOf('session-a');
+  assert.equal(saved.turn, 9);
+  assert.equal(saved.lastSuccessAt, 5000, '最近成功时刻要落盘，重启后才能继续清失败');
+  assert.equal(saved.failedTurns.length, MAX_FAILED_TURNS, '失败账有上限');
+  assert.equal(saved.failedTurns.at(-1).turn, MAX_FAILED_TURNS + 3, '保留最新的失败轮次');
+
+  // 旧文件只有 turn / endedAt / status：照旧能读，不凭空多字段。
+  const file = path.join(home, 'read-receipts.json');
+  fs.writeFileSync(file, JSON.stringify({ lastTurn: { old: { turn: 1, endedAt: 100, status: 'completed' } } }));
+  assert.deepEqual(fresh(home).turnOf('old'), { turn: 1, endedAt: 100, status: 'completed' });
 });

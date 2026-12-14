@@ -14,8 +14,18 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
-const { observeCompletionEvent, recordTurnFromHistory, reminderOf } = require('../lib/mobile/completion.js');
+// 事实与已读都会落到 $DSH_HOME 的台账；不隔离的话上一轮跑过的同名会话会串进来。
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-completion-failure-'));
+process.env.DSH_HOME = home;
+test.after(() => fs.rmSync(home, { recursive: true, force: true }));
+
+const {
+  observeCompletionEvent, recordTurnFromHistory, reminderOf, observeRunningSummaries, backfillNeeded,
+} = require('../lib/mobile/completion.js');
 const { lastTurnOf, PROCESS_STARTED_AT } = require('../lib/mobile/session-last-turn.js');
 const { markDeviceRead } = require('../lib/mobile/session-cache.js');
 
@@ -134,4 +144,19 @@ test('读过的那一轮不会再亮回来，之后新跑完的一轮照样亮',
 
   const done = reminderAfter(ctx, 'phone', 's-read', turnEvents(9, { kind: 'completed' }, AT + 3_000));
   assert.equal(done.completed, true);
+});
+
+
+test('子集清单观察保留未出现会话的运行标记，转空闲后仍能补读', () => {
+  const ctx = {};
+  observeRunningSummaries(ctx, [
+    { sessionId: 's-subset', running: true },
+    { sessionId: 's-other', running: true },
+  ]);
+  observeRunningSummaries(ctx, [{ sessionId: 's-subset', running: false }], { prune: false });
+  assert.equal(backfillNeeded(ctx, 's-subset'), true);
+  assert.equal(backfillNeeded(ctx, 's-other'), false);
+  // s-other 还在观察表里：后面的子集调用（也不含 s-subset）要能看见它转空闲并补读。
+  observeRunningSummaries(ctx, [{ sessionId: 's-other', running: false }], { prune: false });
+  assert.equal(backfillNeeded(ctx, 's-other'), true, '子集调用不能把未出现会话的运行标记清掉');
 });

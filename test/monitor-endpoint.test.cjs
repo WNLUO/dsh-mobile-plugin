@@ -32,7 +32,9 @@ test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 const { handleMonitor } = require('../lib/mobile/monitor.js');
 const { resetArchivedSessionIdsForTest } = require('../lib/mobile/session-flags.js');
 const { recordLastTurn, recordSessionRead } = require('../lib/mobile/session-last-turn.js');
-const { markDeviceRead, dropSessionListCache } = require('../lib/mobile/session-cache.js');
+const { markDeviceRead, dropSessionListCache, sessionListProjectionOf } = require('../lib/mobile/session-cache.js');
+const { applySessionListEvent } = require('../lib/mobile/session-list-snapshot.js');
+const { rememberSessionPreview } = require('../lib/mobile/session-preview.js');
 const { listSignal } = require('../lib/shared/list-signal.js');
 const { sessionSignal } = require('../lib/shared/session-signal.js');
 const questions = require('../lib/mobile/questions.js');
@@ -41,10 +43,10 @@ const FUTURE = Date.now() + 100_000;
 const FUTURE_1 = FUTURE + 1_000;
 const FUTURE_2 = FUTURE + 2_000;
 
-function makeReq(url) {
+function makeReq(url, deviceKey) {
   const req = Readable.from([Buffer.from('{}')]);
   req.url = url;
-  req.headers = {};
+  req.headers = deviceKey ? { 'x-dsh-device': deviceKey } : {};
   return req;
 }
 
@@ -60,17 +62,22 @@ function makeCtx(items) {
   const state = {
     items,
     archivedSessionIds: [],
+    listCalls: 0,
     historyCalls: 0,
     // 预览正文可改：用于钉「正文变了 revision 也要变」。
     historyRole: 'assistant',
     historyText: '这一轮跑完了，结果在这里。',
     historyFails: false,
+    historyReason: { kind: 'completed' },
   };
   const ctx = {
     state,
     apiProxy: {
       sessions: {
-        list: async () => ({ result: { ok: true, value: { items: state.items } } }),
+        list: async () => {
+          state.listCalls += 1;
+          return { result: { ok: true, value: { items: state.items } } };
+        },
         history: async () => {
           state.historyCalls += 1;
           if (state.historyFails) {
@@ -96,7 +103,7 @@ function makeCtx(items) {
                       },
                     },
                   },
-                  { type: 'turn/end', seq: 3, time: FUTURE + 200, data: { turn: 1, reason: { kind: 'completed' } } },
+                  { type: 'turn/end', seq: 3, time: FUTURE + 200, data: { turn: 1, reason: state.historyReason } },
                 ],
               },
             },
@@ -122,9 +129,9 @@ function session(id, over = {}) {
   };
 }
 
-async function get(ctx, url) {
+async function get(ctx, url, deviceKey) {
   const res = makeRes();
-  await handleMonitor(ctx, makeReq(url), res);
+  await handleMonitor(ctx, makeReq(url, deviceKey), res);
   assert.equal(res.status, 200, `${url} 应返回 200，实际 ${res.status}：${JSON.stringify(res.body)}`);
   return res.body;
 }
@@ -502,25 +509,24 @@ test('待处理的那条把卡片本身也带上（回前台不必等流重连�
   }
 });
 
-test('离线期间跑坏过的那几轮随 lastTurn 下发（先失败后成功也收得到）', async () => {
-  // 用户口径：离线期间同一会话「先失败、后又跑成功」的，那次失败不能因为只剩最新一轮就没了。
-  // 事实表只留最新一轮，所以失败另记一笔失败账（recent-failures.js），随 lastTurn 下发；
-  // 已经读过的那几轮不再带出去（判据与 readAt 同一个与设备无关的水位）。
-  // 用独立的会话 id：同一个进程里前面的用例会写下已读水位，共用 s1 会把它串过来
-  // （lastTurn 一旦带上 readAt，失败账就被判成「已经读过、不必补」）。
+test('离线期间跑坏过的那几轮随 lastTurn 下发（失败→未完成仍保留，读过或成功后清掉）', async () => {
+  // 2026-12-15 需求变更：统一按设备已读水位 + 最近成功时刻 + 本进程起点过滤；失败→未完成
+  // 之间跨轮保留，遇到下一次成功收尾或读过就清掉（旧断言把成功后的失败账也留下，已改口径）。
+  // 事实表只留最新一轮，所以失败另记一笔失败账（recent-failures.js），随 lastTurn 下发。
+  // 用独立的会话 id：同一个进程里前面的用例会写下已读水位，共用 s1 会把它串过来。
   const sid = 's-backlog';
   const ctx = makeCtx([session(sid, { updatedAt: 2_000 })]);
-  // 这个假宿主的 history 永远回第 1 轮「完成」—— 它会把下面那次失败折成完成。这里要钉的是
-  // 「失败账跟着事实一起下发」，所以让 history 读不到（真实里那几条读不到时同样走这条）。
+  // 这个假宿主的 history 永远回第 1 轮「完成」—— 这里要钉的是「失败账跟着事实一起下发」，
+  // 所以让 history 读不到（真实里那几条读不到时同样走这条）。
   ctx.state.historyFails = true;
   recordLastTurn(ctx, sid, { turn: 1, endedAt: FUTURE, status: 'failed', code: 'E1', message: '炸了' });
-  recordLastTurn(ctx, sid, { turn: 2, endedAt: FUTURE_1, status: 'completed' });
+  recordLastTurn(ctx, sid, { turn: 2, endedAt: FUTURE_1, status: 'incomplete' });
   const body = await get(ctx, URL_);
-  assert.equal(body.items[0].lastTurn.status, "completed", "最新一轮照旧是完成");
+  assert.equal(body.items[0].lastTurn.status, 'incomplete', '最新一轮照旧是未完成');
   assert.deepEqual(
     body.items[0].lastTurn.failedTurns.map((item) => item.turn),
     [1],
-    '中间那次失败要一起带上',
+    '未完成不算成功收尾，中间那次失败要一起带上',
   );
   assert.equal(body.items[0].lastTurn.failedTurns[0].code, 'E1');
 
@@ -552,4 +558,99 @@ test('按会话收窄：只回那一条，台账照旧按整份清单推进', as
   // 收窄到一条不存在的会话：回空列表而不是 404（「这条不在了」由调用方按清单判）。
   const gone = await get(ctx, `${URL_}?sessionId=not-there`);
   assert.deepEqual(gone.items, []);
+});
+
+
+test('最近成功收尾清掉更早的失败账：failedTurns 与 lastTurnError 一起消失', async () => {
+  const sid = 's-success-clears';
+  const ctx = makeCtx([session(sid, { updatedAt: 2_000 })]);
+  ctx.state.historyFails = true;
+  recordLastTurn(ctx, sid, { turn: 1, endedAt: FUTURE, status: 'failed', code: 'E1', message: '炸了' });
+  assert.equal((await get(ctx, URL_)).items[0].lastTurnError.code, 'E1');
+  recordLastTurn(ctx, sid, { turn: 2, endedAt: FUTURE_2, status: 'completed' });
+  const body = await get(ctx, URL_);
+  assert.equal(body.items[0].lastTurn.failedTurns, undefined, '成功收尾压过更早的失败');
+  assert.equal(body.items[0].lastTurnError, undefined);
+});
+
+test('monitor 按请求设备的已读水位判定：这台读过的那一轮另一台仍提醒', async () => {
+  const sid = 's-device-scope';
+  const ctx = makeCtx([session(sid, { updatedAt: 2_000 })]);
+  recordLastTurn(ctx, sid, { turn: 3, endedAt: FUTURE, status: 'completed' });
+  const before = await get(ctx, URL_, 'phone-a');
+  assert.equal(before.items[0].completed, true);
+  markDeviceRead(ctx, 'phone-a', sid, FUTURE_1);
+  const phoneA = await get(ctx, `${URL_}?rev=${encodeURIComponent(before.revision)}`, 'phone-a');
+  assert.equal(phoneA.items[0].completed, false, '这台手机读过了，不再提醒');
+  const phoneB = await get(ctx, URL_, 'phone-b');
+  assert.equal(phoneB.items[0].completed, true, '另一台手机没读过，照旧提醒');
+
+  // 失败账同样按设备水位过滤：一台读过不吞另一台的失败提醒。
+  const fSid = 's-device-scope-failed';
+  hostSessionsChanged(ctx, [session(fSid, { updatedAt: 2_000 }), ...ctx.state.items]);
+  recordLastTurn(ctx, fSid, { turn: 4, endedAt: FUTURE_1, status: 'failed', code: 'E2', message: '又炸了' });
+  markDeviceRead(ctx, 'phone-a', fSid, FUTURE_2);
+  const failedA = await get(ctx, URL_, 'phone-a');
+  const rowA = failedA.items.find((item) => item.sessionId === fSid);
+  assert.equal(rowA.lastTurnError, undefined);
+  assert.equal(rowA.lastTurn.failedTurns, undefined);
+  const failedB = await get(ctx, URL_, 'phone-b');
+  const rowB = failedB.items.find((item) => item.sessionId === fSid);
+  assert.equal(rowB.lastTurnError.code, 'E2');
+  assert.deepEqual(rowB.lastTurn.failedTurns.map((item) => item.turn), [4]);
+});
+
+test('镜像喂过预览缓存后，monitor 仍强制真实读历史补出完成事实', async () => {
+  const sid = 's-mirror-preview';
+  const ctx = makeCtx([session(sid, { running: true, updatedAt: 2_000 })]);
+  const running = await get(ctx, URL_);
+  assert.equal(running.items[0].completed, false);
+  assert.equal(ctx.state.historyCalls, 0);
+  // 镜像已经为同一摘要版本喂过预览正文：普通 sessionPreviewFor 会命中缓存返回空 events。
+  const idle = session(sid, { running: false, updatedAt: 3_000 });
+  rememberSessionPreview(ctx, idle, [{ role: 'assistant', text: '镜像里的最后一句', time: 1 }]);
+  hostSessionsChanged(ctx, [idle]);
+  const done = await get(ctx, `${URL_}?rev=${encodeURIComponent(running.revision)}`);
+  assert.equal(ctx.state.historyCalls, 1, 'monitor 补读必须绕过预览缓存真实读一次历史');
+  assert.equal(done.items[0].completed, true, '漏掉的完成事实必须补回来');
+});
+
+test('镜像喂过预览缓存后，monitor 仍强制真实读历史补出失败事实', async () => {
+  const sid = 's-mirror-preview-failed';
+  const ctx = makeCtx([session(sid, { running: true, updatedAt: 2_000 })]);
+  await get(ctx, URL_);
+  ctx.state.historyReason = { kind: 'error', error: { code: 'AUTH', message: '额度不足' } };
+  const idle = session(sid, { running: false, updatedAt: 3_000 });
+  rememberSessionPreview(ctx, idle, [{ role: 'assistant', text: '上一轮的预览', time: 1 }]);
+  hostSessionsChanged(ctx, [idle]);
+  const done = await get(ctx, URL_);
+  assert.equal(ctx.state.historyCalls, 1);
+  assert.equal(done.items[0].lastTurnError.code, 'AUTH');
+  assert.equal(done.items[0].lastTurn.failedTurns[0].code, 'AUTH');
+});
+
+// 2026-12-15：摘要帧在重建中丢弃会置 rebuildNeeded；monitor 不能只认 valid，否则会拿旧运行
+// 状态 / 旧事实继续做提醒。它必须和 /sessions 一样回源重建。
+test('投影留着 rebuildNeeded 时 monitor 也回源重建，不拿旧运行状态做提醒', async () => {
+  const ctx = makeCtx([session('s-rebuild', { running: true, updatedAt: 2_000 })]);
+  const first = await get(ctx, URL_);
+  assert.equal(first.items[0].running, true);
+  assert.equal(ctx.state.listCalls, 1);
+
+  const projection = sessionListProjectionOf(ctx);
+  // 模拟摘要帧在宿主清单重建在飞时到达：帧被丢弃，留下必须回源的标记。
+  projection.building = 1;
+  applySessionListEvent(ctx, {
+    type: 'session/summary',
+    summary: { sessionId: 's-rebuild', updatedAt: 3_000, running: false, projections: { values: { title: 's-rebuild' } } },
+  });
+  projection.building = 0;
+  assert.equal(projection.rebuildNeeded, true);
+
+  // 宿主此刻的真实清单已经不在跑；只有回源重建才能看到。
+  ctx.state.items = [session('s-rebuild', { running: false, updatedAt: 3_000 })];
+  const body = await get(ctx, URL_);
+  assert.equal(ctx.state.listCalls, 2, 'rebuildNeeded 必须触发回源重建');
+  assert.equal(body.items[0].running, false);
+  assert.equal(body.items[0].completed, true);
 });

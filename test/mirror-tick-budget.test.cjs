@@ -33,6 +33,8 @@ const { createSessionSignal } = require('../lib/shared/session-signal.js');
 
 const { createMirrorPusher } = require('../lib/mirror/pusher.cjs');
 const { MIRROR_SNAPSHOT_TTL_MS } = require('../lib/mirror-snapshot.cjs');
+const { recordLastTurn, PROCESS_STARTED_AT } = require('../lib/mobile/session-last-turn.js');
+const { markDeviceRead } = require('../lib/mobile/session-cache.js');
 
 const PLUGIN_ROOT = path.join(__dirname, '..');
 
@@ -643,4 +645,125 @@ test('轮转间隔必须明显小于 sidecar 镜像快照的 TTL，且不能压�
   assert.ok(rotate >= 1000, `轮转间隔 ${rotate}ms 太短，等于没节流`);
   // 500ms 的 tick 本身是新鲜度契约（清单指纹靠它发现变化）：不许被顺手改掉。
   assert.match(pusherSrc, /const BG_TICK_INTERVAL_MS = 500;/, '500ms 的 tick 是 App「最多旧 500ms」新鲜度契约的基础，不能改');
+});
+
+// 2026-12-15：摘要帧更新投影内容不让宿主整份重建时间前移，后台 5 秒兜底仍要回源；
+// 慢正文期间清单失效时，发送前按当前投影重取，失效就放弃本轮，不能把旧清单写回镜像。
+test('持续摘要帧不延后后台5秒宿主重建兜底', async () => {
+  await withPusher(async ({ h, calls, state }) => {
+    h.tick();
+    await flush();
+    const baseline = callsOf(calls, 'sessions.list');
+    const realNow = Date.now;
+    const start = realNow();
+    try {
+      for (let i = 1; i <= 9; i += 1) {
+        Date.now = () => start + i * 500;
+        const next = { ...state.items[0], updatedAt: Date.now() + 1000, running: true };
+        state.items[0] = next;
+        state.emit({ payload: { type: 'session/summary', summary: next } });
+        await flush();
+        h.tick();
+        await flush();
+      }
+      assert.equal(callsOf(calls, 'sessions.list'), baseline, '5秒窗内摘要帧维持的内容不该触发宿主整份扫描');
+      Date.now = () => start + 5100;
+      h.tick();
+      await flush();
+      assert.equal(callsOf(calls, 'sessions.list'), baseline + 1, '摘要帧不能把宿主重建时间前移，5秒兜底仍须回源');
+    } finally { Date.now = realNow; }
+  });
+});
+
+async function lateBodyInvalidationContract() {
+  await withPusher(async ({ h, state, pushed, pusher }) => {
+    const originalBuild = mobileSessions.buildMirrorWarmSnapshots;
+    const body = gate();
+    let started = false;
+    mobileSessions.buildMirrorWarmSnapshots = async (...args) => {
+      if (args[2] === 'session-run') { started = true; await body.pending; }
+      return originalBuild(...args);
+    };
+    try {
+      await flush();
+      const task = pusher.pushSessionImmediately('session-run');
+      await flush();
+      assert.equal(started, true, '应当真的挂住慢正文构建');
+      // 慢正文期间这条会话被删除：摘要帧判删让全局投影失效。
+      state.items = state.items.filter((s) => s.sessionId !== 'session-run');
+      state.emit({ payload: { type: 'session/summary', summary: { sessionId: 'session-run', archived: true } } });
+      await flush();
+      const before = pushed.length;
+      body.release();
+      await task;
+      await flush();
+      const stale = pushed.slice(before).filter((payload) =>
+        payload.sessions && payload.sessions.items.some((row) => row.sessionId === 'session-run'));
+      assert.equal(stale.length, 0, '投影失效后不得把旧清单写回镜像，让已删会话短暂复活');
+      assert.equal(pushed.length, before, '失效后本轮直接放弃，不发送旧载荷');
+      h.tick();
+      await flush();
+      assert.ok(pushed.length > before, '下一 tick 必须重试并推送当前清单');
+      assert.equal(pushed.at(-1).sessions.items.some((row) => row.sessionId === 'session-run'), false);
+    } finally {
+      body.release();
+      mobileSessions.buildMirrorWarmSnapshots = originalBuild;
+      await flush();
+    }
+  });
+}
+
+test('慢正文期间清单失效不把旧载荷写回镜像，下一tick重试', async () => {
+  await lateBodyInvalidationContract();
+});
+
+// 2026-12-15：镜像清单是全局一份、给所有设备读，不能再带按「legacy 设备」算出来的
+// completed / lastTurnError；failedTurns 与事实按设备无关水位 + 最近成功 + 本进程起点过滤。
+// HTTP 直连仍按调用设备下发完成 / 失败提醒。
+test('镜像体不带按设备字段，legacy 水位不影响镜像体；HTTP 直连仍按设备', async () => {
+  await withPusher(async ({ h, pushed, ctx, state }) => {
+    const sid = 'session-run';
+    const failedAt = Date.now() + 1_000;
+    recordLastTurn(ctx, sid, { turn: 7, endedAt: failedAt, status: 'failed', code: 'E7', message: '炸了' });
+    h.tick();
+    await flush();
+    const mirror = pushed.at(-1).sessions;
+    const row = mirror.items.find((item) => item.sessionId === sid);
+    assert.equal('completed' in row, false, '镜像体不允许带按设备的 completed');
+    assert.equal('lastTurnError' in row, false, '镜像体不允许带按设备的 lastTurnError');
+    assert.deepEqual(row.lastTurn.failedTurns.map((item) => item.turn), [7], '镜像体仍带失败账');
+
+    // 推进 legacy 设备水位：镜像体是设备无关的，失败账照旧在；HTTP legacy 直连则被压掉。
+    markDeviceRead(ctx, 'legacy', sid, failedAt + 500);
+    const freshMirror = (await mobileSessions.buildSessionsResponse(
+      ctx, 'legacy', undefined, false, false, null, { mirror: true },
+    )).body.items.find((item) => item.sessionId === sid);
+    assert.deepEqual(freshMirror.lastTurn.failedTurns.map((item) => item.turn), [7]);
+    assert.equal('completed' in freshMirror, false);
+    const legacyHttp = (await mobileSessions.buildSessionsResponse(ctx, 'legacy')).body.items
+      .find((item) => item.sessionId === sid);
+    assert.equal(legacyHttp.completed, false);
+    assert.equal(legacyHttp.lastTurnError, undefined);
+    assert.equal(legacyHttp.lastTurn.failedTurns, undefined, 'HTTP 直连按 legacy 本机水位压掉失败账');
+    const otherHttp = (await mobileSessions.buildSessionsResponse(ctx, 'phone-b')).body.items
+      .find((item) => item.sessionId === sid);
+    assert.equal(otherHttp.lastTurnError.code, 'E7', '另一台设备的 HTTP 直连仍拿到失败提醒');
+    assert.deepEqual(otherHttp.lastTurn.failedTurns.map((item) => item.turn), [7]);
+    assert.equal('completed' in otherHttp, true);
+
+    // 最近成功收尾压掉更早失败账；进程起点之前的失败也不进镜像体。
+    const oldSid = 'session-prestart';
+    state.items.push(mkItem({ sessionId: oldSid, title: '旧失败', running: false, updatedAt: 1_000 }));
+    recordLastTurn(ctx, oldSid, { turn: 2, endedAt: PROCESS_STARTED_AT - 10, status: 'failed', code: 'EOLD' });
+    recordLastTurn(ctx, sid, { turn: 8, endedAt: failedAt + 2_000, status: 'completed' });
+    const after = (await mobileSessions.buildSessionsResponse(
+      ctx, 'legacy', undefined, false, false, null, { mirror: true },
+    )).body;
+    const afterRow = after.items.find((item) => item.sessionId === sid);
+    assert.equal(afterRow.lastTurn.failedTurns, undefined, '成功收尾后镜像体不再带更早失败账');
+    const oldRow = after.items.find((item) => item.sessionId === oldSid);
+    assert.equal(oldRow.lastTurn.failedTurns, undefined, '进程起点之前的失败不进镜像体');
+    assert.equal('completed' in oldRow, false);
+    assert.equal('lastTurnError' in oldRow, false);
+  });
 });

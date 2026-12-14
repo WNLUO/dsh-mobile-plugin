@@ -360,3 +360,116 @@ test('全量重建失败时回上一份快照，别把侧栏清空', async () =>
   assert.equal(viaRev.stale, true);
   assert.deepEqual(viaRev.items, before.items);
 });
+
+// 2026-12-15：摘要帧在投影失效 / 正在重建时被丢弃要留回源重建标记；生成的列表响应用
+// 投影的内容变化时间（generatedAt），5 分钟老化看宿主整份重建时间，不能被告摘要帧续期。
+test('投影重建在飞时到达的摘要帧会留下回源重建标记，重建完成后下一读再问宿主', async () => {
+  const ctx = makeCtx([mkSession('s-1', '旧标题', '/ws/a', 1000)]);
+  await readSessions(ctx);
+  assert.equal(ctx.state.listCalls, 1);
+
+  ctx.state.items = [mkSession('s-1', '写后标题', '/ws/a', 2000)];
+  let release;
+  ctx.state.holdList = { promise: new Promise((resolve) => { release = resolve; }) };
+  const rebuilding = readSessions(ctx, '/api/mobile/v1/sessions?fresh=1');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ctx.state.holdList, null, 'fresh 回源应已卡在宿主枚举上');
+  assert.ok(sessionListProjectionOf(ctx).buildPromise, 'fresh 读在飞时投影应有在途构建');
+
+  // 摘要帧在宿主整份清单还在飞的时候到达：无法安全并进投影，必须留下重建标记。
+  applySessionListEvent(ctx, {
+    type: 'session/summary',
+    summary: { sessionId: 's-1', updatedAt: 3000, running: true, projections: { values: { title: '摘要帧标题' } } },
+  });
+  assert.equal(sessionListProjectionOf(ctx).rebuildNeeded, true, '被丢弃的摘要帧必须留下必须回源重建的标记');
+
+  release();
+  const first = await rebuilding;
+  assert.equal(first.items[0].title, '写后标题');
+  assert.equal(sessionListProjectionOf(ctx).valid, true);
+  assert.equal(sessionListProjectionOf(ctx).rebuildNeeded, true, '重建期间丢帧，重建落地后仍要再回源');
+
+  ctx.state.items = [mkSession('s-1', '摘要帧标题', '/ws/a', 3000, { running: true })];
+  const next = await readSessions(ctx);
+  assert.equal(ctx.state.listCalls, 3, '下一读必须回源，不能继续拿丢帧后的旧投影');
+  assert.equal(next.items[0].title, '摘要帧标题');
+});
+
+test('投影派生响应的 generatedAt 是内容变化时间：未变化不变，摘要帧更新后前进', async () => {
+  const ctx = makeCtx([mkSession('s-1', '旧标题', '/ws/a', 1000)]);
+  const realNow = Date.now;
+  let clock = 1_000_000_000_000;
+  Date.now = () => clock;
+  try {
+    const first = await readSessions(ctx);
+    clock += 5_000;
+    const second = await readSessions(ctx);
+    assert.equal(second.generatedAt, first.generatedAt, '未变化时 generatedAt 不许每次请求都取 Date.now()');
+
+    clock += 1_000;
+    applySessionListEvent(ctx, {
+      type: 'session/summary',
+      summary: { sessionId: 's-1', updatedAt: 2000, running: true, projections: { values: { title: '摘要帧改的' } } },
+    });
+    const third = await readSessions(ctx);
+    assert.equal(third.generatedAt, clock, '摘要帧更新后 generatedAt 前进到内容变化时刻');
+    assert.ok(third.generatedAt > first.generatedAt);
+  } finally { Date.now = realNow; }
+});
+
+test('持续摘要帧不替宿主整份重建续期：5 分钟老化仍会回源', async () => {
+  const ctx = makeCtx([mkSession('s-1', '旧标题', '/ws/a', 1000)]);
+  const realNow = Date.now;
+  let clock = 1_000_000_000_000;
+  Date.now = () => clock;
+  try {
+    await readSessions(ctx);
+    assert.equal(ctx.state.listCalls, 1);
+    clock += 4 * 60 * 1000;
+    applySessionListEvent(ctx, {
+      type: 'session/summary',
+      summary: { sessionId: 's-1', updatedAt: 2000, running: true, projections: { values: { title: '摘要帧标题' } } },
+    });
+    const hit = await readSessions(ctx);
+    assert.equal(ctx.state.listCalls, 1, '内容变化只更新投影，不触发宿主整份重建');
+    assert.equal(hit.items[0].title, '摘要帧标题');
+    clock += 60_000 + 1;
+    await readSessions(ctx);
+    assert.equal(ctx.state.listCalls, 2, '摘要帧不能把宿主重建时间前移，5 分钟老化仍须回源');
+  } finally { Date.now = realNow; }
+});
+
+// 2026-12-15：等待最多 20 条消息预览期间，投影已经有效、宿主清单也已取完（building 归零），
+// 只有 buildPromise 还在。此间到达的摘要帧必须能并进投影，不能被当成「重建中」丢掉并置
+// rebuildNeeded，否则下一次读又全量回源、预览永远补不上。
+test('等待预览期间到达的摘要帧并进投影，不置回源标记，下一次读仍命中投影', async () => {
+  const ctx = makeCtx([mkSession('s-1', '旧标题', '/ws/a', 1000)]);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  ctx.apiProxy.sessions.history = async () => {
+    await gate;
+    return { result: { ok: true, value: { events: [] } } };
+  };
+  const pending = readSessions(ctx);
+  for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  const projection = sessionListProjectionOf(ctx);
+  assert.equal(ctx.state.listCalls, 1);
+  assert.ok(projection.valid, '宿主清单一取到投影就有效');
+  assert.equal(projection.building, 0, '宿主清单已取完，building 归零');
+  assert.ok(projection.buildPromise, '读列表还在等预览，buildPromise 仍在');
+
+  for (const [updatedAt, title] of [[2000, '摘要帧一'], [2500, '摘要帧二']]) {
+    applySessionListEvent(ctx, {
+      type: 'session/summary',
+      summary: { sessionId: 's-1', updatedAt, running: true, projections: { values: { title } } },
+    });
+    assert.equal(projection.rebuildNeeded, false, '等待预览期间丢帧会逼下一次读全量回源');
+    assert.equal(projection.rows[0].base.title, title, '摘要帧要能正常并进投影');
+  }
+  release();
+  await pending;
+
+  const next = await readSessions(ctx);
+  assert.equal(ctx.state.listCalls, 1, '下一次读必须命中投影，不再全量回源');
+  assert.equal(next.items[0].title, '摘要帧二');
+});

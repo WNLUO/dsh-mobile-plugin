@@ -15,8 +15,18 @@
 const test = require('node:test');
 const { beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+// 事实与已读都会落到 $DSH_HOME 的台账；不隔离的话上一轮跑过的同名会话会串进来。
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-failure-row-'));
+process.env.DSH_HOME = home;
+test.after(() => fs.rmSync(home, { recursive: true, force: true }));
+
 const { buildSessionsResponse } = require('../lib/mobile/sessions.js');
 const { recordSessionRead } = require('../lib/mobile/session-last-turn.js');
+const { markDeviceRead } = require('../lib/mobile/session-cache.js');
 
 let SID = 'session-fail';
 let sidSeq = 0;
@@ -49,11 +59,11 @@ function makeDriver() {
       workspace: { list: async () => ({ result: { ok: true, value: { items: [], archivedSessionIds: [] } } }) },
     },
   };
-  const step = async function step(events, { running, updatedAt }) {
+  const step = async function step(events, { running, updatedAt }, deviceKey = 'legacy') {
     current.events = events;
     current.running = running;
     current.updatedAt = updatedAt;
-    const response = await buildSessionsResponse(ctx);
+    const response = await buildSessionsResponse(ctx, deviceKey);
     assert.equal(response.status, 200);
     return response.body.items.find((item) => item.sessionId === SID);
   };
@@ -129,5 +139,28 @@ test('桌面读过之后同一轮不再挂着；之后真的跑完一轮照样�
   ];
   const done = await step(SUCCEEDED_LATER, { running: false, updatedAt: 300 });
   assert.equal(done.completed, true);
+  assert.equal(done.lastTurnError, undefined);
+});
+
+
+test('列表下发的 failedTurns 与 lastTurnError 按设备已读 / 最近成功统一过滤', async () => {
+  const step = makeDriver();
+  await step(FAILED, { running: true, updatedAt: 100 });
+  const failed = await step(FAILED, { running: false, updatedAt: 101 }, 'phone-a');
+  assert.equal(failed.lastTurn.failedTurns[0].turn, 7);
+  assert.equal(failed.lastTurnError.turn, 7);
+
+  // 这台手机读过之后，同一份事实在这台的行上不再带失败账 / 红点；另一台照旧。
+  markDeviceRead(step.ctx, 'phone-a', SID, BASE + 10);
+  const read = await step(FAILED, { running: false, updatedAt: 101 }, 'phone-a');
+  assert.equal(read.lastTurn.failedTurns, undefined, '按设备已读水位过滤 lastTurn.failedTurns');
+  assert.equal(read.lastTurnError, undefined);
+  const other = await step(FAILED, { running: false, updatedAt: 101 }, 'phone-b');
+  assert.equal(other.lastTurn.failedTurns[0].turn, 7, '另一台没读过，失败账照旧下发');
+  assert.equal(other.lastTurnError.turn, 7);
+
+  // 下一轮成功收尾压过更早失败：两路口径都清掉，不再只清 lastTurnError。
+  const done = await step(SUCCEEDED, { running: false, updatedAt: 201 }, 'phone-b');
+  assert.equal(done.lastTurn.failedTurns, undefined, '最近成功时刻也过滤 lastTurn.failedTurns');
   assert.equal(done.lastTurnError, undefined);
 });

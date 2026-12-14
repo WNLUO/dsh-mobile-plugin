@@ -22,6 +22,8 @@ const {
 } = require('../lib/mobile/session-last-turn.js');
 const readReceipt = require('../lib/read-receipt.cjs');
 const { handleSessionRead } = require('../lib/mobile/sessions.js');
+const { reminderOf } = require('../lib/mobile/completion.js');
+const sessionCache = require('../lib/mobile/session-cache.js');
 const { Readable } = require('node:stream');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -307,4 +309,67 @@ test('折出一轮事实时同时落盘，换一个新 ctx（等于宿主重启�
   assert.equal(restored?.status, 'completed');
   assert.equal(restored?.endedAt, 9_000);
   assert.equal(readReceipt.turnOf(sessionId).turn, 5, '台账里也要有这一笔');
+});
+
+
+test('内存里只有已读水位时，仍合并盘上的上一轮事实', () => {
+  const sid = 'session-merge-disk-turn';
+  const readAt = Date.now() - 60_000;
+  readReceipt.recordTurn(sid, { turn: 5, endedAt: readAt - 1000, status: 'completed', lastSuccessAt: readAt - 500 });
+  const ctx = {};
+  recordSessionRead(ctx, sid, readAt);
+  assert.equal(sessionCache.lastTurnFactsOf(ctx).get(sid).turn, undefined, '内存里此刻只有 readAt');
+  const fact = lastTurnOf(ctx, sid);
+  assert.equal(fact.turn, 5, '内存条目缺 turn 时必须把盘上事实合并进来');
+  assert.equal(fact.readAt, readAt, '内存里的已读水位不能丢');
+  assert.ok(sessionCache.lastSuccessAtOf(ctx, sid) > 0, '恢复事实时最近成功时刻也要补回');
+});
+
+test('重启后恢复跨轮失败账与最近成功清失败', () => {
+  const t1 = PROCESS_STARTED_AT + 1000;
+  const t2 = t1 + 1000;
+  const failedSid = 'session-restart-failed-carry';
+  const ctxA = {};
+  recordLastTurn(ctxA, failedSid, { turn: 1, endedAt: t1, status: 'failed', code: 'E1', message: '炸了' });
+  recordLastTurn(ctxA, failedSid, { turn: 2, endedAt: t2, status: 'incomplete' });
+  const ctxB = {};
+  const restored = lastTurnOf(ctxB, failedSid);
+  assert.equal(restored.turn, 2);
+  assert.equal(restored.failedTurns[0].turn, 1, '重启后跨轮失败账仍在');
+  assert.equal(reminderOf(ctxB, 'phone', failedSid, restored, false).lastTurnError.code, 'E1');
+
+  const okSid = 'session-restart-success-clears';
+  const ctxC = {};
+  recordLastTurn(ctxC, okSid, { turn: 1, endedAt: t1, status: 'failed', code: 'E1' });
+  recordLastTurn(ctxC, okSid, { turn: 2, endedAt: t2, status: 'completed' });
+  const ctxD = {};
+  const restoredOk = lastTurnOf(ctxD, okSid);
+  assert.equal(restoredOk.turn, 2);
+  assert.ok(sessionCache.lastSuccessAtOf(ctxD, okSid) >= t2, '最近成功时刻从盘上恢复');
+  assert.equal(reminderOf(ctxD, 'phone', okSid, restoredOk, false).lastTurnError, undefined,
+    '重启后最近成功仍能清掉更早的失败');
+});
+
+test('删除会话清掉设备已读 / 最近成功 / 上一轮事实，三张表都有上限', () => {
+  const ctx = {};
+  const sid = 'session-cleanup-alerts';
+  sessionCache.markDeviceRead(ctx, 'phone-a', sid, 5000);
+  sessionCache.markLastSuccess(ctx, sid, 6000);
+  sessionCache.setLastTurnFact(ctx, sid, { turn: 1, endedAt: 6000, status: 'completed' });
+  sessionCache.rememberDeletedSessionIds(ctx, [sid]);
+  assert.equal(sessionCache.deviceReadAtOf(ctx, 'phone-a', sid), 0);
+  assert.equal(sessionCache.lastSuccessAtOf(ctx, sid), 0);
+  assert.equal(sessionCache.lastTurnFactsOf(ctx).has(sid), false);
+
+  const capped = {};
+  for (let i = 0; i < 600; i += 1) {
+    sessionCache.markDeviceRead(capped, 'phone-a', `cap-device-${i}`, 1000 + i);
+    sessionCache.markLastSuccess(capped, `cap-success-${i}`, 1000 + i);
+    sessionCache.setLastTurnFact(capped, `cap-turn-${i}`, { turn: 1, endedAt: 1000 + i, status: 'completed' });
+  }
+  assert.equal(sessionCache.lastTurnFactsOf(capped).size, 512, '上一轮事实表有上限');
+  assert.equal(sessionCache.deviceReadAtOf(capped, 'phone-a', 'cap-device-0'), 0, '最旧的设备已读被淘汰');
+  assert.ok(sessionCache.deviceReadAtOf(capped, 'phone-a', 'cap-device-599') > 0);
+  assert.equal(sessionCache.lastSuccessAtOf(capped, 'cap-success-0'), 0, '最旧的最近成功被淘汰');
+  assert.ok(sessionCache.lastSuccessAtOf(capped, 'cap-success-599') > 0);
 });

@@ -373,21 +373,40 @@ test('变异：旧构建把变更前清单写回投影，会被同一桌面新�
   await assert.rejects(lateConditionalReadContract(broken.handleSessions), { code: 'ERR_ASSERTION' });
 });
 
-test('条件读从投影派生：预览缓存补齐后 revision 变化，下一次带旧 rev 不再 unchanged', async () => {
-  const { sessionPreviewFor } = require('../lib/mobile/session-preview.js');
+// 2026-12-15：条件刷新恢复「先回列表、预览后补」的行为规格。旧实现被换成只测
+// sessionPreviewFor 的弱测试；现在钉住：带旧 rev 的读不等慢历史，预览补齐后下一次
+// 带旧 rev 的读能拿到更新后的预览（单一投影下由预览缓存回填与投影失效共同保证）。
+async function conditionalPreviewContract(handler = handleSessions) {
   const ctx = makeCtx();
-  const old = await readSessions(ctx);
+  const old = await readSessions(ctx, undefined, undefined, handler);
+  ctx.state.items = [...ctx.state.items, mkSession('preview-new', '新对话', '/ws/a', 4000)];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
   ctx.apiProxy.sessions.history = async () => {
+    await gate;
     return { result: { ok: true, value: { events: [
       { event: { type: 'assistant/message', seq: 1, time: 5, data: { message: { role: 'assistant', content: [{ type: 'text', text: '预览补齐' }] } } } },
     ] } } };
   };
-  await sessionPreviewFor(ctx, { ...ctx.state.items[0], updatedAt: ctx.state.items[0].updatedAt + 1000 });
-  const latest = await readSessions(ctx, undefined, old.revision);
-  assert.notEqual(latest.unchanged, true, '预览补齐后行内容变了，revision 必须变');
-  assert.equal(latest.items.find((item) => item.sessionId === 'session-a').lastMessage.text, '预览补齐');
-  const same = await readSessions(ctx, undefined, latest.revision);
-  assert.equal(same.unchanged, true, '内容确实没变时仍然只回一句');
+  dropSessionListCache(ctx);
+  let response;
+  const pending = readSessions(ctx, undefined, old.revision, handler).then((body) => { response = body; });
+  try {
+    for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(response?.items.some((item) => item.sessionId === 'preview-new'), '实时条件读必须先显示新会话');
+    release(); await pending;
+    for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    const latest = await readSessions(ctx, undefined, response.revision, handler);
+    assert.notEqual(latest.unchanged, true, '异步预览补齐后客户端必须能拿到更新');
+    assert.equal(latest.items.find((item) => item.sessionId === 'preview-new').lastMessage.text, '预览补齐');
+  } finally { release(); await pending; }
+}
+
+test('实时条件读先显示新会话，异步预览补齐后能再次读到', () => conditionalPreviewContract());
+
+test('变异：条件读等待预览，会被同一新对话断言拒绝', async () => {
+  const broken = mutatedSessions('const buildOptions = revEligible && rev ? {', 'const buildOptions = false ? {');
+  await assert.rejects(conditionalPreviewContract(broken.handleSessions), { code: 'ERR_ASSERTION' });
 });
 
 async function deferredPreviewContract(build = buildSessionsResponse) {
@@ -506,9 +525,51 @@ async function detachedConstructionContract(drop = dropSessionListCache, handler
 
 test('清单信号断开旧构建合流，后来的读取直接重建', () => detachedConstructionContract());
 
+// 2026-12-15：条件刷新「先回列表、预览后补」时，预览回调必须带构建代次校验。旧构建晚到的
+// 预览完成不能作废之后新建的投影，也不能把新在飞构建的合流引用断掉。
+test('旧构建晚到的预览回调不得作废新投影与在飞构建', async () => {
+  const ctx = makeCtx();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  ctx.apiProxy.sessions.history = async () => {
+    await gate;
+    return { result: { ok: true, value: { events: [
+      { event: { type: 'assistant/message', seq: 1, time: 5, data: { message: { role: 'assistant', content: [{ type: 'text', text: '旧构建预览' }] } } } },
+    ] } } };
+  };
+  let oldReady = 0;
+  await buildSessionsResponse(ctx, 'legacy', undefined, false, false, null, {
+    awaitPreviews: false,
+    onPreviewsReady: () => { oldReady += 1; dropSessionListCache(ctx); },
+  });
+  for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  const projection = sessionListProjectionOf(ctx);
+  const oldGeneration = projection.buildGeneration;
+  assert.ok(oldGeneration > 0, '构建成功必须登记投影代次');
+
+  // 上一次构建还在等预览时，新构建已经登记了新一代投影。
+  await buildSessionsResponse(ctx, 'legacy', undefined, false, false, null, { awaitPreviews: false });
+  for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(projection.buildGeneration > oldGeneration, '新构建必须拿到新的投影代次');
+  const newInFlight = new Promise(() => {});
+  projection.buildPromise = newInFlight;
+  const droppedAt = projection.droppedAt;
+
+  release();
+  for (let i = 0; i < 12; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(oldReady, 0, '旧构建晚到的预览回调不得作废新投影');
+  assert.equal(projection.valid, true);
+  assert.equal(projection.droppedAt, droppedAt);
+  assert.equal(projection.buildPromise, newInFlight, '新在飞构建引用不能被旧回调断开');
+});
+
 test('变异：补齐不通知或重复通知，均被同一预览断言拒绝', async () => {
+  // 2026-12-15：预览回调改为提前 return 的写法（还要过构建代次校验），变异钉住同一判据。
   for (const predicate of ['false', 'true']) {
-    const broken = mutatedSessions('previewsBefore !== JSON.stringify(completed)', predicate);
+    const broken = mutatedSessions(
+      'if (previewsBefore === JSON.stringify(completed)) return;',
+      `if (${predicate}) return;`,
+    );
     await assert.rejects(deferredPreviewContract(broken.buildSessionsResponse), { code: 'ERR_ASSERTION' });
   }
 });
