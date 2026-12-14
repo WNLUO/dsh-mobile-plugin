@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.186",
+  "version": "0.5.187",
   "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x / 0.3.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
@@ -119,23 +119,23 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.186",
+    "version": "0.5.187",
     "kinds": [
-      "fix",
-      "other"
+      "feature",
+      "fix"
     ],
     "notes": {
-      "zh-Hans": "- 从 0.5.181 及更早版本热更过来后，自动更新不再被旧格式的失败账卡死\n- 代理软件自建的 TUN 网卡不再进局域网候选，配对二维码里不再带拨不通的地址\n- 扩展目录收录采了么 CaiLeMe 0.4.0，技术罗盘更新到 1.8.0",
-      "zh-Hant": "- 從 0.5.181 及更早版本熱更過來後，自動更新不再被舊格式的失敗帳卡死\n- 代理軟體自建的 TUN 網卡不再進區域網路候選，配對 QR 碼裡不再帶撥不通的位址\n- 擴充目錄收錄采了么 CaiLeMe 0.4.0，技術羅盤更新到 1.8.0",
-      "en": "- After a hot reload from 0.5.181 or earlier, automatic updates no longer stall on a failure ledger written in the old format.\n- TUN adapters created by proxy clients are no longer treated as LAN candidates, so pairing QR codes stop carrying unreachable addresses.\n- The extension registry now includes CaiLeMe 0.4.0 and updates Stack Compass to 1.8.0.",
-      "ja": "- 0.5.181 以前からホットリロードした後も、旧形式の失敗記録で自動更新が止まらなくなりました。\n- プロキシソフトが作る TUN アダプタを LAN 候補から外し、ペアリング QR コードにつながらないアドレスが入らなくなりました。\n- 拡張カタログに CaiLeMe 0.4.0 を収録し、Stack Compass を 1.8.0 に更新しました。",
-      "ko": "- 0.5.181 이하에서 핫 리로드한 뒤에도 예전 형식의 실패 장부 때문에 자동 업데이트가 멈추지 않습니다.\n- 프록시 프로그램이 만든 TUN 어댑터를 LAN 후보에서 제외해, 페어링 QR 코드에 연결되지 않는 주소가 더 이상 들어가지 않습니다.\n- 확장 카탈로그에 CaiLeMe 0.4.0을 추가했고 Stack Compass를 1.8.0으로 올렸습니다.",
-      "de": "- Nach einem Hot-Reload von 0.5.181 oder älter hängt die automatische Aktualisierung nicht mehr an einer Fehlerliste im alten Format.\n- Vom Proxy-Client erzeugte TUN-Adapter gelten nicht mehr als LAN-Kandidaten; Pairing-QR-Codes enthalten keine unerreichbaren Adressen mehr.\n- Der Erweiterungskatalog enthält jetzt CaiLeMe 0.4.0 und Stack Compass 1.8.0.",
-      "es": "- Tras recargar en caliente desde 0.5.181 o anterior, la actualización automática ya no se queda bloqueada por un registro de fallos en el formato antiguo.\n- Los adaptadores TUN creados por clientes proxy ya no cuentan como candidatos de LAN, así que los códigos QR de emparejamiento dejan de incluir direcciones inalcanzables.\n- El catálogo de extensiones incorpora CaiLeMe 0.4.0 y actualiza Stack Compass a 1.8.0.",
-      "fr": "- Après un rechargement à chaud depuis 0.5.181 ou antérieur, la mise à jour automatique ne reste plus bloquée par un registre d'échecs à l'ancien format.\n- Les adaptateurs TUN créés par les clients proxy ne sont plus retenus comme candidats LAN ; les QR codes d'appairage ne contiennent plus d'adresses injoignables.\n- Le catalogue d'extensions accueille CaiLeMe 0.4.0 et met Stack Compass à jour en 1.8.0.",
-      "pt": "- Depois de recarregar a quente a partir da 0.5.181 ou anterior, a atualização automática não fica mais travada por um registro de falhas no formato antigo.\n- Adaptadores TUN criados por clientes de proxy deixam de ser candidatos de LAN, então os QR codes de pareamento não trazem mais endereços inacessíveis.\n- O catálogo de extensões passa a incluir CaiLeMe 0.4.0 e atualiza Stack Compass para 1.8.0.",
-      "ru": "- После горячей перезагрузки с 0.5.181 или более ранней версии автообновление больше не застревает из-за журнала неудач в старом формате.\n- TUN-адаптеры, созданные прокси-клиентами, больше не попадают в кандидаты локальной сети, и QR-коды сопряжения не содержат недоступных адресов.\n- Каталог расширений пополнился CaiLeMe 0.4.0, Stack Compass обновлён до 1.8.0.",
-      "tr": "- 0.5.181 veya önceki bir sürümden sıcak yeniden yükleme sonrası otomatik güncelleme, eski biçimli hata defteri yüzünden artık takılmıyor.\n- Proxy istemcilerinin oluşturduğu TUN adaptörleri artık LAN adayı sayılmıyor; eşleştirme QR kodlarında ulaşılamayan adresler yer almıyor.\n- Eklenti kataloğuna CaiLeMe 0.4.0 eklendi, Stack Compass 1.8.0'e güncellendi."
+      "zh-Hans": "- relay.json 里 mqttFallback 设为 false 就能彻底关掉 MQTT 保底，不再拉远端 broker 清单、不连公共 broker\n- 手机读过会话后同步宿主已读水位，桌面上的已读绿点不再对不上\n- 三个平台各只留一个下载入口，下载按钮点击直达",
+      "zh-Hant": "- relay.json 裡把 mqttFallback 設為 false 就能徹底關掉 MQTT 保底，不再拉遠端 broker 清單、不連公共 broker\n- 手機讀過工作階段後同步宿主已讀水位，桌面上的已讀綠點不再對不上\n- 三個平台各只留一個下載入口，下載按鈕點擊直達",
+      "en": "- Set mqttFallback to false in relay.json to fully turn off the MQTT fallback: no remote broker list is fetched and no public broker is contacted.\n- Reading a session on the phone now syncs the host's last-read watermark, so the read indicator on the desktop stays in sync.\n- Each platform now shows a single download entry, and the download button opens it directly.",
+      "ja": "- relay.json で mqttFallback を false にすると MQTT 保回線を完全に停止でき、リモート broker 一覧の取得も公共 broker への接続も行われません。\n- スマホでセッションを読むとホストの既読水位が同期され、デスクトップの既読表示がずれなくなりました。\n- 各プラットフォームのダウンロード導線を一つに絞り、ボタンを押すと直接開くようになりました。",
+      "ko": "- relay.json에서 mqttFallback을 false로 설정하면 MQTT 백업 회선을 완전히 끌 수 있습니다. 원격 broker 목록을 가져오거나 공용 broker에 연결하지 않습니다.\n- 휴대전화에서 세션을 읽으면 호스트의 읽음 상태가 동기화되어 데스크톱의 읽음 표시가 더 이상 어긋나지 않습니다.\n- 각 플랫폼마다 다운로드 진입점을 하나만 남겼고, 버튼을 누르면 바로 열립니다.",
+      "de": "- Wenn du mqttFallback in der relay.json auf false setzt, wird die MQTT-Ersatzverbindung vollständig abgeschaltet: Es wird keine entfernte Broker-Liste geladen und kein öffentlicher Broker kontaktiert.\n- Das Lesen einer Sitzung auf dem Telefon synchronisiert jetzt den Lesestand des Hosts, sodass die Gelesen-Anzeige auf dem Desktop nicht mehr auseinanderläuft.\n- Für jede Plattform gibt es jetzt nur noch einen Download-Einstieg, und der Button öffnet direkt.",
+      "es": "- Pon mqttFallback en false en relay.json para desactivar por completo el respaldo MQTT: no se descarga la lista remota de brokers ni se contacta a ningún broker público.\n- Leer una sesión en el teléfono ahora sincroniza el marcador de lectura del host, así que el indicador de leído en el escritorio ya no se desajusta.\n- Cada plataforma tiene ahora una sola entrada de descarga y el botón abre directamente.",
+      "fr": "- Définissez mqttFallback sur false dans relay.json pour désactiver complètement le secours MQTT : aucune liste distante de brokers n'est récupérée et aucun broker public n'est contacté.\n- La lecture d'une session sur le téléphone synchronise désormais le curseur de lecture de l'hôte, donc l'indicateur « lu » sur le bureau ne se désynchronise plus.\n- Chaque plateforme n'affiche plus qu'une seule entrée de téléchargement, et le bouton l'ouvre directement.",
+      "pt": "- Defina mqttFallback como false no relay.json para desativar completamente o fallback MQTT: a lista remota de brokers não é carregada e nenhum broker público é contatado.\n- Ler uma sessão no celular agora sincroniza o marcador de leitura do host, então o indicador de lido na área de trabalho não fica mais divergente.\n- Cada plataforma agora tem apenas uma entrada de download, e o botão abre diretamente.",
+      "ru": "- Установите mqttFallback в false в relay.json, чтобы полностью отключить резервный канал MQTT: список удалённых брокеров не загружается и публичные брокеры не используются.\n- При чтении сессии на телефоне теперь синхронизируется отметка прочитанного на хосте, и индикатор прочтения на рабочем столе больше не расходится.\n- Для каждой платформы остался один пункт скачивания, и кнопка открывает его напрямую.",
+      "tr": "- MQTT yedeğini tamamen kapatmak için relay.json içinde mqttFallback değerini false yapın: uzak broker listesi indirilmez ve herkese açık broker'a bağlanılmaz.\n- Telefonda bir oturum okunduğunda artık ana bilgisayarın okunma işareti eşitlenir, masaüstündeki okundu göstergesi bozulmaz.\n- Her platformda tek bir indirme girişi kaldı ve düğme doğrudan açılıyor."
     }
   }
 }
