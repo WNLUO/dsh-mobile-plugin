@@ -125,18 +125,22 @@ export function AISetupPage() {
 
   useEffect(() => {
     let alive = true
+    const normalize = (raw: Partial<State>): State => {
+      const step = Number(raw.step)
+      return { ...INITIAL, ...raw, step: Number.isInteger(step) && step >= 0 && step < STEPS.length ? step : 0 }
+    }
     void apiGet<Options>('/api/relay/ai-diagnosis/options')
       .then((reply) => { if (alive && reply.ok) setOptions(reply) })
       .catch(() => {})
     void (async () => {
       try {
         const reply = await apiGet<StateReply>('/api/relay/agent/setup-state')
-        if (alive && reply.ok && reply.state) setState({ ...INITIAL, ...reply.state })
+        if (alive && reply.ok && reply.state) setState(normalize(reply.state))
         return
       } catch { /* 接口未挂时用本地状态 */ }
       try {
         const raw = localStorage.getItem(KEY)
-        if (alive && raw) setState({ ...INITIAL, ...JSON.parse(raw) })
+        if (alive && raw) setState(normalize(JSON.parse(raw)))
       } catch { /* 状态坏了就从头 */ }
     })()
     return () => { alive = false }
@@ -240,7 +244,7 @@ export function AISetupPage() {
         <div className="mb-6 overflow-hidden rounded-xl border border-border bg-background px-4 py-3">
           <div className="flex items-center justify-between gap-2">
             {STEPS.map((label, i) => (
-              <div key={label} className="flex min-w-0 flex-1 items-center gap-2">
+              <div key={i} className="flex min-w-0 flex-1 items-center gap-2">
                 <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-medium ${i <= state.step ? 'bg-accent text-background' : 'bg-border text-foreground-muted'}`}>
                   {i + 1}
                 </span>
@@ -361,8 +365,10 @@ export function AISetupPage() {
               <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={back}>上一步</button>
             ) : <span />}
             {state.step < STEPS.length - 1 ? (
-              <button type="button" className="rounded-lg bg-accent px-6 py-2.5 font-medium text-background" onClick={next}>{NEXT_LABELS[state.step]}</button>
-            ) : null}
+              <button type="button" className="min-w-36 rounded-lg bg-accent px-6 py-3 text-base font-medium text-background shadow-lg" onClick={next}>{NEXT_LABELS[state.step]}</button>
+            ) : (
+              <span className="text-sm text-foreground-muted">全部完成</span>
+            )}
           </div>
         </section>
       </div>
