@@ -29,6 +29,7 @@ type State = {
   serverIp: string
   frpPorts: number[]
   bandwidth: number
+  term: string
   sessionId: string
   done: boolean
 }
@@ -102,10 +103,27 @@ const REGIONS = {
   ],
 }
 
+type Region = { id: string; name: string; scope: 'cn' | 'oversea'; note: string }
+const FALLBACK_REGIONS: Region[] = [
+  ...REGIONS.cn.map((r) => ({ ...r, scope: 'cn' as const })),
+  ...REGIONS.oversea.map((r) => ({ ...r, scope: 'oversea' as const })),
+]
+
+const TERMS = [
+  { id: '1m', label: '1 个月', months: 1 },
+  { id: '1y', label: '1 年', months: 12 },
+  { id: '2y', label: '2 年', months: 24 },
+  { id: '3y', label: '3 年', months: 36 },
+  { id: '5y', label: '5 年', months: 60 },
+]
+
+// 按 CLI 查到的包年包月目录价（cn-chengdu，2026-12 查），按量按小时估。仅用于展示估价。
+const TERM_PRICES: Record<string, number> = { '1m': 9, '1y': 71.4, '2y': 120.6, '3y': 140.58, '5y': 168 }
+
 const INITIAL: State = {
   step: 0, scope: 'cn', billing: 'five-years', region: 'cn-chengdu', workspace: '', model: '',
   instanceId: 'i-uf6e2x9k7m3n4p5q6r8s', orderId: '2010052880690997', imageId: 'm-uf6a1b2c3d4e5f6g7h8',
-  serverIp: '47.108.123.45', frpPorts: [51887], bandwidth: 100, sessionId: '', done: false,
+  serverIp: '47.108.123.45', frpPorts: [51887], bandwidth: 100, term: '5y', sessionId: '', done: false,
 }
 const KEY = 'dsh-ai-setup-state'
 const LINK = 'https://www.aliyun.com/?source=5176.29345612&userCode=ze2wkbeo'
@@ -143,6 +161,8 @@ export function AISetupPage() {
   const [cliSteps, setCliSteps] = useState<string[]>([])
   const [selectedWorkspace, setSelectedWorkspace] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
+  const [availableRegions, setAvailableRegions] = useState<Region[] | null>(null)
+  const [regionsLoading, setRegionsLoading] = useState(false)
   const restored = useRef(false)
   const devSkipWrite = useRef(false)
 
@@ -202,6 +222,22 @@ export function AISetupPage() {
   }, [state])
 
   const patch = (next: Partial<State>) => setState((current) => ({ ...current, ...next }))
+
+  useEffect(() => {
+    if (state.step !== 5) return
+    let alive = true
+    setRegionsLoading(true)
+    const chargeType = state.billing === 'payg' ? 'PostPaid' : 'PrePaid'
+    void apiGet<{ ok: boolean; regions?: Region[] }>(`/api/relay/agent/setup-regions?chargeType=${chargeType}`)
+      .then((reply) => {
+        if (!alive) return
+        if (reply.ok && reply.regions?.length) setAvailableRegions(reply.regions)
+        else setAvailableRegions(FALLBACK_REGIONS)
+      })
+      .catch(() => { if (alive) setAvailableRegions(FALLBACK_REGIONS) })
+      .finally(() => { if (alive) setRegionsLoading(false) })
+    return () => { alive = false }
+  }, [state.step, state.billing])
 
   const notifyFailure = (message: string) => {
     void apiPost<{ ok: boolean }>('/api/relay/agent/setup-notify', { notice: message }).catch(() => {})
@@ -632,61 +668,125 @@ export function AISetupPage() {
 
             {state.step === 5 && (
               <>
-                <p className="text-foreground-muted">先选国内还是海外，再挑地域和带宽。这一步决定服务器开在哪里，直接关系到你后面上网的快慢和价格。</p>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <button
-                    type="button"
-                    onClick={() => patch({ scope: 'cn', region: REGIONS.cn[0].id })}
-                    className={`rounded-xl border p-4 text-left transition-all ${state.scope === 'cn' ? 'border-primary bg-background-muted ring-1 ring-primary' : 'border-border hover:border-primary hover:bg-background-muted'}`}
-                  >
-                    <span className="block text-base font-medium text-foreground-strong">国内服务器</span>
-                    <span className="mt-2 block text-sm leading-6 text-foreground-muted">5 年 168 元最划算，大厂 BGP 网络，每月 20G 免费流量，适合稳定使用。</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => patch({ scope: 'oversea', region: REGIONS.oversea[0].id })}
-                    className={`rounded-xl border p-4 text-left transition-all ${state.scope === 'oversea' ? 'border-primary bg-background-muted ring-1 ring-primary' : 'border-border hover:border-primary hover:bg-background-muted'}`}
-                  >
-                    <span className="block text-base font-medium text-foreground-strong">海外服务器</span>
-                    <span className="mt-2 block text-sm leading-6 text-foreground-muted">每月 200G 流量，但机器贵得多，没有 5 年 168 那个价；线路因运营商而异。</span>
-                  </button>
+                <p className="text-foreground-muted">这一步就像挑套餐：选线路、地区、付费方式和时长，右边直接看到算下来多少钱。地域是实时查的，缺货的不会显示。</p>
+                <div className="flex gap-2 border-b border-border">
+                  {([
+                    ['cn', '国内', '5 年 168 元最划算，大厂 BGP，每月 20G 流量'],
+                    ['oversea', '海外', '每月 200G 流量，机器贵得多，线路因运营商而异'],
+                  ] as const).map(([scope, label, desc]) => (
+                    <button
+                      key={scope}
+                      type="button"
+                      onClick={() => {
+                        const first = availableRegions?.find((r) => r.scope === scope)
+                        patch({ scope, ...(first ? { region: first.id } : {}) })
+                      }}
+                      className={`-mb-px border-b-2 px-4 py-2 text-sm transition-all ${state.scope === scope ? 'border-foreground-strong font-semibold text-foreground-strong' : 'border-transparent text-foreground-muted hover:text-foreground-strong'}`}
+                      title={desc}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
-                <div className="rounded-xl border border-border p-4 text-left">
-                  <p className="text-base font-medium text-foreground-strong">选地域</p>
-                  <p className="mt-1 text-xs text-foreground-muted">不按 IP 自动判断（代理会不准），你自己挑离你近的就行。</p>
-                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                    {REGIONS[state.scope].map((region) => (
-                      <button
-                        key={region.id}
-                        type="button"
-                        onClick={() => patch({ region: region.id })}
-                        className={`rounded-lg border p-3 text-left transition-colors ${state.region === region.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
-                      >
-                        <span className="block text-sm font-medium">{region.name}</span>
-                        <span className={`mt-1 block text-xs ${state.region === region.id ? 'text-primary-foreground/80' : 'text-foreground-muted'}`}>{region.note}</span>
-                      </button>
-                    ))}
+                <p className="text-xs text-foreground-muted">
+                  {state.scope === 'cn' ? '5 年 168 元最划算，大厂 BGP，每月 20G 流量。' : '每月 200G 流量，机器贵得多，线路因运营商而异。'}
+                </p>
+                {state.scope === 'oversea' ? (
+                  <p className="text-xs leading-6 text-error">海外地域走哪家运营商更快只是网上测评参考，线路随时会变：电信通常走香港更好，移动和联通有时日本、新加坡更稳。以你实测为准。</p>
+                ) : null}
+
+                <div className="overflow-hidden rounded-xl border border-border">
+                  <div className="grid grid-cols-1 gap-px bg-border sm:grid-cols-4">
+                    <div className="bg-background p-4">
+                      <p className="mb-3 text-sm font-medium text-foreground-strong">选择地区</p>
+                      {regionsLoading ? (
+                        <div className="space-y-2">
+                          <div className="h-12 animate-pulse rounded-lg bg-background-muted" />
+                          <div className="h-12 animate-pulse rounded-lg bg-background-muted" />
+                          <div className="h-12 animate-pulse rounded-lg bg-background-muted" />
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {(availableRegions || FALLBACK_REGIONS).filter((r) => r.scope === state.scope).map((region) => (
+                            <button
+                              key={region.id}
+                              type="button"
+                              onClick={() => patch({ region: region.id })}
+                              className={`w-full rounded-lg border px-3 py-2 text-left text-sm transition-colors ${state.region === region.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
+                            >
+                              <span className="block font-medium">{region.name}</span>
+                              <span className={`mt-0.5 block text-xs ${state.region === region.id ? 'text-primary-foreground/80' : 'text-foreground-muted'}`}>{region.note}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-background p-4">
+                      <p className="mb-3 text-sm font-medium text-foreground-strong">选择模式</p>
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => { patch({ billing: 'five-years' }); setRegionsLoading(true); setAvailableRegions(null) }}
+                          className={`w-full rounded-lg border px-3 py-3 text-left text-sm transition-colors ${state.billing === 'five-years' ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
+                        >
+                          <span className="block font-medium">包年包月</span>
+                          <span className={`mt-0.5 block text-xs ${state.billing === 'five-years' ? 'text-primary-foreground/80' : 'text-foreground-muted'}`}>长期稳定，更划算</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { patch({ billing: 'payg' }); setRegionsLoading(true); setAvailableRegions(null) }}
+                          className={`w-full rounded-lg border px-3 py-3 text-left text-sm transition-colors ${state.billing === 'payg' ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
+                        >
+                          <span className="block font-medium">按量付费</span>
+                          <span className={`mt-0.5 block text-xs ${state.billing === 'payg' ? 'text-primary-foreground/80' : 'text-foreground-muted'}`}>先充值 100 元，随时可停</span>
+                        </button>
+                        <p className="text-xs leading-6 text-error">按量付费的机器可能随时被阿里云停用，选之前想清楚。</p>
+                      </div>
+                    </div>
+
+                    <div className="bg-background p-4">
+                      <p className="mb-3 text-sm font-medium text-foreground-strong">选择时长</p>
+                      {state.billing === 'payg' ? (
+                        <div className="rounded-lg border border-border px-3 py-3 text-sm text-foreground-muted">按小时计费，不用选时长，不用了就释放。</div>
+                      ) : (
+                        <div className="space-y-2">
+                          {TERMS.map((term) => (
+                            <button
+                              key={term.id}
+                              type="button"
+                              onClick={() => patch({ term: term.id })}
+                              className={`w-full rounded-lg border px-3 py-2 text-left text-sm transition-colors ${state.term === term.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
+                            >
+                              {term.label}
+                              {term.id === '5y' ? <span className="ml-2 text-xs">最划算</span> : null}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-background p-4">
+                      <p className="mb-3 text-sm font-medium text-foreground-strong">套餐</p>
+                      <div className="rounded-lg bg-background-muted p-3">
+                        <p className="text-xs text-foreground-muted">这套配置算下来</p>
+                        <p className="mt-1 text-2xl font-semibold text-foreground-strong">
+                          {state.billing === 'payg' ? '按量' : `${TERM_PRICES[state.term] || 9} 元`}
+                        </p>
+                        <p className="mt-1 text-xs text-foreground-muted">
+                          {state.billing === 'payg' ? '按实际用量计费，先充 100 元' : `${TERMS.find((t) => t.id === state.term)?.label || '1 个月'} · 一次性付清`}
+                        </p>
+                        <p className="mt-3 text-xs text-foreground-muted">2 核 / 0.5G / 1G ESSD / {state.bandwidth}Mbps</p>
+                        <p className="mt-1 text-xs text-foreground-muted">{state.scope === 'cn' ? '每月 20G 流量' : '每月 200G 流量'}</p>
+                      </div>
+                      <div className="mt-3">
+                        <p className="text-xs text-foreground-muted">带宽 {state.bandwidth} Mbps</p>
+                        <input type="range" min={1} max={200} value={Math.min(state.bandwidth, 200)} onChange={(event) => patch({ bandwidth: Number(event.target.value) })} className="mt-2 w-full accent-primary" />
+                      </div>
+                    </div>
                   </div>
-                  {state.scope === 'oversea' ? (
-                    <p className="mt-3 text-xs leading-6 text-error">海外地域走哪家运营商更快，只是网上的测评参考，线路随时会变，不保证一定如此：电信通常走香港更好，移动和联通有时日本、新加坡更稳。以你实测为准。</p>
-                  ) : null}
                 </div>
-                <div className="rounded-xl border border-border p-4 text-left">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <p className="text-base font-medium text-foreground-strong">开多大的带宽</p>
-                    <span className="text-lg font-semibold text-foreground-strong">{state.bandwidth} Mbps</span>
-                  </div>
-                  <p className="mt-1 text-xs text-foreground-muted">拖动选，国内至高 200Mbps，海外看账号能开多少。</p>
-                  <input
-                    type="range"
-                    min={1}
-                    max={200}
-                    value={Math.min(state.bandwidth, 200)}
-                    onChange={(event) => patch({ bandwidth: Number(event.target.value) })}
-                    className="mt-4 w-full accent-primary"
-                  />
-                  <p className="mt-3 text-xs leading-6 text-foreground-muted">账号能开到的带宽以阿里云为准；开不了你选的大小时，AI 会按该账号能开的最高规格来开，实际带宽可能低于你选的值。</p>
-                </div>
+                <p className="text-xs leading-6 text-foreground-muted">价格是查到的目录价估的，最终以下单页为准；账号开不了所选带宽时按该账号能开的最高规格来，实际可能低于所选值。</p>
               </>
             )}
 
