@@ -1,4 +1,4 @@
-// 2026-12-15：一键搭建网络引导页：一次只显示一步，状态读写本机接口，截图点击放大。
+// 2026-12-15：一键搭建网络引导页：逐步引导布局，状态读写本机接口，截图点击放大。
 import { useEffect, useState } from 'react'
 
 import { apiGet, apiPost } from '../lib/api.ts'
@@ -44,26 +44,26 @@ const STEPS = [
 ]
 
 const NEXT_LABELS = [
-  '我选好了',
+  '我选好了，下一步',
   '我已登录或注册',
-  '我已实名',
+  '我已实名，下一步',
   '子账号和终端已配好',
-  '地域确认',
+  '地域已确认',
   '我已付款或充值',
-  '配置完成',
+  '配置已完成',
   '',
 ]
 
 const SHOTS = [
-  ['控制台头像菜单', shotMenu],
+  ['控制台头像', shotMenu],
   ['RAM 概览', shotRam],
   ['用户列表', shotUsers],
   ['创建用户', shotUserCreate],
-  ['填写用户信息', shotUserFilled],
+  ['填写信息', shotUserFilled],
   ['安全验证', shotVerify],
-  ['创建成功与 AccessKey', shotKey],
+  ['AccessKey', shotKey],
   ['权限管理', shotPermission],
-  ['新增授权单选', shotPolicyOne],
+  ['新增授权', shotPolicyOne],
   ['四个策略', shotPolicyFour],
   ['授权完成', shotPolicyDone],
 ] as const
@@ -74,6 +74,28 @@ const INITIAL: State = {
 }
 const KEY = 'dsh-ai-setup-state'
 const LINK = 'https://www.aliyun.com/minisite/goods?userCode=ze2wkbeo'
+
+function Choice({ active, title, detail, onClick }: { active: boolean; title: string; detail: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-lg border p-3 text-left ${active ? 'border-accent bg-background' : 'border-border hover:border-accent'}`}
+    >
+      <span className="block text-sm font-medium">{title}</span>
+      <span className="mt-1 block text-xs text-foreground-muted">{detail}</span>
+    </button>
+  )
+}
+
+function Field({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (value: string) => void; placeholder: string }) {
+  return (
+    <label className="block text-sm">
+      <span className="mb-1 block text-foreground-muted">{label}</span>
+      <input className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+    </label>
+  )
+}
 
 export function AISetupPage() {
   const [state, setState] = useState<State>(INITIAL)
@@ -91,7 +113,7 @@ export function AISetupPage() {
       try {
         const raw = localStorage.getItem(KEY)
         if (alive && raw) setState({ ...INITIAL, ...JSON.parse(raw) })
-      } catch { /* 坏了就从头 */ }
+      } catch { /* 状态坏了就从头 */ }
     })()
     return () => { alive = false }
   }, [])
@@ -133,98 +155,112 @@ export function AISetupPage() {
   }
 
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-3 p-5 text-sm">
-      <div className="flex flex-wrap gap-2">
-        {STEPS.map((label, i) => (
-          <span key={label} className={i === state.step ? 'rounded border border-accent px-2 py-1' : 'rounded border px-2 py-1 opacity-60'}>
-            {i + 1}. {label}
-          </span>
-        ))}
-      </div>
+    <main className="min-h-screen bg-background px-4 py-8 text-sm">
+      <div className="mx-auto w-full max-w-2xl">
+        <div className="mb-6">
+          <p className="text-xs text-foreground-muted">一键搭建网络</p>
+          <h1 className="mt-1 text-xl font-semibold text-foreground-strong">{STEPS[state.step]}</h1>
+          <p className="mt-1 text-xs text-foreground-muted">第 {state.step + 1} / {STEPS.length} 步</p>
+        </div>
 
-      <div className="flex flex-wrap gap-2">
-        <input className="rounded border px-2 py-1" placeholder="工作区" value={state.workspace} onChange={(e) => patch({ workspace: e.target.value })} />
-        <input className="rounded border px-2 py-1" placeholder="模型" value={state.model} onChange={(e) => patch({ model: e.target.value })} />
-      </div>
+        <div className="mb-4 flex gap-1" aria-hidden="true">
+          {STEPS.map((label, i) => (
+            <span key={label} className={`h-1.5 flex-1 rounded-full ${i <= state.step ? 'bg-accent' : 'bg-border'}`} />
+          ))}
+        </div>
 
-      <section className="rounded border p-4">
-        <p className="mb-2 text-base font-medium">{STEPS[state.step]}</p>
+        <section className="rounded-xl border border-border p-6">
+          <div className="min-h-52 space-y-4">
+            {state.step === 0 && (
+              <>
+                <p className="text-foreground-muted">先选服务器放在哪、怎么付费。后面所有步骤都按这个选择走。</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Choice active={state.scope === 'cn'} title="国内" detail="5 年 168 元，网络好；每月 20GB 免费流量，超出约 0.8 元/GB。" onClick={() => patch({ scope: 'cn' })} />
+                  <Choice active={state.scope === 'oversea'} title="海外" detail="免费流量多，但同规格五年是几百元量级，不是 168。" onClick={() => patch({ scope: 'oversea' })} />
+                  <Choice active={state.billing === 'five-years'} title="包 5 年" detail="一次付款，长期稳定，适合正式使用。" onClick={() => patch({ billing: 'five-years' })} />
+                  <Choice active={state.billing === 'payg'} title="按量付费" detail="按小时扣费，先充值；抢占式可能被回收。" onClick={() => patch({ billing: 'payg' })} />
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="工作区（可选）" value={state.workspace} placeholder="默认工作区" onChange={(workspace) => patch({ workspace })} />
+                  <Field label="模型（可选）" value={state.model} placeholder="默认模型" onChange={(model) => patch({ model })} />
+                </div>
+              </>
+            )}
 
-        {state.step === 0 && (
-          <div className="space-y-2">
-            <p>国内 5 年 168 元，网络好，但每月只有 20GB 免费流量，超出约 0.8 元/GB。</p>
-            <p>海外免费流量多，但同规格机器贵，五年是几百元量级，不是 168。</p>
-            <p>包 5 年稳定但要自己付款；按量付费灵活但要充值，抢占式可能被回收。</p>
-            <div className="flex flex-wrap gap-3">
-              <label><input type="radio" checked={state.scope === 'cn'} onChange={() => patch({ scope: 'cn' })} /> 国内</label>
-              <label><input type="radio" checked={state.scope === 'oversea'} onChange={() => patch({ scope: 'oversea' })} /> 海外</label>
-              <label><input type="radio" checked={state.billing === 'five-years'} onChange={() => patch({ billing: 'five-years' })} /> 包 5 年</label>
-              <label><input type="radio" checked={state.billing === 'payg'} onChange={() => patch({ billing: 'payg' })} /> 按量付费</label>
-            </div>
+            {state.step === 1 && (
+              <>
+                <p>没有阿里云账号就先注册；已有账号就直接登录。走推广链接注册下单，作者能拿到官方返佣，不影响你的价格；不想走也可以自己进控制台。</p>
+                <a className="inline-block rounded-md border border-border px-3 py-2" href={LINK} target="_blank" rel="noreferrer">打开推广链接</a>
+              </>
+            )}
+
+            {state.step === 2 && (
+              <>
+                <p>新用户注册完，请再点一次链接建立关联；然后在控制台确认或完成实名。</p>
+                <a className="inline-block rounded-md border border-border px-3 py-2" href={LINK} target="_blank" rel="noreferrer">再次打开推广链接</a>
+                <p className="text-xs text-foreground-muted">用手机号加验证码注册，别用支付宝或淘宝第三方登录。</p>
+              </>
+            )}
+
+            {state.step === 3 && (
+              <>
+                <p>按截图创建 RAM 子账号，给 ECS、OSS、VPC、BSS 只读、EIP 五个权限。AI 已把终端和 CLI 配置界面打开，把密钥填进去即可。</p>
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                  {SHOTS.map(([label, src]) => (
+                    <button key={label} type="button" className="flex flex-col gap-1 text-left" onClick={() => setZoom(src)}>
+                      <img className="h-20 w-full rounded border border-border object-cover" src={src} alt={label} />
+                      <span className="truncate text-xs text-foreground-muted">{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {state.step === 4 && (
+              <>
+                <p>AI 会按 IP 预查一次地区，但代理会导致结果不准，最终由你确认。</p>
+                <Field label="地域 ID" value={state.region} placeholder="例如 cn-chengdu" onChange={(region) => patch({ region })} />
+              </>
+            )}
+
+            {state.step === 5 && (
+              <p>{state.billing === 'five-years' ? 'AI 已生成未支付订单，请到阿里云控制台「我的订单」按订单号付款。' : '按量付费需要先保证账户余额足够，付款或充值由你完成。'}</p>
+            )}
+
+            {state.step === 6 && <p>AI 正在下载镜像、建机器、绑公网 IP、装 frps，并把配置写回插件。这一步会显示进度。</p>}
+
+            {state.step === 7 && (
+              <>
+                <div className="space-y-2">
+                  <p className="text-foreground-strong">配置已完成</p>
+                  <p>服务器 IP：{state.serverIp || '<公网 IP>'}</p>
+                  <p>地域：{state.region || '-'}</p>
+                  <p>frp 端口：{state.frpPorts.join(' / ')}</p>
+                  <p className="text-xs text-foreground-muted">私钥只在本机，不显示在这里。</p>
+                </div>
+                <button type="button" className="rounded-md border border-border px-3 py-2" onClick={addDevice}>为另一台设备生成配置</button>
+                {deviceConfig ? (
+                  <textarea className="h-40 w-full rounded-md border border-border p-2 font-mono text-xs" readOnly value={deviceConfig} onFocus={(e) => e.currentTarget.select()} />
+                ) : null}
+              </>
+            )}
           </div>
-        )}
 
-        {state.step === 1 && (
-          <div className="space-y-2">
-            <p>可选：走推广链接注册下单，作者能拿到官方返佣，不影响你的价格；不走也可以直接去控制台。</p>
-            <p><a className="underline" href={LINK} target="_blank" rel="noreferrer">打开推广链接</a></p>
-          </div>
-        )}
-
-        {state.step === 2 && (
-          <div className="space-y-2">
-            <p>新用户注册完，请再点一次链接；然后在控制台确认或完成实名。</p>
-            <p><a className="underline" href={LINK} target="_blank" rel="noreferrer">再次打开推广链接</a></p>
-          </div>
-        )}
-
-        {state.step === 3 && (
-          <div className="space-y-2">
-            <p>按截图创建 RAM 子账号，给 ECS、OSS、VPC、BSS 只读、EIP 五个权限。AI 已把终端和 CLI 配置界面打开，把密钥填进去即可。</p>
-            <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-              {SHOTS.map(([label, src]) => (
-                <button key={label} className="flex flex-col gap-1 text-left" onClick={() => setZoom(src)}>
-                  <img className="h-24 w-full rounded border object-cover" src={src} alt={label} />
-                  <span className="text-xs">{label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {state.step === 4 && (
-          <div className="space-y-2">
-            <p>AI 会先按 IP 预查一次地区，但代理会导致结果不准，最终由你确认。</p>
-            <input className="rounded border px-2 py-1" placeholder="地域 ID，例如 cn-chengdu" value={state.region} onChange={(e) => patch({ region: e.target.value })} />
-          </div>
-        )}
-
-        {state.step === 5 && (
-          <p>{state.billing === 'five-years' ? 'AI 已生成未支付订单，请到阿里云控制台“我的订单”按订单号付款。' : '按量付费需要先保证账户余额足够，付款或充值由你完成。'}</p>
-        )}
-
-        {state.step === 6 && <p>AI 正在下载镜像、建机器、绑公网 IP、装 frps，并把配置写回插件。这一步会显示进度。</p>}
-
-        {state.step === 7 && (
-          <div className="space-y-2">
-            <p>配置完成。服务器 IP：{state.serverIp || '<公网 IP>'}；地域：{state.region || '-'}；frp 端口：{state.frpPorts.join(' / ')}。私钥只在本机，不显示在这里。</p>
-            <button className="rounded border px-3 py-1" onClick={addDevice}>为另一台设备生成配置</button>
-            {deviceConfig ? (
-              <textarea className="mt-1 h-40 w-full rounded border p-2 font-mono text-xs" readOnly value={deviceConfig} onFocus={(e) => e.currentTarget.select()} />
+          <div className="mt-6 flex items-center justify-between border-t border-border pt-4">
+            {state.step > 0 ? (
+              <button type="button" className="rounded-md border border-border px-4 py-2" onClick={back}>上一步</button>
+            ) : <span />}
+            {state.step < STEPS.length - 1 ? (
+              <button type="button" className="rounded-md bg-accent px-4 py-2 text-background" onClick={next}>{NEXT_LABELS[state.step]}</button>
             ) : null}
           </div>
-        )}
-      </section>
-
-      <div className="flex gap-2">
-        {state.step > 0 && <button className="rounded border px-3 py-1" onClick={back}>上一步</button>}
-        {state.step < STEPS.length - 1 && <button className="rounded bg-accent px-3 py-1" onClick={next}>{NEXT_LABELS[state.step]}</button>}
+        </section>
       </div>
 
       {zoom && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6" onClick={() => setZoom(null)}>
           <img className="max-h-full max-w-full" src={zoom} alt="放大截图" />
-          <button className="absolute right-5 top-5 rounded bg-white px-3 py-1 text-black" onClick={() => setZoom(null)}>关闭</button>
+          <button type="button" className="absolute right-5 top-5 rounded bg-white px-3 py-1 text-black" onClick={() => setZoom(null)}>关闭</button>
         </div>
       )}
     </main>
