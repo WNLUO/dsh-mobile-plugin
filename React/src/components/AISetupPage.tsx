@@ -3,17 +3,12 @@ import { useEffect, useRef, useState } from 'react'
 
 import { apiGet, apiPost, errorText } from '../lib/api.ts'
 
-import shotMenu from '../../../../docs/aliyun-setup-assets/03-控制台头像菜单.jpg'
-import shotRam from '../../../../docs/aliyun-setup-assets/04-RAM概览.jpg'
-import shotUsers from '../../../../docs/aliyun-setup-assets/05-用户列表.jpg'
-import shotUserCreate from '../../../../docs/aliyun-setup-assets/06-创建用户空表.jpg'
-import shotUserFilled from '../../../../docs/aliyun-setup-assets/07-创建用户已填.jpg'
-import shotVerify from '../../../../docs/aliyun-setup-assets/08-安全验证.jpg'
-import shotKey from '../../../../docs/aliyun-setup-assets/09-创建成功-AccessKey.jpg'
-import shotPermission from '../../../../docs/aliyun-setup-assets/12-用户详情-权限管理.jpg'
-import shotPolicyOne from '../../../../docs/aliyun-setup-assets/13-新增授权-单选.jpg'
-import shotPolicyFour from '../../../../docs/aliyun-setup-assets/14-新增授权-四策略.jpg'
-import shotPolicyDone from '../../../../docs/aliyun-setup-assets/15-授权完成.jpg'
+import shotMenu from '../../../../docs/aliyun-setup-assets/19-头像与访问控制.jpg'
+import shotRam from '../../../../docs/aliyun-setup-assets/20-RAM用户-创建用户.jpg'
+import shotUsers from '../../../../docs/aliyun-setup-assets/21-填写登录名.jpg'
+import shotUserCreate from '../../../../docs/aliyun-setup-assets/22-访问配置-AccessKey.jpg'
+import shotUserFilled from '../../../../docs/aliyun-setup-assets/23-安全验证.jpg'
+import shotKey from '../../../../docs/aliyun-setup-assets/24-AccessKey保存结果.jpg'
 import shotRealName from '../../../../docs/aliyun-setup-assets/18-实名认证概览.jpg'
 
 type State = {
@@ -67,17 +62,12 @@ const NEXT_LABELS = [
 ]
 
 const SHOTS = [
-  ['控制台头像', shotMenu, '先登录阿里云控制台，点开右上角的头像。'],
-  ['RAM 概览', shotRam, '在头像菜单里进入 RAM 访问控制，找到用户管理。'],
-  ['用户列表', shotUsers, '在用户列表里点「创建用户」。'],
-  ['创建用户', shotUserCreate, '填一个好记的用户名，勾选编程访问，好让脚本能用它。'],
-  ['填写信息', shotUserFilled, '按截图把登录名和显示名填好。'],
-  ['安全验证', shotVerify, '按提示完成安全验证。'],
-  ['AccessKey', shotKey, '创建成功后会显示 AccessKey ID 和 Secret，先别关页面，把两个值抄到下面。'],
-  ['权限管理', shotPermission, '进入这个用户的权限管理，准备授权。'],
-  ['新增授权', shotPolicyOne, '点新增授权，先随便选一个策略看看位置。'],
-  ['四个策略', shotPolicyFour, '一次勾上 ECS、OSS、VPC、BSS 只读、EIP 这几个权限。'],
-  ['授权完成', shotPolicyDone, '授权完成后，把上面的 AccessKey 填进网页，我们直接用它配置，不用你自己开终端。'],
+  ['找到访问控制', shotMenu, '在网页右上角找到头像，点进去找「访问控制」。'],
+  ['创建用户', shotRam, '找到「用户」，然后点「创建用户」。'],
+  ['填写登录名', shotUsers, '登录名随便填一个，反正用完会删掉；其他地方不用填。'],
+  ['访问配置', shotUserCreate, '跟着箭头勾上「使用永久 AccessKey 访问」和「我确认必须创建 AccessKey」，然后点确定。'],
+  ['安全验证', shotUserFilled, '点确定后会让你做安全验证，按提示自己验证一下。'],
+  ['保存 AccessKey', shotKey, '先别急着关页面，把 AccessKey ID 和 AccessKey Secret 依次复制回来，填到下面。'],
 ] as const
 
 const INITIAL: State = {
@@ -519,25 +509,21 @@ export function AISetupPage() {
 
             {state.step === 4 && (
               <>
-                {shotIndex < SHOTS.length ? (
+                {shotIndex < SHOTS.length && (
                   <>
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-base font-medium text-foreground-strong">{SHOTS[shotIndex][0]}</p>
                       <span className="text-xs text-foreground-muted">{shotIndex + 1} / {SHOTS.length}</span>
                     </div>
-                    <button type="button" className="block w-full" onClick={() => setZoom(SHOTS[shotIndex][1])}>
+                    <button type="button" className="block w-full cursor-zoom-in" onClick={() => setZoom(SHOTS[shotIndex][1])}>
                       <img className="w-full rounded-lg border border-border object-contain" src={SHOTS[shotIndex][1]} alt={SHOTS[shotIndex][0]} />
                     </button>
                     <p className="leading-7 text-foreground-muted">{SHOTS[shotIndex][2]}</p>
-                    <div className="flex justify-end pt-2">
-                      <button type="button" className="rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground" onClick={next}>
-                        {shotIndex < SHOTS.length - 1 ? '下一张' : '看完了，去填凭证'}
-                      </button>
-                    </div>
                   </>
-                ) : (
+                )}
+                {(shotIndex === SHOTS.length - 1 || shotIndex >= SHOTS.length) && (
                   <>
-                    <p>按截图创建 RAM 子账号，给 ECS、OSS、VPC、BSS 只读、EIP 五个权限。把 AccessKey 填在下面，网页会直接写进本机 CLI 配置，不用再去终端粘贴。</p>
+                    <p>把刚才复制的两个值填在下面，网页会直接写进本机 CLI 配置，不用你自己开终端。</p>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <Field label="AccessKey ID" value={accessKeyId} placeholder="LTAI..." onChange={setAccessKeyId} />
                       <Field label="AccessKey Secret" value={accessKeySecret} placeholder="只填一次，写完即清" onChange={setAccessKeySecret} />
@@ -547,6 +533,13 @@ export function AISetupPage() {
                       {credStatus ? <span className="text-xs text-foreground-muted">{credStatus}</span> : null}
                     </div>
                   </>
+                )}
+                {shotIndex < SHOTS.length && (
+                  <div className="flex justify-end pt-2">
+                    <button type="button" className="rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground" onClick={next}>
+                      {shotIndex < SHOTS.length - 1 ? '下一张' : '看完了，填好了点下一步'}
+                    </button>
+                  </div>
                 )}
               </>
             )}
