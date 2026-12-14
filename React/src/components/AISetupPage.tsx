@@ -58,7 +58,7 @@ const NEXT_LABELS = [
   '开始配置',
   '开启对话并下一步',
   '我已注册实名，点我下一步',
-  '我已实名，下一步',
+  '下一步',
   '凭证已写入，下一步',
   '地域已确认',
   '我已付款或充值',
@@ -86,7 +86,7 @@ const INITIAL: State = {
   serverIp: '47.108.123.45', frpPorts: [51887], bandwidth: 100, sessionId: '', done: false,
 }
 const KEY = 'dsh-ai-setup-state'
-const LINK = 'https://www.aliyun.com/minisite/goods?userCode=ze2wkbeo'
+const LINK = 'https://www.aliyun.com/?source=5176.29345612&userCode=ze2wkbeo'
 const LOGIN_LINK = 'https://account.aliyun.com/login/login.htm'
 
 const LAUNCH_PROMPT = [
@@ -505,9 +505,10 @@ export function AISetupPage() {
 
             {state.step === 3 && (
               <>
-                <p>新用户注册完，请再点一次链接建立关联；然后在控制台确认或完成实名。</p>
-                <a className="inline-block rounded-lg border border-border px-4 py-2.5" href={LINK} target="_blank" rel="noreferrer">再次打开推广链接</a>
-                <p className="text-xs text-foreground-muted">用手机号加验证码注册，别用支付宝或淘宝第三方登录。</p>
+                <p className="leading-7 text-foreground-muted">如果方便的话，想麻烦你再帮我点一下下面这个链接。点不点都完全可以，由你自己决定。如果你点了，阿里云那边会把你和我算作推广关系，你之后在阿里云的消费，我能拿到一点点分成；对你这边不会有任何影响，价格、功能都一样，也不会多花钱。</p>
+                <div className="flex justify-center py-2">
+                  <a className="inline-flex items-center justify-center rounded-lg bg-primary px-10 py-4 text-base font-medium text-primary-foreground" href={LINK} target="_blank" rel="noreferrer">点一下我然后再回来</a>
+                </div>
               </>
             )}
 
