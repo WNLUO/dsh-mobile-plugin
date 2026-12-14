@@ -1,7 +1,7 @@
 // 2026-12-15：一键搭建网络引导页：逐步引导布局，状态读写本机接口，截图点击放大。
 import { useEffect, useState } from 'react'
 
-import { apiGet, apiPost } from '../lib/api.ts'
+import { apiGet, apiPost, errorText } from '../lib/api.ts'
 
 import shotMenu from '../../../../docs/aliyun-setup-assets/03-控制台头像菜单.jpg'
 import shotRam from '../../../../docs/aliyun-setup-assets/04-RAM概览.jpg'
@@ -47,7 +47,7 @@ const NEXT_LABELS = [
   '我选好了，下一步',
   '我已登录或注册',
   '我已实名，下一步',
-  '子账号和终端已配好',
+  '凭证已写入，下一步',
   '地域已确认',
   '我已付款或充值',
   '配置已完成',
@@ -101,6 +101,9 @@ export function AISetupPage() {
   const [state, setState] = useState<State>(INITIAL)
   const [zoom, setZoom] = useState<string | null>(null)
   const [deviceConfig, setDeviceConfig] = useState('')
+  const [accessKeyId, setAccessKeyId] = useState('')
+  const [accessKeySecret, setAccessKeySecret] = useState('')
+  const [credStatus, setCredStatus] = useState('')
 
   useEffect(() => {
     let alive = true
@@ -152,6 +155,27 @@ export function AISetupPage() {
       'localPort = 51887',
       `remotePort = ${port}`,
     ].join('\n'))
+  }
+
+  const writeCredential = async () => {
+    if (!accessKeyId.trim() || !accessKeySecret.trim()) {
+      setCredStatus('请先填写 AccessKey ID 和 Secret')
+      return
+    }
+    setCredStatus('写入中…')
+    try {
+      const reply = await apiPost<{ ok: boolean; error?: { message?: string } }>('/api/relay/agent/aliyun-credential', {
+        accessKeyId: accessKeyId.trim(),
+        accessKeySecret: accessKeySecret.trim(),
+        regionId: state.region || 'cn-chengdu',
+        profileName: 'opc-test',
+      })
+      if (!reply.ok) throw new Error(reply.error?.message || '写入失败')
+      setAccessKeySecret('')
+      setCredStatus('已写入本机 CLI 配置')
+    } catch (error) {
+      setCredStatus(`写入失败：${errorText(error)}`)
+    }
   }
 
   return (
@@ -211,7 +235,15 @@ export function AISetupPage() {
 
             {state.step === 3 && (
               <>
-                <p>按截图创建 RAM 子账号，给 ECS、OSS、VPC、BSS 只读、EIP 五个权限。AI 已把终端和 CLI 配置界面打开，把密钥填进去即可。</p>
+                <p>按截图创建 RAM 子账号，给 ECS、OSS、VPC、BSS 只读、EIP 五个权限。把 AccessKey 填在下面，网页会直接写进本机 CLI 配置，不用再去终端粘贴。</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="AccessKey ID" value={accessKeyId} placeholder="LTAI..." onChange={setAccessKeyId} />
+                  <Field label="AccessKey Secret" value={accessKeySecret} placeholder="只填一次，写完即清" onChange={setAccessKeySecret} />
+                </div>
+                <div className="flex items-center gap-3">
+                  <button type="button" className="rounded-lg border border-border px-4 py-2.5" onClick={writeCredential}>写入本机配置</button>
+                  {credStatus ? <span className="text-xs text-foreground-muted">{credStatus}</span> : null}
+                </div>
                 <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
                   {SHOTS.map(([label, src]) => (
                     <button key={label} type="button" className="flex flex-col gap-1 text-left" onClick={() => setZoom(src)}>
