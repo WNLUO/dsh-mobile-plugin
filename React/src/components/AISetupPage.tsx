@@ -703,6 +703,26 @@ export function AISetupPage() {
                 <div className="overflow-hidden rounded-xl border border-border">
                   <div className="grid grid-cols-1 gap-px bg-border sm:grid-cols-4">
                     <div className="bg-background p-4">
+                      <p className="mb-3 text-sm font-medium text-foreground-strong">选择模式</p>
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => { patch({ billing: 'five-years' }); setRegionsLoading(true); setAvailableRegions(null) }}
+                          className={`w-full rounded-lg border px-3 py-3 text-left text-sm transition-colors ${state.billing === 'five-years' ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
+                        >
+                          <span className="block font-medium">包年包月</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { patch({ billing: 'payg' }); setRegionsLoading(true); setAvailableRegions(null) }}
+                          className={`w-full rounded-lg border px-3 py-3 text-left text-sm transition-colors ${state.billing === 'payg' ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
+                        >
+                          <span className="block font-medium">按量付费</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="bg-background p-4">
                       <p className="mb-3 text-sm font-medium text-foreground-strong">选择地区</p>
                       {regionsLoading ? (
                         <div className="space-y-2">
@@ -726,47 +746,23 @@ export function AISetupPage() {
                       )}
                     </div>
 
-                    <div className="bg-background p-4">
-                      <p className="mb-3 text-sm font-medium text-foreground-strong">选择模式</p>
-                      <div className="space-y-2">
-                        <button
-                          type="button"
-                          onClick={() => { patch({ billing: 'five-years' }); setRegionsLoading(true); setAvailableRegions(null) }}
-                          className={`w-full rounded-lg border px-3 py-3 text-left text-sm transition-colors ${state.billing === 'five-years' ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
-                        >
-                          <span className="block font-medium">包年包月</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { patch({ billing: 'payg' }); setRegionsLoading(true); setAvailableRegions(null) }}
-                          className={`w-full rounded-lg border px-3 py-3 text-left text-sm transition-colors ${state.billing === 'payg' ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
-                        >
-                          <span className="block font-medium">按量付费</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="bg-background p-4">
+                    {state.billing !== 'payg' ? <div className="bg-background p-4">
                       <p className="mb-3 text-sm font-medium text-foreground-strong">选择时长</p>
-                      {state.billing === 'payg' ? (
-                        <div className="rounded-lg border border-border px-3 py-3 text-sm text-foreground-muted">按小时计费，不用选时长，不用了就释放。</div>
-                      ) : (
-                        <div className="space-y-2">
-                          {TERMS.map((term) => (
-                            <button
-                              key={term.id}
-                              type="button"
-                              onClick={() => patch({ term: term.id })}
-                              className={`w-full rounded-lg border px-3 py-2 text-left text-sm transition-colors ${state.term === term.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
-                            >
-                              <span className="block">{term.label}</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                      <div className="space-y-2">
+                        {TERMS.map((term) => (
+                          <button
+                            key={term.id}
+                            type="button"
+                            onClick={() => patch({ term: term.id })}
+                            className={`w-full rounded-lg border px-3 py-2 text-left text-sm transition-colors ${state.term === term.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
+                          >
+                            <span className="block">{term.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div> : null}
 
-                    <div className="bg-background p-4">
+                    <div className={`bg-background p-4 ${state.billing === 'payg' ? 'sm:col-span-2' : ''}`}>
                       <p className="mb-3 text-sm font-medium text-foreground-strong">套餐</p>
                       <div className="rounded-lg bg-background-muted p-3">
                         <p className="text-xs text-foreground-muted">这套配置算下来</p>
