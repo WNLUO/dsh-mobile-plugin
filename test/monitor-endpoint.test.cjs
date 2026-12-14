@@ -32,7 +32,7 @@ test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 const { handleMonitor } = require('../lib/mobile/monitor.js');
 const { resetArchivedSessionIdsForTest } = require('../lib/mobile/session-flags.js');
 const { recordLastTurn, recordSessionRead } = require('../lib/mobile/session-last-turn.js');
-const { completionStateOf } = require('../lib/mobile/session-cache.js');
+const { completionStateOf, dropSessionListCache } = require('../lib/mobile/session-cache.js');
 const { listSignal } = require('../lib/shared/list-signal.js');
 const { sessionSignal } = require('../lib/shared/session-signal.js');
 const questions = require('../lib/mobile/questions.js');
@@ -125,6 +125,12 @@ async function get(ctx, url) {
   return res.body;
 }
 
+/** 宿主摘要变了：模拟摘要帧 / 推送把全局清单投影失效，下一次监控读会重建它。 */
+function hostSessionsChanged(ctx, items) {
+  ctx.state.items = items;
+  dropSessionListCache(ctx);
+}
+
 const URL_ = '/api/mobile/v1/monitor';
 
 test('只回状态位：没有预览、没有 updatedAt、没有 cwd', async () => {
@@ -157,7 +163,7 @@ test('状态位没变 → unchanged 且不带 items', async () => {
 test('状态位变了 → revision 变、照常回 items', async () => {
   const ctx = makeCtx([session('s1')]);
   const first = await get(ctx, URL_);
-  ctx.state.items = [session('s1', { running: true })];
+  hostSessionsChanged(ctx, [session('s1', { running: true })]);
   const second = await get(ctx, `${URL_}?rev=${encodeURIComponent(first.revision)}`);
   assert.notEqual(second.unchanged, true);
   assert.equal(second.items.length, 1);
@@ -172,7 +178,7 @@ test('刚跑完的那一条读一次 history 折出完成态，之后不再读',
   assert.equal(ctx.state.historyCalls, 0, '有人正在跑的时候不该去读历史');
 
   // 宿主说它不在跑了，而完成态还没定 → 这一轮去读一次。
-  ctx.state.items = [session('s1', { running: false, updatedAt: 3_000 })];
+  hostSessionsChanged(ctx, [session('s1', { running: false, updatedAt: 3_000 })]);
   const done = await get(ctx, `${URL_}?rev=${encodeURIComponent(running.revision)}`);
   assert.equal(ctx.state.historyCalls, 1);
   assert.equal(done.items[0].completed, true);
@@ -193,7 +199,7 @@ test('完成看上一轮事实：预览缓存命中（events 为空）也能报�
   const running = await get(ctx, URL_);
   assert.equal(running.items[0].completed, false);
 
-  ctx.state.items = [session('s1', { running: false, updatedAt: 3_000 })];
+  hostSessionsChanged(ctx, [session('s1', { running: false, updatedAt: 3_000 })]);
   recordLastTurn(ctx, 's1', { turn: 1, endedAt: 5_000, status: 'completed' });
   const done = await get(ctx, `${URL_}?rev=${encodeURIComponent(running.revision)}`);
   assert.equal(done.items[0].completed, true);
@@ -259,7 +265,7 @@ test('lastMessage 进 revision：状态位没变但正文变了，rev 也要变'
   assert.equal(first.items[0].lastMessage.text, '这一轮跑完了，结果在这里。');
 
   ctx.state.historyText = '换了一句新结果。';
-  ctx.state.items = [session('s1', { updatedAt: 3_000 })];
+  hostSessionsChanged(ctx, [session('s1', { updatedAt: 3_000 })]);
   const second = await get(ctx, `${URL_}?rev=${encodeURIComponent(first.revision)}`);
   assert.notEqual(second.unchanged, true);
   assert.equal(second.items[0].lastMessage.text, '换了一句新结果。');
@@ -395,7 +401,7 @@ test('带 wait 且状态位没变 → 挂到有变化才回，且立刻回', asy
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(resolved, false, '状态位没变，这一发不能被立刻回掉');
 
-  ctx.state.items = [session('s1', { running: true })];
+  hostSessionsChanged(ctx, [session('s1', { running: true })]);
   listSignal.bump(`test-${Date.now()}`);
   const body = await pending;
   assert.equal(body.unchanged, undefined);
@@ -438,7 +444,7 @@ test('没有 rev 时不挂：那是「给我完整状态」', async () => {
 test('变化已经发生过的这一发不挂（rev 对不上就直接回新状态）', async () => {
   const ctx = makeCtx([session('s1')]);
   const first = await get(ctx, URL_);
-  ctx.state.items = [session('s1', { running: true })];
+  hostSessionsChanged(ctx, [session('s1', { running: true })]);
   const started = Date.now();
   const body = await get(ctx, `${URL_}?rev=${encodeURIComponent(first.revision)}&wait=5`);
   assert.equal(body.unchanged, undefined);

@@ -256,16 +256,12 @@ test('lan-proxy 与宿主 handler 都接了 fresh 标记', () => {
   const sessions = readSource('lib/mobile/sessions.js');
   assert.match(sessions, /const \{ isFreshRequest \} = require\('\.\.\/shared\/fresh-request'\)/);
   assert.match(sessions, /const wantFresh = isFreshRequest\(req\.url\);/);
-  // 2026-10-13 起 `?archived=1`（App 的「只看已归档」筛选）也绕开这层 10s 缓存——它取的是
-  // 同一批会话的另一个子集，与默认视图共用缓存会串味，所以两个绕行判定收在一个
-  // bypassCache 上；下面两条「fresh 读必须跳过」的语义不变。
-  assert.match(sessions, /const bypassCache = wantFresh \|\| archivedOnly;/, 'fresh 读（与只看已归档）必须跳过 10s 缓存的判定入口');
-  // 快照失效时同样不许拿 10s 缓存顶：那份内容和快照一样旧，会把「立即重建」拖成再旧 10 秒。
-  // 2026-12-10 需求改成「写操作只让下一发读绕开快照一次」，skipCache 因此多了
-  // bypassSnapshot 一档；断言语义不变 —— fresh / 一次性绕行 / 失效快照三档都必须跳过缓存。
-  assert.match(sessions, /const skipCache = bypassSnapshot \|\| bypassCache \|\| \(snapshotEligible && !snapshot\.valid\);/, 'fresh 读、写后绕行与失效快照都必须跳过 10s 缓存');
-  assert.match(sessions, /if \(!skipCache && cache\.value && now - cache\.updatedAt < SESSION_LIST_CACHE_MS\)/, 'fresh 读必须跳过 10s 缓存');
-  assert.match(sessions, /if \(!skipCache && cache\.promise\)/, 'fresh 读必须跳过在途构建');
+  // `?archived=1`（App 的「只看已归档」筛选）取的是同一批会话的另一个子集，与默认视图
+  // 共用全局投影会串味；fresh 与归档子集都不走默认投影。
+  assert.match(sessions, /const snapshotEligible = !wantFresh && !archivedOnly && !page;/, 'fresh 读（与只看已归档）必须跳过全局投影');
+  assert.match(sessions, /if \(wantFresh\) \{[\s\S]{0,200}?invalidateSessionListSnapshot\(ctx\);/, 'fresh 必须先作废旧投影再重建');
+  assert.match(sessions, /if \(!wantFresh && projection\.buildPromise\) \{/, 'fresh 读不能搭旧的在途构建');
+  assert.match(sessions, /if \(projection\.valid && projection\.rows\) \{/, '默认读命中投影时直接下发');
 });
 
 test('协议 v2 的读不许走镜像快照捷径（那条路不封信封、也不验信封）', () => {

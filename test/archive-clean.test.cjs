@@ -22,7 +22,7 @@ const { handleClearArchived, CLEAR_ARCHIVED_COLLECT_BUDGET_MS } = require('../li
 const { DEFAULT_BUDGET_MS } = require('../lib/mobile/stats-collect.cjs');
 const ledger = require('../lib/mobile/stats-ledger.cjs');
 const { buildSessionsResponse } = require('../lib/mobile/sessions.js');
-const { sessionListResponseState, deletedSessionIdsOf } = require('../lib/mobile/session-cache.js');
+const { sessionListProjectionOf, deletedSessionIdsOf } = require('../lib/mobile/session-cache.js');
 const {
   queueArchivedClearIds,
   readPendingArchivedClearIds,
@@ -117,9 +117,9 @@ test('清理会话集合中的所有归档 ID，不受 running / blank 摘要标
         },
       },
     };
-    const cache = sessionListResponseState(ctx, 'legacy');
-    cache.value = { items: ['stale'] };
-    cache.updatedAt = Date.now();
+    const cache = sessionListProjectionOf(ctx);
+    cache.valid = true;
+    cache.rows = [];
     const req = makeReq({ confirm: true });
     req.headers = {};
     const res = makeRes();
@@ -139,7 +139,7 @@ test('清理会话集合中的所有归档 ID，不受 running / blank 摘要标
       '归档集合里的三条都排进了待删队列（42 不是字符串 id，不排）',
     );
     assert.deepEqual(unarchived, [], '清理只删日志：进程里擦归档集合会让桌面端把已删的行放回列表');
-    assert.equal(cache.value, null);
+    assert.equal(cache.valid, false, '清理后全局清单投影必须失效');
     assert.deepEqual([...deletedSessionIdsOf(ctx)].sort(), ['session-blank', 'session-migrating', 'session-running']);
     failWorkspaceList = true;
     const refreshed = await buildSessionsResponse(ctx);

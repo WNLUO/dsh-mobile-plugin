@@ -524,14 +524,21 @@ test('变异：正文重新占住清单轮次会被同一新会话断言拒绝',
 });
 
 test('变异：正文不换挂最新清单会被同一版本断言拒绝', async () => {
-  const create = pusherWithMutation('if (latestLists) payload = { ...payload, ...latestLists.payload };', "if (latestLists && !payload.sessions) payload = { ...payload, ...latestLists.payload };");
+  const create = pusherWithMutation(
+    `    if (latestLists) {
+      payload = { ...payload, ...latestLists.payload, ...(currentSessions ? { sessions: currentSessions } : {}) };
+    }`,
+    `    if (latestLists && !payload.sessions) {
+      payload = { ...payload, ...latestLists.payload };
+    }`,
+  );
   await assert.rejects(() => assertListBeforeBody(create), { code: 'ERR_ASSERTION' });
 });
 
 test('变异：旧ACK重新推进信号会被同一确认顺序断言拒绝', async () => {
-  const create = pusherWithMutation(`    if (sendEpoch < mirrorSettledEpoch || (lists && (
-      sessionsRevisionOf(lists.payload.sessions) !== sessionsRevisionOf(latestLists?.payload.sessions)
-      || lists.payload.workspaces.revision !== latestLists?.payload.workspaces.revision
+  const create = pusherWithMutation(`    if (sendEpoch < mirrorSettledEpoch || (lists.sessions && (
+      sessionsRevisionOf(lists.sessions) !== sessionsRevisionOf(currentSessionsBody())
+      || (lists.workspaces && lists.workspaces.revision !== latestLists?.payload.workspaces.revision)
     ))) {`, '    if (false) {');
   await assert.rejects(() => assertAckOrder(create), { code: 'ERR_ASSERTION' });
 });

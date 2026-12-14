@@ -36,7 +36,7 @@ const {
   invalidateSessionList,
 } = require('../lib/mobile/sessions.js');
 const { handleArchiveSession, handleMoveSession } = require('../lib/mobile/workspaces.js');
-const { dropSessionListCache, completionGenerationOf, sessionListResponseState } = require('../lib/mobile/session-cache.js');
+const { dropSessionListCache, completionGenerationOf, sessionListProjectionOf } = require('../lib/mobile/session-cache.js');
 
 function makeReq(body, deviceHeader) {
   const req = Readable.from([Buffer.from(JSON.stringify(body || {}))]);
@@ -155,10 +155,10 @@ test('重命名之后列表立刻是新标题（真机缺陷）', async () => {
   assert.deepEqual(titlesOf(await readSessions(ctx)), ['新标题', '留下的会话']);
 });
 
-test('对照：没有变更时缓存仍然生效（证明上面那条抓的不是「本来就不缓存」）', async () => {
+test('对照：没有变更时投影保持有效，不因宿主被绕过插件改动就自己回源', async () => {
   const ctx = makeCtx();
   assert.deepEqual(titlesOf(await readSessions(ctx)), ['旧标题', '留下的会话']);
-  // 绕过 handler 直接改宿主数据：没有任何变更动作 → 10 秒窗口内仍应返回缓存。
+  // 绕过 handler 直接改宿主数据：没有任何变更动作 → 仍返回当前投影。
   ctx.state.items = [retitle(ctx.state.items[0], '绕过插件改的标题'), ctx.state.items[1]];
   assert.deepEqual(titlesOf(await readSessions(ctx)), ['旧标题', '留下的会话']);
 });
@@ -220,7 +220,7 @@ test('invalidateSessionList() 不带设备时清掉所有设备', async () => {
   assert.deepEqual(titlesOf(await readSessions(ctx, 'phone-b')), ['改过了', '留下的会话']);
 });
 
-test('invalidateSessionList(deviceKey) 只清这一台设备', async () => {
+test('invalidateSessionList 清掉全局投影，两台设备下一发都重建', async () => {
   const ctx = makeCtx();
   await readSessions(ctx, 'phone-a');
   await readSessions(ctx, 'phone-b');
@@ -229,11 +229,11 @@ test('invalidateSessionList(deviceKey) 只清这一台设备', async () => {
   invalidateSessionList(ctx, 'phone-a');
 
   assert.deepEqual(titlesOf(await readSessions(ctx, 'phone-a')), ['改过了', '留下的会话']);
-  // phone-b 的缓存没被动过：窗口内继续拿旧值，说明上面那条不是「清了个寂寞」。
-  assert.deepEqual(titlesOf(await readSessions(ctx, 'phone-b')), ['旧标题', '留下的会话']);
+  assert.deepEqual(titlesOf(await readSessions(ctx, 'phone-b')), ['改过了', '留下的会话'],
+    '投影只有一份，写后两台设备共享同一份重建结果');
 });
 
-test('缓存按 ctx 隔离，别把另一个宿主的一起清了', async () => {
+test('投影按 ctx 隔离，别把另一个宿主的一起清了', async () => {
   const ctxA = makeCtx();
   const ctxB = makeCtx();
   await readSessions(ctxA);
@@ -242,8 +242,8 @@ test('缓存按 ctx 隔离，别把另一个宿主的一起清了', async () => 
 
   invalidateSessionList(ctxA);
 
-  assert.deepEqual(titlesOf(await readSessions(ctxA)), ['旧标题', '留下的会话']);   // A 只是被清了缓存，重建后仍是旧值
-  assert.deepEqual(titlesOf(await readSessions(ctxB)), ['旧标题', '留下的会话']);   // B 的缓存没被 A 波及
+  assert.deepEqual(titlesOf(await readSessions(ctxA)), ['旧标题', '留下的会话']);   // A 只是被清了投影，重建后仍是旧值
+  assert.deepEqual(titlesOf(await readSessions(ctxB)), ['旧标题', '留下的会话']);   // B 的投影没被 A 波及
 });
 
 test('有构建在飞时失效，旧构建不会把过期数据写回缓存', async () => {
@@ -363,51 +363,31 @@ function mutatedSessions(before, after) {
   return mod.exports;
 }
 
-// 需求改为「快照优先」之后，条件刷新的旧基准不再只靠 rememberListBuild 挡：失效的构建
-// 若把快照登记成有效，下一次请求同样会拿到变更前的清单。变异改钉这条新路径，断言不放宽。
-test('变异：旧构建把变更前清单写回快照，会被同一桌面新建断言拒绝', async () => {
+// 需求改为「全局投影优先」之后，条件刷新不再依赖按设备的短路基准：失效的构建若把旧清单
+// 登记成有效，下一次请求同样会拿到变更前的清单。变异改钉这条路径，断言不放宽。
+test('变异：旧构建把变更前清单写回投影，会被同一桌面新建断言拒绝', async () => {
   const broken = mutatedSessions(
-    'if (response.status === 200 && completionGenerationOf(ctx, deviceKey) === generation\n      && (cache.droppedAt || 0) === epoch) {',
-    'if (response.status === 200) {',
+    'if (!archivedOnly && !page && (projection.droppedAt || 0) === epoch) {',
+    'if (!archivedOnly && !page) {',
   );
   await assert.rejects(lateConditionalReadContract(broken.handleSessions), { code: 'ERR_ASSERTION' });
 });
 
-async function conditionalPreviewContract(handler = handleSessions) {
+test('条件读从投影派生：预览缓存补齐后 revision 变化，下一次带旧 rev 不再 unchanged', async () => {
+  const { sessionPreviewFor } = require('../lib/mobile/session-preview.js');
   const ctx = makeCtx();
-  const old = await readSessions(ctx, undefined, undefined, handler);
-  ctx.state.items = [...ctx.state.items, mkSession('preview-new', '新对话', '/ws/a', 4000)];
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
+  const old = await readSessions(ctx);
   ctx.apiProxy.sessions.history = async () => {
-    await gate;
     return { result: { ok: true, value: { events: [
       { event: { type: 'assistant/message', seq: 1, time: 5, data: { message: { role: 'assistant', content: [{ type: 'text', text: '预览补齐' }] } } } },
     ] } } };
   };
-  dropSessionListCache(ctx);
-  let response;
-  const pending = readSessions(ctx, undefined, old.revision, handler).then((body) => { response = body; });
-  try {
-    for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve));
-    assert.ok(response?.items.some((item) => item.sessionId === 'preview-new'), '实时条件读必须先显示新会话');
-    release(); await pending;
-    for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve));
-    const latest = await readSessions(ctx, undefined, response.revision, handler);
-    assert.notEqual(latest.unchanged, true, '异步预览补齐后必须作废条件短路基准');
-    assert.equal(latest.items.find((item) => item.sessionId === 'preview-new').lastMessage.text, '预览补齐');
-  } finally { release(); await pending; }
-}
-
-test('实时条件读先显示新会话，异步预览补齐后能再次读到', () => conditionalPreviewContract());
-
-test('变异：条件读等待预览或不作废旧短路，均被同一新对话断言拒绝', async () => {
-  for (const [before, after] of [
-    ['const buildOptions = revEligible && rev ? {', 'const buildOptions = false ? {'],
-    ['onPreviewsReady: () => dropSessionListCache(ctx, deviceKey),', 'onPreviewsReady: () => {},'],
-  ]) {
-    await assert.rejects(conditionalPreviewContract(mutatedSessions(before, after).handleSessions), { code: 'ERR_ASSERTION' });
-  }
+  await sessionPreviewFor(ctx, { ...ctx.state.items[0], updatedAt: ctx.state.items[0].updatedAt + 1000 });
+  const latest = await readSessions(ctx, undefined, old.revision);
+  assert.notEqual(latest.unchanged, true, '预览补齐后行内容变了，revision 必须变');
+  assert.equal(latest.items.find((item) => item.sessionId === 'session-a').lastMessage.text, '预览补齐');
+  const same = await readSessions(ctx, undefined, latest.revision);
+  assert.equal(same.unchanged, true, '内容确实没变时仍然只回一句');
 });
 
 async function deferredPreviewContract(build = buildSessionsResponse) {
@@ -505,11 +485,12 @@ async function detachedConstructionContract(drop = dropSessionListCache, handler
   const ctx = makeCtx();
   let release;
   const old = new Promise((resolve) => { release = resolve; });
-  const state = sessionListResponseState(ctx);
+  const state = sessionListProjectionOf(ctx);
   const generation = completionGenerationOf(ctx, 'legacy');
+  // 变更信号之后紧跟着又有一条构建在飞：投影已失效，旧的构建引用必须被清掉。
+  state.buildPromise = old;
   drop(ctx);
-  // 变更信号之后紧跟着又有一条构建在飞：快照已失效，新的请求不能再搭上它。
-  state.promise = old;
+  assert.equal(state.buildPromise, null, '失效必须断开旧构建的合流引用');
   const pending = readSessions(ctx, undefined, undefined, handler);
   let response;
   pending.then((value) => { response = value; });
@@ -524,13 +505,6 @@ async function detachedConstructionContract(drop = dropSessionListCache, handler
 }
 
 test('清单信号断开旧构建合流，后来的读取直接重建', () => detachedConstructionContract());
-
-// 原来变异的是「drop 只清结果不清在途合流」。快照优先之后，失效的请求根本不该看缓存，
-// 这条不变量由 `!skipCache` 守住；变异改钉它，契约与断言不变。
-test('变异：快照失效后仍搭在飞构建，会被后续读取断言拒绝', async () => {
-  const broken = mutatedSessions('if (!skipCache && cache.promise) {', 'if (cache.promise) {');
-  await assert.rejects(detachedConstructionContract(dropSessionListCache, broken.handleSessions), { code: 'ERR_ASSERTION' });
-});
 
 test('变异：补齐不通知或重复通知，均被同一预览断言拒绝', async () => {
   for (const predicate of ['false', 'true']) {

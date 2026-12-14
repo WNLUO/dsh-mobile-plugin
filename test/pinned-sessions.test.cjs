@@ -18,7 +18,7 @@ const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildSessionsResponse } = require('../lib/mobile/sessions.js');
-const { sessionListResponseState } = require('../lib/mobile/session-cache.js');
+const { sessionListProjectionOf } = require('../lib/mobile/session-cache.js');
 const {
   handleUnarchiveSession,
   handlePinSession,
@@ -126,7 +126,7 @@ test('pinnedSessionIds 里的非字符串值被忽略', async () => {
   assert.deepEqual(pinned, [PINNED_ID]);
 });
 
-test('三条写路由各自打到宿主对应动词，并作废会话列表缓存', async () => {
+test('三条写路由各自打到宿主对应动词，并作废全局清单投影', async () => {
   const cases = [
     [handlePinSession, 'pinSession'],
     [handleUnpinSession, 'unpinSession'],
@@ -134,17 +134,17 @@ test('三条写路由各自打到宿主对应动词，并作废会话列表缓�
   ];
   for (const [handler, method] of cases) {
     const ctx = makeCtx();
-    // 先让缓存有值，才能观察「写完之后被作废」。
-    const state = sessionListResponseState(ctx, 'legacy');
-    state.value = { ok: true, items: [] };
-    state.updatedAt = Date.now();
+    // 先让投影有值，才能观察「写完之后被作废」。
+    const state = sessionListProjectionOf(ctx);
+    state.valid = true;
+    state.rows = [];
 
     const res = makeRes();
     await handler(ctx, makeReq({ sessionId: 'session-x' }, 'phone-a'), res);
 
     assert.equal(res.status, 200, `${method} 应当返回 200`);
     assert.deepEqual(ctx.calls.at(-1), [method, { sessionId: 'session-x' }]);
-    assert.equal(state.value, null, `${method} 之后列表缓存必须作废`);
+    assert.equal(state.valid, false, `${method} 之后全局清单投影必须失效`);
   }
 });
 
