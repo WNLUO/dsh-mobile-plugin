@@ -1,4 +1,4 @@
-// 2026-12-15：第一页标题/提示换成「下载APP」与「你得先下载APP然后才可以绑定设备」，下载区换成官网三端链接。
+// 2026-12-15：第二页不显示右侧赞助合作入口；第一页标题/提示换成「下载APP」与「你得先下载APP然后才可以绑定设备」，下载区换成官网三端链接。
 // 2026-12-07：回环被宿主 403 拒绝时单独说「电脑端没允许浏览器访问」，不再显示端口被抢占。
 // 2026-11-28：宿主状态里的错误文案不再原样塞进提示，外文界面收成通用失败。
 // 2026-11-27：修引导页第三页「下一步」误留在第三页（setStep(3)），小白走到配网络就再也到不了扫码页；改为进第四页。
@@ -50,6 +50,7 @@ import { PortConflictDialog, portConflictReason } from './components/PortConflic
 import { ConsoleThemeToggle } from './components/ThemeToggle.tsx'
 import { connectionFeedbackFacts } from './lib/feedback-diagnostics.ts'
 import { DownloadPlatformLinks } from './components/DownloadAppButton.tsx'
+import { usePartnerRailVisibility } from './lib/partner-rail.ts'
 import { FirewallDialog } from './components/FirewallDialog.tsx'
 import { InfoList, InfoRow, ToneValue } from './components/InfoRow.tsx'
 import { PROVIDER_LOOK } from './components/ProviderLook.tsx'
@@ -123,6 +124,7 @@ export function Onboarding({ onDone }: Props) {
   const region = chosenRegion ?? defaultRegionOf(language)
   /** 走到第几页：1 下载 App、2 选个方式、3 配网络、4 扫码连接。 */
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1)
+  usePartnerRailVisibility(step !== 2)
   /** 第四页出码前的自检结果：码里的地址宿主真拨了一遍。 */
   const [check, setCheck] = useState<PairingCheck | null>(null)
   const [checkRunning, setCheckRunning] = useState(false)
