@@ -1,5 +1,6 @@
 // 2026-12-13：公用中转保底线路守卫——休眠零隧道、文字请求端到端到本机 API、二进制/超限拒发、
 // 1Mbps 按设备限流、一台设备一条、空闲断、状态形状、providerLines 队尾顺序。
+// 2026-12-14：publicRelayFallback 显式关掉保底的守卫——不拉清单、不建隧道、清残留状态。
 // 清单用临时 Ed25519 密钥签、公钥注入；隧道用真 ws/真 http 起本地端到端，不连真网、不上设备。
 'use strict';
 
@@ -473,4 +474,53 @@ test('装配：换号 facade.rebind 先停后起，按新号重新注册', async
   assert.ok(fresh, 'rebind 断旧起新');
   fresh.opts.onRegistered();
   assert.equal(fresh.opts.instanceId, 'dev-2');
+});
+
+/* ---------- 开关：publicRelayFallback ---------- */
+
+test('publicRelayFallback：缺省开、显式 false 关，坏值按开且被 schema 拒', () => {
+  assert.equal(configOf({}).publicRelayFallback, true, '老配置与缺项按开');
+  assert.equal(configOf({ publicRelayFallback: 'no' }).publicRelayFallback, true, '坏值按开');
+  assert.equal(configOf({ publicRelayFallback: false }).publicRelayFallback, false, '只有显式 false 算关');
+  assert.equal(RemoteControlSettingsSchema({ name: '' }).publicRelayFallback, true);
+  assert.equal(RemoteControlSettingsSchema({ name: '', publicRelayFallback: false }).publicRelayFallback, false);
+  assert.throws(() => RemoteControlSettingsSchema({ name: '', publicRelayFallback: 'no' }), '坏值不能冒充开关');
+  assert.equal(require('../lib/relay/core.js').defaultState().publicRelayFallback, true);
+});
+
+test('显式关掉公用中转保底：不拉清单、不排定时器、不建隧道，门面报休眠', async () => {
+  const h = mountHarness();
+  const facade = h.mountPublicRelay(h.options({
+    enabled: false,
+    fetchImpl: async (url) => { h.fetches.push(url); return okResponse(signManifest([line('r1')])); },
+  }));
+  await tick(); await tick();
+  assert.equal(h.fetches.length, 0, '清单一次都不拉');
+  assert.equal(h.tunnels.length, 0, '一条隧道都不建');
+  assert.equal(h.timers.pending().length, 0, '不排任何刷新定时器');
+  assert.deepEqual(facade.status(), dormantStatus());
+  assert.deepEqual(h.updates, [], '没有残留时不写配置');
+});
+
+test('显式关掉公用中转保底：停上一代、清掉残留的线路状态', async () => {
+  const h = mountHarness();
+  h.mountPublicRelay(h.options({ fetchImpl: async () => okResponse(signManifest([line('r1')])) }));
+  await tick(); await tick();
+  const first = h.tunnels[0];
+  first.opts.onRegistered();
+  await tick();
+  assert.equal(h.getState().publicRelayConnected, true);
+
+  const facade = h.mountPublicRelay(h.options({ enabled: false }));
+  await tick();
+  assert.equal(first.stopped, true, '上一代的隧道必须先停掉');
+  const cleared = h.updates[h.updates.length - 1];
+  assert.deepEqual(cleared, { publicRelayConnected: false, publicRelayUrl: '', publicRelayConnectedAt: 0, publicRelayId: '', publicRelayCapabilities: [] });
+  assert.deepEqual(providerLinesOf(h.getState()).filter((l) => l.transport === 'public'), [], '心跳 / 配对不再带 public 候选');
+  assert.deepEqual(facade.status(), dormantStatus());
+});
+
+test('装配层按 relay.json 的 publicRelayFallback 决定装不装公用中转', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'lib', 'impl.js'), 'utf8');
+  assert.match(source, /mountPublicRelay\(\{ enabled: settings\.get\(\)\.publicRelayFallback !== false,/);
 });
