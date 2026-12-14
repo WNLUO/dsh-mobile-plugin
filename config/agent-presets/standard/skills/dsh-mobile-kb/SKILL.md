@@ -30,6 +30,7 @@ description: DSH 手机版（电脑上装的「移动端插件」，手机 App �
 
 1. 先定是哪一类：
    - 用户说不清要什么网络、不知道自己有什么条件、问「能不能帮我部署一个网络」、问隧道是不是关的 → `references/network-guide.md`（先检测分析，含三条内置隧道的开关检查，再按条件推荐，别甩清单）
+   - 用户在走「一键搭建网络」页面、要买阿里云服务器自建 frp 网络、读 `/api/relay/agent/setup-state` 盯流程 → `references/aliyun-cn-1g-frp-guide.md`（从注册到写回插件的完整执行教程，含用户必须本人做的身份/付款动作、region 与带宽由用户确认、异常时经状态文件通知 AI）
    - 回环端口被占（局域网能连、隧道 403、手机从外面进不来）→ `references/port-conflict.md`（先看版本与自动绕开状态，兜底步骤只给老版本或绕不开时）
    - 直连地址末尾多了个没填过的端口（`:18787` / `:51887`）、填的域名变成带端口、面板里地址自己变了 → `references/address-appended-port.md`（先分清端口是老 App 保存时补的，还是面板/总控带回的；不是面板当场加的）
    - 配对扫码、换凭据阶段失败（含 `stage: auth / parse / cleartext / credential / save / reset`）→ `references/pairing.md`；电脑端「允许在浏览器中打开」关着（宿主回 403 Browser access is disabled）时，手机报「局域网不通」、面板自检报「回环端口被占」但 `/healthz` 通 → 先看 `references/pairing.md` 的 browserAccess 一节，别去查端口

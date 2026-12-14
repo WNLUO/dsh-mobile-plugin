@@ -28,6 +28,7 @@ type State = {
   serverIp: string
   frpPorts: number[]
   bandwidth: number
+  sessionId: string
   done: boolean
 }
 
@@ -81,10 +82,18 @@ const SHOTS = [
 const INITIAL: State = {
   step: 0, scope: 'cn', billing: 'five-years', region: 'cn-chengdu', workspace: '', model: '',
   instanceId: 'i-uf6e2x9k7m3n4p5q6r8s', orderId: '2010052880690997', imageId: 'm-uf6a1b2c3d4e5f6g7h8',
-  serverIp: '47.108.123.45', frpPorts: [51887], bandwidth: 100, done: false,
+  serverIp: '47.108.123.45', frpPorts: [51887], bandwidth: 100, sessionId: '', done: false,
 }
 const KEY = 'dsh-ai-setup-state'
 const LINK = 'https://www.aliyun.com/minisite/goods?userCode=ze2wkbeo'
+
+const LAUNCH_PROMPT = [
+  '用户已打开一键搭建网络页面。按 config/agent-presets/standard/skills/dsh-mobile-kb/references/aliyun-cn-1g-frp-guide.md 这份教程执行，全程盯着流程。',
+  '网页是唯一交互入口：每步只回一句短提示，不在对话里提问，也不要让用户把网页操作再发一遍。用户确认由页面按钮完成。',
+  '每步读写 /api/relay/agent/setup-state 判断阶段；流程出错时网页会经 /api/relay/agent/setup-notify 通知你，你也从 state.notice 读异常并接手处理，处理完清掉 notice。',
+  '先在本机装好阿里云 CLI、开好终端；凭证由网页写入本机 CLI 配置，不要索要、回显或记录 Secret。',
+  '地域与带宽由用户确认；选地域前先做一次 IP 归属预查当提示，最终以页面确认为准。',
+].join('\n')
 
 function Field({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (value: string) => void; placeholder: string }) {
   return (
@@ -153,18 +162,35 @@ export function AISetupPage() {
 
   const patch = (next: Partial<State>) => setState((current) => ({ ...current, ...next }))
 
+  const notifyFailure = (message: string) => {
+    void apiPost<{ ok: boolean }>('/api/relay/agent/setup-notify', { notice: message }).catch(() => {})
+  }
+
   const workspaceName = options?.workspaces?.find((w) => (w.workspaceId || w.path || w.title) === selectedWorkspace)
-    ?.title || options?.workspaces?.find((w) => (w.workspaceId || w.path || w.title) === selectedWorkspace)?.path || '未选择工作区'
+    ?.title || options?.workspaces?.find((w) => (w.workspaceId || w.path || w.title) === selectedWorkspace)?.path || '默认工作区'
   const modelName = options?.models?.flatMap((g) => g.models.map((m) => ({ key: `${g.provider}/${m.id}`, label: `${g.displayName} · ${m.name}` })))
-    .find((m) => m.key === selectedModel)?.label || '未选择模型'
+    .find((m) => m.key === selectedModel)?.label || '默认模型'
 
   const launchConversation = async () => {
-    if (!selectedWorkspace || !selectedModel) {
-      window.alert('还没读到可用的工作区或模型，请稍后再试。')
-      return false
-    }
+    // 开发期宿主没挂，读不到工作区/模型也照常往下走；上线后真实选项会自动填进来。
     const message = `已选择工作区：${workspaceName}，模型：${modelName}。`
     if (!window.confirm(message)) return false
+    if (selectedWorkspace && selectedModel) {
+      // 读到真实工作区/模型时才真正开对话，并把 sessionId 存下来给异常通知用。
+      try {
+        const [provider, ...rest] = selectedModel.split('/')
+        const reply = await apiPost<{ ok: boolean; sessionId?: string; error?: { message?: string } }>('/api/relay/ai-diagnosis/launch', {
+          workspaceId: selectedWorkspace,
+          provider,
+          model: rest.join('/'),
+          prompt: LAUNCH_PROMPT,
+        })
+        if (reply.ok && reply.sessionId) patch({ sessionId: reply.sessionId })
+        else notifyFailure(`开启盯流程的对话失败：${reply.error?.message || '启动失败'}`)
+      } catch (error) {
+        notifyFailure(`开启盯流程的对话失败：${errorText(error)}`)
+      }
+    }
     return true
   }
 
@@ -222,7 +248,9 @@ export function AISetupPage() {
       setAccessKeySecret('')
       setCredStatus('已写入本机 CLI 配置')
     } catch (error) {
-      setCredStatus(`写入失败：${errorText(error)}`)
+      const message = `写入阿里云 CLI 凭证失败：${errorText(error)}`
+      setCredStatus(message)
+      notifyFailure(message)
     }
   }
 
