@@ -671,26 +671,22 @@ export function AISetupPage() {
                 <p className="text-foreground-muted">这一步就开始选套餐了，自己选好然后下一步</p>
                 <div className="flex gap-2 border-b border-border">
                   {([
-                    ['cn', '国内', '5 年 168 元最划算，大厂 BGP，每月 20G 流量'],
-                    ['oversea', '海外', '每月 200G 流量，机器贵得多，线路因运营商而异'],
-                  ] as const).map(([scope, label, desc]) => (
+                    ['cn', '国内'],
+                    ['oversea', '海外'],
+                  ] as const).map(([scope, label]) => (
                     <button
                       key={scope}
                       type="button"
                       onClick={() => {
                         const first = availableRegions?.find((r) => r.scope === scope)
-                        patch({ scope, ...(first ? { region: first.id } : {}) })
+                        patch({ scope, bandwidth: scope === 'cn' ? Math.min(state.bandwidth, 200) : state.bandwidth, ...(first ? { region: first.id } : {}) })
                       }}
                       className={`-mb-px border-b-2 px-4 py-2 text-sm transition-all ${state.scope === scope ? 'border-foreground-strong font-semibold text-foreground-strong' : 'border-transparent text-foreground-muted hover:text-foreground-strong'}`}
-                      title={desc}
                     >
                       {label}
                     </button>
                   ))}
                 </div>
-                <p className="text-xs text-foreground-muted">
-                  {state.scope === 'cn' ? '5 年 168 元最划算，大厂 BGP，每月 20G 流量。' : '每月 200G 流量，机器贵得多，线路因运营商而异。'}
-                </p>
                 {state.scope === 'oversea' ? (
                   <p className="text-xs leading-6 text-error">海外地域走哪家运营商更快只是网上测评参考，线路随时会变：电信通常走香港更好，移动和联通有时日本、新加坡更稳。以你实测为准。</p>
                 ) : null}
@@ -730,7 +726,6 @@ export function AISetupPage() {
                           className={`w-full rounded-lg border px-3 py-3 text-left text-sm transition-colors ${state.billing === 'five-years' ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
                         >
                           <span className="block font-medium">包年包月</span>
-                          <span className={`mt-0.5 block text-xs ${state.billing === 'five-years' ? 'text-primary-foreground/80' : 'text-foreground-muted'}`}>长期稳定，更划算</span>
                         </button>
                         <button
                           type="button"
@@ -738,9 +733,7 @@ export function AISetupPage() {
                           className={`w-full rounded-lg border px-3 py-3 text-left text-sm transition-colors ${state.billing === 'payg' ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
                         >
                           <span className="block font-medium">按量付费</span>
-                          <span className={`mt-0.5 block text-xs ${state.billing === 'payg' ? 'text-primary-foreground/80' : 'text-foreground-muted'}`}>先充值 100 元，随时可停</span>
                         </button>
-                        <p className="text-xs leading-6 text-error">按量付费的机器可能随时被阿里云停用，选之前想清楚。</p>
                       </div>
                     </div>
 
@@ -757,8 +750,7 @@ export function AISetupPage() {
                               onClick={() => patch({ term: term.id })}
                               className={`w-full rounded-lg border px-3 py-2 text-left text-sm transition-colors ${state.term === term.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
                             >
-                              {term.label}
-                              {term.id === '5y' ? <span className="ml-2 text-xs">最划算</span> : null}
+                              <span className="block">{term.label}</span>
                             </button>
                           ))}
                         </div>
@@ -775,17 +767,17 @@ export function AISetupPage() {
                         <p className="mt-1 text-xs text-foreground-muted">
                           {state.billing === 'payg' ? '按实际用量计费，先充 100 元' : `${TERMS.find((t) => t.id === state.term)?.label || '1 个月'} · 一次性付清`}
                         </p>
-                        <p className="mt-3 text-xs text-foreground-muted">2 核 / 0.5G / 1G ESSD / {state.bandwidth}Mbps</p>
-                        <p className="mt-1 text-xs text-foreground-muted">{state.scope === 'cn' ? '每月 20G 流量' : '每月 200G 流量'}</p>
                       </div>
                       <div className="mt-3">
                         <p className="text-xs text-foreground-muted">带宽 {state.bandwidth} Mbps</p>
-                        <input type="range" min={1} max={200} value={Math.min(state.bandwidth, 200)} onChange={(event) => patch({ bandwidth: Number(event.target.value) })} className="mt-2 w-full accent-primary" />
+                        <input type="range" min={1} max={state.scope === 'cn' ? 200 : 2000} value={state.bandwidth} onChange={(event) => patch({ bandwidth: Number(event.target.value) })} className="mt-2 w-full accent-primary" />
+                        {state.bandwidth > 100 ? <p className="mt-2 text-xs leading-6 text-error">带宽超过 100Mbps，你的账号不一定能开得出来；开不出时会按这个账号能开的最高带宽给你开，实际可能低于这里选的值。</p> : null}
                       </div>
                     </div>
                   </div>
                 </div>
-                <p className="text-xs leading-6 text-foreground-muted">价格是查到的目录价估的，最终以下单页为准；账号开不了所选带宽时按该账号能开的最高规格来，实际可能低于所选值。</p>
+                <p className="text-xs text-foreground-muted">{state.scope === 'cn' ? '5 年 168 元最划算，大厂 BGP，每月 20G 流量，超出后 8 毛 1G。' : '每月 200G 流量，机器贵得多，线路因运营商而异。'}</p>
+                <p className="text-xs leading-6 text-foreground-muted">价格是查到的目录价估的，最终以下单页为准。切换付费模式时会重新查一次可用地域，哪种模式能开的地域多就显示哪种。</p>
               </>
             )}
 
