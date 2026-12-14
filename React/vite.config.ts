@@ -1,8 +1,13 @@
 // 面板使用与移动 App 一致的低版本内核目标，现代样式在构建时转换；开发代理只连显式指定的宿主。
+import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
 import cascadeLayers from '@csstools/postcss-cascade-layers'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+
+const PLUGIN_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 
 /**
  * 开发代理只连**显式指定**的宿主：`DSH_WEB_URL` 一刀切；没设就用 `dsh web` 的默认 19387。
@@ -16,10 +21,67 @@ function findHostUrl() {
   return process.env.DSH_WEB_URL || 'http://127.0.0.1:19387'
 }
 
+/**
+ * dev 下代理到宿主常常是 502（宿主没装这份插件的后端）。第六步的地域必须实时查，
+ * 所以 dev 专门拦下 setup-regions，直接用本机已配好的 cli profile 查真实库存。
+ * 正式构建不含这段（configureServer 只在 dev 生效）。候选地域与后端同一份。
+ */
+const DEV_REGIONS = [
+  { id: 'cn-chengdu', name: '成都', scope: 'cn', note: '示例价 5 年 168 元，每月 20G 流量' },
+  { id: 'cn-hangzhou', name: '杭州', scope: 'cn', note: '华东地区常用' },
+  { id: 'cn-beijing', name: '北京', scope: 'cn', note: '华北地区常用' },
+  { id: 'cn-shanghai', name: '上海', scope: 'cn', note: '华东地区常用' },
+  { id: 'cn-hongkong', name: '中国香港', scope: 'oversea', note: '离大陆近，电信线路通常较好' },
+  { id: 'ap-southeast-1', name: '新加坡', scope: 'oversea', note: '流量便宜，移动/联通有时更稳' },
+  { id: 'ap-northeast-1', name: '日本东京', scope: 'oversea', note: '移动/联通有时更稳' },
+]
+
+function devRegionStock(id, chargeType) {
+  return new Promise((resolve) => {
+    execFile('aliyun', [
+      'ecs', 'DescribeAvailableResource',
+      '--RegionId', id,
+      '--DestinationResource', 'InstanceType',
+      '--InstanceType', 'ecs.t6-c4m1.large',
+      '--InstanceChargeType', chargeType,
+      '--profile', 'opc-test',
+    ], { encoding: 'utf8', timeout: 8000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+      if (error) return resolve(false)
+      try {
+        const zones = JSON.parse(stdout)?.AvailableZones?.AvailableZone || []
+        resolve(zones.some((zone) => (zone?.AvailableResources?.AvailableResource || []).some((resource) =>
+          (resource?.SupportedResources?.SupportedResource || []).some((item) => item.StatusCategory === 'WithStock' && item.Status === 'Available'),
+        )))
+      } catch { resolve(false) }
+    })
+  })
+}
+
+function devSetupRegionsPlugin() {
+  return {
+    name: 'dsh-dev-setup-regions',
+    configureServer(server) {
+      server.middlewares.use('/api/relay/agent/setup-regions', async (req, res) => {
+        const chargeType = new URL(req.url || '/', 'http://127.0.0.1').searchParams.get('chargeType') || 'PrePaid'
+        if (chargeType !== 'PrePaid' && chargeType !== 'PostPaid') {
+          res.statusCode = 400
+          res.setHeader('Content-Type', 'application/json')
+          return res.end(JSON.stringify({ ok: false, error: { message: 'chargeType 只接受 PrePaid / PostPaid' } }))
+        }
+        const stock = await Promise.all(DEV_REGIONS.map((r) => devRegionStock(r.id, chargeType)))
+        const regions = DEV_REGIONS.filter((_, i) => stock[i])
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify({ ok: true, regions, chargeType, checkedAt: Date.now() }))
+      })
+    },
+  }
+}
+
 export async function createConfig() {
   const target = await findHostUrl()
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), devSetupRegionsPlugin()],
     css: { postcss: { plugins: [cascadeLayers()] } },
     build: {
       target: ['ios15.1', 'chrome99'],

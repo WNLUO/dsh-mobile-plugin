@@ -668,7 +668,7 @@ export function AISetupPage() {
 
             {state.step === 5 && (
               <>
-                <p className="text-foreground-muted">这一步就像挑套餐：选线路、地区、付费方式和时长，右边直接看到算下来多少钱。地域是实时查的，缺货的不会显示。</p>
+                <p className="text-foreground-muted">这一步就开始选套餐了，自己选好然后下一步</p>
                 <div className="flex gap-2 border-b border-border">
                   {([
                     ['cn', '国内', '5 年 168 元最划算，大厂 BGP，每月 20G 流量'],
@@ -712,10 +712,9 @@ export function AISetupPage() {
                               key={region.id}
                               type="button"
                               onClick={() => patch({ region: region.id })}
-                              className={`w-full rounded-lg border px-3 py-2 text-left text-sm transition-colors ${state.region === region.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
+                              className={`w-full rounded-lg border px-3 py-2.5 text-center text-sm transition-colors ${state.region === region.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
                             >
                               <span className="block font-medium">{region.name}</span>
-                              <span className={`mt-0.5 block text-xs ${state.region === region.id ? 'text-primary-foreground/80' : 'text-foreground-muted'}`}>{region.note}</span>
                             </button>
                           ))}
                         </div>
