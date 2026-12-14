@@ -260,7 +260,7 @@ export function AISetupPage() {
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <p className="text-base font-medium text-foreground-strong">关于费用</p>
-                  <p className="mt-1 text-sm leading-6 text-foreground-muted">钱直接付给阿里云，我们不收一分钱，也不经手。两种方式怎么选，到付款那一步按预算决定：</p>
+                  <p className="mt-1 text-xs text-foreground-muted">钱直接付阿里云，我们不收一分钱，也不经手。按预算选一种：</p>
                   <div className="mt-3 grid gap-3 sm:grid-cols-2">
                     <div className="rounded-lg border border-border p-4">
                       <div className="flex items-baseline justify-between gap-2">
@@ -268,46 +268,78 @@ export function AISetupPage() {
                         <span className="text-xs text-foreground-muted">长期稳定</span>
                       </div>
                       <p className="mt-3 text-2xl font-semibold text-foreground-strong">168 元 <span className="text-sm font-normal text-foreground-muted">/ 5 年</span></p>
-                      <p className="mt-1 text-sm text-foreground-muted">也可 1 个月约 9 元，或 1 / 2 / 3 年</p>
-                      <div className="mt-3 border-t border-border pt-3 text-xs leading-6 text-foreground-muted">
-                        <p>5 天内全额退，超 5 天按已用时长扣费退余款</p>
-                        <p>控制台「费用与成本 - 资源退订」，约 2 个工作日到账</p>
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {['1 个月约 9 元', '1 / 2 / 3 年', '5 天全额退', '超期退余款'].map((tag) => (
+                          <span key={tag} className="rounded border border-border px-2 py-0.5 text-xs text-foreground-muted">{tag}</span>
+                        ))}
                       </div>
                     </div>
                     <div className="rounded-lg border border-border p-4">
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-base font-medium text-foreground-strong">抢占式</span>
+                        <span className="text-base font-medium text-foreground-strong">按量付费</span>
                         <span className="text-xs text-foreground-muted">先尝鲜</span>
                       </div>
-                      <p className="mt-3 text-2xl font-semibold text-foreground-strong">约 1 折 <span className="text-sm font-normal text-foreground-muted">/ 按量价</span></p>
-                      <p className="mt-1 text-sm text-foreground-muted">价格随行情浮动，资源紧张时会回收</p>
-                      <div className="mt-3 border-t border-border pt-3 text-xs leading-6 text-foreground-muted">
-                        <p>可先充 100 元按量用，不想用了余额可提现</p>
-                        <p>不用了直接释放实例就停止计费</p>
+                      <p className="mt-3 text-2xl font-semibold text-foreground-strong">100 元 <span className="text-sm font-normal text-foreground-muted">/ 先充值</span></p>
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {['按量计费', '余额可提现', '不用就释放', '紧张时回收'].map((tag) => (
+                          <span key={tag} className="rounded border border-border px-2 py-0.5 text-xs text-foreground-muted">{tag}</span>
+                        ))}
                       </div>
                     </div>
                   </div>
-                  <p className="mt-3 text-xs text-foreground-muted">流量两种方式一样：走阿里云 CDN，国内每月 20G，海外每月 200G。</p>
+                  <p className="mt-2 text-xs text-foreground-muted">退款在控制台「费用与成本 - 资源退订」申请，约 2 个工作日到账。</p>
+                </div>
+                <div className="rounded-xl border border-border p-4 text-left">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-base font-medium text-foreground-strong">流量</p>
+                    <span className="text-xs text-foreground-muted">两种方式一样 · 走阿里云 CDN</span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-3">
+                    <div className="rounded-lg border border-border px-4 py-3 text-center">
+                      <p className="text-2xl font-semibold text-foreground-strong">20G</p>
+                      <p className="mt-1 text-xs text-foreground-muted">国内 / 每月</p>
+                    </div>
+                    <div className="rounded-lg border border-border px-4 py-3 text-center">
+                      <p className="text-2xl font-semibold text-foreground-strong">200G</p>
+                      <p className="mt-1 text-xs text-foreground-muted">海外 / 每月</p>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-xs text-foreground-muted">超出后 0.8 元 / GB</p>
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <p className="text-base font-medium text-foreground-strong">接下来要做的</p>
-                  <div className="mt-4 flex flex-wrap items-stretch gap-2">
-                    {[
-                      ['1', '注册账号'],
-                      ['2', '实名认证'],
-                      ['3', '创建临时子账号'],
-                      ['4', '付款'],
-                    ].map(([num, label], i) => (
-                      <div key={num} className="flex flex-1 items-center gap-2">
-                        <div className="flex min-w-24 flex-1 flex-col items-center rounded-lg border border-border px-3 py-3 text-center">
+                  <div className="mt-4">
+                    <div className="flex items-stretch gap-1">
+                      {[
+                        ['1', '注册账号'],
+                        ['2', '实名认证'],
+                        ['3', '建临时子账号'],
+                        ['4', '付款'],
+                      ].flatMap(([num, label], i) => [
+                        <div key={num} className="flex flex-1 flex-col items-center rounded-lg border border-border px-2 py-3 text-center">
                           <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-xs font-medium text-primary-foreground">{num}</span>
                           <span className="mt-2 text-xs text-foreground-strong">{label}</span>
-                        </div>
-                        {i < 3 ? <span className="text-foreground-muted">→</span> : null}
-                      </div>
-                    ))}
+                        </div>,
+                        ...(i < 3 ? [<span key={`a${num}`} className="self-center text-foreground-muted">→</span>] : []),
+                      ])}
+                    </div>
+                    <div className="my-1 flex justify-end pr-3"><span className="text-foreground-muted">↓</span></div>
+                    <div className="flex flex-row-reverse items-stretch gap-1">
+                      {[
+                        ['5', '选地域'],
+                        ['6', '建机器'],
+                        ['7', '装服务'],
+                        ['8', '专属线路'],
+                      ].flatMap(([num, label], i) => [
+                        <div key={num} className="flex flex-1 flex-col items-center rounded-lg border border-border px-2 py-3 text-center">
+                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-xs font-medium text-primary-foreground">{num}</span>
+                          <span className="mt-2 text-xs text-foreground-strong">{label}</span>
+                        </div>,
+                        ...(i < 3 ? [<span key={`a${num}`} className="self-center text-foreground-muted">←</span>] : []),
+                      ])}
+                    </div>
                   </div>
-                  <p className="mt-3 text-xs leading-6 text-foreground-muted">临时子账号是让网页和 AI 帮你操作的，用完就删。地域、建机器、装服务、写配置这些技术活都由网页和 AI 完成，走完你就有了专属网络线路。先看清楚，再决定要不要往下走。</p>
+                  <p className="mt-3 text-xs leading-6 text-foreground-muted">前四步由你点一下，后四步由网页和 AI 完成；临时子账号用完就删。先看清楚，再决定要不要往下走。</p>
                 </div>
               </>
             )}
