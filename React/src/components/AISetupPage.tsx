@@ -254,14 +254,18 @@ export function AISetupPage() {
               <>
                 <p className="text-foreground-muted">想让手机在外面也能连回这台电脑，需要先有一台放在公网上、一直开着的服务器。这台服务器得由你自己去买，归你所有；我们要做的，是帮你把它和网络线路搭起来、配好，让你不用懂技术也能用上。</p>
                 <p className="text-foreground-muted">服务器和网络都由阿里云提供。阿里云是阿里巴巴旗下的云计算平台，国内数一数二的服务器大厂，稳定性和安全保障都靠谱。我们和阿里云没有任何关系，只是帮你完成配置，不经手你的钱。</p>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-xl border border-border p-4 text-left">
-                    <span className="block text-base font-medium text-foreground-strong">关于服务器</span>
-                    <span className="mt-2 block text-sm leading-6 text-foreground-muted">配置不高，但只给你一个人用，完全够用。整个流程都在你自己的账号下操作，密钥只留在本机，用完会提醒你删掉临时账号，安全由你自己掌握。</span>
-                  </div>
-                  <div className="rounded-xl border border-border p-4 text-left">
-                    <span className="block text-base font-medium text-foreground-strong">关于费用</span>
-                    <span className="mt-2 block text-sm leading-6 text-foreground-muted">5 年只要 168 元，这笔钱直接付给阿里云，不是付给我。我们不收任何服务费，也不经手你的钱。</span>
+                <div className="rounded-xl border border-border p-4 text-left">
+                  <span className="block text-base font-medium text-foreground-strong">关于服务器</span>
+                  <span className="mt-2 block text-sm leading-6 text-foreground-muted">配置不高，但只给你一个人用，完全够用。整个流程都在你自己的账号下操作，密钥只留在本机，用完会提醒你删掉临时账号，安全由你自己掌握。</span>
+                </div>
+                <div className="rounded-xl border border-border p-4 text-left">
+                  <p className="text-base font-medium text-foreground-strong">关于费用</p>
+                  <p className="mt-2 text-sm leading-6 text-foreground-muted">钱直接付给阿里云，我们不收一分钱，也不经手。怎么买、买多久，到付款那一步按自己的预算选就行：</p>
+                  <div className="mt-3 space-y-2 text-sm leading-6 text-foreground-muted">
+                    <p><span className="font-medium text-foreground-strong">包年包月：</span>一个月大概 9 元，也可以买一年、两年、三年；5 年 168 元最划算。中途不想用了可以退：新买 5 天内全额退，超过 5 天按用了多久扣掉一部分，剩下的退回来。在阿里云控制台「费用与成本 - 资源退订」里申请，一般两个工作日到账。</p>
+                    <p><span className="font-medium text-foreground-strong">抢占式：</span>更便宜，但价格随行情浮动，资源紧张时可能被回收，适合先尝鲜、能接受偶尔中断的情况；不用了直接释放就停止计费。</p>
+                    <p><span className="font-medium text-foreground-strong">只想试试：</span>可以先充 100 元按量用，不想用了余额可以提现；包年包月按上面的规则退。</p>
+                    <p><span className="font-medium text-foreground-strong">流量：</span>两种方式一样，都走阿里云 CDN 网络，国内每月 20G，海外每月 200G。</p>
                   </div>
                 </div>
                 <div className="rounded-lg border border-border p-4 text-sm leading-7 text-foreground-muted">
