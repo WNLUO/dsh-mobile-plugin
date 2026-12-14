@@ -252,7 +252,27 @@ export function AISetupPage() {
           <div className="min-h-72 space-y-5 text-base">
             {state.step === 0 && (
               <>
-                <p className="text-foreground-muted">想让手机在外面也能连回这台电脑，需要先有一台放在公网上、一直开着的服务器。这台服务器得由你自己去买，归你所有；我们要做的，是帮你把它和网络线路搭起来、配好，让你不用懂技术也能用上。</p>
+                <p className="leading-7 text-foreground-muted">
+                  想在外面也能稳定的连接设备，最推荐的方式就是用一台服务器去给你提供网络。这边需要使用的是
+                  <strong className="font-semibold text-error">阿里云的服务器，服务器归你所有</strong>
+                  ，前提是你得买服务器，价格不贵，看你自己的想法（
+                  <strong className="font-semibold text-error">钱给阿里云的，不是给我</strong>
+                  ）。这个页面会带着你从注册到购买再到帮你配置整体
+                  <strong className="font-semibold text-error">几乎是一条龙的搞完全流程</strong>
+                  。
+                </p>
+                <p className="leading-7 text-foreground-muted">
+                  推荐的是买国内的服务器，
+                  <strong className="font-semibold text-error">5 年只要 168 元，算下来一个月 2.8 元，然后每个月免费 20G 流量，超出后就是 8 毛 / G</strong>
+                  ，流量超了也可以按量付费。
+                  <strong className="font-semibold text-error">大厂 BGP 网络，带宽能开到 200Mbps，稳定的一批</strong>
+                  。
+                </p>
+                <p className="leading-7 text-foreground-muted">
+                  我觉得这个方案已经可以
+                  <strong className="font-semibold text-error">吊打市面上所有的网络方案</strong>
+                  ：网络独享、高速带宽、价格实惠，前期自己选择价格，建议无脑冲 5 年；犹豫的可以按月或者按量体验再说。
+                </p>
                 <p className="text-foreground-muted">服务器和网络都由阿里云提供。阿里云是阿里巴巴旗下的云计算平台，国内数一数二的服务器大厂，稳定性和安全保障都靠谱。我们和阿里云没有任何关系，只是帮你完成配置，不经手你的钱。</p>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <span className="block text-base font-medium text-foreground-strong">关于服务器</span>
