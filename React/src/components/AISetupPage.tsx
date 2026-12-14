@@ -271,12 +271,18 @@ export function AISetupPage() {
                       <div className="mt-3 space-y-1.5 text-sm">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-foreground-muted">1 个月</span>
-                          <span className="font-medium text-foreground-strong">约 9 元</span>
+                          <span className="font-medium text-foreground-strong">9 元</span>
                         </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-foreground-muted">1 / 2 / 3 年</span>
-                          <span className="font-medium text-foreground-strong">按年更划算</span>
-                        </div>
+                        {[
+                          ['1 年', '71.4 元'],
+                          ['2 年', '120.6 元'],
+                          ['3 年', '140.58 元'],
+                        ].map(([term, price]) => (
+                          <div key={term} className="flex items-center justify-between gap-2">
+                            <span className="text-foreground-muted">{term}</span>
+                            <span className="font-medium text-foreground-strong">{price}</span>
+                          </div>
+                        ))}
                         <div className="flex items-center justify-between gap-2 rounded-md bg-background-muted px-2 py-1">
                           <span className="text-foreground-strong">5 年</span>
                           <span className="font-semibold text-foreground-strong">168 元 · 最划算</span>
@@ -288,15 +294,15 @@ export function AISetupPage() {
                         <span className="text-base font-medium text-foreground-strong">按量付费</span>
                         <span className="text-xs text-foreground-muted">先尝鲜</span>
                       </div>
-                      <p className="mt-3 text-2xl font-semibold text-foreground-strong">100 元 <span className="text-sm font-normal text-foreground-muted">（阿里云充值规则）</span></p>
+                      <p className="mt-3 text-lg font-semibold text-foreground-strong">需要预充值 100 元 <span className="text-xs font-normal text-foreground-muted">（阿里云规则）</span></p>
                       <div className="mt-3 flex flex-wrap gap-1.5">
-                        {['余额可提现', '不用就释放', '紧张时回收'].map((tag) => (
+                        {['余额可提现', '不用可退款', '机器可能随时被阿里云停用'].map((tag) => (
                           <span key={tag} className="rounded border border-border px-2 py-0.5 text-xs text-foreground-muted">{tag}</span>
                         ))}
                       </div>
                     </div>
                   </div>
-                  <p className="mt-2 text-xs text-foreground-muted">用着不满意？可以在阿里云控制台「费用与成本 - 资源退订」申请退款，约 2 个工作日到账。</p>
+                  <p className="mt-2 text-xs text-error">到时候用着不满意，可以去阿里云那边退款，在「费用与成本 - 资源退订」申请，约 2 个工作日到账。</p>
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <div className="flex items-center justify-between gap-2">
@@ -334,7 +340,15 @@ export function AISetupPage() {
                         ...(i < 3 ? [<span key={`a${num}`} className="self-center text-foreground-muted">→</span>] : []),
                       ])}
                     </div>
-                    <div className="my-1 grid grid-cols-4 text-center text-foreground-muted"><span /><span /><span /><span>↓</span></div>
+                    <div className="my-1 flex items-stretch gap-1 text-center text-foreground-muted">
+                      <span className="flex-1" />
+                      <span className="self-center invisible">→</span>
+                      <span className="flex-1" />
+                      <span className="self-center invisible">→</span>
+                      <span className="flex-1" />
+                      <span className="self-center invisible">→</span>
+                      <span className="flex-1">↓</span>
+                    </div>
                     <div className="flex flex-row-reverse items-stretch gap-1">
                       {[
                         ['5', '选地域'],
