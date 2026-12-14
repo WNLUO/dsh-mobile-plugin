@@ -1,3 +1,4 @@
+// 2026-12-15：钉住 agent 与面板在同一发里改中转地址时，手填直连栏不能跟着填成同一个地址。
 // 2026-12-15：同机 agent 的本机网络配置口：宿主层匿名 + 本机守卫 localOnly、FRP 导入与地址白名单的契约。
 'use strict';
 
@@ -18,10 +19,10 @@ const { registerControlPlaneRoutes, WEB_ACCESS_ROUTES } = require('../lib/routes
 const CONTROL_PLANE = path.join(__dirname, '..', 'lib', 'routes', 'control-plane.js');
 const AGENT_PATHS = ['/api/relay/agent/frp', '/api/relay/agent/frp/config', '/api/relay/agent/network'];
 
-function mount({ frp = null, state = {}, syncError = null } = {}) {
+function mount({ frp = null, state = {}, syncError = null } = {}, register = registerControlPlaneRoutes) {
   const table = new Map();
   const calls = { settings: [], sync: 0 };
-  registerControlPlaneRoutes({
+  register({
     registerRoute: (route) => table.set(route.path, route),
     localOnly: (_method, handler) => handler,
     readJson: async (req) => req.body || {},
@@ -187,4 +188,43 @@ async function whitelistContract(mutate) {
 test('白名单：注册密钥不会被 agent 写进设置', () => whitelistContract());
 test('变异：把请求体整体透传进落盘会被白名单守卫拒绝', async () => {
   await assert.rejects(whitelistContract(true), assert.AssertionError);
+});
+
+/**
+ * 分栏校验要拿「这一发落地之后」的中转地址比对：agent 与面板都允许一次同时写
+ * relayUrl 和手填直连地址，若只拿旧 state 比，新中转地址被顺手填进直连栏时
+ * 没有任何报错，存下的却是一条永远不生效的地址。
+ */
+const SLOT_CHECK = 'addressSlotProblem(patch, { ...state, ...patch }, slotPort)';
+
+async function slotCollisionContract(mutate = false) {
+  const source = fs.readFileSync(CONTROL_PLANE, 'utf8');
+  const mutated = mutate ? source.split(SLOT_CHECK).join('addressSlotProblem(patch, state, slotPort)') : source;
+  if (mutate) assert.notEqual(mutated, source, '变异没生效');
+  let register = registerControlPlaneRoutes;
+  if (mutate) {
+    const module = { exports: {} };
+    vm.runInNewContext(mutated, {
+      module, exports: module.exports, require: createRequire(CONTROL_PLANE),
+      __dirname: path.dirname(CONTROL_PLANE), process, Buffer, performance, URL, setTimeout, clearTimeout,
+    });
+    register = module.exports.registerControlPlaneRoutes;
+  }
+  const state = { relayUrl: 'https://old.example.com', relayUrls: ['https://old.example.com'] };
+  const { table, calls } = mount({ state }, register);
+  const body = { relayUrl: 'https://new.example.com', manualLanUrl: 'https://new.example.com' };
+  for (const route of ['/api/relay/agent/network', '/api/relay/config']) {
+    const res = {};
+    await table.get(route).handler({ body }, res);
+    assert.equal(res.status, 400, `${route} 要拒绝同一发里把新中转地址填进手填直连地址`);
+    assert.equal(res.body.error.code, 'bad-request');
+    assert.match(res.body.error.message, /直连地址不能填成中转地址/);
+  }
+  assert.deepEqual(calls.settings, [], '分栏冲突不能落盘');
+  assert.equal(calls.sync, 0, '分栏冲突不能下发');
+}
+
+test('agent 与面板：同一发里新中转地址写成手填直连地址要当场拒绝', () => slotCollisionContract());
+test('变异：分栏校验继续拿旧状态比对会放过同一发的串栏配置', async () => {
+  await assert.rejects(slotCollisionContract(true), assert.AssertionError);
 });
