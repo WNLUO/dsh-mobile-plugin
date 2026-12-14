@@ -334,7 +334,7 @@ export function AISetupPage() {
 
         <div className="mb-6 overflow-hidden rounded-xl border border-border bg-background px-4 py-3">
           <div className="flex items-center justify-between gap-2">
-            {STEPS.map((label, i) => (
+            {STEPS.map((_, i) => (
               <div key={i} className="flex min-w-0 flex-1 items-center gap-2">
                 <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-medium ${i <= state.step ? 'bg-primary text-primary-foreground' : 'bg-border text-foreground-muted'}`}>
                   {i + 1}
