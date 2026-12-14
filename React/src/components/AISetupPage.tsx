@@ -86,6 +86,7 @@ const INITIAL: State = {
 }
 const KEY = 'dsh-ai-setup-state'
 const LINK = 'https://www.aliyun.com/minisite/goods?userCode=ze2wkbeo'
+const LOGIN_LINK = 'https://account.aliyun.com/login/login.htm'
 
 const LAUNCH_PROMPT = [
   '用户已打开一键搭建网络页面。按 config/agent-presets/standard/skills/dsh-mobile-kb/references/aliyun-cn-1g-frp-guide.md 这份教程执行，全程盯着流程。',
@@ -488,7 +489,7 @@ export function AISetupPage() {
               <>
                 <p>这一步需要你打开并进入阿里云网站。如果还没有注册，就先去注册并完成实名；如果已经注册过，就直接登录，然后回到这个页面。</p>
                 <div className="flex justify-center py-2">
-                  <a className="inline-flex items-center justify-center rounded-lg bg-primary px-10 py-4 text-base font-medium text-primary-foreground" href={LINK} target="_blank" rel="noreferrer">点我跳转阿里云</a>
+                  <a className="inline-flex items-center justify-center rounded-lg bg-primary px-10 py-4 text-base font-medium text-primary-foreground" href={LOGIN_LINK} target="_blank" rel="noreferrer">点我跳转阿里云</a>
                 </div>
               </>
             )}
