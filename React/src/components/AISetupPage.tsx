@@ -109,6 +109,7 @@ export function AISetupPage() {
   const [accessKeySecret, setAccessKeySecret] = useState('')
   const [credStatus, setCredStatus] = useState('')
   const [options, setOptions] = useState<Options | null>(null)
+  const [introExpanded, setIntroExpanded] = useState(false)
   const restored = useRef(false)
 
   useEffect(() => {
@@ -252,6 +253,17 @@ export function AISetupPage() {
           <div className="min-h-72 space-y-5 text-base">
             {state.step === 0 && (
               <>
+                <div className="space-y-5">
+                  <button
+                    type="button"
+                    onClick={() => setIntroExpanded((expanded) => !expanded)}
+                    className="flex w-full flex-col items-center gap-2 rounded-lg py-1 text-foreground-muted transition-colors hover:text-foreground-strong"
+                  >
+                    <span className="h-1 w-10 rounded-full bg-border" />
+                    <span className="text-xs">{introExpanded ? '点击收起说明' : '想在外面也能稳定连接设备？点这里看说明'}</span>
+                  </button>
+                  {introExpanded && (
+                    <div className="space-y-5">
                 <p className="leading-7 text-foreground-muted">
                   想在外面也能稳定的连接设备，最推荐的方式就是用一台服务器去给你提供网络。这边需要使用的是
                   <strong className="font-semibold text-error">阿里云的服务器，服务器归你所有</strong>
@@ -265,9 +277,10 @@ export function AISetupPage() {
                   推荐的是买国内的服务器，
                   <strong className="font-semibold text-error">5 年只要 168 元，算下来一个月 2.8 元，然后每个月免费 20G 流量，超出后就是 8 毛 / G</strong>
                   ，流量超了也可以按量付费。
-                  <strong className="font-semibold text-error">大厂 BGP 网络，带宽能开到 200Mbps，稳定的一批</strong>
+                  <strong className="font-semibold text-error">大厂 BGP 网络，带宽至高 100Mbps，稳定的一批</strong>
                   。
                 </p>
+                <p className="text-sm text-foreground-muted">带宽从 1Mbps 往上可选，具体能开到多少看账号，新账号不一定能开满 100Mbps，以控制台实际可选项为准。</p>
                 <p className="leading-7 text-foreground-muted">
                   我觉得这个方案已经可以
                   <strong className="font-semibold text-error">吊打市面上所有的网络方案</strong>
@@ -286,8 +299,8 @@ export function AISetupPage() {
                       <p className="mt-1 text-xs text-foreground-muted">ESSD 硬盘</p>
                     </div>
                     <div className="rounded-lg border border-border px-3 py-3 text-center">
-                      <p className="text-xl font-semibold text-foreground-strong">200Mbps</p>
-                      <p className="mt-1 text-xs text-foreground-muted">带宽</p>
+                      <p className="text-xl font-semibold text-foreground-strong">100Mbps</p>
+                      <p className="mt-1 text-xs text-foreground-muted">至高带宽</p>
                     </div>
                   </div>
                   <span className="mt-3 block text-sm leading-6 text-foreground-muted">只给你一个人用，完全够用。整个流程都在你自己的账号下操作，密钥只留在本机，用完会提醒你删掉临时账号，安全由你自己掌握。</span>
@@ -365,6 +378,9 @@ export function AISetupPage() {
                     </div>
                   </div>
                   <p className="mt-3 text-xs text-foreground-muted">用得越多单价越低，超出部分按阶梯计费，流量大的话会更便宜。</p>
+                </div>
+                    </div>
+                  )}
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <p className="text-base font-medium text-foreground-strong">接下来要做的</p>
