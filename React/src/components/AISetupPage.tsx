@@ -14,6 +14,7 @@ import shotPermission from '../../../../docs/aliyun-setup-assets/12-用户详情
 import shotPolicyOne from '../../../../docs/aliyun-setup-assets/13-新增授权-单选.jpg'
 import shotPolicyFour from '../../../../docs/aliyun-setup-assets/14-新增授权-四策略.jpg'
 import shotPolicyDone from '../../../../docs/aliyun-setup-assets/15-授权完成.jpg'
+import shotRealName from '../../../../docs/aliyun-setup-assets/18-实名认证概览.jpg'
 
 type State = {
   step: number
@@ -114,6 +115,7 @@ export function AISetupPage() {
   const [credStatus, setCredStatus] = useState('')
   const [options, setOptions] = useState<Options | null>(null)
   const [introExpanded, setIntroExpanded] = useState(false)
+  const [realNameDialog, setRealNameDialog] = useState(false)
   const [selectedWorkspace, setSelectedWorkspace] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
   const restored = useRef(false)
@@ -188,7 +190,7 @@ export function AISetupPage() {
     return true
   }
 
-  const next = () => {
+  const advance = () => {
     if (state.step >= STEPS.length - 1) return
     if (state.step === 1) {
       void launchConversation().then((started) => {
@@ -204,6 +206,13 @@ export function AISetupPage() {
       region: step === 5 && !state.region ? 'cn-chengdu' : state.region,
       serverIp: step === 7 && !state.serverIp ? '47.108.123.45' : state.serverIp,
     })
+  }
+  const next = () => {
+    if (state.step === 2) {
+      setRealNameDialog(true)
+      return
+    }
+    advance()
   }
   const back = () => patch({ step: Math.max(0, state.step - 1), done: false })
 
@@ -601,6 +610,23 @@ export function AISetupPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-8" onClick={() => setZoom(null)}>
           <img className="max-h-full max-w-full rounded-lg shadow-2xl" src={zoom} alt="放大截图" />
           <button type="button" className="absolute right-8 top-8 rounded-lg bg-white px-4 py-2 text-black" onClick={() => setZoom(null)}>关闭</button>
+        </div>
+      )}
+
+      {realNameDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setRealNameDialog(false)}>
+          <div className="w-full max-w-lg rounded-2xl border border-border bg-background p-6 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <h2 className="text-xl font-semibold text-foreground-strong">请确认您已在阿里云实名。</h2>
+            <p className="mt-2 text-sm leading-6 text-foreground-muted">实名后，阿里云账号中心的「我的主体」会显示你的主体信息，就像下面这样：</p>
+            <img className="mt-4 w-full rounded-lg border border-border" src={shotRealName} alt="阿里云实名后的账号中心概览" />
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+              <a className="rounded-lg border border-border px-4 py-2.5 text-sm text-foreground-strong" href="https://myaccount.console.aliyun.com/overview" target="_blank" rel="noreferrer">我还没有实名 点我去实名认证</a>
+              <div className="flex items-center gap-2">
+                <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => setRealNameDialog(false)}>返回</button>
+                <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => { setRealNameDialog(false); patch({ step: 3 }) }}>我已实名，继续</button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </main>
