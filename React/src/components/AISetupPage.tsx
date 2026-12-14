@@ -431,11 +431,13 @@ export function AISetupPage() {
 
             {state.step === 1 && (
               <>
-                <p>点击「开启对话并下一步」后，会用已选好的工作区和模型开一个对话，专门盯这次配置。过程中不用再回对话里重复操作。</p>
+                <p className="leading-7 text-foreground-muted">接下来会在一个工作区里，用选好的模型开一个 AI 对话，全程盯着这次配置。</p>
                 <div className="rounded-lg border border-border p-4 text-sm leading-7 text-foreground-muted">
                   <p>工作区：{workspaceName}</p>
                   <p>模型：{model}</p>
                 </div>
+                <p className="leading-7 text-foreground-muted">这套流程未必处处完美，万一哪一步卡住或者出了错，AI 会直接接手把问题处理掉，不用你来回折腾，也不用你把网页上的操作再讲一遍。</p>
+                <p className="leading-7 text-foreground-muted">如果真的遇到了问题，AI 处理完之后会把情况反馈给我们的分发系统，我们照着这些反馈把流程越改越顺，后面的人就不会再踩同一个坑。</p>
               </>
             )}
 
