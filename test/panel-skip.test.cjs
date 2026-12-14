@@ -1,5 +1,6 @@
 'use strict';
 
+// 2026-12-15：第一页下载区改成官网同款三端链接，守卫跟着认新组件。
 // 2026-11-25：引导页「跳过」出口的守卫——不配服务商也能进控制台，且点了就落 onboarded。
 // 2026-11-26：引导页拆成三页（下载 App / 配网络 / 扫码）。
 // 2026-11-27：按用户要求插入「选个方式」页，变四页；配网络顺延到第三页、扫码到第四页，跳过常驻第三页。
@@ -29,7 +30,8 @@ test('引导页是四页：下载 App → 选个方式 → 配网络 → 扫码�
   assert.match(page, /const \[step, setStep\] = useState<1 \| 2 \| 3 \| 4>\(1\)/, '从第一页开始');
 
   const step1 = page.slice(page.indexOf('{step === 1 ? ('), page.indexOf('{step === 2 ? ('));
-  assert.match(step1, /<DownloadChannelsGrid \/>/, '第一页只摆下载渠道');
+  // 2026-12-15 需求：第一页改成官网同款三端下载链接，原标题和渠道卡整块换掉。
+  assert.match(step1, /<DownloadPlatformLinks \/>/, '第一页只摆官网同款三端下载链接');
   assert.match(step1, /onClick=\{\(\) => setStep\(2\)\}/, '第一页的「下一步」去选个方式');
 
   const step2 = page.slice(page.indexOf('{step === 2 ? ('), page.indexOf('{step === 3 ? ('));
