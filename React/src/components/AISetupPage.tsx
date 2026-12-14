@@ -97,7 +97,7 @@ function Choice({ active, title, detail, onClick }: { active: boolean; title: st
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-xl border p-4 text-left transition-all ${active ? 'border-accent bg-accent/5 ring-2 ring-accent/20' : 'border-border hover:border-accent hover:bg-accent/5'}`}
+      className={`rounded-xl border p-4 text-left transition-all ${active ? 'border-primary bg-primary/5 ring-2 ring-primary/20' : 'border-border hover:border-primary hover:bg-primary/5'}`}
     >
       <span className="block text-base font-medium text-foreground-strong">{title}</span>
       <span className="mt-2 block text-sm leading-6 text-foreground-muted">{detail}</span>
@@ -235,7 +235,7 @@ export function AISetupPage() {
   }
 
   return (
-    <main className="min-h-screen bg-gradient-to-br from-accent/8 via-background to-background px-4 py-10 text-sm">
+    <main className="min-h-screen bg-gradient-to-br from-primary/8 via-background to-background px-4 py-10 text-sm">
       <div className="mx-auto w-full max-w-4xl">
         <div className="mb-8">
           <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground-strong">{STEPS[state.step]}</h1>
@@ -245,10 +245,10 @@ export function AISetupPage() {
           <div className="flex items-center justify-between gap-2">
             {STEPS.map((label, i) => (
               <div key={i} className="flex min-w-0 flex-1 items-center gap-2">
-                <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-medium ${i <= state.step ? 'bg-accent text-background' : 'bg-border text-foreground-muted'}`}>
+                <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-medium ${i <= state.step ? 'bg-primary text-primary-foreground' : 'bg-border text-foreground-muted'}`}>
                   {i + 1}
                 </span>
-                {i < STEPS.length - 1 ? <span className={`hidden h-0.5 flex-1 sm:block ${i < state.step ? 'bg-accent' : 'bg-border'}`} /> : null}
+                {i < STEPS.length - 1 ? <span className={`hidden h-0.5 flex-1 sm:block ${i < state.step ? 'bg-primary' : 'bg-border'}`} /> : null}
               </div>
             ))}
           </div>
@@ -365,7 +365,7 @@ export function AISetupPage() {
               <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={back}>上一步</button>
             ) : <span />}
             {state.step < STEPS.length - 1 ? (
-              <button type="button" className="min-w-36 rounded-lg bg-accent px-6 py-3 text-base font-medium text-background shadow-lg" onClick={next}>{NEXT_LABELS[state.step]}</button>
+              <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg" onClick={next}>{NEXT_LABELS[state.step]}</button>
             ) : (
               <span className="text-sm text-foreground-muted">全部完成</span>
             )}
