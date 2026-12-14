@@ -1,4 +1,6 @@
 // 清单独立先推；慢正文、重试与迟到确认共用真实调度行为及内存变异断言。
+// 2026-12-15：清单行改由摘要帧维护，会话事件不再触发整份目录重扫；清单推进改由摘要帧验证，
+// 写后回源、5 秒兜底与 ACK 顺序不变。
 'use strict';
 
 /**
@@ -210,26 +212,28 @@ test('清单与工作区都没变时，500ms tick 不再重建冷会话快照', 
   });
 });
 
-test('宿主说变了（会话事件）就必须在下一轮（500ms 内）重建并重推：新鲜度契约不能被节流打破', async () => {
+test('摘要帧更新投影，下一轮（500ms 内）就重推清单：新鲜度契约不能被节流打破', async () => {
   await withPusher(async ({ h, calls, pushed, state }) => {
     h.tick();
     await flush();
-    const before = { rebuilds: rebuilds(calls), pushes: pushed.length };
+    const before = { list: callsOf(calls, 'sessions.list'), pushes: pushed.length };
 
-    // 跑着的会话收到新消息：宿主会发一帧会话事件，清单与正文都该更新。
-    // 「变没变」现在由事件流说了算 —— 没有这一帧时 tick 不会再每轮盲目重扫目录。
-    state.items[0] = mkItem({ sessionId: 'session-run', title: '跑着的会话', running: true, updatedAt: Date.now() + 1000 });
-    state.emit({ payload: { type: 'session/event', sessionId: 'session-run', event: { type: 'turn/start' } } });
+    // 2026-12-15：清单行改由摘要帧维护，会话事件不再触发整份目录重扫（旧宿主靠 5 秒兜底）。
+    // 变化通过摘要帧到达投影，下一拍 tick 必须把这行推上去，且不向宿主重扫会话目录。
+    const next = mkItem({ sessionId: 'session-run', title: '摘要帧改名', running: true, updatedAt: Date.now() + 1000 });
+    state.items[0] = next;
+    state.emit({ payload: { type: 'session/summary', summary: next } });
     await flush();
     h.tick();
     await flush();
 
-    assert.ok(rebuilds(calls) > before.rebuilds, '清单变了却没重建会话正文');
-    assert.ok(pushed.length > before.pushes, '清单变了却没有在 500ms 内把新镜像推进中转');
+    assert.equal(callsOf(calls, 'sessions.list'), before.list, '摘要帧已更新投影，清单推送不许再整份重扫宿主');
+    assert.ok(pushed.length > before.pushes, '摘要帧带来的清单变化没有在 500ms 内推进中转');
     const listOnly = pushed.slice(before.pushes).filter(payload => Object.keys(payload.messages).length === 0);
     assert.equal(listOnly.length, 1, '清单独立推进只应新增一份，正文另行补齐');
     const last = pushed[pushed.length - 1];
     assert.equal(last.kind, 'sync');
+    assert.ok(last.sessions.items.some(row => row.sessionId === 'session-run' && row.title === '摘要帧改名'), '推上去的清单必须带上摘要帧的新标题');
     assert.ok(last.sessions && typeof last.sessions.revision === 'string' && last.sessions.revision.length > 0, '推送体必须带清单 revision');
   });
 });
@@ -399,7 +403,7 @@ test('同会话事件正文未结束时，projection仍在下一tick推进清单
   await assertEventBeforeBody();
 });
 
-test('清单读取途中收到的新事件不会被旧在途list合流吞掉', async () => {
+test('清单读取途中收到的新变化不会被旧在途list合流吞掉', async () => {
   await withPusher(async ({ h, state, pushed, ctx }) => {
     const originalList = ctx.apiProxy.sessions.list;
     const reading = gate();
@@ -410,8 +414,11 @@ test('清单读取途中收到的新事件不会被旧在途list合流吞掉', a
       return snapshot;
     };
     try {
+      // 2026-12-15：会话事件不再触发清单重建；用让投影失效的摘要帧 + 一次 tick 起这一趟读。
       state.items = [...state.items, mkItem({ sessionId: 'during-first-read', title: '先建', running: true, updatedAt: Date.now() })];
-      state.emit({ payload: { type: 'session/projection', sessionId: 'session-run', values: {} } });
+      state.emit({ payload: { type: 'session/summary', summary: { sessionId: 'session-run', archived: true } } });
+      await flush();
+      h.tick();
       await flush();
       assert.equal(started, true);
       state.items = [...state.items, mkItem({ sessionId: 'during-held-read', title: '读途中再建', running: true, updatedAt: Date.now() })];
@@ -459,7 +466,7 @@ test('工作区单独变化也独立推送且不重复发清单', async () => {
 });
 
 async function assertAckOrder(create = createMirrorPusher) {
-  await withPusher(async ({ h, state, pushed, sidecar, listSignal }) => {
+  await withPusher(async ({ h, state, pushed, sidecar, listSignal, pusher }) => {
     const oldAck = gate();
     const previous = listSignal.snapshot().revision;
     let held = false;
@@ -470,7 +477,10 @@ async function assertAckOrder(create = createMirrorPusher) {
       assert.equal(held, true);
       assert.equal(listSignal.snapshot().revision, previous, 'HTTP确认前不能广播新版本');
       state.items = [...state.items, mkItem({ sessionId: 'second', title: '后建', running: true, updatedAt: Date.now() })];
-      state.emit({ payload: { type: 'session/event', sessionId: 'second', event: { type: 'turn/start' } } });
+      // 清单行由摘要帧更新投影；这里直接走事件驱动的会话推送，制造与旧确认并发的第二次清单推送。
+      state.emit({ payload: { type: 'session/summary', summary: state.items[state.items.length - 1] } });
+      await flush();
+      void pusher.pushSessionImmediately('second');
       await flush();
       const revision = pushed.at(-1).sessions.revision;
       assert.notEqual(revision, previous);
@@ -492,7 +502,11 @@ test('清单等待ACK时不提前广播，迟到旧ACK不使信号倒退', async
 
 test('到期定向重试正文未结束时，后续清单tick仍推进', async () => {
   await withPusher(async ({ h, state, pushed, sidecar, pusher }) => {
-    state.items[0] = { ...state.items[0], updatedAt: state.items[0].updatedAt + 1 };
+    const next = { ...state.items[0], updatedAt: state.items[0].updatedAt + 1 };
+    state.items[0] = next;
+    // 清单行由摘要帧更新投影，事件正文推送才拿得到新的版本号去尝试发送。
+    state.emit({ payload: { type: 'session/summary', summary: next } });
+    await flush();
     sidecar.fail = true;
     await pusher.pushSessionImmediately('session-run');
     const [failure] = pusher.getPushFailures();
