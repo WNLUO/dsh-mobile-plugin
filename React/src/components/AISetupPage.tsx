@@ -36,6 +36,7 @@ type Options = {
   ok: boolean
   defaultModel: { provider: string; model: string } | null
   workspaces?: { workspaceId: string; title: string; path: string; isDefault: boolean }[]
+  models?: { provider: string; displayName: string; models: { id: string; name: string }[] }[]
   error?: { message?: string }
 }
 
@@ -111,6 +112,8 @@ export function AISetupPage() {
   const [credStatus, setCredStatus] = useState('')
   const [options, setOptions] = useState<Options | null>(null)
   const [introExpanded, setIntroExpanded] = useState(false)
+  const [selectedWorkspace, setSelectedWorkspace] = useState('')
+  const [selectedModel, setSelectedModel] = useState('')
   const restored = useRef(false)
 
   useEffect(() => {
@@ -120,7 +123,16 @@ export function AISetupPage() {
       return { ...INITIAL, ...raw, step: Number.isInteger(step) && step >= 0 && step < STEPS.length ? step : 0 }
     }
     void apiGet<Options>('/api/relay/ai-diagnosis/options')
-      .then((reply) => { if (alive && reply.ok) setOptions(reply) })
+      .then((reply) => {
+        if (!alive || !reply.ok) return
+        setOptions(reply)
+        const workspace = reply.workspaces?.find((w) => w.isDefault) || reply.workspaces?.[0]
+        if (workspace) setSelectedWorkspace(workspace.workspaceId || workspace.path || workspace.title)
+        const firstGroup = reply.models?.[0]
+        const firstModel = reply.models?.flatMap((g) => g.models.map((m) => ({ provider: g.provider, id: m.id })))[0]
+        const wanted = reply.defaultModel || (firstGroup && firstModel ? { provider: firstModel.provider, model: firstModel.id } : null)
+        if (wanted) setSelectedModel(`${wanted.provider}/${wanted.model}`)
+      })
       .catch(() => {})
     void (async () => {
       try {
@@ -149,19 +161,25 @@ export function AISetupPage() {
 
   const patch = (next: Partial<State>) => setState((current) => ({ ...current, ...next }))
 
-  const defaultWorkspace = options?.workspaces?.find((w) => w.isDefault)
-    || options?.workspaces?.[0]
-  const workspaceName = defaultWorkspace?.title || defaultWorkspace?.path || '默认工作区'
-  const model = options?.defaultModel
-    ? `${options.defaultModel.provider} / ${options.defaultModel.model}`
-    : '默认模型'
+  const workspaceName = options?.workspaces?.find((w) => (w.workspaceId || w.path || w.title) === selectedWorkspace)
+    ?.title || options?.workspaces?.find((w) => (w.workspaceId || w.path || w.title) === selectedWorkspace)?.path || '未选择工作区'
+  const [modelProvider, ...modelIdParts] = selectedModel.split('/')
+  const modelId = modelIdParts.join('/')
+  const modelName = options?.models?.flatMap((g) => g.models.map((m) => ({ key: `${g.provider}/${m.id}`, label: `${g.displayName} · ${m.name}` })))
+    .find((m) => m.key === selectedModel)?.label || '未选择模型'
 
   const launchConversation = async () => {
-    const message = `我已帮你选择工作区是 ${workspaceName}，模型是 ${model}，我们将为你开启一个对话，方便出现问题时让 AI 及时处理。`
+    if (!selectedWorkspace || !selectedModel) {
+      window.alert('还没读到可用的工作区或模型，请稍后再试。')
+      return false
+    }
+    const message = `我已帮你选择工作区是 ${workspaceName}，模型是 ${modelName}，我们将为你开启一个对话，方便出现问题时让 AI 及时处理。`
     if (!window.confirm(message)) return false
     try {
       const sent = await apiPost<{ ok: boolean; error?: { message?: string } }>('/api/relay/ai-diagnosis/launch', {
-        ...(options?.defaultModel ? options.defaultModel : {}),
+        workspaceId: selectedWorkspace,
+        provider: modelProvider,
+        model: modelId,
         prompt: LAUNCH_PROMPT,
       })
       if (!sent.ok) throw new Error(sent.error?.message || '启动对话失败')
@@ -432,12 +450,38 @@ export function AISetupPage() {
             {state.step === 1 && (
               <>
                 <p className="leading-7 text-foreground-muted">接下来会在一个工作区里，用选好的模型开一个 AI 对话，全程盯着这次配置。</p>
-                <div className="rounded-lg border border-border p-4 text-sm leading-7 text-foreground-muted">
-                  <p>工作区：{workspaceName}</p>
-                  <p>模型：{model}</p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="block rounded-lg border border-border p-4 text-sm">
+                    <span className="mb-2 block font-medium text-foreground-strong">工作区</span>
+                    <select
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                      value={selectedWorkspace}
+                      onChange={(event) => setSelectedWorkspace(event.target.value)}
+                    >
+                      {!options?.workspaces?.length ? <option value="">暂无可用工作区</option> : null}
+                      {options?.workspaces?.map((workspace) => {
+                        const key = workspace.workspaceId || workspace.path || workspace.title
+                        return <option key={key} value={key}>{workspace.title || workspace.path || key}</option>
+                      })}
+                    </select>
+                  </label>
+                  <label className="block rounded-lg border border-border p-4 text-sm">
+                    <span className="mb-2 block font-medium text-foreground-strong">模型</span>
+                    <select
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                      value={selectedModel}
+                      onChange={(event) => setSelectedModel(event.target.value)}
+                    >
+                      {!options?.models?.length ? <option value="">暂无可用模型</option> : null}
+                      {options?.models?.flatMap((group) => group.models.map((item) => (
+                        <option key={`${group.provider}/${item.id}`} value={`${group.provider}/${item.id}`}>
+                          {group.displayName} · {item.name}
+                        </option>
+                      )))}
+                    </select>
+                  </label>
                 </div>
-                <p className="leading-7 text-foreground-muted">这套流程未必处处完美，万一哪一步卡住或者出了错，AI 会直接接手把问题处理掉，不用你来回折腾，也不用你把网页上的操作再讲一遍。</p>
-                <p className="leading-7 text-foreground-muted">如果真的遇到了问题，AI 处理完之后会把情况反馈给我们的分发系统，我们照着这些反馈把流程越改越顺，后面的人就不会再踩同一个坑。</p>
+                <p className="leading-7 text-foreground-muted">假如流程出问题，你的 AI 会帮你解决。</p>
               </>
             )}
 
