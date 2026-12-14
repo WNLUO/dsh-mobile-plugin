@@ -259,19 +259,28 @@ export function AISetupPage() {
                   <span className="mt-2 block text-sm leading-6 text-foreground-muted">配置不高，但只给你一个人用，完全够用。整个流程都在你自己的账号下操作，密钥只留在本机，用完会提醒你删掉临时账号，安全由你自己掌握。</span>
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
-                  <p className="text-base font-medium text-foreground-strong">关于费用</p>
-                  <p className="mt-1 text-xs text-foreground-muted">钱直接付阿里云，我们不收一分钱，也不经手。按预算选一种：</p>
+                  <p className="text-base font-medium text-foreground-strong">
+                    关于费用<span className="font-semibold">（钱直接付阿里云，我们不收一分钱，也不经手）</span>
+                  </p>
                   <div className="mt-3 grid gap-3 sm:grid-cols-2">
                     <div className="rounded-lg border border-border p-4">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="text-base font-medium text-foreground-strong">包年包月</span>
                         <span className="text-xs text-foreground-muted">长期稳定</span>
                       </div>
-                      <p className="mt-3 text-2xl font-semibold text-foreground-strong">168 元 <span className="text-sm font-normal text-foreground-muted">/ 5 年</span></p>
-                      <div className="mt-3 flex flex-wrap gap-1.5">
-                        {['1 个月约 9 元', '1 / 2 / 3 年', '5 天全额退', '超期退余款'].map((tag) => (
-                          <span key={tag} className="rounded border border-border px-2 py-0.5 text-xs text-foreground-muted">{tag}</span>
-                        ))}
+                      <div className="mt-3 space-y-1.5 text-sm">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-foreground-muted">1 个月</span>
+                          <span className="font-medium text-foreground-strong">约 9 元</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-foreground-muted">1 / 2 / 3 年</span>
+                          <span className="font-medium text-foreground-strong">按年更划算</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 rounded-md bg-background-muted px-2 py-1">
+                          <span className="text-foreground-strong">5 年</span>
+                          <span className="font-semibold text-foreground-strong">168 元 · 最划算</span>
+                        </div>
                       </div>
                     </div>
                     <div className="rounded-lg border border-border p-4">
@@ -279,32 +288,34 @@ export function AISetupPage() {
                         <span className="text-base font-medium text-foreground-strong">按量付费</span>
                         <span className="text-xs text-foreground-muted">先尝鲜</span>
                       </div>
-                      <p className="mt-3 text-2xl font-semibold text-foreground-strong">100 元 <span className="text-sm font-normal text-foreground-muted">/ 先充值</span></p>
+                      <p className="mt-3 text-2xl font-semibold text-foreground-strong">100 元 <span className="text-sm font-normal text-foreground-muted">（阿里云充值规则）</span></p>
                       <div className="mt-3 flex flex-wrap gap-1.5">
-                        {['按量计费', '余额可提现', '不用就释放', '紧张时回收'].map((tag) => (
+                        {['余额可提现', '不用就释放', '紧张时回收'].map((tag) => (
                           <span key={tag} className="rounded border border-border px-2 py-0.5 text-xs text-foreground-muted">{tag}</span>
                         ))}
                       </div>
                     </div>
                   </div>
-                  <p className="mt-2 text-xs text-foreground-muted">退款在控制台「费用与成本 - 资源退订」申请，约 2 个工作日到账。</p>
+                  <p className="mt-2 text-xs text-foreground-muted">用着不满意？可以在阿里云控制台「费用与成本 - 资源退订」申请退款，约 2 个工作日到账。</p>
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-base font-medium text-foreground-strong">流量</p>
-                    <span className="text-xs text-foreground-muted">两种方式一样 · 走阿里云 CDN</span>
+                    <span className="text-xs text-foreground-muted">国内或海外，二选一，不叠加</span>
                   </div>
                   <div className="mt-3 grid grid-cols-2 gap-3">
                     <div className="rounded-lg border border-border px-4 py-3 text-center">
                       <p className="text-2xl font-semibold text-foreground-strong">20G</p>
-                      <p className="mt-1 text-xs text-foreground-muted">国内 / 每月</p>
+                      <p className="mt-1 text-sm text-foreground-strong">国内 BGP 网络</p>
+                      <p className="mt-1 text-xs text-foreground-muted">大厂线路，最稳定</p>
                     </div>
                     <div className="rounded-lg border border-border px-4 py-3 text-center">
                       <p className="text-2xl font-semibold text-foreground-strong">200G</p>
-                      <p className="mt-1 text-xs text-foreground-muted">海外 / 每月</p>
+                      <p className="mt-1 text-sm text-foreground-strong">海外普通网络</p>
+                      <p className="mt-1 text-xs text-foreground-muted">流量大，线路没那么稳</p>
                     </div>
                   </div>
-                  <p className="mt-2 text-xs text-foreground-muted">超出后 0.8 元 / GB</p>
+                  <p className="mt-3 rounded-md border border-border px-3 py-2 text-sm text-foreground-strong">超出后 <span className="font-semibold">0.8 元 / GB</span></p>
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <p className="text-base font-medium text-foreground-strong">接下来要做的</p>
@@ -323,7 +334,7 @@ export function AISetupPage() {
                         ...(i < 3 ? [<span key={`a${num}`} className="self-center text-foreground-muted">→</span>] : []),
                       ])}
                     </div>
-                    <div className="my-1 flex justify-end pr-3"><span className="text-foreground-muted">↓</span></div>
+                    <div className="my-1 grid grid-cols-4 text-center text-foreground-muted"><span /><span /><span /><span>↓</span></div>
                     <div className="flex flex-row-reverse items-stretch gap-1">
                       {[
                         ['5', '选地域'],
