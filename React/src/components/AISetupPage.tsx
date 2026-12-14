@@ -56,7 +56,7 @@ const STEPS = [
 const NEXT_LABELS = [
   '开始配置',
   '开启对话并下一步',
-  '我已注册或登录',
+  '我已注册实名，点我下一步',
   '我已实名，下一步',
   '凭证已写入，下一步',
   '地域已确认',
@@ -166,15 +166,8 @@ export function AISetupPage() {
     void apiPost<{ ok: boolean }>('/api/relay/agent/setup-notify', { notice: message }).catch(() => {})
   }
 
-  const workspaceName = options?.workspaces?.find((w) => (w.workspaceId || w.path || w.title) === selectedWorkspace)
-    ?.title || options?.workspaces?.find((w) => (w.workspaceId || w.path || w.title) === selectedWorkspace)?.path || '默认工作区'
-  const modelName = options?.models?.flatMap((g) => g.models.map((m) => ({ key: `${g.provider}/${m.id}`, label: `${g.displayName} · ${m.name}` })))
-    .find((m) => m.key === selectedModel)?.label || '默认模型'
-
   const launchConversation = async () => {
     // 开发期宿主没挂，读不到工作区/模型也照常往下走；上线后真实选项会自动填进来。
-    const message = `已选择工作区：${workspaceName}，模型：${modelName}。`
-    if (!window.confirm(message)) return false
     if (selectedWorkspace && selectedModel) {
       // 读到真实工作区/模型时才真正开对话，并把 sessionId 存下来给异常通知用。
       try {
@@ -493,8 +486,10 @@ export function AISetupPage() {
 
             {state.step === 2 && (
               <>
-                <p>没有阿里云账号就先注册；已有账号就直接登录。走推广链接注册下单，作者能拿到官方返佣，不影响你的价格；不想走也可以自己进控制台。</p>
-                <a className="inline-block rounded-lg border border-border px-4 py-2.5" href={LINK} target="_blank" rel="noreferrer">打开推广链接</a>
+                <p>这一步需要你打开并进入阿里云网站。如果还没有注册，就先去注册并完成实名；如果已经注册过，就直接登录，然后回到这个页面。</p>
+                <div className="flex justify-center py-2">
+                  <a className="inline-flex items-center justify-center rounded-lg bg-primary px-10 py-4 text-base font-medium text-primary-foreground" href={LINK} target="_blank" rel="noreferrer">点我跳转阿里云</a>
+                </div>
               </>
             )}
 
