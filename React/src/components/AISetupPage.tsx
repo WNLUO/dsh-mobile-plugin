@@ -67,17 +67,17 @@ const NEXT_LABELS = [
 ]
 
 const SHOTS = [
-  ['控制台头像', shotMenu],
-  ['RAM 概览', shotRam],
-  ['用户列表', shotUsers],
-  ['创建用户', shotUserCreate],
-  ['填写信息', shotUserFilled],
-  ['安全验证', shotVerify],
-  ['AccessKey', shotKey],
-  ['权限管理', shotPermission],
-  ['新增授权', shotPolicyOne],
-  ['四个策略', shotPolicyFour],
-  ['授权完成', shotPolicyDone],
+  ['控制台头像', shotMenu, '先登录阿里云控制台，点开右上角的头像。'],
+  ['RAM 概览', shotRam, '在头像菜单里进入 RAM 访问控制，找到用户管理。'],
+  ['用户列表', shotUsers, '在用户列表里点「创建用户」。'],
+  ['创建用户', shotUserCreate, '填一个好记的用户名，勾选编程访问，好让脚本能用它。'],
+  ['填写信息', shotUserFilled, '按截图把登录名和显示名填好。'],
+  ['安全验证', shotVerify, '按提示完成安全验证。'],
+  ['AccessKey', shotKey, '创建成功后会显示 AccessKey ID 和 Secret，先别关页面，把两个值抄到下面。'],
+  ['权限管理', shotPermission, '进入这个用户的权限管理，准备授权。'],
+  ['新增授权', shotPolicyOne, '点新增授权，先随便选一个策略看看位置。'],
+  ['四个策略', shotPolicyFour, '一次勾上 ECS、OSS、VPC、BSS 只读、EIP 这几个权限。'],
+  ['授权完成', shotPolicyDone, '授权完成后，把上面的 AccessKey 填进网页，我们直接用它配置，不用你自己开终端。'],
 ] as const
 
 const INITIAL: State = {
@@ -116,6 +116,7 @@ export function AISetupPage() {
   const [options, setOptions] = useState<Options | null>(null)
   const [introExpanded, setIntroExpanded] = useState(false)
   const [realNameDialog, setRealNameDialog] = useState(false)
+  const [shotIndex, setShotIndex] = useState(0)
   const [selectedWorkspace, setSelectedWorkspace] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
   const restored = useRef(false)
@@ -208,6 +209,10 @@ export function AISetupPage() {
     })
   }
   const next = () => {
+    if (state.step === 4 && shotIndex < SHOTS.length) {
+      setShotIndex((index) => index + 1)
+      return
+    }
     if (state.step === 2) {
       setRealNameDialog(true)
       return
@@ -514,23 +519,35 @@ export function AISetupPage() {
 
             {state.step === 4 && (
               <>
-                <p>按截图创建 RAM 子账号，给 ECS、OSS、VPC、BSS 只读、EIP 五个权限。把 AccessKey 填在下面，网页会直接写进本机 CLI 配置，不用再去终端粘贴。</p>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="AccessKey ID" value={accessKeyId} placeholder="LTAI..." onChange={setAccessKeyId} />
-                  <Field label="AccessKey Secret" value={accessKeySecret} placeholder="只填一次，写完即清" onChange={setAccessKeySecret} />
-                </div>
-                <div className="flex items-center gap-3">
-                  <button type="button" className="rounded-lg border border-border px-4 py-2.5" onClick={writeCredential}>写入本机配置</button>
-                  {credStatus ? <span className="text-xs text-foreground-muted">{credStatus}</span> : null}
-                </div>
-                <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
-                  {SHOTS.map(([label, src]) => (
-                    <button key={label} type="button" className="flex flex-col gap-1 text-left" onClick={() => setZoom(src)}>
-                      <img className="h-20 w-full rounded border border-border object-cover" src={src} alt={label} />
-                      <span className="truncate text-xs text-foreground-muted">{label}</span>
+                {shotIndex < SHOTS.length ? (
+                  <>
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-base font-medium text-foreground-strong">{SHOTS[shotIndex][0]}</p>
+                      <span className="text-xs text-foreground-muted">{shotIndex + 1} / {SHOTS.length}</span>
+                    </div>
+                    <button type="button" className="block w-full" onClick={() => setZoom(SHOTS[shotIndex][1])}>
+                      <img className="w-full rounded-lg border border-border object-contain" src={SHOTS[shotIndex][1]} alt={SHOTS[shotIndex][0]} />
                     </button>
-                  ))}
-                </div>
+                    <p className="leading-7 text-foreground-muted">{SHOTS[shotIndex][2]}</p>
+                    <div className="flex justify-end pt-2">
+                      <button type="button" className="rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground" onClick={next}>
+                        {shotIndex < SHOTS.length - 1 ? '下一张' : '看完了，去填凭证'}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p>按截图创建 RAM 子账号，给 ECS、OSS、VPC、BSS 只读、EIP 五个权限。把 AccessKey 填在下面，网页会直接写进本机 CLI 配置，不用再去终端粘贴。</p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="AccessKey ID" value={accessKeyId} placeholder="LTAI..." onChange={setAccessKeyId} />
+                      <Field label="AccessKey Secret" value={accessKeySecret} placeholder="只填一次，写完即清" onChange={setAccessKeySecret} />
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <button type="button" className="rounded-lg border border-border px-4 py-2.5" onClick={writeCredential}>写入本机配置</button>
+                      {credStatus ? <span className="text-xs text-foreground-muted">{credStatus}</span> : null}
+                    </div>
+                  </>
+                )}
               </>
             )}
 
@@ -595,13 +612,13 @@ export function AISetupPage() {
           </div>
 
           <div className="mt-8 flex items-center justify-between border-t border-border pt-6">
-            {state.step > 0 ? (
+            {state.step > 0 && state.step !== 4 ? (
               <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={back}>上一步</button>
             ) : <span />}
-            {state.step < STEPS.length - 1 ? (
+            {state.step < STEPS.length - 1 && !(state.step === 4 && shotIndex < SHOTS.length) ? (
               <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg" onClick={next}>{NEXT_LABELS[state.step]}</button>
             ) : (
-              <span className="text-sm text-foreground-muted">全部完成</span>
+              state.step === STEPS.length - 1 ? <span className="text-sm text-foreground-muted">全部完成</span> : null
             )}
           </div>
         </section>
