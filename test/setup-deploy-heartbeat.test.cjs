@@ -1,5 +1,6 @@
 // 2026-12-15：一键搭建第八步换代存活心跳：旧代还在跑时新代不误判卡死重跑，真中断仍按 15 分钟恢复。
 // 2026-12-15：重置把订单/实例等云侧状态一并清掉；镜像 sha512 校验不再依赖 Windows 没有的 shasum。
+// 2026-12-15：写回不再调用发布包里没有的 scripts/agent-network.mjs，改在 lib 内联走本机匿名口。
 'use strict';
 
 const test = require('node:test');
@@ -73,4 +74,10 @@ test('镜像 sha512 用 node crypto，与平台命令无关', async () => {
   assert.equal(await mod.sha512File(file),
     'ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a' +
     '2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f');
+});
+
+test('写回不再依赖发布包外的脚本，直接打本机匿名口', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy-server.js'), 'utf8');
+  assert.doesNotMatch(source, /agent-network\.mjs/, '发布包不带 scripts/，写回不能再 exec 那个脚本');
+  assert.match(source, /\/api\/relay\/agent\/frp/, '写回要走已有的本机匿名口');
 });

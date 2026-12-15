@@ -49,7 +49,6 @@
     "lib/**/*.cjs",
     "lib/**/*.html",
     "lib/**/package.json",
-    "scripts/agent-network.mjs",
     "native/**",
     "dsh-mobile-credentials",
     "locale/*.json",
