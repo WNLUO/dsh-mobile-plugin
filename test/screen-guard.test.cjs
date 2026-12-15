@@ -12,7 +12,9 @@ const { EventEmitter } = require('node:events');
 const {
   PRIVACY_OVERLAY_JXA,
   SCREEN_GUARD_SERVICE,
+  buildEnrollScript,
   buildUnlockScript,
+  enrollScreenPassword,
   getScreenState,
   installTaskEndRelock,
   lockScreen,
@@ -68,6 +70,45 @@ test('readScreenPassword 只认退出码 0 且非空；没配置返回 null', as
   assert.equal(no, null);
   const empty = await readScreenPassword({ run: async () => ({ code: 0, stdout: '\n', stderr: '' }) });
   assert.equal(empty, null);
+});
+
+test('enrollScreenPassword：用户隐藏输入一次，经 security stdin 存进专用钥匙串项；不入参、不回显', async () => {
+  const calls = [];
+  const run = async (file, args, options = {}) => {
+    calls.push({ file, args, options });
+    if (file.endsWith('/security')) return { code: 0, stdout: '', stderr: '' };
+    throw new Error(`unexpected command ${file}`);
+  };
+  const result = await enrollScreenPassword({ platform: 'darwin', run, account: 'alice', askPassword: async () => 's3cret-pw' });
+  assert.equal(result.ok, true);
+  assert.equal(result.code, 'enrolled');
+  assert.equal(result.configured, true);
+  assert.equal(JSON.stringify(result).includes('s3cret-pw'), false);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args, ['add-generic-password', '-U', '-a', 'alice', '-s', 'ai.dsh.screen-guard', '-w']);
+  assert.equal(calls[0].args.includes('s3cret-pw'), false);
+  assert.equal(calls[0].options.input, 's3cret-pw\ns3cret-pw\n');
+  assert.match(buildEnrollScript(), /display dialog/);
+  assert.match(buildEnrollScript(), /with hidden answer/);
+});
+
+test('enrollScreenPassword：取消或空密码 → enroll_cancelled，不写钥匙串', async () => {
+  let called = 0;
+  const result = await enrollScreenPassword({ platform: 'darwin', account: 'alice', askPassword: async () => null, run: async () => { called += 1; return { code: 0 }; } });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'enroll_cancelled');
+  assert.equal(called, 0);
+});
+
+test('enrollScreenPassword：写入失败时脱敏，不把密码回显进 message', async () => {
+  const result = await enrollScreenPassword({
+    platform: 'darwin', account: 'alice', askPassword: async () => 's3cret-pw',
+    run: async () => ({ code: 1, stdout: '', stderr: 'failed for s3cret-pw' }),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'enroll_failed');
+  assert.match(result.message, /\[redacted\]/);
+  assert.equal(result.message.includes('s3cret-pw'), false);
 });
 
 test('unlockScreen：非 macOS 直接 unsupported，不发任何命令', async () => {
@@ -228,13 +269,13 @@ test('lockScreen 发 Control-Command-Q 的 AppleScript', async () => {
   assert.match(script, /key code 12 using \{command down, control down\}/);
 });
 
-test('registerScreenGuardTool 注册工具名、六动作与渲染；可用注入的 defineTool 不依赖宿主包', async () => {
+test('registerScreenGuardTool 注册工具名、七动作与渲染；可用注入的 defineTool 不依赖宿主包', async () => {
   let registered = null;
   const ctx = { tools: { register: (tool) => { registered = tool; } } };
   const defineTool = (value) => value;
   registerScreenGuardTool(ctx, { defineTool, platform: 'linux' });
   assert.equal(registered.name, 'dsh_screen_guard');
-  assert.deepEqual(registered.parameters.action.enum, ['status', 'unlock', 'lock', 'privacy_on', 'privacy_off', 'privacy_status']);
+  assert.deepEqual(registered.parameters.action.enum, ['status', 'enroll', 'unlock', 'lock', 'privacy_on', 'privacy_off', 'privacy_status']);
   assert.equal(registered.parameters.relock_on_task_end.type, 'boolean');
   assert.equal(registered.output.schema.properties.relockPending.type, 'boolean');
   assert.match(registered.description, /never accepts or returns a password/);
