@@ -1,14 +1,11 @@
 // 面板使用与移动 App 一致的低版本内核目标，现代样式在构建时转换；开发代理只连显式指定的宿主。
 import { execFile } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
-import path from 'node:path'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import cascadeLayers from '@csstools/postcss-cascade-layers'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, type ViteDevServer } from 'vite'
 import { state as deployState, runNext as runDeployStep, resumeAfterPayment as resumeDeployPayment, completeStep as completeDeployStep, resetState as resetDeployState } from '../lib/agent/setup-deploy.js'
-
-const PLUGIN_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 
 /**
  * 开发代理只连**显式指定**的宿主：`DSH_WEB_URL` 一刀切；没设就用 `dsh web` 的默认 19387。
@@ -37,7 +34,7 @@ const DEV_REGIONS = [
   { id: 'ap-northeast-1', name: '日本东京', scope: 'oversea', note: '移动/联通有时更稳' },
 ]
 
-function devRegionStock(id, chargeType) {
+function devRegionStock(id: string, chargeType: string) {
   return new Promise((resolve) => {
     execFile('aliyun', [
       'ecs', 'DescribeAvailableResource',
@@ -50,15 +47,15 @@ function devRegionStock(id, chargeType) {
       if (error) return resolve(false)
       try {
         const zones = JSON.parse(stdout)?.AvailableZones?.AvailableZone || []
-        resolve(zones.some((zone) => (zone?.AvailableResources?.AvailableResource || []).some((resource) =>
-          (resource?.SupportedResources?.SupportedResource || []).some((item) => item.StatusCategory === 'WithStock' && item.Status === 'Available'),
+        resolve(zones.some((zone: any) => (zone?.AvailableResources?.AvailableResource || []).some((resource: any) =>
+          (resource?.SupportedResources?.SupportedResource || []).some((item: any) => item.StatusCategory === 'WithStock' && item.Status === 'Available'),
         )))
       } catch { resolve(false) }
     })
   })
 }
 
-function devPriceOf(id, unit, period) {
+function devPriceOf(id: string, unit: string, period: number) {
   return new Promise((resolve) => {
     execFile('aliyun', [
       'ecs', 'DescribePrice',
@@ -80,32 +77,32 @@ function devPriceOf(id, unit, period) {
   })
 }
 
-const DEV_TERMS = [
+const DEV_TERMS: Array<[string, string, number]> = [
   ['1m', 'Month', 1], ['1y', 'Year', 1], ['2y', 'Year', 2], ['3y', 'Year', 3], ['5y', 'Year', 5],
 ]
 
-async function devPricesOf(id) {
+async function devPricesOf(id: string) {
   const [termVals, hourly] = await Promise.all([
     Promise.all(DEV_TERMS.map(([, unit, period]) => devPriceOf(id, unit, period))),
     devPriceOf(id, 'Hour', 1),
   ])
-  const terms = {}
-  DEV_TERMS.forEach(([termId], i) => { if (termVals[i] !== null) terms[termId] = termVals[i] })
+  const terms: Record<string, number | null> = {}
+  DEV_TERMS.forEach(([termId], i) => { const price = termVals[i]; if (typeof price === 'number') terms[termId] = price })
   return { terms, hourly }
 }
 
 function devSetupRegionsPlugin() {
   return {
     name: 'dsh-dev-setup-regions',
-    configureServer(server) {
-      server.middlewares.use('/api/relay/agent/setup-regions', async (req, res) => {
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use('/api/relay/agent/setup-regions', async (_req: IncomingMessage, res: ServerResponse) => {
         const [prepaid, postpaid] = await Promise.all([
           Promise.all(DEV_REGIONS.map((r) => devRegionStock(r.id, 'PrePaid'))),
           Promise.all(DEV_REGIONS.map((r) => devRegionStock(r.id, 'PostPaid'))),
         ])
         const withStock = DEV_REGIONS.map((r, i) => ({ ...r, index: i })).filter((r) => prepaid[r.index] || postpaid[r.index])
         const priced = await Promise.all(withStock.map(async (r) => ({ region: { ...r, prices: await devPricesOf(r.id) }, index: r.index })))
-        const group = (scope) => ({
+        const group = (scope: string) => ({
           PrePaid: priced.filter((e) => e.region.scope === scope && prepaid[e.index]).map((e) => e.region),
           PostPaid: priced.filter((e) => e.region.scope === scope && postpaid[e.index]).map((e) => e.region),
         })
@@ -120,8 +117,8 @@ function devSetupRegionsPlugin() {
 function devBalancePlugin() {
   return {
     name: 'dsh-dev-setup-balance',
-    configureServer(server) {
-      server.middlewares.use('/api/relay/agent/setup-balance', async (_req, res) => {
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use('/api/relay/agent/setup-balance', async (_req: IncomingMessage, res: ServerResponse) => {
         const balance = await new Promise((resolve) => {
           execFile('aliyun', ['BssOpenApi', 'QueryAccountBalance', '--profile', 'opc-test'],
             { encoding: 'utf8', timeout: 8000 }, (error, stdout) => {
@@ -142,9 +139,9 @@ function devBalancePlugin() {
 function devDeployPlugin() {
   return {
     name: 'dsh-dev-setup-deploy',
-    configureServer(server) {
-      server.middlewares.use('/api/relay/agent/setup-deploy', async (req, res) => {
-        let body = {}
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use('/api/relay/agent/setup-deploy', async (req: IncomingMessage, res: ServerResponse) => {
+        let body: Record<string, any> = {}
         if (req.method === 'POST') {
           let raw = ''
           for await (const chunk of req) raw += chunk
