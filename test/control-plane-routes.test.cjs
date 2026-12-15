@@ -87,6 +87,7 @@ const BROWSER_MANAGEMENT_ROUTES = [
   '/api/relay/pairing',
   '/api/relay/devices',
   '/api/relay/config',
+  '/api/relay/toggle',
 ];
 
 /** 不随网页管理窗口关闭的控制面通道：必须逐条说明用途。 */
