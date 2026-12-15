@@ -104,8 +104,8 @@ const TERMS = [
 
 const INITIAL: State = {
   step: 0, scope: 'cn', billing: 'five-years', region: 'cn-chengdu', workspace: '', model: '',
-  instanceId: 'i-uf6e2x9k7m3n4p5q6r8s', orderId: '2010052880690997', imageId: 'm-uf6a1b2c3d4e5f6g7h8',
-  serverIp: '47.108.123.45', frpPorts: [51887], bandwidth: 100, term: '5y', sessionId: '', done: false,
+  instanceId: '', orderId: '', imageId: '',
+  serverIp: '', frpPorts: [51887], bandwidth: 100, term: '5y', sessionId: '', done: false,
 }
 const KEY = 'dsh-ai-setup-state'
 const LINK = 'https://www.aliyun.com/?source=5176.29345612&userCode=ze2wkbeo'
@@ -322,7 +322,6 @@ export function AISetupPage() {
       step,
       done: step === STEPS.length - 1,
       region: step === 5 && !state.region ? 'cn-chengdu' : state.region,
-      serverIp: step === 7 && !state.serverIp ? '47.108.123.45' : state.serverIp,
     })
   }
   const next = () => {
@@ -346,6 +345,14 @@ export function AISetupPage() {
     advance()
   }
   const back = () => patch({ step: Math.max(0, state.step - 1), done: false })
+
+  const restart = () => {
+    setShotIndex(0)
+    setDeployStep(0)
+    setIntroExpanded(false)
+    setDeviceConfig('')
+    patch({ step: 0, done: false, instanceId: '', orderId: '', imageId: '', serverIp: '', sessionId: '' })
+  }
 
   const addDevice = () => {
     const port = Math.max(...state.frpPorts, 51887) + 1
@@ -920,22 +927,26 @@ export function AISetupPage() {
 
             {state.step === 8 && (
               <>
-                <div className="space-y-2">
-                  <p className="text-foreground-strong">配置已完成</p>
-                  <p>服务器 IP：{state.serverIp || '<公网 IP>'}</p>
-                  <p>地域：{state.region || '-'}</p>
-                  <p>frp 端口：{state.frpPorts.join(' / ')}</p>
-                  <p className="text-xs text-foreground-muted">私钥只在本机，不显示在这里。</p>
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-2">
+                    <p className="text-foreground-strong">配置已完成</p>
+                    <p>服务器 IP：{state.serverIp || '<公网 IP>'}</p>
+                    <p>地域：{state.region || '-'}</p>
+                    <p>frp 端口：{state.frpPorts.join(' / ')}</p>
+                    <p className="text-xs text-foreground-muted">私钥只在本机，不显示在这里。</p>
+                  </div>
+                  <button type="button" className="shrink-0 rounded-lg border border-border px-4 py-2.5 text-sm" onClick={addDevice}>为另一台设备生成配置</button>
                 </div>
                 <div className="rounded-lg border border-border p-4 text-sm">
                   <p className="font-medium">最后一步：删除临时子账号</p>
                   <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，但服务器和 frp 隧道不受影响。</p>
-                  <button type="button" className="mt-3 block w-full cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
-                    <img className="w-full rounded-lg border border-border object-contain" src={shotDeleteUser} alt="在 RAM 用户列表删除临时子账号" />
+                  <button type="button" className="mt-3 block cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
+                    <img className="max-w-full rounded-lg border border-border" src={shotDeleteUser} alt="在 RAM 用户列表删除临时子账号" />
                   </button>
-                  <a className="mt-3 inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
+                  <div className="mt-3 flex justify-center">
+                    <a className="inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
+                  </div>
                 </div>
-                <button type="button" className="rounded-lg border border-border px-4 py-2.5" onClick={addDevice}>为另一台设备生成配置</button>
                 {deviceConfig ? (
                   <textarea className="h-40 w-full rounded-md border border-border p-2 font-mono text-xs" readOnly value={deviceConfig} onFocus={(e) => e.currentTarget.select()} />
                 ) : null}
@@ -945,7 +956,9 @@ export function AISetupPage() {
 
           <div className="mt-8 flex items-center justify-between border-t border-border pt-6">
             {state.step > 0 && state.step !== 4 && state.step !== 7 ? (
-              <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={back}>上一步</button>
+              <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={state.step === STEPS.length - 1 ? restart : back}>
+                {state.step === STEPS.length - 1 ? '重新走一遍' : '上一步'}
+              </button>
             ) : <span />}
             {state.step < STEPS.length - 1 && !(state.step === 4 && shotIndex < SHOTS.length) && !(state.step === 7 && deployStep < DEPLOY_STEPS.length) ? (
               <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg" onClick={next}>{NEXT_LABELS[state.step]}</button>
