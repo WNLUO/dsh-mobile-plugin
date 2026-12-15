@@ -2135,8 +2135,8 @@ test('桌面壳里页面发 open-browser：交给页面导航开系统浏览器�
   assert.equal(env.openedWindows.length, 0, '壳里不许再走 window.open');
   assert.equal(
     env.sandbox.window.location.href,
-    readyStatus().panelUrl,
-    '把宿主报的绝对地址交给页面导航，由壳转给系统浏览器',
+    `${readyStatus().panelUrl}/console`,
+    '把宿主报的控制台绝对地址交给页面导航，由壳转给系统浏览器',
   );
   assert.equal(consoleFrame(env), undefined, '开出去就把这一窗收掉');
 });

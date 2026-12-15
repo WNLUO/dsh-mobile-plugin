@@ -233,9 +233,10 @@ test('会话清单变化经变更信号总线送到手机那条设备级 SSE 连
     const after = payloadsOf(res).filter((payload) => payload.type === 'device/list-changed').length;
     assert.equal(after, before, '清单内容没变却又广播了一次');
 
-    // 会话跑完（running → completed 的方向）：宿主会发一帧会话事件，指纹必须变、广播必须再来一次。
+    // 会话跑完（running → completed 的方向）：turn/end 只送完成通知，清单行变化由
+    // session/projection 这一帧标记；指纹必须变、广播必须再来一次。
     state.items = [mkItem({ sessionId: 'session-1', title: '跑完的会话', running: false, updatedAt: Date.now() + 1000 })];
-    ctl.emit('session/event', { sessionId: 'session-1', event: { type: 'turn/end' } });
+    ctl.emit('session/projection', { sessionId: 'session-1' });
     await flush();
     h.tick(500);
     await flush();
