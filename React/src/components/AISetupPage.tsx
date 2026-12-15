@@ -62,7 +62,7 @@ const NEXT_LABELS = [
   '下一步',
   '凭证已写入，下一步',
   '下一步',
-  '我已付款或充值',
+  '下一步',
   '配置已完成',
   '',
 ]
@@ -109,6 +109,8 @@ const INITIAL: State = {
 const KEY = 'dsh-ai-setup-state'
 const LINK = 'https://www.aliyun.com/?source=5176.29345612&userCode=ze2wkbeo'
 const LOGIN_LINK = 'https://account.aliyun.com/login/login.htm'
+const BILL_LINK = 'https://billing-cost.console.aliyun.com/order/list'
+const RECHARGE_LINK = 'https://billing-cost.console.aliyun.com/recharge'
 
 const LAUNCH_PROMPT = [
   '用户已打开一键搭建网络页面。按 config/agent-presets/standard/skills/dsh-mobile-kb/references/aliyun-cn-1g-frp-guide.md 这份教程执行，全程盯着流程。',
@@ -145,6 +147,9 @@ export function AISetupPage() {
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [regionsLoading, setRegionsLoading] = useState(false)
   const [planDialog, setPlanDialog] = useState(false)
+  const [balance, setBalance] = useState<number | null>(null)
+  const [balanceChecked, setBalanceChecked] = useState(false)
+  const [flowStep, setFlowStep] = useState(0)
   const restored = useRef(false)
   const devSkipWrite = useRef(false)
 
@@ -228,6 +233,28 @@ export function AISetupPage() {
       .catch(() => { if (alive) setCatalog({ cn: { PrePaid: [], PostPaid: [] }, oversea: { PrePaid: [], PostPaid: [] } }) })
       .finally(() => { if (alive) setRegionsLoading(false) })
     return () => { alive = false }
+  }, [state.step])
+
+  const runBillingFlow = () => {
+    setFlowStep(1)
+    setBalanceChecked(false)
+    if (state.billing === 'payg') {
+      void apiGet<{ ok: boolean; balance?: number }>('/api/relay/agent/setup-balance')
+        .then((reply) => {
+          if (reply.ok && typeof reply.balance === 'number') setBalance(reply.balance)
+          else setBalance(null)
+        })
+        .catch(() => setBalance(null))
+        .finally(() => { setBalanceChecked(true); setFlowStep(2) })
+    } else {
+      setFlowStep(2)
+    }
+  }
+
+  useEffect(() => {
+    if (state.step === 6) runBillingFlow()
+  // 只在进入第 7 步时跑一次，模式变化由用户点「重新检查」触发。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.step])
 
   const notifyFailure = (message: string) => {
@@ -785,13 +812,56 @@ export function AISetupPage() {
 
             {state.step === 6 && (
               <>
-                <p>{state.billing === 'five-years' ? 'AI 已生成未支付订单，请到阿里云控制台「我的订单」按订单号付款。' : '按量付费需要先保证账户余额足够，付款或充值由你完成。'}</p>
-                {state.billing === 'five-years' && state.orderId ? (
+                <p className="text-foreground-muted">{state.billing === 'five-years' ? '包年包月会先生成一笔未支付订单，你付完款 AI 才会开始开机器。' : '按量付费先从账户余额扣钱，先确认余额够不够。'}</p>
+                <div className="space-y-3">
+                  {(state.billing === 'five-years'
+                    ? ['确认地域与套餐', '生成未支付订单', '去账单页付款', 'AI 开始配置']
+                    : ['确认地域与套餐', '检查账户余额', 'AI 开始配置']
+                  ).map((label, index) => (
+                    <div key={label} className="flex items-center gap-3 text-sm">
+                      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs ${flowStep > index ? 'bg-primary text-primary-foreground' : 'bg-border text-foreground-muted'}`}>
+                        {flowStep > index ? '✓' : index + 1}
+                      </span>
+                      <span className={flowStep > index ? 'text-foreground-strong' : 'text-foreground-muted'}>{label}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {state.billing === 'five-years' ? (
                   <div className="rounded-lg border border-border p-4 text-sm">
-                    <p>订单号：{state.orderId}</p>
-                    <p className="mt-1 text-foreground-muted">应付 168 元</p>
+                    <p className="font-medium text-foreground-strong">去付款</p>
+                    <p className="mt-1 text-foreground-muted">订单生成后到阿里云账单页找到这笔未支付订单，付款后回来。买什么配置、开哪台机器，前面已经选好了。</p>
+                    {state.orderId ? <p className="mt-2 text-foreground-strong">订单号：{state.orderId}</p> : null}
+                    <div className="mt-3 flex flex-wrap gap-3">
+                      <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={BILL_LINK} target="_blank" rel="noreferrer">去账单页付款</a>
+                      <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={runBillingFlow}>我已付款，重新检查</button>
+                    </div>
                   </div>
-                ) : null}
+                ) : (
+                  <div className="rounded-lg border border-border p-4 text-sm">
+                    {!balanceChecked ? (
+                      <p className="text-foreground-muted">正在检查账户余额…</p>
+                    ) : balance === null ? (
+                      <>
+                        <p className="font-semibold text-error">余额查询失败，请稍后重试或到阿里云确认账户状态。</p>
+                        <button type="button" className="mt-3 rounded-lg border border-border px-5 py-2.5" onClick={runBillingFlow}>重新检查</button>
+                      </>
+                    ) : balance < 100 ? (
+                      <>
+                        <p className="font-semibold text-error">当前余额 {balance} 元，不够开按量付费的机器。请先去阿里云充值，充完回来重新检查，再从这一步继续。</p>
+                        <div className="mt-3 flex flex-wrap gap-3">
+                          <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={RECHARGE_LINK} target="_blank" rel="noreferrer">去阿里云充值</a>
+                          <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={runBillingFlow}>充好了，重新检查</button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <p className="font-medium text-foreground-strong">余额充足（{balance} 元），可以继续了。</p>
+                        <p className="mt-1 text-foreground-muted">按量付费不用先付款，接下来 AI 会直接开机器，按实际用量扣费。</p>
+                      </>
+                    )}
+                  </div>
+                )}
               </>
             )}
 

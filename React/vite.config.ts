@@ -116,10 +116,32 @@ function devSetupRegionsPlugin() {
   }
 }
 
+function devBalancePlugin() {
+  return {
+    name: 'dsh-dev-setup-balance',
+    configureServer(server) {
+      server.middlewares.use('/api/relay/agent/setup-balance', async (_req, res) => {
+        const balance = await new Promise((resolve) => {
+          execFile('aliyun', ['BssOpenApi', 'QueryAccountBalance', '--profile', 'opc-test'],
+            { encoding: 'utf8', timeout: 8000 }, (error, stdout) => {
+              if (error) return resolve(null)
+              try { resolve(Number(JSON.parse(stdout)?.Data?.AvailableAmount)) } catch { resolve(null) }
+            })
+        })
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify(balance !== null && Number.isFinite(balance)
+          ? { ok: true, balance, currency: 'CNY' }
+          : { ok: false, error: { message: '余额查询失败' } }))
+      })
+    },
+  }
+}
+
 export async function createConfig() {
   const target = await findHostUrl()
   return {
-    plugins: [react(), tailwindcss(), devSetupRegionsPlugin()],
+    plugins: [react(), tailwindcss(), devSetupRegionsPlugin(), devBalancePlugin()],
     css: { postcss: { plugins: [cascadeLayers()] } },
     build: {
       target: ['ios15.1', 'chrome99'],
