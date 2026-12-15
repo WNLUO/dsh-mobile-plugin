@@ -45,7 +45,7 @@
 3. 点「创建用户」。登录名称填 `dsh-<随机后缀>`，显示名称填 `DSH自动化`。截图：`aliyun-setup-assets/06-创建用户空表.jpg`。
 4. 页面下方的访问配置里，**不要勾「使用控制台访问」**，勾上「使用永久 AccessKey 访问」，再勾「我确认必须创建 AccessKey」。截图：`aliyun-setup-assets/07-创建用户已填.jpg`、`aliyun-setup-assets/08-安全验证.jpg`。
 5. 验证身份后，立刻点「保存结果」，把凭证文件存到本地；AccessKey Secret 只显示一次。截图：`aliyun-setup-assets/09-创建成功-AccessKey.jpg`。
-6. 回到用户列表，点刚才的用户 →「权限管理」→「新增授权」，勾选六个策略：`AliyunECSFullAccess`、`AliyunOSSFullAccess`、`AliyunVPCFullAccess`、`AliyunBSSReadOnlyAccess`、`AliyunEIPFullAccess`、`AliyunRAMFullAccess`。截图：`aliyun-setup-assets/12-用户详情-权限管理.jpg` 到 `aliyun-setup-assets/15-授权完成.jpg`（截图里是五个，需要按这里补上第六个 RAM 权限）。漏掉 EIP 策略会导致申请公网 IP 报 `Forbidden.RAM`；漏掉 RAMFullAccess 则脚本建不了镜像导入服务角色，只能由主账号去控制台做。RAMFullAccess 权限较大，靠流程结束删除这个临时子账号收口。
+6. 回到用户列表，点刚才的用户 →「权限管理」→「新增授权」，勾选六个策略：`AliyunECSFullAccess`、`AliyunOSSFullAccess`、`AliyunVPCFullAccess`、`AliyunBSSReadOnlyAccess`、`AliyunEIPFullAccess`、`AliyunRAMFullAccess`。截图：`aliyun-setup-assets/12-用户详情-权限管理.jpg` 到 `aliyun-setup-assets/15-授权完成.jpg`，第六个 RAM 权限见 `aliyun-setup-assets/29-勾选六个策略.jpg`。漏掉 EIP 策略会导致申请公网 IP 报 `Forbidden.RAM`；漏掉 RAMFullAccess 则脚本建不了镜像导入服务角色，只能由主账号去控制台做。RAMFullAccess 权限较大，靠流程结束删除这个临时子账号收口。
 
 ### 4. 在网页里填写命令行凭证
 

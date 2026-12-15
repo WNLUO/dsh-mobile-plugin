@@ -13,7 +13,7 @@ import shotSaved from '../../../../docs/aliyun-setup-assets/25-保存结果.jpg'
 import shotReturn from '../../../../docs/aliyun-setup-assets/26-点返回.jpg'
 import shotPickUser from '../../../../docs/aliyun-setup-assets/27-点创建的用户.jpg'
 import shotAddPolicy from '../../../../docs/aliyun-setup-assets/28-权限管理新增授权.jpg'
-import shotFivePolicies from '../../../../docs/aliyun-setup-assets/29-勾选五个策略.jpg'
+import shotSixPolicies from '../../../../docs/aliyun-setup-assets/29-勾选六个策略.jpg'
 import shotRealName from '../../../../docs/aliyun-setup-assets/18-实名认证概览.jpg'
 import shotDeleteUser from '../../../../docs/aliyun-setup-assets/30-删除RAM用户.jpg'
 
@@ -79,7 +79,7 @@ const SHOTS = [
   ['点返回', shotReturn, '下载完之后点「返回」。'],
   ['点创建的用户', shotPickUser, '点击你刚刚创建的用户。'],
   ['新增授权', shotAddPolicy, '点「权限管理」，再点「新增授权」。'],
-  ['勾选五个策略', shotFivePolicies, ''],
+  ['勾选六个策略', shotSixPolicies, ''],
 ] as const
 
 const POLICIES = [
