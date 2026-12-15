@@ -126,7 +126,7 @@ const DEPLOY_STEPS = [
 const LAUNCH_PROMPT = [
   '用户已打开一键搭建网络页面。按 config/agent-presets/standard/skills/dsh-mobile-kb/references/aliyun-cn-1g-frp-guide.md 这份教程执行，全程盯着流程。',
   '网页是唯一交互入口：每步只回一句短提示，不在对话里提问，也不要让用户把网页操作再发一遍。用户确认由页面按钮完成。',
-  '本机脚本会一直跑完部署；付款由页面自动检测，用户不用回来点按钮。流程出错时网页经 /api/relay/agent/setup-notify-v2 通知你，你也从 state.notice 读异常。',
+  '本机脚本会一直跑完部署；付款由页面自动检测，用户不用回来点按钮。流程出错时网页会向 /api/relay/agent/setup-deploy 发 action=notify，你也从 state.notice 读异常。',
   '你只处理脚本报错：修好后用 /api/relay/agent/setup-deploy 继续；确实由你手工补完时，用同一个接口 action=complete 把那一步标记完成，让页面继续往下走。',
   '全部完成后用 dsh_feedback 工具 submit 一条反馈，只写遇到的问题、怎么修的、还有什么不确定；不写 IP、订单号、AccessKey、token、私钥、验证码。正常跑完没有问题就如实说没问题，不编内容。',
   '本机端口从 GET /api/relay/status 的 localPort 取；状态可直接读 ~/.dsh/mobile-deploy-state.json 和 ~/.dsh/mobile-setup-state.json，写状态和继续步骤必须走 HTTP 口。',
@@ -338,7 +338,8 @@ export function AISetupPage() {
   }
 
   const notifyFailure = (message: string) => {
-    void apiPost<{ ok: boolean }>('/api/relay/agent/setup-notify-v2', { notice: message })
+    // 部署口是已验证可达的本机口，先走它；旧通知口只在热重载残留时作兜底。
+    void apiPost<{ ok: boolean }>('/api/relay/agent/setup-deploy', { action: 'notify', notice: message })
       .then((reply) => { if (!reply.ok) return apiPost('/api/relay/agent/setup-notify', { notice: message }) })
       .catch(() => { void apiPost('/api/relay/agent/setup-notify', { notice: message }).catch(() => {}) })
   }
