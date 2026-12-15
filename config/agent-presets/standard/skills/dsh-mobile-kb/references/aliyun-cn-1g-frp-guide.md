@@ -17,7 +17,7 @@
 - `GET /api/relay/agent/setup-deploy`：六步进度；这一步在包年包月等待付款时会自己查实例状态，付款完成就继续跑。
 - `POST /api/relay/agent/setup-deploy`（空 body）：执行下一步，失败后重试也是这个口。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"complete","step":"frps","note":"..."}`：你手工补完某一步后，把它标记完成，让页面继续。只接固定步骤 id，不接命令和路径。
-- `POST /api/relay/agent/setup-notify` body `{"notice":"..."}`：网页失败时会调用；你也用它把异常留在状态里。有会话 ID 时会补一条消息给你。
+- `POST /api/relay/agent/setup-notify-v2` body `{"notice":"..."}`：网页失败时会调用；你也用它把异常留在状态里。有会话 ID 时会补一条消息给你；旧口 `/api/relay/agent/setup-notify` 只作兼容。
 - `dsh_feedback` 工具：流程结束后用它向反馈系统提交问题，见最后一节。
 
 本机端口从 `GET /api/relay/status` 的 `localPort` 取；本机基址就是 `http://127.0.0.1:<localPort>`。例如 `curl -s http://127.0.0.1:<localPort>/api/relay/agent/setup-deploy`。只读状态也可以直接读文件，写状态、继续步骤必须走上面的 HTTP 口。`action:complete` 的 step 只能是 `precheck`、`image`、`instance`、`network`、`frps`、`writeback`，按状态里的步骤 id 填。
