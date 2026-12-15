@@ -16,7 +16,7 @@
 必须问一次 npm：
 
 ```sh
-npm run release:check   # 第 9 步：宿主兼容范围
+npm run release:check   # 第 10 步：宿主兼容范围
 ```
 
 它取每个 peer 的 `next` 与 `alpha` 两个渠道标签，让 npm 用我们声明的范围解析一遍，看渠道指的

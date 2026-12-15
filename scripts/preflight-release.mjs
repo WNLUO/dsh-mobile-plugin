@@ -29,6 +29,8 @@
  *  11. 公开仓库的 issue：列出来给人看（只提醒，连不上就跳过，不挡发版）
  *
  * 跑完打印接下来那三步。README 的发版流程第一步就是它。
+ *
+ * 哪一步红了，修完用 `--from <步骤号>` 只重跑那一步起；全套步骤顺序不变。
  */
 
 import { spawnSync } from 'node:child_process';
@@ -81,6 +83,7 @@ const PUBLIC_REPO = 'WNLUO/dsh-mobile-plugin';
 const TOTAL = 11;
 /** 桌面契约改版抬号时这里必须同步抬；两边对不上就停，不靠"应该差不多"糊过去。 */
 const EXPECTED_CONTRACT_VERSION = 1;
+let CURRENT_STEP = 0;
 
 class Stop extends Error {
   constructor(reason, hint) {
@@ -96,6 +99,8 @@ function sh(command, args, options = {}) {
 }
 
 function step(label) {
+  const match = /^(\d+)\//.exec(label);
+  if (match) CURRENT_STEP = Number(match[1]);
   process.stdout.write(`\n[${label}]\n`);
 }
 
@@ -328,7 +333,9 @@ function runTests() {
   if (result.status !== 0) {
     throw new Stop(
       '测试没过，发版停在这里',
-      '先修红。跨仓对账那几条红，通常意味着手机端路径常量和插件路由表已经对不上了。',
+      '先修红；只重跑失败文件用 npm test -- --failed，过了再从第 9 步继续：'
+      + 'npm run release:check -- --from 9。跨仓对账那几条红，通常意味着手机端路径常量和'
+      + '插件路由表已经对不上了。',
     );
   }
   ok('测试全绿');
@@ -471,21 +478,43 @@ function checkPublicIssues() {
   return waiting;
 }
 
+function readFromStep() {
+  const index = process.argv.indexOf('--from');
+  if (index === -1) return 1;
+  const raw = process.argv[index + 1];
+  const value = Number(raw);
+  if (!/^\d+$/.test(String(raw ?? '')) || value < 1 || value > TOTAL) {
+    throw new Stop(
+      `--from 要跟 1 到 ${TOTAL} 之间的步骤号`,
+      '例：npm run release:check -- --from 9',
+    );
+  }
+  return value;
+}
+
 function main() {
-  process.stdout.write('插件发版预检\n');
-  checkCheckout();
-  const version = checkVersionAndTag();
-  checkClean();
-  checkReleaseNotes(version);
-  checkAuthorDocs();
-  checkDesktopContract();
-  checkPanelArtifact();
-  runTests();
-  checkPackage(version);
-  checkHostRange();
-  const waiting = checkPublicIssues();
+  const from = readFromStep();
+  process.stdout.write(from === 1 ? '插件发版预检\n' : `插件发版预检（从第 ${from} 步继续）\n`);
+  if (from <= 1) checkCheckout();
+  let version;
+  if (from <= 2) {
+    version = checkVersionAndTag();
+  } else {
+    const pkg = JSON.parse(fs.readFileSync(path.join(PLUGIN, 'package.json'), 'utf8'));
+    version = String(pkg.version ?? '');
+    parseVersion(version, 'package.json 的');
+  }
+  if (from <= 3) checkClean();
+  if (from <= 4) checkReleaseNotes(version);
+  if (from <= 5) checkAuthorDocs();
+  if (from <= 6) checkDesktopContract();
+  if (from <= 7) checkPanelArtifact();
+  if (from <= 8) runTests();
+  if (from <= 9) checkPackage(version);
+  if (from <= 10) checkHostRange();
+  const waiting = from <= 11 ? checkPublicIssues() : [];
   process.stdout.write(
-    `\n全绿：${version} 可以发。接下来三步：\n`
+    `\n${from === 1 ? '全绿' : `第 ${from}–${TOTAL} 步全绿`}：${version} 可以发。接下来三步：\n`
     + '  1. 把这次发版的提交同步到公开仓库（只带该带的文件）\n'
     + `  2. 推 tag v${version}，流水线会自动校验并发布\n`
     + '  3. 流水线末尾会核注册表版本，你也可以手动 npm view dsh-mobile-plugin version\n\n'
@@ -507,5 +536,10 @@ try {
   if (!(error instanceof Stop)) throw error;
   process.stderr.write(`\n✘ 停在这一步：${error.message}\n`);
   if (error.hint) process.stderr.write(`  ${error.hint}\n`);
+  if (CURRENT_STEP > 0) {
+    process.stderr.write(
+      `  修完只重跑这一步起：npm run release:check -- --from ${CURRENT_STEP}\n`,
+    );
+  }
   process.exitCode = 1;
 }
