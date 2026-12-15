@@ -15,6 +15,7 @@ import shotPickUser from '../../../../docs/aliyun-setup-assets/27-点创建的�
 import shotAddPolicy from '../../../../docs/aliyun-setup-assets/28-权限管理新增授权.jpg'
 import shotFivePolicies from '../../../../docs/aliyun-setup-assets/29-勾选五个策略.jpg'
 import shotRealName from '../../../../docs/aliyun-setup-assets/18-实名认证概览.jpg'
+import shotDeleteUser from '../../../../docs/aliyun-setup-assets/30-删除RAM用户.jpg'
 
 type State = {
   step: number
@@ -929,7 +930,10 @@ export function AISetupPage() {
                 <div className="rounded-lg border border-border p-4 text-sm">
                   <p className="font-medium">最后一步：删除临时子账号</p>
                   <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，但服务器和 frp 隧道不受影响。</p>
-                  <a className="mt-2 inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
+                  <button type="button" className="mt-3 block w-full cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
+                    <img className="w-full rounded-lg border border-border object-contain" src={shotDeleteUser} alt="在 RAM 用户列表删除临时子账号" />
+                  </button>
+                  <a className="mt-3 inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
                 </div>
                 <button type="button" className="rounded-lg border border-border px-4 py-2.5" onClick={addDevice}>为另一台设备生成配置</button>
                 {deviceConfig ? (
