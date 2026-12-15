@@ -6,6 +6,7 @@ import cascadeLayers from '@csstools/postcss-cascade-layers'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+import { state as deployState, runNext as runDeployStep } from '../lib/agent/setup-deploy.js'
 
 const PLUGIN_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 
@@ -138,10 +139,30 @@ function devBalancePlugin() {
   }
 }
 
+function devDeployPlugin() {
+  return {
+    name: 'dsh-dev-setup-deploy',
+    configureServer(server) {
+      server.middlewares.use('/api/relay/agent/setup-deploy', async (req, res) => {
+        let body = {}
+        if (req.method === 'POST') {
+          let raw = ''
+          for await (const chunk of req) raw += chunk
+          try { body = JSON.parse(raw || '{}') } catch { body = {} }
+        }
+        const next = req.method === 'POST' && body.action !== 'reset' ? await runDeployStep() : null
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify({ ok: true, state: next || deployState() }))
+      })
+    },
+  }
+}
+
 export async function createConfig() {
   const target = await findHostUrl()
   return {
-    plugins: [react(), tailwindcss(), devSetupRegionsPlugin(), devBalancePlugin()],
+    plugins: [react(), tailwindcss(), devSetupRegionsPlugin(), devBalancePlugin(), devDeployPlugin()],
     css: { postcss: { plugins: [cascadeLayers()] } },
     build: {
       target: ['ios15.1', 'chrome99'],
