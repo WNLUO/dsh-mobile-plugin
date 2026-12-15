@@ -98,7 +98,7 @@ AI 对用户只说大白话，不抛 API 名、参数名和报错码。每一步
 - root 可直接用密钥登录，或者镜像文档指定的非 root 用户可用 sudo；
 - BIOS 或 BIOS+UEFI 双模式，避免引导失败。
 
-镜像文件名、摘要和下载地址写成参数，不把某一次测试的地址写死。上传到 OSS 后调用导入镜像接口，参数使用 `DiskDeviceMapping.1.Format`、`OSSBucket`、`OSSObject`、`DiskImageSize=1`。首次导入前需要 ECS 服务角色能读 OSS，按控制台提示授权一次。导入完成后立即按镜像 ID 查状态，并确认 system disk 是 1 GiB、cloud-init 可用。
+默认镜像用 Alpine 官方 cloud qcow2（x86_64、cloudinit、BIOS），走国内清华源下载：`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 取自同目录的 `.sha512` 文件，下载后先校验再上传。ISO 安装盘不能导入 ECS，必须用 qcow2。上传到 OSS 后调用导入镜像接口，参数使用 `DiskDeviceMapping.1.Format`、`OSSBucket`、`OSSObject`、`DiskImageSize=1`。首次导入前需要 ECS 服务角色能读 OSS，按控制台提示授权一次。导入完成后立即按镜像 ID 查状态，并确认 system disk 是 1 GiB、cloud-init 可用。账号里若已有可用的 1G 自定义镜像则直接复用，不重复下载。
 
 ## 开机器
 
