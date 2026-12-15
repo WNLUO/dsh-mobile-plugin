@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.191",
+  "version": "0.5.192",
   "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x / 0.3.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
@@ -120,23 +120,23 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.191",
+    "version": "0.5.192",
     "kinds": [
       "fix",
       "other"
     ],
     "notes": {
-      "zh-Hans": "- 富文本流式长高不再每帧触发原生重算，修复卡死与闪退\n- 一键搭建地域价格查询失败给可读提示与重试，订单生成前不再显示付款入口\n- OSS 未开通给明确引导，写回不再依赖发布包外脚本",
-      "zh-Hant": "- 富文字串流長高不再每幀觸發原生重算，修復卡死與閃退\n- 一鍵搭建地域價格查詢失敗給可讀提示與重試，訂單生成前不再顯示付款入口\n- OSS 未開通給明確引導，寫回不再依賴發布包外腳本",
-      "en": "- Rich-text streaming height no longer triggers native recomputation every frame, fixing freezes and crashes\n- One-click setup now shows a readable error and retry when region pricing fails; payment entry appears only after an order exists\n- An unopened OSS account gets an explicit guide; writeback no longer depends on a script outside the package",
-      "ja": "- リッチテキストのストリーミング高さを毎フレーム再計算せず、フリーズとクラッシュを修正\n- ワンクリック構築の地域価格取得失敗時に readable なエラーと再試行を表示、注文生成前は支払い入口を出さない\n- OSS 未開通には明確な案内、書き戻はパッケージ外スクリプトに依存しない",
-      "ko": "- 리치 텍스트 스트리밍 높이를 매 프레임 재계산하지 않아 멈춤과 충돌 수정\n- 원클릭 구축 지역 가격 조회 실패 시 읽을 수 있는 오류와 재시도 표시, 주문 생성 전에는 결제入口 표시 안 함\n- OSS 미개통은 명확한 안내, 되쓰기는 패키지 외 스크립트에 의존하지 않음",
-      "de": "- Die Streaming-Höhe von Rich Text löst nicht mehr jeden Frame eine native Neuberechnung aus, was Einfrieren und Abstürze behebt\n- Bei fehlgeschlagener Regionspreisabfrage der Ein-Klick-Einrichtung erscheint jetzt ein lesbarer Fehler mit Wiederholen; die Zahlungsseite erscheint erst nach Erstellung der Bestellung\n- Ein nicht aktiviertes OSS-Konto erhält eine klare Anleitung; die Rückschreibung benötigt kein Skript außerhalb des Pakets",
-      "es": "- La altura de transmisión de texto enriquecido ya no recalcula nativamente en cada fotograma, corrigiendo bloqueos y cierres\n- La configuración con un clic muestra un error legible y reintento cuando falla la consulta de precios por región; el enlace de pago no aparece hasta crear el pedido\n- Una cuenta OSS no activada recibe una guía clara; la escritura ya no depende de un script fuera del paquete",
-      "fr": "- La hauteur de diffusion du texte enrichi ne déclenche plus un recalcul natif à chaque image, corrigeant les blocages et plantages\n- La configuration en un clic affiche une erreur lisible et un nouvel essai quand la consultation des prix par région échoue ; le paiement n'apparaît qu'après la création de la commande\n- Un compte OSS non activé reçoit un guide explicite ; la réécriture ne dépend plus d'un script hors du paquet",
-      "pt": "- A altura de streaming de texto rico não aciona mais recálculo nativo a cada quadro, corrigindo travamentos e falhas\n- A configuração em um clique mostra erro legível e nova tentativa quando a consulta de preços por região falha; o pagamento só aparece depois da ordem criada\n- Uma conta OSS não ativada recebe orientação clara; a gravação não depende mais de um script fora do pacote",
-      "ru": "- Высота потока форматированного текста больше не пересчитывается нативно каждый кадр, исправляя зависания и сбои\n- Настройка в один клик показывает понятную ошибку и повтор при сбое запроса цен по регионам; платёжный вход появляется только после создания заказа\n- Неактивированный аккаунт OSS получает явную инструкцию; запись больше не зависит от скрипта вне пакета",
-      "tr": "- Zengin metin akış yüksekliği artık her karede yerel yeniden hesaplama tetiklemiyor; donma ve çökme düzeltildi\n- Tek tıkla kurulum, bölge fiyat sorgusu başarısız olduğunda okunabilir hata ve yeniden deneme gösteriyor; ödeme girişi sipariş oluşmadan görünmüyor\n- Açılmamış OSS hesabı için açık yönlendirme var; yazma artık paket dışı bir betiğe bağlı değil"
+      "zh-Hans": "- 修面板远程控制总开关报 401 打不开\n- Cloudflare 快隧道 429 提示补国内线路兜底\n- Windows 安装阿里云 CLI 的步骤写进技能指南",
+      "zh-Hant": "- 修面板遠端控制總開關報 401 打不開\n- Cloudflare 快隧道 429 提示補國內線路兜底\n- Windows 安裝阿里雲 CLI 的步驟寫進技能指南",
+      "en": "- Fix the 401 error that blocked the remote-control toggle in the panel\n- Cloudflare quick tunnel 429 message now lists domestic fallback routes\n- Add Windows Alibaba Cloud CLI install steps to the skill guide",
+      "ja": "- パネルのリモート制御トグルが401で開けない問題を修正\n- Cloudflare クイックトンネルの429メッセージに国内代替回線を追加\n- Windows の Alibaba Cloud CLI インストール手順をスキルガイドに追加",
+      "ko": "- 패널 원격 제어 토글이 401로 열리지 않던 문제 수정\n- Cloudflare 퀵 터널 429 메시지에 국내 대체 경로 추가\n- Windows용 Alibaba Cloud CLI 설치 단계를 스킬 가이드에 추가",
+      "de": "- Behebt den 401-Fehler, der den Fernsteuerungsschalter im Panel blockierte\n- Die Cloudflare-Quick-Tunnel-429-Meldung nennt jetzt inländische Alternativrouten\n- Windows-Schritte zur Installation der Alibaba-Cloud-CLI in der Anleitung ergänzt",
+      "es": "- Corrige el error 401 que bloqueaba el interruptor de control remoto en el panel\n- El mensaje 429 del túnel rápido de Cloudflare ahora indica rutas alternativas nacionales\n- Se añaden los pasos de instalación de Alibaba Cloud CLI en Windows a la guía",
+      "fr": "- Corrige l'erreur 401 qui bloquait l'interrupteur de contrôle à distance dans le panneau\n- Le message 429 du tunnel rapide Cloudflare indique désormais des routes de secours nationales\n- Ajout des étapes d'installation d'Alibaba Cloud CLI sur Windows au guide",
+      "pt": "- Corrige o erro 401 que bloqueava o botão de controle remoto no painel\n- A mensagem 429 do túnel rápido da Cloudflare agora lista rotas alternativas nacionais\n- Etapas de instalação da Alibaba Cloud CLI no Windows adicionadas ao guia",
+      "ru": "- Исправлена ошибка 401, блокировавшая переключатель удалённого управления на панели\n- В сообщении 429 быстрого туннеля Cloudflare теперь указаны отечественные резервные маршруты\n- В руководство добавлены шаги установки Alibaba Cloud CLI на Windows",
+      "tr": "- Paneldeki uzaktan kontrol anahtarını açamayan 401 hatası düzeltildi\n- Cloudflare hızlı tünel 429 mesajı artık yerel alternatif rotaları listeliyor\n- Windows için Alibaba Cloud CLI kurulum adımları kılavuza eklendi"
     }
   }
 }
