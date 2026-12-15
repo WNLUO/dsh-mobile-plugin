@@ -161,6 +161,7 @@ export function AISetupPage() {
   const [balanceChecked, setBalanceChecked] = useState(false)
   const [flowStep, setFlowStep] = useState(0)
   const [deployState, setDeployState] = useState<{ status: string; steps: { id: string; label: string; status: string }[]; error: string; notice: string } | null>(null)
+  const lastDeployNotice = useRef('')
   const restored = useRef(false)
   const devSkipWrite = useRef(false)
 
@@ -281,12 +282,23 @@ export function AISetupPage() {
     return () => { alive = false; window.clearInterval(timer) }
   }, [state.step])
 
+  useEffect(() => {
+    if (state.step !== 7 || !deployState) return
+    const done = deployState.steps?.filter((s) => s.status === 'done').length || 0
+    const key = `${deployState.status}:${done}:${deployState.error}`
+    if (key === lastDeployNotice.current) return
+    lastDeployNotice.current = key
+    const message = `第八步自动化：已完成 ${done}/${deployState.steps?.length || 6} 步，状态 ${deployState.status}${deployState.error ? `，失败：${deployState.error}` : ''}${deployState.notice ? `，${deployState.notice}` : ''}`
+    notifyFailure(message)
+  // notifyFailure 每次渲染都是新函数，这里只在关键字段变化时通知。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.step, deployState?.status, deployState?.steps?.filter((s) => s.status === 'done').length, deployState?.error])
+
   const deployNext = async () => {
     try {
       const reply = await apiPost<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy', {})
       if (reply.ok && reply.state) {
         setDeployState(reply.state)
-        if (reply.state.notice) notifyFailure(reply.state.notice)
       }
     } catch (error) {
       notifyFailure(`触发自动化部署失败：${errorText(error)}`)
