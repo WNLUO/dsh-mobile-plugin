@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.190",
+  "version": "0.5.191",
   "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x / 0.3.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
@@ -120,23 +120,23 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.190",
+    "version": "0.5.191",
     "kinds": [
       "fix",
       "other"
     ],
     "notes": {
-      "zh-Hans": "- 键盘抬起时正文与指标行跟着上移\n- 一键搭建卡住或等待太久会主动通知 AI，页面也能叫 AI 接手\n- 等付款有 30 分钟上限，超时会通知；页面不再用旧快照盖掉云侧 ID",
-      "zh-Hant": "- 鍵盤抬起時正文與指標行跟著上移\n- 一鍵搭建卡住或等待太久會主動通知 AI，頁面也能叫 AI 接手\n- 等付款有 30 分鐘上限，逾時會通知；頁面不再用舊快照蓋掉雲端 ID",
-      "en": "- Keep the body and metrics row moving up when the keyboard opens\n- One-click setup now proactively notifies the AI when a step stalls or waits too long; the page can also call the AI over\n- Payment waiting is capped at 30 minutes with a notification on timeout; the page no longer overwrites cloud IDs with a stale snapshot",
-      "ja": "- キーボード表示時に本文と指標行も一緒に上移動\n- ワンクリック構築が停止や長時間待機でAIに自動通知、ページからもAIを呼べる\n- 支払い待機は30分上限で超過時に通知、古いスナップショットでクラウドIDを上書きしない",
-      "ko": "- 키보드가 올라올 때 본문과 지표 행도 함께 위로 이동\n- 원클릭 구축이 멈추거나 오래 기다리면 AI에 자동 알림, 페이지에서도 AI 호출 가능\n- 결제 대기는 30분 제한, 시간 초과 시 알림; 오래된 스냅샷으로 클라우드 ID를 덮어쓰지 않음",
-      "de": "- Text und Kennzeilen verschieben sich beim Öffnen der Tastatur nach oben\n- Die Ein-Klick-Einrichtung benachrichtigt die KI jetzt aktiv bei Stillstand oder langem Warten; die Seite kann die KI ebenfalls rufen\n- Die Zahlungswartezeit ist auf 30 Minuten begrenzt und meldet bei Überschreitung; die Seite überschreibt Cloud-IDs nicht mehr mit einem alten Schnappschuss",
-      "es": "- El cuerpo y la fila de métricas se desplazan al abrir el teclado\n- La configuración con un clic avisa ahora a la IA cuando se bloquea o espera demasiado; la página también puede llamar a la IA\n- La espera de pago está limitada a 30 minutos y avisa al vencer; la página ya no sobrescribe los ID de la nube con una instantánea antigua",
-      "fr": "- Le corps et la ligne de métriques remontent quand le clavier s'ouvre\n- La configuration en un clic prévient désormais l'IA en cas de blocage ou d'attente trop longue ; la page peut aussi appeler l'IA\n- L'attente de paiement est limitée à 30 minutes avec notification au dépassement ; la page n'écrase plus les ID cloud avec un ancien instantané",
-      "pt": "- O corpo e a linha de métricas sobem quando o teclado abre\n- A configuração em um clique agora avisa a IA quando trava ou espera muito; a página também pode chamar a IA\n- A espera pelo pagamento tem limite de 30 minutos e avisa ao expirar; a página não sobrescreve mais IDs da nuvem com um snapshot antigo",
-      "ru": "- Текст и строка показателей сдвигаются вверх при открытии клавиатуры\n- Настройка в один клик теперь сама уведомляет ИИ при зависании или долгом ожидании; страница тоже может вызвать ИИ\n- Ожидание оплаты ограничено 30 минутами с уведомлением по истечении; страница больше не перезаписывает облачные ID устаревшим снимком",
-      "tr": "- Klavye açıldığında metin ve metrik satırı da yukarı kayıyor\n- Tek tıkla kurulum takılınca veya uzun süre bekleyince AI'ya otomatik bildiriyor; sayfadan da AI çağrılabiliyor\n- Ödeme beklemesi 30 dakika ile sınırlı ve aşımda bildirim var; sayfa eski anlık görüntüyle bulut ID'lerini artık ezmiyor"
+      "zh-Hans": "- 富文本流式长高不再每帧触发原生重算，修复卡死与闪退\n- 一键搭建地域价格查询失败给可读提示与重试，订单生成前不再显示付款入口\n- OSS 未开通给明确引导，写回不再依赖发布包外脚本",
+      "zh-Hant": "- 富文字串流長高不再每幀觸發原生重算，修復卡死與閃退\n- 一鍵搭建地域價格查詢失敗給可讀提示與重試，訂單生成前不再顯示付款入口\n- OSS 未開通給明確引導，寫回不再依賴發布包外腳本",
+      "en": "- Rich-text streaming height no longer triggers native recomputation every frame, fixing freezes and crashes\n- One-click setup now shows a readable error and retry when region pricing fails; payment entry appears only after an order exists\n- An unopened OSS account gets an explicit guide; writeback no longer depends on a script outside the package",
+      "ja": "- リッチテキストのストリーミング高さを毎フレーム再計算せず、フリーズとクラッシュを修正\n- ワンクリック構築の地域価格取得失敗時に readable なエラーと再試行を表示、注文生成前は支払い入口を出さない\n- OSS 未開通には明確な案内、書き戻はパッケージ外スクリプトに依存しない",
+      "ko": "- 리치 텍스트 스트리밍 높이를 매 프레임 재계산하지 않아 멈춤과 충돌 수정\n- 원클릭 구축 지역 가격 조회 실패 시 읽을 수 있는 오류와 재시도 표시, 주문 생성 전에는 결제入口 표시 안 함\n- OSS 미개통은 명확한 안내, 되쓰기는 패키지 외 스크립트에 의존하지 않음",
+      "de": "- Die Streaming-Höhe von Rich Text löst nicht mehr jeden Frame eine native Neuberechnung aus, was Einfrieren und Abstürze behebt\n- Bei fehlgeschlagener Regionspreisabfrage der Ein-Klick-Einrichtung erscheint jetzt ein lesbarer Fehler mit Wiederholen; die Zahlungsseite erscheint erst nach Erstellung der Bestellung\n- Ein nicht aktiviertes OSS-Konto erhält eine klare Anleitung; die Rückschreibung benötigt kein Skript außerhalb des Pakets",
+      "es": "- La altura de transmisión de texto enriquecido ya no recalcula nativamente en cada fotograma, corrigiendo bloqueos y cierres\n- La configuración con un clic muestra un error legible y reintento cuando falla la consulta de precios por región; el enlace de pago no aparece hasta crear el pedido\n- Una cuenta OSS no activada recibe una guía clara; la escritura ya no depende de un script fuera del paquete",
+      "fr": "- La hauteur de diffusion du texte enrichi ne déclenche plus un recalcul natif à chaque image, corrigeant les blocages et plantages\n- La configuration en un clic affiche une erreur lisible et un nouvel essai quand la consultation des prix par région échoue ; le paiement n'apparaît qu'après la création de la commande\n- Un compte OSS non activé reçoit un guide explicite ; la réécriture ne dépend plus d'un script hors du paquet",
+      "pt": "- A altura de streaming de texto rico não aciona mais recálculo nativo a cada quadro, corrigindo travamentos e falhas\n- A configuração em um clique mostra erro legível e nova tentativa quando a consulta de preços por região falha; o pagamento só aparece depois da ordem criada\n- Uma conta OSS não ativada recebe orientação clara; a gravação não depende mais de um script fora do pacote",
+      "ru": "- Высота потока форматированного текста больше не пересчитывается нативно каждый кадр, исправляя зависания и сбои\n- Настройка в один клик показывает понятную ошибку и повтор при сбое запроса цен по регионам; платёжный вход появляется только после создания заказа\n- Неактивированный аккаунт OSS получает явную инструкцию; запись больше не зависит от скрипта вне пакета",
+      "tr": "- Zengin metin akış yüksekliği artık her karede yerel yeniden hesaplama tetiklemiyor; donma ve çökme düzeltildi\n- Tek tıkla kurulum, bölge fiyat sorgusu başarısız olduğunda okunabilir hata ve yeniden deneme gösteriyor; ödeme girişi sipariş oluşmadan görünmüyor\n- Açılmamış OSS hesabı için açık yönlendirme var; yazma artık paket dışı bir betiğe bağlı değil"
     }
   }
 }
