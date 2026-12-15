@@ -95,7 +95,7 @@ AI 对用户只说大白话，不抛 API 名、参数名和报错码。每一步
 
 - qcow2 虚拟大小正好 1 GiB；
 - cloud-init 可用，首次启动能注入密钥；
-- root 可直接用密钥登录，或者镜像文档指定的非 root 用户可用 sudo；
+- root 可直接用密钥登录，或者镜像文档指定的非 root 用户能提到 root（Alpine cloud 镜像用 alpine 用户登录、`doas -n` 提权，不是 root+sudo）；
 - BIOS 或 BIOS+UEFI 双模式，避免引导失败。
 
 默认镜像用 Alpine 官方 cloud qcow2（x86_64、cloudinit、BIOS），走国内清华源下载：`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 取自同目录的 `.sha512` 文件，下载后先校验再上传。ISO 安装盘不能导入 ECS，必须用 qcow2。上传到 OSS 后调用导入镜像接口，参数使用 `DiskDeviceMapping.1.Format`、`OSSBucket`、`OSSObject`、`DiskImageSize=1`。
@@ -118,19 +118,22 @@ AI 对用户只说大白话，不抛 API 名、参数名和报错码。每一步
 - 安全组：放行 SSH 的 22、frps 控制口 7000、隧道口 51887；
 - 网络：VPC 和交换机用该地域的默认项或用户指定项。
 
-按量测试时，实例创建后申请 EIP 并绑定，然后 SSH 进去验证系统能登录。按量测试会产生少量费用，测试完立即释放。
+按量测试时，实例创建后申请 EIP 并绑定，然后 SSH 进去验证系统能登录（默认 Alpine 镜像用 `alpine` 用户，不是 root）。按量测试会产生少量费用，测试完立即释放。
 
 正式包年包月下单时，用 `InstanceChargeType=PrePaid`、`PeriodUnit=Month`、`Period=60`、`AutoPay=false` 创建未支付订单，把付款入口交给用户。命令行拿不到独立的支付链接，引导用户到控制台「费用与成本 → 我的订单」，按订单号搜索，看到「未支付 ¥168.00」后点支付，截图见 `aliyun-setup-assets/16-我的订单-未支付.jpg` 和 `aliyun-setup-assets/17-订单详情-5年168.jpg`。用户付款后轮询实例状态，从「未支付」变为运行中再继续。查价接口对 1G 系统盘会报参数不支持，实际价格以购买页和订单页为准；不要拿按量小时价或公开刊例价冒充成交价。
 
 ## 服务器侧安装 frps
 
-SSH 登录后执行：
+默认镜像是 Alpine cloud qcow2：SSH 用户是 `alpine`（不是 root），用 `doas -n` 提权到 root，没有 sudo。 Alpine 用 OpenRC 而不是 systemd，没有 `systemctl`；如果用的是自带 systemd 的自定义镜像（例如之前手动配过的 `apline`）才走 systemd。
 
-- 安装 curl、tar、ca-certificates；
-- 下载 frp 0.72.0 的 Linux amd64 发布包，把 `frps` 放到 `/usr/local/bin/`；
+Alpine 上 SSH 登录后执行：
+
+- `doas -n apk add --no-cache curl tar ca-certificates`；
+- 下载 frp 0.72.0 的 Linux amd64 发布包，`doas -n install -m 755` 把 `frps` 放到 `/usr/local/bin/`；
 - 写 `/etc/frp/frps.toml`：`bindPort = 7000`，`auth.method = "token"`，`auth.token` 用本地生成的随机串；
-- 写 systemd 单元，设置 `Restart=always`，开机自启；
-- `systemctl enable --now frps`，确认状态 active 和版本 0.72.0。
+- 写 OpenRC 服务 `/etc/init.d/frps`（`command=/usr/local/bin/frps`、`command_args="-c /etc/frp/frps.toml"`），`doas -n chmod +x` 后 `doas -n rc-update add frps default`、`doas -n rc-service frps start`；确认服务状态与版本 0.72.0。
+
+systemd 镜像则在 root 下写 `/etc/systemd/system/frps.service`（`Restart=always`），`systemctl enable --now frps`。两种镜像二选一，按实际系统选对应写法，不要混用。
 
 令牌只在服务器和本机之间使用，不写进教程、不贴进对话、不提交到仓库。
 
