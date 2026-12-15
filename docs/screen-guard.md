@@ -50,8 +50,8 @@ security add-generic-password -U -a "$USER" -s ai.dsh.screen-guard -w
 | action | 做什么 |
 | --- | --- |
 | `status` | 读 `CGSSessionCopyCurrentDictionary()`，回报 locked / unlocked / unknown，以及钥匙串是否已配置（不读出密码） |
-| `unlock` | 已锁时：`caffeinate -u -t 1` 唤醒显示器 → 从登录钥匙串取密码 → `osascript` 把密码经 **stdin** 交给 System Events `keystroke`，再 `key code 36` 回车 → 重新读状态，只有 `locked === false` 才说成功 |
-| `lock` | 做完后收尾锁定屏幕（Control-Command-Q）。不是自动回锁，模型做完应主动调 |
+| `unlock` | 已锁时：`caffeinate -u -t 1` 唤醒显示器 → 从登录钥匙串取密码 → `osascript` 把密码经 **stdin** 交给 System Events `keystroke`，再 `key code 36` 回车 → 重新读状态，只有 `locked === false` 才说成功。成功后默认挂一笔「任务结束回锁」（见下） |
+| `lock` | 主动立即回锁（Control-Command-Q）。任何时刻都能调；成功会清掉待执行的任务结束回锁 |
 | `privacy_on` | 在每个显示器上盖一层无边框黑色置顶窗（AppKit helper），让旁边的人看不到屏幕；不影响锁屏状态与可访问性树 |
 | `privacy_off` | 杀掉 helper，所有黑色遮罩立即消失 |
 | `privacy_status` | 报隐私屏遮罩当前是 on 还是 off（只记本进程起的 helper） |
@@ -64,6 +64,17 @@ security add-generic-password -U -a "$USER" -s ai.dsh.screen-guard -w
   `kCGSSessionOnConsoleKey && kCGSessionLoginDoneKey` 都真 → 未锁；其余一律 unknown，不猜；
 - 只返回一次成功的读。computer-use 端仍需重新取一份 `getCapabilities()`，不要复用旧状态；
 - 工具说明写明只在 `sessionLocked` / `SESSION_LOCKED` 后、用户已配置时使用，用完调用 `lock`。
+
+### 任务结束回锁（不是计时器）
+
+- `unlock` 成功后默认给**这个 Agent**挂一笔待回锁：`relockPending: true`，按 `exec.agent.id` 记归属。
+  不设倒计时、不设时限——任务做多久都不会提前锁屏。
+- 宿主 `agent/status` 事件把这个 Agent 的一轮变成 `idle`（答完、退出或被中止）时，
+  `installTaskEndRelock` 的 `ctx.on('agent/status', …, { global: true })` 监听会触发：
+  先 `privacy_off` 关掉隐私屏遮罩，再发锁屏快捷键回锁。只看同一个 `agent.id` 的 `idle`，别的 Agent 不会误触发。
+- 不想等任务结束，可以随时调用 `lock` 主动回锁；`unlock` 传 `relock_on_task_end: false` 就不挂这一笔。
+  回锁成功后清 pending；锁屏失败会把 pending 还回去，留给下一次事件重试。
+- `status` 会带 `relockPending` 报告有没有待执行的任务结束回锁。
 
 ### 隐私屏怎么实现（第 2 步）
 
@@ -93,7 +104,9 @@ node --test test/screen-guard.test.cjs
 
 单测用假 runner 覆盖：状态解析（含 JXA 输出走 stderr）、AppleScript 转义、没配置不发送、
 从钥匙串取到的密码不出现在结果里且只进 stdin、osascript 报错脱敏、重读为 unlocked 才算成功；
-另覆盖隐私屏的六个 action 路由、`privacyOn`/`privacyOff`/`privacyStatus` 状态机、READY 标记等待。
+另覆盖隐私屏的六个 action 路由、`privacyOn`/`privacyOff`/`privacyStatus` 状态机、READY 标记等待；
+以及任务结束回锁：unlock 后按 Agent 挂 pending、非同一 Agent / 非 idle 不触发、
+`agent/status`→idle 时先关隐私屏再锁屏、`relockOnTaskEnd:false` 不挂、没有计时字段。
 
 在写这段的这台 macOS 上（无人工点击）做过一次只读/可逆冒烟：`getScreenState()` 返回
 `{"locked":true,"onConsole":true,"loginDone":true}`；`privacyOn()` → `privacy_status` 为

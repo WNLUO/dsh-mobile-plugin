@@ -14,7 +14,9 @@ const {
   SCREEN_GUARD_SERVICE,
   buildUnlockScript,
   getScreenState,
+  installTaskEndRelock,
   lockScreen,
+  onAgentStatusForRelock,
   parseScreenState,
   privacyOff,
   privacyOn,
@@ -24,6 +26,7 @@ const {
   registerScreenGuardTool,
   screenGuardStatus,
   startPrivacyOverlay,
+  taskRelockStatus,
   unlockScreen,
 } = require('../lib/mobile/screen-guard.js');
 
@@ -101,6 +104,7 @@ test('unlockScreen：没配置钥匙串 → not_configured，不往锁屏窗口�
 test('unlockScreen：从钥匙串取密码（不出现在返回值），经 stdin 输入并重新读到 unlocked 才算成功', async () => {
   let stateCalls = 0;
   const calls = [];
+  const relockState = { pending: false, agentId: null, lastResult: null };
   const run = async (file, args, options = {}) => {
     calls.push({ file, args, options });
     if (file.endsWith('/osascript') && args.includes('JavaScript')) {
@@ -112,14 +116,83 @@ test('unlockScreen：从钥匙串取密码（不出现在返回值），经 stdi
     if (file.endsWith('/osascript') && options.input) return { code: 0, stdout: '', stderr: '' };
     throw new Error(`unexpected command ${file}`);
   };
-  const result = await unlockScreen({ platform: 'darwin', run, sleep: async () => {}, pollAttempts: 2 });
+  const result = await unlockScreen({ platform: 'darwin', run, sleep: async () => {}, pollAttempts: 2, agentId: 'agent-a', taskRelockState: relockState });
   assert.equal(result.ok, true);
   assert.equal(result.changed, true);
   assert.equal(result.state, 'unlocked');
+  assert.equal(result.relockPending, true);
+  assert.equal(relockState.pending, true);
+  assert.equal(relockState.agentId, 'agent-a');
   assert.equal(JSON.stringify(result).includes('topsecret'), false);
   const sent = calls.find((call) => call.options.input);
   assert.match(sent.options.input, /keystroke "topsecret"/);
   assert.equal(sent.args.includes('topsecret'), false);
+});
+
+test('unlockScreen：relockOnTaskEnd:false → 不挂任务结束回锁', async () => {
+  let stateCalls = 0;
+  const relockState = { pending: false, agentId: null, lastResult: null };
+  const run = async (file, args, options = {}) => {
+    if (file.endsWith('/osascript') && args.includes('JavaScript')) {
+      stateCalls += 1;
+      return { code: 0, stdout: '', stderr: stateJson(stateCalls === 1) };
+    }
+    if (file.endsWith('/security')) return { code: 0, stdout: 'pw\n', stderr: '' };
+    if (file.endsWith('/caffeinate')) return { code: 0, stdout: '', stderr: '' };
+    if (file.endsWith('/osascript') && options.input) return { code: 0, stdout: '', stderr: '' };
+    throw new Error(`unexpected command ${file}`);
+  };
+  const result = await unlockScreen({ platform: 'darwin', run, sleep: async () => {}, pollAttempts: 2, agentId: 'agent-a', relockOnTaskEnd: false, taskRelockState: relockState });
+  assert.equal(result.ok, true);
+  assert.equal(result.relockPending, false);
+  assert.equal(relockState.pending, false);
+});
+
+test('taskRelockStatus：没有 pending 时不设时限、只有布尔 pending', () => {
+  const state = { pending: false, agentId: null, lastResult: null };
+  assert.deepEqual(taskRelockStatus({ taskRelockState: state }), { pending: false, agentId: null, lastResult: null });
+  state.pending = true;
+  state.agentId = 'agent-a';
+  assert.equal(taskRelockStatus({ taskRelockState: state }).pending, true);
+  assert.equal('relockInMs' in taskRelockStatus({ taskRelockState: state }), false);
+});
+
+test('onAgentStatusForRelock：只认那个 Agent 的 idle，先关隐私屏再锁屏，完成清 pending', async () => {
+  let killed = false;
+  const child = { exitCode: null, signalCode: null, killed: false, kill: () => { killed = true; return true; } };
+  const relockState = { pending: true, agentId: 'agent-a', lastResult: null };
+  const calls = [];
+  const run = async (file, args, options = {}) => {
+    calls.push({ file, args, options });
+    if (file.endsWith('/osascript') && args.includes('JavaScript')) return { code: 0, stdout: '', stderr: stateJson(false) };
+    if (file.endsWith('/osascript') && options.input) return { code: 0, stdout: '', stderr: '' };
+    throw new Error(`unexpected command ${file}`);
+  };
+  const deps = { platform: 'darwin', run, privacyState: { child }, taskRelockState: relockState };
+  assert.equal(onAgentStatusForRelock({ status: 'idle', agent: { id: 'agent-b' } }, deps), null);
+  assert.equal(onAgentStatusForRelock({ status: 'running', agent: { id: 'agent-a' } }, deps), null);
+  assert.equal(relockState.pending, true);
+  const pending = onAgentStatusForRelock({ status: 'idle', agent: { id: 'agent-a' } }, deps);
+  assert.ok(pending && typeof pending.then === 'function');
+  const result = await pending;
+  assert.equal(result.ok, true);
+  assert.equal(result.code, 'lock_sent');
+  assert.equal(killed, true);
+  assert.equal(relockState.pending, false);
+  assert.equal(calls.some((call) => call.options.input && call.options.input.includes('key code 12 using {command down, control down}')), true);
+});
+
+test('installTaskEndRelock：用 global 的 agent/status 监听；没有 ctx.on 时静默跳过', () => {
+  let handler = null;
+  let options = null;
+  const ctx = { on: (event, value, opts) => { if (event === 'agent/status') { handler = value; options = opts; } return () => {}; } };
+  const dispose = installTaskEndRelock(ctx, { taskRelockState: { pending: false, agentId: null, lastResult: null } });
+  assert.equal(typeof handler, 'function');
+  assert.deepEqual(options, { global: true });
+  assert.equal(typeof dispose, 'function');
+  const noop = installTaskEndRelock({}, {});
+  assert.equal(typeof noop, 'function');
+  assert.equal(noop(), undefined);
 });
 
 test('unlockScreen：osascript 报错时做脱敏，不把密码回显进 message', async () => {
@@ -162,10 +235,36 @@ test('registerScreenGuardTool 注册工具名、六动作与渲染；可用注�
   registerScreenGuardTool(ctx, { defineTool, platform: 'linux' });
   assert.equal(registered.name, 'dsh_screen_guard');
   assert.deepEqual(registered.parameters.action.enum, ['status', 'unlock', 'lock', 'privacy_on', 'privacy_off', 'privacy_status']);
+  assert.equal(registered.parameters.relock_on_task_end.type, 'boolean');
+  assert.equal(registered.output.schema.properties.relockPending.type, 'boolean');
   assert.match(registered.description, /never accepts or returns a password/);
   const result = await registered.execute({ action: 'status' });
   assert.equal(result.code, 'unsupported_platform');
   assert.equal(registered.output.render({}, result)[0].type, 'text');
+});
+
+test('registerScreenGuardTool execute：从 exec.agent.id 记任务结束回锁的归属', async () => {
+  let registered = null;
+  let stateCalls = 0;
+  const relockState = { pending: false, agentId: null, lastResult: null };
+  const run = async (file, args, options = {}) => {
+    if (file.endsWith('/osascript') && args.includes('JavaScript')) {
+      stateCalls += 1;
+      return { code: 0, stdout: '', stderr: stateJson(stateCalls === 1) };
+    }
+    if (file.endsWith('/security')) return { code: 0, stdout: 'pw\n', stderr: '' };
+    if (file.endsWith('/caffeinate')) return { code: 0, stdout: '', stderr: '' };
+    if (file.endsWith('/osascript') && options.input) return { code: 0, stdout: '', stderr: '' };
+    throw new Error(`unexpected command ${file}`);
+  };
+  registerScreenGuardTool(
+    { tools: { register: (tool) => { registered = tool; } } },
+    { defineTool: (value) => value, platform: 'darwin', run, sleep: async () => {}, pollAttempts: 2, taskRelockState: relockState },
+  );
+  const result = await registered.execute({ action: 'unlock' }, { agent: { id: 'agent-from-exec' } });
+  assert.equal(result.ok, true);
+  assert.equal(result.relockPending, true);
+  assert.equal(relockState.agentId, 'agent-from-exec');
 });
 
 test('PRIVACY_OVERLAY_JXA：全屏黑色置顶窗、加入所有 Space、不参与共享', () => {
