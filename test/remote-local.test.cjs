@@ -1,6 +1,7 @@
 // 本地远程网页网关的真实 HTTP、流式上传、SSE 与 WebSocket 边界。
 // 壳会话的专属标记只留在本机，页面脚本按会话分发，不进转发请求。
 // 2026-11-24：本机端口跨打开稳定、静态资源按上游缓存头缓存都由这里钉住。
+// 2026-12-15：上游只连不回时转发首字节超时回 502；首字节到了的慢响应不被误杀。
 'use strict';
 
 const test = require('node:test');
@@ -55,6 +56,17 @@ async function fixture(t) {
     if (url.pathname === '/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
       res.flushHeaders(); res.write('data: ready\n\n'); return;
+    }
+    if (url.pathname === '/silent') {
+      // 连上但不给响应头：模拟隧道已 prime 成功、上游卡住不回，用于首字节超时。
+      req.resume(); return;
+    }
+    if (url.pathname === '/slow') {
+      // 首字节早就到了，body 慢慢给：超时只管首字节，不能误杀长响应。
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+      res.flushHeaders();
+      setTimeout(() => res.end('slow body'), 300);
+      return;
     }
     if (url.pathname === '/html') {
       const body = '<!doctype html><html><head><title>remote</title></head><body>remote body</body></html>';
@@ -186,6 +198,24 @@ test('上传保持分块，POST失败只发一次，网页没有本地续期接�
   const before = g.local.expiresAt();
   assert.equal((await request(`${g.origin}/__remote/renew`, { method: 'POST', headers: headers(g) })).status, 404);
   assert.equal(g.local.expiresAt(), before);
+});
+
+test('上游连上却不回响应头时按超时回502，不让桌面壳永久白屏', async (t) => {
+  const f = await fixture(t);
+  const g = await f.gateway({ forwardTimeoutMs: 120 });
+  const started = Date.now();
+  const res = await request(`${g.origin}/silent`, { headers: headers(g) });
+  assert.equal(res.status, 502);
+  assert.match(res.body, /远程连接暂时不可用/);
+  assert.ok(Date.now() - started < 3000, '超时后应立即回包，不能一直挂住');
+});
+
+test('首字节已到的慢响应不被转发超时误杀', async (t) => {
+  const f = await fixture(t);
+  const g = await f.gateway({ forwardTimeoutMs: 120 });
+  const res = await request(`${g.origin}/slow`, { headers: headers(g) });
+  assert.equal(res.status, 200);
+  assert.equal(res.body, 'slow body');
 });
 
 test('WebSocket握手和字节双向透传，关闭立即断开', async (t) => {
