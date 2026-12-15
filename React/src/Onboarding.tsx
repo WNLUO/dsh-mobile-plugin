@@ -1,3 +1,4 @@
+// 2026-12-15：引导页自适应：内容只在有富余空间时垂直居中，二维码与放大图按可用宽度保持方形。
 // 2026-12-15：整页不显示右侧赞助合作入口；第一页标题/提示换成「下载APP」与「你得先下载APP然后才可以绑定设备」，下载区换成官网三端链接。
 // 2026-12-07：回环被宿主 403 拒绝时单独说「电脑端没允许浏览器访问」，不再显示端口被抢占。
 // 2026-11-28：宿主状态里的错误文案不再原样塞进提示，外文界面收成通用失败。
@@ -581,7 +582,10 @@ export function Onboarding({ onDone }: Props) {
   ]
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 pt-6 pb-24">
+    <main className="flex min-h-screen flex-col items-center gap-4 px-6 pt-6 pb-24">
+      {/* 用自动外边距代替 justify-center：内容比视口高时边距收成 0，页顶不会被顶出屏幕；
+          自检结果这类动态内容出现时，也不会把整页从中间重新推一遍。 */}
+      <div className="my-auto flex w-full max-w-4xl flex-col gap-4">
       <div className="flex w-full max-w-4xl flex-wrap items-center justify-end gap-1">
         <LanguageMenu />
         <ConsoleThemeToggle />
@@ -774,10 +778,10 @@ export function Onboarding({ onDone }: Props) {
                   onClick={() => setQrZoomOpen(true)}
                   aria-label={`${t('panel.pairing.qrZoom')}：${t('panel.pairing.qr')}`}
                 >
-                  <div className="size-[320px] max-w-full rounded-lg bg-white p-3 [&_svg]:h-full [&_svg]:w-full" dangerouslySetInnerHTML={{ __html: qrSvg }} />
+                  <div className="aspect-square w-full max-w-[320px] rounded-lg bg-white p-3 [&_svg]:h-full [&_svg]:w-full" dangerouslySetInnerHTML={{ __html: qrSvg }} />
                 </button>
               ) : (
-                <div className="flex size-[320px] max-w-full items-center justify-center rounded-lg border border-border-muted p-4 text-center text-xs leading-5 text-foreground-muted">
+                <div className="flex aspect-square w-full max-w-[320px] items-center justify-center rounded-lg border border-border-muted p-4 text-center text-xs leading-5 text-foreground-muted">
                   {checkRunning ? (
                     <span className="flex flex-col items-center gap-2">
                       <Spinner />
@@ -911,6 +915,7 @@ export function Onboarding({ onDone }: Props) {
           </div>
         </div>
       ) : null}
+      </div>
 
       <FirewallDialog open={firewallOpen} onOpenChange={setFirewallOpen} port={lanPortText} />
       <PortConflictDialog
@@ -926,7 +931,7 @@ export function Onboarding({ onDone }: Props) {
           <DialogBody>
             <div className="flex flex-col items-center gap-3">
               <div className="flex items-center justify-center rounded-md bg-white p-4">
-                {qrReady ? <div className="size-[min(72vh,600px)] [&_svg]:h-full [&_svg]:w-full" dangerouslySetInnerHTML={{ __html: qrSvg }} /> : null}
+                {qrReady ? <div className="aspect-square w-full max-w-[min(72vh,600px)] [&_svg]:h-full [&_svg]:w-full" dangerouslySetInnerHTML={{ __html: qrSvg }} /> : null}
               </div>
             </div>
           </DialogBody>

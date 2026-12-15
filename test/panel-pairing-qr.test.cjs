@@ -1,5 +1,6 @@
 // 2026-11-24 用户要求：自动更新已够用，手动「立即更新 / 强制更新」也撤掉。
 // 2026-11-24 用户要求：更新按钮挪到顶栏后底部空横条已撤，下面两条断言跟着改。
+// 2026-12-15：引导页自适应，窄屏二维码按可用宽度保持方形，尺寸断言跟着改。
 'use strict';
 
 /**
@@ -23,7 +24,8 @@ const read = (name) => fs.readFileSync(path.join(src, name), 'utf8');
 test('引导页二维码放大并保留白色边框', () => {
   const page = read('Onboarding.tsx');
   assert.match(page, /const qrSvg = pairing\?\.svg \?\? ''/);
-  assert.match(page, /size-\[320px\] max-w-full rounded-lg bg-white p-3 \[&_svg\]:h-full \[&_svg\]:w-full/);
+  // 以前是固定尺寸加 max-w-full：窄屏只截宽度、高度还是 320，码被压扁。
+  assert.match(page, /aspect-square w-full max-w-\[320px\] rounded-lg bg-white p-3 \[&_svg\]:h-full \[&_svg\]:w-full/);
   assert.match(page, /dangerouslySetInnerHTML=\{\{ __html: qrSvg \}\}/);
 });
 
