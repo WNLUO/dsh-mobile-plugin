@@ -14,7 +14,7 @@
 ## 本机入口
 
 - `GET /api/relay/agent/setup-state`：当前阶段、地域、计费、镜像 ID、实例 ID、订单号、公网 IP、会话 ID。
-- `GET /api/relay/agent/setup-deploy`：六步进度；这一步在包年包月等待付款时会自己查实例状态，付款完成就继续跑。
+- `GET /api/relay/agent/setup-deploy`：六步进度；包年包月等待付款时只认订单 `PaymentStatus=Paid`，不会拿实例 `Pending` 当付款成功。
 - `POST /api/relay/agent/setup-deploy`（空 body）：执行下一步，失败后重试也是这个口。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"complete","step":"frps","note":"..."}`：你手工补完某一步后，把它标记完成，让页面继续。只接固定步骤 id，不接命令和路径。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"notify","notice":"..."}`：网页失败时会调用；它把 notice 留在状态里，有会话 ID 时补一条消息给你。独立的 `/api/relay/agent/setup-notify-v2` 与旧口只作兼容。
@@ -38,7 +38,7 @@
 ## 脚本报错时怎么办
 
 1. 先看 `GET /api/relay/agent/setup-deploy` 的 `status`：`idle`、`running`、`awaiting-payment`、`done` 都不是错误，不要按故障处理；只有 `error` 才接手。读失败步骤和 error，从 `GET /api/relay/agent/setup-state` 读 notice；不要拿网页截图当证据。
-2. 常见错误：`Forbidden.RAM` + EIP → 漏 `AliyunEIPFullAccess`；`NoSetRoletoECSServiceAccount` → 漏 `AliyunRAMFullAccess` 或服务角色没建；`OperationDenied.NoStock` → 换地域或可用区；`InvalidSystemDiskSize.ValueNotSupported` → 漏 `SystemDisk.PerformanceLevel=PL0`；SSH 登录失败 → 用户不是 `alpine` 或公钥没注入；`rc-service` 不存在 → 镜像是 systemd，不是 OpenRC。
+2. 常见错误：报「本机未安装阿里云 CLI」或 `spawn aliyun ENOENT` → macOS 运行 `brew install aliyun-cli`，或 `/bin/bash -c "$(curl -fsSL https://aliyuncli.alicdn.com/install.sh)"`，装完再调部署口继续；`Forbidden.RAM` + EIP → 漏 `AliyunEIPFullAccess`；`NoSetRoletoECSServiceAccount` → 漏 `AliyunRAMFullAccess` 或服务角色没建；`OperationDenied.NoStock` → 换地域或可用区；`InvalidSystemDiskSize.ValueNotSupported` → 漏 `SystemDisk.PerformanceLevel=PL0`；SSH 登录失败 → 用户不是 `alpine` 或公钥没注入；`rc-service` 不存在 → 镜像是 systemd，不是 OpenRC。CLI 安装命令来自阿里云官方安装文档：https://help.aliyun.com/zh/cli/install-update-alibaba-cloud-cli
 3. 能在本机修的（补权限、重建服务角色、重装 frps、重导配置）照 `lib/agent/setup-deploy.js` 和 `setup-deploy-server.js` 里已有的 aliyun / ssh 命令做，CLI profile 固定 `opc-test`，不要自己发明命令；写回插件用插件包根目录下的 `scripts/agent-network.mjs frp-import`。修完调用空 body 的 `POST /api/relay/agent/setup-deploy` 继续同一脚本。需要用户去控制台处理的，只说要他做什么，不索要密码或验证码。
 4. 只能你手工补完时，先把那一步自己验过（frps 用 `rc-service frps status` 和公网 7000 端口，写回用健康接口），再调用 `action:complete` 标记，然后继续把后面的步骤跑到健康接口通过。不要只说「已经好了」就把页面丢在那儿；也不要拿 `action:complete` 跳过没验证的步骤。
 5. 修的过程中不要把 AccessKey、Secret、token、私钥、服务器公网 IP、订单号写进对话、反馈或状态说明。错误码和现象可以说。

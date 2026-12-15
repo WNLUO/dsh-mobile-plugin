@@ -168,6 +168,7 @@ export function AISetupPage() {
   const [flowStep, setFlowStep] = useState(0)
   const [deployState, setDeployState] = useState<{ status: string; steps: { id: string; label: string; status: string }[]; error: string; notice: string } | null>(null)
   const lastDeployNotice = useRef('')
+  const autoContinue = useRef(false)
   const restored = useRef(false)
   const devSkipWrite = useRef(false)
 
@@ -326,6 +327,19 @@ export function AISetupPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.step, deployState?.status, deployState?.steps?.filter((s) => s.status === 'done').length, deployState?.error])
 
+  // 点过开始后，脚本每一步完成会停在 idle；页面自动接上下一步，不用用户一路点。
+  useEffect(() => {
+    if (state.step !== 7 || !deployState || deployState.status !== 'idle') return
+    if (!deployState.steps?.some((s) => s.status === 'done')) return
+    if (!deployState.steps?.some((s) => s.status === 'pending')) return
+    if (autoContinue.current) return
+    autoContinue.current = true
+    void apiPost<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy', {})
+      .then((reply) => { if (reply.ok && reply.state) setDeployState(reply.state) })
+      .catch(() => {})
+      .finally(() => { autoContinue.current = false })
+  }, [state.step, deployState?.status, deployState?.steps?.map((s) => s.status).join(',')])
+
   const deployNext = async () => {
     try {
       const reply = await apiPost<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy', {})
@@ -417,6 +431,9 @@ export function AISetupPage() {
     setIntroExpanded(false)
     setDeviceConfig('')
     patch({ step: 0, done: false, instanceId: '', orderId: '', imageId: '', serverIp: '', sessionId: '' })
+    void apiPost<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy', { action: 'reset' })
+      .then((reply) => { if (reply.ok && reply.state) setDeployState(reply.state) })
+      .catch(() => {})
   }
 
   const addDevice = () => {
