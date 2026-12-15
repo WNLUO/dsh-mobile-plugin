@@ -1,3 +1,4 @@
+// 2026-12-15：空 text 块不冒出「未支持的内容块」的回归守卫。
 'use strict';
 
 /**
@@ -16,7 +17,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { deriveMessages } = require('../lib/mobile/history-derive.js');
+const { deriveMessages, parseBlocks, blocksToText } = require('../lib/mobile/history-derive.js');
 
 const end = (turn, seq, reason) => ({ type: 'turn/end', seq, time: seq, data: { turn, reason } });
 const structural = (items) => items.filter((item) => item.kind === 'turn-error' || item.kind === 'max-tokens' || item.kind === 'turn-aborted');
@@ -153,4 +154,27 @@ test('早于第一条 turn/start 的旧消息不带轮号（判不出来就不�
   const items = deriveMessages([userSays('u0', '窗口外的老消息', 1), start(3, 2), userSays('u3', '第三句', 3)]);
   assert.equal(items[0].turn, undefined);
   assert.equal(items[1].turn, 3);
+});
+
+test('空 text 块静默跳过，不冒出「未支持的内容块」（正常文本与其它未知块不变）', () => {
+  // 一轮收尾会下发 `{type:'text',text:''}` 空块：没有正文可丢，也不能掉进未知块兜底
+  // 变成可见文本（真机截图里一轮冒三行就是三个空块）。
+  const empties = parseBlocks([
+    { type: 'text', text: '' },
+    { type: 'text', text: '' },
+    { type: 'text', text: '' },
+  ]);
+  assert.deepEqual(empties, [], '三个空块一个都不该派生出来');
+  assert.equal(blocksToText(empties), '', '空块不能拼进消息正文');
+
+  // 同一条消息里混着空块、正常正文和一个真未知块：正常正文照旧、真未知块照旧兜底。
+  const mixed = parseBlocks([
+    { type: 'text', text: '' },
+    { type: 'text', text: '正常正文' },
+    { type: 'mystery', foo: 1 },
+  ]);
+  const text = blocksToText(mixed);
+  assert.match(text, /正常正文/);
+  assert.ok(!text.includes('"text":""'), '空块不能再兜底成可见文本');
+  assert.match(text, /未支持的内容块[\s\S]*"type":"mystery"/, '其它未知块仍按原兜底出可见文本');
 });
