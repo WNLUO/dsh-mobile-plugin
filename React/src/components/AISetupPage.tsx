@@ -939,7 +939,10 @@ export function AISetupPage() {
                   <div className="rounded-lg border border-border p-4 text-sm">
                     <p className="font-medium text-foreground-strong">等待付款</p>
                     <p className="mt-1 text-foreground-muted">未支付订单已创建，去阿里云账单页付款后回来继续。</p>
-                    <a className="mt-3 inline-block rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={BILL_LINK} target="_blank" rel="noreferrer">去账单页付款</a>
+                    <div className="mt-3 flex flex-wrap gap-3">
+                      <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={BILL_LINK} target="_blank" rel="noreferrer">去账单页付款</a>
+                      <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={deployNext}>我已付款，继续</button>
+                    </div>
                   </div>
                 ) : null}
                 {deployState?.status === 'awaiting-ai' ? (
