@@ -6,7 +6,7 @@ import cascadeLayers from '@csstools/postcss-cascade-layers'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
-import { state as deployState, runNext as runDeployStep } from '../lib/agent/setup-deploy.js'
+import { state as deployState, runNext as runDeployStep, resumeAfterPayment as resumeDeployPayment, completeStep as completeDeployStep, resetState as resetDeployState } from '../lib/agent/setup-deploy.js'
 
 const PLUGIN_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 
@@ -150,7 +150,10 @@ function devDeployPlugin() {
           for await (const chunk of req) raw += chunk
           try { body = JSON.parse(raw || '{}') } catch { body = {} }
         }
-        const next = req.method === 'POST' && body.action !== 'reset' ? await runDeployStep() : null
+        const next = req.method !== 'POST' ? await resumeDeployPayment()
+          : body.action === 'reset' ? resetDeployState()
+            : body.action === 'complete' ? completeDeployStep(body.step, String(body.note || '').slice(0, 300))
+              : await runDeployStep()
         res.statusCode = 200
         res.setHeader('Content-Type', 'application/json')
         res.end(JSON.stringify({ ok: true, state: next || deployState() }))

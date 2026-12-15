@@ -126,7 +126,9 @@ const DEPLOY_STEPS = [
 const LAUNCH_PROMPT = [
   '用户已打开一键搭建网络页面。按 config/agent-presets/standard/skills/dsh-mobile-kb/references/aliyun-cn-1g-frp-guide.md 这份教程执行，全程盯着流程。',
   '网页是唯一交互入口：每步只回一句短提示，不在对话里提问，也不要让用户把网页操作再发一遍。用户确认由页面按钮完成。',
-  '每步读写 /api/relay/agent/setup-state 判断阶段；流程出错时网页会经 /api/relay/agent/setup-notify 通知你，你也从 state.notice 读异常并接手处理，处理完清掉 notice。',
+  '本机脚本会一直跑完部署；付款由页面自动检测，用户不用回来点按钮。流程出错时网页经 /api/relay/agent/setup-notify 通知你，你也从 state.notice 读异常。',
+  '你只处理脚本报错：修好后用 /api/relay/agent/setup-deploy 继续；确实由你手工补完时，用同一个接口 action=complete 把那一步标记完成，让页面继续往下走。',
+  '全部完成后用 dsh_feedback 工具 submit 一条反馈，只写遇到的问题、怎么修的、还有什么不确定；不写 IP、订单号、AccessKey、token、私钥、验证码。正常跑完没有问题就如实说没问题，不编内容。',
   '先在本机装好阿里云 CLI、开好终端；凭证由网页写入本机 CLI 配置，不要索要、回显或记录 Secret。',
   '地域与带宽由用户确认；选地域前先做一次 IP 归属预查当提示，最终以页面确认为准。',
 ].join('\n')
@@ -289,6 +291,11 @@ export function AISetupPage() {
     const key = `${deployState.status}:${done}:${deployState.error}`
     if (key === lastDeployNotice.current) return
     lastDeployNotice.current = key
+    if (deployState.status === 'done') {
+      void apiGet<StateReply>('/api/relay/agent/setup-state')
+        .then((reply) => { if (reply.ok && reply.state) patch({ ...reply.state, step: 7, done: false }) })
+        .catch(() => {})
+    }
     const message = `第八步自动化：已完成 ${done}/${deployState.steps?.length || 6} 步，状态 ${deployState.status}${deployState.error ? `，失败：${deployState.error}` : ''}${deployState.notice ? `，${deployState.notice}` : ''}`
     notifyFailure(message)
   // notifyFailure 每次渲染都是新函数，这里只在关键字段变化时通知。
@@ -920,7 +927,7 @@ export function AISetupPage() {
 
             {state.step === 7 && (
               <>
-                <p className="text-foreground-muted">接下来是自动化流程：脚本会把服务器和公网 IP 建好，装 frps 和写回插件由 AI 接手。这一步会真实创建云资源、产生费用。</p>
+                <p className="text-foreground-muted">接下来是自动化流程：脚本会把服务器、公网 IP、frps 和插件配置一次做完；出问题会通知 AI 处理。这一步会真实创建云资源、产生费用。</p>
                 <div className="space-y-3">
                   {(deployState?.steps || DEPLOY_STEPS.map((label) => ({ label, status: 'pending' }))).map((step, index) => (
                     <div key={step.label} className="flex items-center gap-3 text-sm">
@@ -937,19 +944,14 @@ export function AISetupPage() {
                 {deployState?.status === 'awaiting-payment' ? (
                   <div className="rounded-lg border border-border p-4 text-sm">
                     <p className="font-medium text-foreground-strong">等待付款</p>
-                    <p className="mt-1 text-foreground-muted">未支付订单已创建，去阿里云账单页付款后回来继续。</p>
+                    <p className="mt-1 text-foreground-muted">未支付订单已创建，去阿里云账单页付款；页面会自动检测，付完不用回来点按钮。</p>
                     <div className="mt-3 flex flex-wrap gap-3">
                       <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={BILL_LINK} target="_blank" rel="noreferrer">去账单页付款</a>
-                      <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={deployNext}>我已付款，继续</button>
                     </div>
                   </div>
                 ) : null}
-                {deployState?.status === 'awaiting-ai' ? (
-                  <div className="rounded-lg border border-border p-4 text-sm">
-                    <p className="font-medium text-foreground-strong">机器和公网 IP 已就绪</p>
-                    <p className="mt-1 text-foreground-muted">服务器 IP：{state.serverIp || deployState.notice}</p>
-                    <p className="mt-1 text-foreground-muted">装 frps 和写回插件这两步由 AI 接手，完成后继续下一步。</p>
-                  </div>
+                {deployState?.status === 'done' ? (
+                  <p className="rounded-lg border border-border p-4 text-sm text-foreground-strong">全部配置完成，点下面的「下一步」看结果。</p>
                 ) : (
                   <div className="flex justify-end">
                     <button type="button" className="rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground" onClick={deployNext} disabled={deployState?.status === 'running'}>
@@ -995,7 +997,7 @@ export function AISetupPage() {
                 {state.step === STEPS.length - 1 ? '重新走一遍' : '上一步'}
               </button>
             ) : <span />}
-            {state.step < STEPS.length - 1 && !(state.step === 4 && shotIndex < SHOTS.length) && !(state.step === 7 && deployState?.status !== 'awaiting-ai') ? (
+            {state.step < STEPS.length - 1 && !(state.step === 4 && shotIndex < SHOTS.length) && !(state.step === 7 && deployState?.status !== 'done') ? (
               <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg" onClick={next}>{NEXT_LABELS[state.step]}</button>
             ) : (
               state.step === STEPS.length - 1 ? <span className="text-sm text-foreground-muted">全部完成</span> : null
