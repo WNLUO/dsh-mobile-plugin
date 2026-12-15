@@ -717,17 +717,15 @@ export function AISetupPage() {
                 )}
                 {shotIndex === SHOTS.length - 1 && (
                   <div className="rounded-lg border border-border p-4">
-                    <p className="text-sm font-medium text-foreground-strong">把这五个权限依次复制到阿里云搜索框勾选上</p>
-                    <div className="mt-3 space-y-2">
+                    <div className="space-y-2">
                       {POLICIES.map((policy) => (
                         <button
                           key={policy}
                           type="button"
-                          className="flex w-full items-center justify-between rounded border border-border px-3 py-2 text-left text-sm"
+                          className="flex w-full cursor-pointer items-center rounded border border-border px-3 py-2 text-left text-sm hover:border-primary"
                           onClick={() => { void navigator.clipboard?.writeText(policy) }}
                         >
                           <span className="font-mono text-xs">{policy}</span>
-                          <span className="text-xs text-foreground-muted">点击复制</span>
                         </button>
                       ))}
                     </div>
