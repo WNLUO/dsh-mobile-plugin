@@ -88,6 +88,7 @@ const POLICIES = [
   'AliyunVPCFullAccess',
   'AliyunBSSReadOnlyAccess',
   'AliyunEIPFullAccess',
+  'AliyunRAMFullAccess',
 ]
 
 type RegionPrices = { terms: Record<string, number>; hourly: number | null }
