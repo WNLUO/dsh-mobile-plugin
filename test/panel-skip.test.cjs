@@ -56,6 +56,7 @@ test('引导页整页不显示右侧赞助合作入口', () => {
   assert.match(page, /usePartnerRailVisibility\(false\)/, '引导页整页要把合作入口关掉');
   assert.match(shell, /PartnerRailVisibilityContext\.Provider/, '外壳要接页面给的显示开关');
   assert.match(shell, /partnerRailVisible \? <PartnerRail \/> : null/, '外壳要按开关决定挂不挂合作入口');
+  assert.match(shell, /\{partnerRailVisible \? <AISetupLaunch \/> : null\}/, '引导页同时隐藏一键搭建网络按钮，过完引导才出现');
 });
 
 test('第三页「下一步」真进第四页，小白顺着引导走得到扫码页', () => {
