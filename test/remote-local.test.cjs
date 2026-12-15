@@ -2,6 +2,7 @@
 // 壳会话的专属标记只留在本机，页面脚本按会话分发，不进转发请求。
 // 2026-11-24：本机端口跨打开稳定、静态资源按上游缓存头缓存都由这里钉住。
 // 2026-12-15：上游只连不回时转发首字节超时回 502；首字节到了的慢响应不被误杀。
+// 2026-12-15：远端首页探测只认非空 text/html 并带出标题，非网页 / 卡住都不认。
 'use strict';
 
 const test = require('node:test');
@@ -27,7 +28,7 @@ function request(url, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 
-async function fixture(t) {
+async function fixture(t, home) {
   const state = { requests: [], auth: 0, failedPosts: 0, uploadChunks: 0, renewals: [], dials: 0 };
   const token = 'remote-launch-secret';
   const cookie = 'dsh_browser=version1-secret';
@@ -80,8 +81,12 @@ async function fixture(t) {
     if (url.pathname === '/redirect') {
       res.writeHead(303, { location: `http://127.0.0.1:${server.address().port}/?token=${token}` }); res.end(); return;
     }
-    res.writeHead(url.pathname.startsWith('/__remote') ? 404 : 200, { 'set-cookie': `${cookie}; Path=/`, 'x-dsh-device-credential': 'hidden' });
-    res.end(url.pathname === '/' ? 'remote webpage' : 'ok');
+    if (url.pathname === '/' && home && home.silent) { req.resume(); return; }
+    res.writeHead(url.pathname.startsWith('/__remote') ? 404 : 200, {
+      'set-cookie': `${cookie}; Path=/`, 'x-dsh-device-credential': 'hidden',
+      ...(url.pathname === '/' && home ? home.headers || {} : {}),
+    });
+    res.end(url.pathname === '/' ? (home ? home.body : 'remote webpage') : 'ok');
   });
   server.on('connection', (socket) => { sockets.add(socket); socket.on('error', () => {}); socket.once('close', () => sockets.delete(socket)); });
   const wss = new WebSocketServer({ noServer: true });
@@ -216,6 +221,43 @@ test('首字节已到的慢响应不被转发超时误杀', async (t) => {
   const res = await request(`${g.origin}/slow`, { headers: headers(g) });
   assert.equal(res.status, 200);
   assert.equal(res.body, 'slow body');
+});
+
+test('远端首页探测只认非空 HTML，带出页面标题且不消耗一次性入口票', async (t) => {
+  const html = '<!doctype html><html><head><title>远端电脑标题</title></head><body>hello</body></html>';
+  const f = await fixture(t, { body: html, headers: { 'content-type': 'text/html; charset=utf-8' } });
+  const local = createLocalGateway({ connect: f.connect });
+  t.after(() => local.close());
+  const opened = await local.start();
+  const probed = await local.probe();
+  assert.deepEqual(probed, { ok: true, title: '远端电脑标题' });
+  assert.equal(f.state.auth, 1, '探测完成远端认证');
+  const boot = await request(opened.url, { headers: {
+    'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document',
+  } });
+  assert.equal(boot.status, 303, '探测没吃掉一次性入口票，壳仍能用它打开');
+});
+
+test('远端首页没有标题也仍认有页面，空内容与非网页都不认', async (t) => {
+  const noTitle = await fixture(t, { body: '<!doctype html><html><body>body only</body></html>', headers: { 'content-type': 'text/html' } });
+  const a = await noTitle.gateway();
+  assert.deepEqual(await a.local.probe(), { ok: true, title: '' });
+
+  const plain = await fixture(t);
+  const b = await plain.gateway();
+  assert.deepEqual(await b.local.probe(), { ok: false, title: '' }, '没有 text/html 头不算页面');
+
+  const empty = await fixture(t, { body: '   ', headers: { 'content-type': 'text/html' } });
+  const c = await empty.gateway();
+  assert.deepEqual(await c.local.probe(), { ok: false, title: '' }, '空白 HTML 不算页面');
+});
+
+test('远端首页卡住时探测按转发超时回 ok:false，不挂住启动链路', async (t) => {
+  const f = await fixture(t, { silent: true });
+  const g = await f.gateway({ forwardTimeoutMs: 120 });
+  const started = Date.now();
+  assert.deepEqual(await g.local.probe(), { ok: false, title: '' });
+  assert.ok(Date.now() - started < 3000, '超时后应立即回，不能拖住 open-shell');
 });
 
 test('WebSocket握手和字节双向透传，关闭立即断开', async (t) => {

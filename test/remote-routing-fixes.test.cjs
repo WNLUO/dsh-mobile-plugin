@@ -2,6 +2,7 @@
 // 换网后按通道各取一条候选（中转必进）、并发探测先成功者直接用于打开、固定挡位缺路按自动兜底、
 // 多窗口最后一个退出才算关窗、壳进程异步失败按没打开处理、入口票未消费时重复签不换新。
 // 2026-11-25：宽限之后崩的壳留一次性标记给清单轮询，正常关窗不留，前端据此补开浏览器。
+// 2026-12-15：壳路由假控制器补远端首页探测，网关假体补 probe，覆盖启动前校验与启动后取标题。
 'use strict';
 
 const test = require('node:test');
@@ -87,6 +88,7 @@ function injectControllerDeps(t) {
         disconnectCount: 0,
         start: async () => ({ url: 'http://127.0.0.1:1234/__dsh_remote_open?ticket=x', expiresAt: Date.now() + 60000 }),
         openLink: () => ({ url: 'http://127.0.0.1:1234/__dsh_remote_open?ticket=x', expiresAt: Date.now() + 60000 }),
+        probe: async () => ({ ok: true, title: 'remote' }),
         renew: async (value) => ({ expiresAt: value }),
         attached: () => true,
         disconnect() { gateway.disconnectCount += 1; },
@@ -148,6 +150,7 @@ function shellRoutes(launch, watchCalls) {
   const controller = {
     list: async () => [],
     open: async () => ({ url: 'http://127.0.0.1:4321/', expiresAt: 5000 }),
+    probePage: async () => ({ ok: true, title: 'remote' }),
     watchWindow: () => { watchCalls.count += 1; },
   };
   const host = { mintInvite: async () => ({}), revoke() {} };

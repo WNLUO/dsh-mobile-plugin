@@ -410,6 +410,9 @@ const remote = await server.ssrLoadModule('/src/lib/remote-computers.ts')
 const { REMOTE_COMPUTERS: RC } = await server.ssrLoadModule('/src/lib/i18n/messages/remote-computers.ts')
 guard('权限失败归到权限文案键', remote.shellFallbackKey('shell-permission') === 'panel.remote.shellPermission')
 guard('WebView 运行库失败归到 WebView 文案键', remote.shellFallbackKey('shell-webview') === 'panel.remote.shellWebview')
+guard('远端首页无内容 / 超时没标题各自归到对应文案键',
+  remote.shellFallbackKey('shell-no-page') === 'panel.remote.shellNoPage'
+  && remote.shellFallbackKey('shell-no-title') === 'panel.remote.shellNoTitle')
 guard('未知原因与没原因都走通用兜底',
   remote.shellFallbackKey('shell-generic') === 'panel.remote.shellFellBack'
   && remote.shellFallbackKey(undefined) === 'panel.remote.shellFellBack'
@@ -417,8 +420,8 @@ guard('未知原因与没原因都走通用兜底',
 // 卡片确实按原因码挑文案，不是写死通用那句。
 const cardSrc = await readFile(new URL('../src/components/RemoteComputersCard.tsx', import.meta.url), 'utf8')
 guard('卡片按原因码选回退文案', cardSrc.includes('t(shellFallbackKey(result.shellFailReason))'))
-// 11 门语言都要有这两条新文案，且不是空串；简中那两条得真给可执行指引。
-for (const key of ['panel.remote.shellPermission', 'panel.remote.shellWebview']) {
+// 11 门语言都要有这几条回退文案，且不是空串；简中那条权限文案得真给可执行指引。
+for (const key of ['panel.remote.shellPermission', 'panel.remote.shellWebview', 'panel.remote.shellNoPage', 'panel.remote.shellNoTitle']) {
   const missing = Object.entries(RC).filter(([, table]) => !table[key]).map(([language]) => language)
   guard(`${key} 多语言键齐（缺：${missing.join(',') || '无'}）`, missing.length === 0 && Object.keys(RC).length === 11)
 }

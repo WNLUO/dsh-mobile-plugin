@@ -4,6 +4,7 @@
 // 2026-11-27：面板补回临期手动续期与停止访问，契约补 renew / stop 两条 POST（路由已在宿主侧）。
 // 2026-12-01：新增 REMOTE_NO_ROUTE 到 errorNoRoute 的文案映射。
 // 2026-12-11：桌面壳没起来时透传后端的原因码，按权限 / 运行库选可执行提示，其余沿用通用兜底。
+// 2026-12-15：远端首页没内容 / 超时没标题也带原因码回退，提示按这两种新原因分叉。
 import { ApiError, apiGet, apiPost } from './api.ts'
 import { t } from './i18n/index.ts'
 
@@ -56,11 +57,13 @@ export type RemoteComputerInvite = { ok: boolean; invite: string; expiresAt: num
 type RemoteComputerOpen = { ok: boolean; url: string; expiresAt: number; shellOpened?: boolean; shellMissing?: boolean; shellFailReason?: string }
 
 /**
- * 桌面端没起来时浏览器回退的提示按原因分叉：权限 / 运行库两类给可执行指引，其余沿用通用那句。
+ * 桌面端没起来时浏览器回退的提示按原因分叉：权限 / 运行库给可执行指引，页面没内容 / 没标题单独提示，其余通用。
  */
 export function shellFallbackKey(reason?: string): string {
   if (reason === 'shell-permission') return 'panel.remote.shellPermission'
   if (reason === 'shell-webview') return 'panel.remote.shellWebview'
+  if (reason === 'shell-no-page') return 'panel.remote.shellNoPage'
+  if (reason === 'shell-no-title') return 'panel.remote.shellNoTitle'
   return 'panel.remote.shellFellBack'
 }
 

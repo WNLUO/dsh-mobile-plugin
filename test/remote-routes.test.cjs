@@ -1,6 +1,7 @@
 'use strict';
 // 管理动作不按来源拦截，只拒绝经中转 / 局域网代理转发来的请求；来访电脑清单与撤销响应不得包含密钥。
 // 桌面壳入口带专属标记，普通浏览器入口保持原样；壳没起来时按原因码提示，原始 stderr 不外发。
+// 2026-12-15：起壳前探测远端首页，起来后等标题；两处失败各带原因码回退浏览器。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
@@ -30,6 +31,7 @@ function setup() {
   // 这样 `/mode` 的用例钉的是那条存在性校验，而不是假体缺方法抛错兜成 400。
   const selectable = ['auto', 'lan', 'ipv6', 'relay', 'tunnel', 'p2p'];
   const controller = { list: async () => [], open: async id => { calls.push(id); return { url: 'http://127.0.0.1:4321/', expiresAt: 5000 }; },
+    probePage: async () => ({ ok: true, title: 'remote' }),
     diagnose: async id => { calls.push('diagnose:' + id); return [{ channel: 'lan', url: 'http://192.168.1.2:18787', ok: true, latencyMs: 5, errorCode: null }]; },
     setMode: async (id, mode) => { calls.push('mode:' + id + ':' + mode); if (!selectable.includes(mode)) throw Object.assign(new Error('这条线路当前不可用'), { code: 'bad-mode' }); },
     watchWindow: () => {} };
@@ -43,7 +45,7 @@ function crashedRoutes(stderrTail) {
   child.exitCode = null;
   if (stderrTail !== undefined) child.shellStderrTail = stderrTail;
   setTimeout(() => { child.exitCode = 1; child.emit('exit', 1); }, 5);
-  const controller = { list: async () => [], open: async () => ({ url: 'http://127.0.0.1:4321/', expiresAt: 5000 }), diagnose: async () => [], watchWindow: () => { throw new Error('不该记窗口'); } };
+  const controller = { list: async () => [], open: async () => ({ url: 'http://127.0.0.1:4321/', expiresAt: 5000 }), probePage: async () => ({ ok: true, title: 'remote' }), diagnose: async () => [], watchWindow: () => { throw new Error('不该记窗口'); } };
   const host = { mintInvite: async () => ({}), revoke: () => {} };
   const credentials = { listRemoteComputers: () => [], revokeDevice: () => 1 };
   return createRemoteRoutes({ controller, host, credentials, instanceId: 'A', now: () => 100, launch: () => child });
@@ -94,7 +96,7 @@ test('桌面壳进程起手就退出时回 shellOpened:false，让前端退回�
   const child = new EventEmitter();
   child.exitCode = null;
   setTimeout(() => { child.exitCode = 1; child.emit('exit', 1); }, 5);
-  const controller = { list: async () => [], open: async () => ({ url: 'http://127.0.0.1:4321/', expiresAt: 5000 }), diagnose: async () => [], watchWindow: () => { throw new Error('不该记窗口'); } };
+  const controller = { list: async () => [], open: async () => ({ url: 'http://127.0.0.1:4321/', expiresAt: 5000 }), probePage: async () => ({ ok: true, title: 'remote' }), diagnose: async () => [], watchWindow: () => { throw new Error('不该记窗口'); } };
   const host = { mintInvite: async () => ({}), revoke: () => {} };
   const credentials = { listRemoteComputers: () => [], revokeDevice: () => 1 };
   const routes = createRemoteRoutes({ controller, host, credentials, instanceId: 'A', now: () => 100, launch: () => child });
@@ -126,6 +128,55 @@ test('没有 stderr 的闪退子进程给通用原因码，既有占位 child �
   const ok = await invoke(routes, '/open-shell', { body: { id: 'A' } });
   assert.equal(ok.body.shellOpened, true);
   assert.equal(launches.length, 1);
+});
+
+test('远端首页探测不过就不起壳，回 shell-no-page 让前端退回浏览器', async () => {
+  const launches = [];
+  const controller = { list: async () => [], open: async () => ({ url: 'http://127.0.0.1:4321/', expiresAt: 5000 }),
+    probePage: async () => ({ ok: false, title: '' }), diagnose: async () => [],
+    watchWindow: () => { throw new Error('不该记窗口'); } };
+  const routes = createRemoteRoutes({ controller, host: { mintInvite: async () => ({}), revoke() {} },
+    credentials: { listRemoteComputers: () => [], revokeDevice: () => 1 }, instanceId: 'A', now: () => 100,
+    launch: (args) => launches.push(args) });
+  const response = await invoke(routes, '/open-shell', { body: { id: 'A' } });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.shellOpened, false);
+  assert.equal(response.body.shellFailReason, 'shell-no-page');
+  assert.equal(launches.length, 0, '探测不过不该拉起壳');
+});
+
+test('壳起来了但限时内拿不到标题就关掉它，回 shell-no-title', async () => {
+  const killed = [];
+  const child = { kill: () => killed.push(true) }; // 没有 once：存活判定按起来处理
+  let probes = 0;
+  const controller = { list: async () => [], open: async () => ({ url: 'http://127.0.0.1:4321/', expiresAt: 5000 }),
+    probePage: async () => { probes += 1; return { ok: true, title: '' }; }, diagnose: async () => [],
+    watchWindow: () => { throw new Error('不该记窗口'); } };
+  const routes = createRemoteRoutes({ controller, host: { mintInvite: async () => ({}), revoke() {} },
+    credentials: { listRemoteComputers: () => [], revokeDevice: () => 1 }, instanceId: 'A', now: () => 100,
+    launch: () => child, titleWaitMs: 40, titlePollMs: 10 });
+  const response = await invoke(routes, '/open-shell', { body: { id: 'A' } });
+  assert.equal(response.body.shellOpened, false);
+  assert.equal(response.body.shellFailReason, 'shell-no-title');
+  assert.equal(killed.length, 1, '拿不到标题要把刚拉起的壳关掉');
+  assert.ok(probes >= 2, '限时内要反复探测，不是只探一次就判死');
+});
+
+test('启动前没标题、限时内后来探测到标题，仍算壳打开成功', async () => {
+  let probes = 0;
+  let watched = 0;
+  const child = { kill: () => { throw new Error('拿到标题不该关壳'); } };
+  const controller = { list: async () => [], open: async () => ({ url: 'http://127.0.0.1:4321/', expiresAt: 5000 }),
+    probePage: async () => { probes += 1; return { ok: true, title: probes >= 2 ? 'remote' : '' }; }, diagnose: async () => [],
+    watchWindow: () => { watched += 1; } };
+  const routes = createRemoteRoutes({ controller, host: { mintInvite: async () => ({}), revoke() {} },
+    credentials: { listRemoteComputers: () => [], revokeDevice: () => 1 }, instanceId: 'A', now: () => 100,
+    launch: () => child, titleWaitMs: 1000, titlePollMs: 5 });
+  const response = await invoke(routes, '/open-shell', { body: { id: 'A' } });
+  assert.equal(response.body.shellOpened, true);
+  assert.equal(response.body.shellFailReason, undefined);
+  assert.equal(probes, 2, '拿到标题就停止探测');
+  assert.equal(watched, 1, '成功的壳照旧记为窗口');
 });
 
 test('GET不能触发续期，表单不能触发打开，错误不反射凭据', async () => {
