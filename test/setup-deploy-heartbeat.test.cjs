@@ -1,4 +1,5 @@
 // 2026-12-15：一键搭建第八步换代存活心跳：旧代还在跑时新代不误判卡死重跑，真中断仍按 15 分钟恢复。
+// 2026-12-15：重置把订单/实例等云侧状态一并清掉；镜像 sha512 校验不再依赖 Windows 没有的 shasum。
 'use strict';
 
 const test = require('node:test');
@@ -44,4 +45,32 @@ test('心跳过期（真中断）时，仍按原规则退回当前步骤重跑',
   assert.equal(state.status, 'idle');
   assert.equal(state.steps[1].status, 'pending');
   assert.match(state.notice, /自动恢复/);
+});
+
+test('重置清掉订单与实例状态，保留用户选的区域与计费档', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  const setup = {
+    region: 'cn-chengdu', billing: 'subscription', done: true,
+    orderId: 'order-1', instanceId: 'i-1', imageId: 'm-1',
+    securityGroupId: 'sg-1', vSwitchId: 'vsw-1', serverIp: '1.2.3.4',
+    notice: '上次失败', noticeAt: 1,
+  };
+  fs.writeFileSync(path.join(HOME, 'mobile-setup-state.json'), JSON.stringify(setup));
+  const after = mod.resetState();
+  const saved = JSON.parse(fs.readFileSync(path.join(HOME, 'mobile-setup-state.json'), 'utf8'));
+  assert.equal(after.status, 'idle');
+  assert.equal(saved.region, 'cn-chengdu');
+  assert.equal(saved.billing, 'subscription');
+  for (const key of ['done', 'orderId', 'instanceId', 'imageId', 'securityGroupId', 'vSwitchId', 'serverIp', 'notice', 'noticeAt']) {
+    assert.ok(!(key in saved), `${key} 应随重置清掉`);
+  }
+});
+
+test('镜像 sha512 用 node crypto，与平台命令无关', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  const file = path.join(HOME, 'sha512-input.bin');
+  fs.writeFileSync(file, 'abc');
+  assert.equal(await mod.sha512File(file),
+    'ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a' +
+    '2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f');
 });

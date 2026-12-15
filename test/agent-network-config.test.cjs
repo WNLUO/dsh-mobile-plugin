@@ -1,5 +1,6 @@
 // 2026-12-15：钉住 agent 与面板在同一发里改中转地址时，手填直连栏不能跟着填成同一个地址。
 // 2026-12-15：同机 agent 的本机网络配置口：宿主层匿名 + 本机守卫 localOnly、FRP 导入与地址白名单的契约。
+// 2026-12-15：端口探测在 lsof 缺席时改走 Windows netstat，不再只能显式 --port。
 'use strict';
 
 /**
@@ -57,7 +58,9 @@ function agentRouteContract(source) {
     assert.match(slice, /auth:\s*'anonymous'/, `${route} 必须对宿主层声明匿名，否则 agent 的裸请求被登录网关拦成 401`);
     assert.match(slice, /localOnly\(/, `${route} 必须保留 localOnly 本机守卫`);
   }
-  for (const route of ['/api/relay/frp/import', '/api/relay/frp/config', '/api/relay/config']) {
+  // 2026-12-15 用户点名修复后，/api/relay/config 与配对/设备/P2P/故障/ZeroNews 管理口
+  // 已按同一族补 auth:'anonymous'（本机守卫仍是 localOnly），不再属于「面板原有不放宽」清单。
+  for (const route of ['/api/relay/frp/import', '/api/relay/frp/config']) {
     assert.doesNotMatch(byPath.get(route), /auth:\s*'anonymous'/, `面板原有的 ${route} 鉴权档位不许跟着放宽`);
   }
   for (const route of AGENT_PATHS) assert.ok(WEB_ACCESS_ROUTES.has(route), `${route} 要进路由盘点清单`);
@@ -74,6 +77,30 @@ test('变异：agent 入口退回 required 会被契约拒绝', () => {
     return text.slice(0, at) + text.slice(at).replace("auth: 'anonymous',", '');
   }, source);
   assert.throws(() => agentRouteContract(mutated), assert.AssertionError);
+});
+
+test('端口探测：lsof 缺席时从 Windows netstat 的 LISTENING 行取端口', async () => {
+  const { listenPorts } = await import('../scripts/agent-network.mjs');
+  const netstat = [
+    '  TCP    0.0.0.0:58782           0.0.0.0:0              LISTENING       4',
+    '  TCP    [::]:31280              [::]:0                 LISTENING       4',
+    '  TCP    0.0.0.0:80              0.0.0.0:0              LISTENING       4',
+    '  TCP    127.0.0.1:5555         0.0.0.0:0              ESTABLISHED     4',
+  ].join('\n');
+  const ports = listenPorts((cmd) => {
+    if (cmd === 'lsof') throw new Error('ENOENT');
+    return netstat;
+  });
+  assert.ok(ports.has(58782));
+  assert.ok(ports.has(31280));
+  assert.ok(!ports.has(80), '特权端口不进候选');
+  assert.ok(!ports.has(5555), '只取 LISTENING');
+});
+
+test('端口探测脚本保留 netstat 分支', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'agent-network.mjs'), 'utf8');
+  assert.match(source, /netstat/, '缺少 Windows 端口发现分支');
+  assert.match(source, /export async function findPort/, 'findPort 要可单独测');
 });
 
 test('agent FRP 导入：落盘并拉起 frpc，回包带 running 与 remoteAddress', async () => {

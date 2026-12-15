@@ -1,4 +1,5 @@
 // 2026-12-15：同机 agent 用的本机网络配置助手：只打本机控制面的匿名+localOnly 新入口，不读登录 Cookie、不执行任意命令。
+// 2026-12-15：端口探测补 Windows netstat 分支，不依赖 Unix 的 lsof。
 'use strict';
 
 /**
@@ -15,6 +16,9 @@
 
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+
+const EXEC_OPTIONS = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
 
 function parseArgs(argv) {
   const flags = {};
@@ -29,16 +33,30 @@ function parseArgs(argv) {
   return { flags, positional };
 }
 
-async function findPort(explicit) {
-  if (explicit && /^\d+$/.test(String(explicit))) return Number(explicit);
-  const candidates = new Set([58782, 3080, 52772]);
+export function listenPorts(run = execFileSync) {
+  const ports = new Set();
   try {
-    const raw = execFileSync('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    for (const line of raw.split('\n')) {
+    const raw = run('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN'], EXEC_OPTIONS);
+    for (const line of String(raw || '').split('\n')) {
       const match = /:(\d+) \(LISTEN\)$/.exec(line.trim());
-      if (match && Number(match[1]) > 1024) candidates.add(Number(match[1]));
+      if (match && Number(match[1]) > 1024) ports.add(Number(match[1]));
     }
-  } catch { /* 没有 lsof 就只试默认那几个 */ }
+  } catch { /* 没有 lsof 就换 netstat */ }
+  if (!ports.size) {
+    try {
+      const raw = run('netstat', ['-ano', '-p', 'TCP'], EXEC_OPTIONS);
+      for (const line of String(raw || '').split('\n')) {
+        const match = /^TCP\S*\s+\S+:(\d+)\s+\S+\s+LISTENING\b/i.exec(line.trim());
+        if (match && Number(match[1]) > 1024) ports.add(Number(match[1]));
+      }
+    } catch { /* 两种都没有就只试默认那几个 */ }
+  }
+  return ports;
+}
+
+export async function findPort(explicit, run = execFileSync) {
+  if (explicit && /^\d+$/.test(String(explicit))) return Number(explicit);
+  const candidates = new Set([58782, 3080, 52772, ...listenPorts(run)]);
   for (const port of candidates) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/api/relay/status`, { signal: AbortSignal.timeout(1200) });
@@ -113,7 +131,9 @@ async function main() {
   throw new Error(`未知命令：${command}`);
 }
 
-main().catch((error) => {
-  process.stderr.write(`✖ ${error && error.message ? error.message : String(error)}\n`);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    process.stderr.write(`✖ ${error && error.message ? error.message : String(error)}\n`);
+    process.exitCode = 1;
+  });
+}
