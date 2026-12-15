@@ -108,3 +108,18 @@ test('卡住/等待有主动通知与有界等待，不再只写状态', () => {
   assert.match(page, /超过 5 分钟/, '页面要说清等待时长');
   assert.doesNotMatch(page, /patch\(\{ \.\.\.reply\.state/, '不能把旧快照整份回写盖掉云侧 ID');
 });
+
+test('地域查询缺 CLI 与 OSS 未开通都给可读提示，付款入口等订单生成', () => {
+  const regions = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-regions.js'), 'utf8');
+  const deploy = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js'), 'utf8');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'React', 'src', 'components', 'AISetupPage.tsx'), 'utf8');
+  const guide = fs.readFileSync(path.join(__dirname, '..', 'config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md'), 'utf8');
+  assert.match(regions, /execFileSync\('aliyun'/, '地域查询要预检本机 CLI');
+  assert.match(regions, /ok: false/, '缺 CLI 要回可区分错误');
+  assert.match(deploy, /UserDisable/, 'OSS 未开通要映射成可读引导');
+  assert.match(guide, /UserDisable/, '技能指南要写清开通 OSS');
+  assert.doesNotMatch(guide, /scripts\/agent-network\.mjs frp-import/, '指南不能再叫 AI 用发布包外脚本');
+  assert.match(page, /catalogError/, '地域价格失败要有错误态');
+  assert.match(page, /重试查询/, '地域价格失败要能步内重试');
+  assert.match(page, /label !== '生成未支付订单' \|\| state\.orderId/, '没订单不能先打勾');
+});

@@ -162,6 +162,7 @@ export function AISetupPage() {
   const [selectedModel, setSelectedModel] = useState('')
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [regionsLoading, setRegionsLoading] = useState(false)
+  const [catalogError, setCatalogError] = useState('')
   const [planDialog, setPlanDialog] = useState(false)
   const [balance, setBalance] = useState<number | null>(null)
   const [balanceChecked, setBalanceChecked] = useState(false)
@@ -259,19 +260,39 @@ export function AISetupPage() {
     if (state.step !== 5) return
     let alive = true
     setRegionsLoading(true)
-    void apiGet<{ ok: boolean; cn?: Catalog['cn']; oversea?: Catalog['oversea'] }>('/api/relay/agent/setup-regions')
+    setCatalogError('')
+    void apiGet<{ ok: boolean; error?: string; cn?: Catalog['cn']; oversea?: Catalog['oversea'] }>('/api/relay/agent/setup-regions')
       .then((reply) => {
         if (!alive) return
         if (reply.ok && reply.cn && reply.oversea) {
           setCatalog({ cn: reply.cn, oversea: reply.oversea })
           return
         }
+        setCatalogError(reply.error || '地域和价格没取到，请重试')
         setCatalog({ cn: { PrePaid: [], PostPaid: [] }, oversea: { PrePaid: [], PostPaid: [] } })
       })
-      .catch(() => { if (alive) setCatalog({ cn: { PrePaid: [], PostPaid: [] }, oversea: { PrePaid: [], PostPaid: [] } }) })
+      .catch(() => { if (alive) { setCatalogError('读不到本机地域查询口，请确认 DSH 开着后重试'); setCatalog({ cn: { PrePaid: [], PostPaid: [] }, oversea: { PrePaid: [], PostPaid: [] } }) } })
       .finally(() => { if (alive) setRegionsLoading(false) })
     return () => { alive = false }
   }, [state.step])
+
+  const loadRegions = async () => {
+    setRegionsLoading(true)
+    setCatalogError('')
+    try {
+      const reply = await apiGet<{ ok: boolean; error?: string; cn?: Catalog['cn']; oversea?: Catalog['oversea'] }>('/api/relay/agent/setup-regions')
+      if (reply.ok && reply.cn && reply.oversea) setCatalog({ cn: reply.cn, oversea: reply.oversea })
+      else {
+        setCatalogError(reply.error || '地域和价格没取到，请重试')
+        setCatalog({ cn: { PrePaid: [], PostPaid: [] }, oversea: { PrePaid: [], PostPaid: [] } })
+      }
+    } catch {
+      setCatalogError('读不到本机地域查询口，请确认 DSH 开着后重试')
+      setCatalog({ cn: { PrePaid: [], PostPaid: [] }, oversea: { PrePaid: [], PostPaid: [] } })
+    } finally {
+      setRegionsLoading(false)
+    }
+  }
 
   const runBillingFlow = () => {
     setFlowStep(1)
@@ -870,6 +891,12 @@ export function AISetupPage() {
 
                     <div className="bg-background p-4">
                       <p className="mb-3 text-sm font-medium text-foreground-strong">选择地区</p>
+                      {catalogError ? (
+                        <div className="mb-3 rounded-lg border border-border p-3 text-sm">
+                          <p className="text-error">{catalogError}</p>
+                          <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2" onClick={() => void loadRegions()}>重试查询</button>
+                        </div>
+                      ) : null}
                       {regionsLoading ? (
                         <div className="space-y-2">
                           <div className="h-12 animate-pulse rounded-lg bg-background-muted" />
@@ -952,10 +979,10 @@ export function AISetupPage() {
                     : ['确认地域与套餐', '检查账户余额', 'AI 开始配置']
                   ).map((label, index) => (
                     <div key={label} className="flex items-center gap-3 text-sm">
-                      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs ${flowStep > index ? 'bg-primary text-primary-foreground' : 'bg-border text-foreground-muted'}`}>
-                        {flowStep > index ? '✓' : index + 1}
+                      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs ${flowStep > index && (label !== '生成未支付订单' || state.orderId) ? 'bg-primary text-primary-foreground' : 'bg-border text-foreground-muted'}`}>
+                        {flowStep > index && (label !== '生成未支付订单' || state.orderId) ? '✓' : index + 1}
                       </span>
-                      <span className={flowStep > index ? 'text-foreground-strong' : 'text-foreground-muted'}>{label}</span>
+                      <span className={flowStep > index && (label !== '生成未支付订单' || state.orderId) ? 'text-foreground-strong' : 'text-foreground-muted'}>{label}</span>
                     </div>
                   ))}
                 </div>
@@ -963,12 +990,17 @@ export function AISetupPage() {
                 {state.billing === 'five-years' ? (
                   <div className="rounded-lg border border-border p-4 text-sm">
                     <p className="font-medium text-foreground-strong">去付款</p>
-                    <p className="mt-1 text-foreground-muted">订单生成后到阿里云账单页找到这笔未支付订单，付款后回来。买什么配置、开哪台机器，前面已经选好了。</p>
-                    {state.orderId ? <p className="mt-2 text-foreground-strong">订单号：{state.orderId}</p> : null}
-                    <div className="mt-3 flex flex-wrap gap-3">
-                      <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={BILL_LINK} target="_blank" rel="noreferrer">去账单页付款</a>
-                      <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={runBillingFlow}>我已付款，重新检查</button>
-                    </div>
+                    {state.orderId ? (
+                      <>
+                        <p className="mt-1 text-foreground-muted">订单已生成，到阿里云账单页付款后回来，下一步会自动检测。</p>
+                        <p className="mt-2 text-foreground-strong">订单号：{state.orderId}</p>
+                        <div className="mt-3 flex flex-wrap gap-3">
+                          <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={BILL_LINK} target="_blank" rel="noreferrer">去账单页付款</a>
+                        </div>
+                      </>
+                    ) : (
+                      <p className="mt-1 text-foreground-muted">订单还没生成。先点下面的「执行下一步」开始部署，脚本创建未支付订单后才需要付款。</p>
+                    )}
                   </div>
                 ) : (
                   <div className="rounded-lg border border-border p-4 text-sm">
