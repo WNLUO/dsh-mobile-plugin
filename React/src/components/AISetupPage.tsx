@@ -178,7 +178,7 @@ export function AISetupPage() {
       const step = Number(raw.step)
       return { ...INITIAL, ...raw, step: Number.isInteger(step) && step >= 0 && step < STEPS.length ? step : 0 }
     }
-    void apiGet<Options>('/api/relay/ai-diagnosis/options')
+    void apiGet<Options>('/api/relay/agent/ai-options')
       .then((reply) => {
         if (!alive || !reply.ok) return
         setOptions(reply)
@@ -323,7 +323,7 @@ export function AISetupPage() {
       // 读到真实工作区/模型时才真正开对话，并把 sessionId 存下来给异常通知用。
       try {
         const [provider, ...rest] = selectedModel.split('/')
-        const reply = await apiPost<{ ok: boolean; sessionId?: string; error?: { message?: string } }>('/api/relay/ai-diagnosis/launch', {
+        const reply = await apiPost<{ ok: boolean; sessionId?: string; error?: { message?: string } }>('/api/relay/agent/ai-launch', {
           workspaceId: selectedWorkspace,
           provider,
           model: rest.join('/'),
