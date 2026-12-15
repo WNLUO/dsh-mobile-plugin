@@ -1,0 +1,186 @@
+// 2026-12-15：反馈 3930 —— 按端口放行的入站规则也要算自检放行，补回归与变异验证。
+'use strict';
+
+/**
+ * Windows 防火墙自检的端口规则回归。
+ *
+ * 引导页给的是 `New-NetFirewallRule -LocalPort {port}`（不带 -Program，没有应用过滤器），
+ * 自检原来只按程序路径反查规则，用户照做之后仍报 firewall-blocked，首次配对卡在这。
+ *
+ * 这里钉住边界：端口规则要算放行，必须 Action=Allow、Profile 覆盖当前接入类别、
+ * LocalPort 覆盖当前监听端口、规则启用；显式 Block 优先；端口读不到时不拿端口规则冒充放行。
+ * 程序规则那套（路径匹配 / 端口收窄）是 dc95c5987 定的旧口径，不许被这次改动带走。
+ */
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+
+const {
+  WINDOWS_SCRIPT,
+  parseWindowsReport,
+  decideWindowsAllows,
+  probeFirewall,
+} = require('../lib/relay/firewall-probe.js');
+const { verdictOf, createConnectionCheck } = require('../lib/relay/connection-check.js');
+
+/** 假执行器：按命令行回预置的 stdout，并记下被调了几次。照 connection-selfcheck 的写法。 */
+function fakeExec(answers) {
+  const calls = [];
+  const exec = async (command, args) => {
+    calls.push([command, ...(args || [])].join(' '));
+    const key = command;
+    const answer = answers[key];
+    if (!answer) return { code: 1, stdout: '', stderr: '', error: 'NO_COMMAND' };
+    if (answer instanceof Error) throw answer;
+    return { code: 0, stdout: answer, stderr: '', error: null };
+  };
+  return { exec, calls };
+}
+
+const APP = 'C:\\Program Files\\nodejs\\node.exe';
+const base = () => ({
+  profiles: [{ name: 'Private', enabled: true }, { name: 'Public', enabled: true }],
+  activeProfiles: ['Public'],
+  appPath: APP,
+  port: 51887,
+  apps: [],
+  portRules: [],
+});
+const portRule = (extra = {}) => ({ action: 'Allow', enabled: true, profile: 'Any', localPort: '51887', ...extra });
+
+test('Windows：引导给的纯端口放行规则算放行，不看程序路径', () => {
+  // 用户按引导建了 "DSH Mobile LAN TCP 51887"：LocalPort=51887 / Profile=Any，没有程序过滤器。
+  assert.equal(decideWindowsAllows({ ...base(), apps: [], portRules: [portRule()] }), true,
+    '端口放行了就别再报 firewall-blocked');
+  // 没有端口规则、也没有这个程序的规则，仍是默认拒绝。
+  assert.equal(decideWindowsAllows({ ...base(), apps: [], portRules: [] }), false);
+  // 别家的程序规则不算我这条连接的放行。
+  assert.equal(decideWindowsAllows({
+    ...base(),
+    apps: [{ program: 'C:\\other.exe', action: 'Allow', enabled: true, profile: 'Any' }],
+    portRules: [],
+  }), false);
+});
+
+test('Windows：端口规则只在 Action / Profile / 端口 / 启用都对时才放行，Block 仍优先', () => {
+  assert.equal(decideWindowsAllows({ ...base(), portRules: [portRule({ action: 'Block' })] }), false,
+    'Action=Block 不算放行');
+  assert.equal(decideWindowsAllows({ ...base(), portRules: [portRule({ profile: 'Private' })] }), false,
+    '当前 Public，规则只管 Private：Profile 不匹配');
+  assert.equal(decideWindowsAllows({ ...base(), portRules: [portRule({ localPort: '18787' })] }), false,
+    '端口不覆盖当前监听端口');
+  assert.equal(decideWindowsAllows({ ...base(), portRules: [portRule({ enabled: false })] }), false,
+    '规则被禁用');
+  assert.equal(decideWindowsAllows({
+    ...base(),
+    apps: [{ program: APP, action: 'Allow', enabled: true, profile: 'Any' }],
+    portRules: [portRule({ action: 'Block' })],
+  }), false, '显式 Block 盖过程序 Allow 与端口 Allow');
+
+  // 端口字段沿用 coversPort 的现有口径：Any / 范围 / 逗号串。
+  assert.equal(decideWindowsAllows({ ...base(), portRules: [portRule({ localPort: 'Any' })] }), true);
+  assert.equal(decideWindowsAllows({ ...base(), portRules: [portRule({ localPort: '51800-51900' })] }), true);
+  assert.equal(decideWindowsAllows({ ...base(), portRules: [portRule({ localPort: '80,443,51887' })] }), true);
+});
+
+test('Windows：端口读不到时不拿端口规则冒充放行，程序规则旧口径不变', () => {
+  assert.equal(decideWindowsAllows({ ...base(), port: 0, portRules: [portRule()] }), false,
+    '不知道当前端口，不能凭一条端口规则说放行');
+  assert.equal(decideWindowsAllows({
+    ...base(),
+    port: 0,
+    apps: [{ program: APP, action: 'Allow', enabled: true, profile: 'Any', localPort: '18787' }],
+    portRules: [],
+  }), true, '程序规则端口 0 时不收窄，跟 dc95c5987 的旧行为一致');
+});
+
+test('Windows：报告里带得回纯端口规则，单条退化成对象也认', () => {
+  const report = parseWindowsReport(JSON.stringify({
+    profiles: [{ name: 'Public', enabled: true }],
+    apps: [],
+    portRules: [{ action: 'Allow', enabled: true, profile: 'Any', localPort: '51887' }],
+  }));
+  assert.equal(report.portRules.length, 1);
+  assert.deepEqual(report.portRules[0], { action: 'Allow', enabled: true, profile: 'Any', localPort: '51887' });
+
+  const single = parseWindowsReport(JSON.stringify({
+    profiles: { name: 'Public', enabled: true },
+    portRules: { action: 'Allow', enabled: true, profile: 'Any', localPort: 51887 },
+  }));
+  assert.equal(single.portRules.length, 1);
+  assert.equal(single.portRules[0].localPort, '51887');
+  assert.deepEqual(parseWindowsReport('{}').portRules, [], '报里没这格就是空数组，不是 undefined');
+});
+
+test('Windows 探测：端口规则让 allowsApp 变 true，Block 仍报挡', async () => {
+  const payload = {
+    profiles: [{ name: 'Public', enabled: true }],
+    apps: [],
+    portRules: [{ action: 'Allow', enabled: true, profile: 'Any', localPort: '51887' }],
+    filters: 0,
+    rules: 0,
+    activeProfiles: ['Public'],
+  };
+  const { exec, calls } = fakeExec({ 'powershell.exe': JSON.stringify(payload) });
+  const result = await probeFirewall({ platform: 'win32', execPath: APP, port: 51887, exec });
+  assert.deepEqual(result, { supported: true, enabled: true, allowsApp: true, appPath: APP, reason: null });
+  assert.ok(calls.some((call) => call.includes('powershell.exe')));
+
+  const { exec: blockedExec } = fakeExec({
+    'powershell.exe': JSON.stringify({
+      ...payload,
+      portRules: [{ action: 'Block', enabled: true, profile: 'Any', localPort: '51887' }],
+    }),
+  });
+  const blocked = await probeFirewall({ platform: 'win32', execPath: APP, port: 51887, exec: blockedExec });
+  assert.equal(blocked.allowsApp, false);
+});
+
+test('Windows：当前监听端口随查询传给 PowerShell，端口未知时传 0', async () => {
+  const payload = { profiles: [{ name: 'Public', enabled: true }], apps: [], portRules: [] };
+  let seenPort;
+  const exec = async (command, args, options) => {
+    seenPort = options && options.env ? options.env.DSH_FIREWALL_PORT : null;
+    return { code: 0, stdout: JSON.stringify(payload), stderr: '', error: null };
+  };
+  await probeFirewall({ platform: 'win32', execPath: APP, port: 51887, exec });
+  assert.equal(seenPort, '51887');
+  await probeFirewall({ platform: 'win32', execPath: APP, exec });
+  assert.equal(seenPort, '0');
+});
+
+test('Windows：脚本从端口过滤器反查纯端口入站规则，排除带程序条件的规则', () => {
+  assert.match(WINDOWS_SCRIPT, /Get-NetFirewallPortFilter -PolicyStore ActiveStore/);
+  assert.match(WINDOWS_SCRIPT, /\$listenPort = "\$env:DSH_FIREWALL_PORT"/);
+  assert.match(WINDOWS_SCRIPT, /\$portRules = @\(\)/);
+  assert.match(WINDOWS_SCRIPT, /\$pf \| Get-NetFirewallRule -PolicyStore ActiveStore/);
+  assert.match(WINDOWS_SCRIPT, /Get-NetFirewallApplicationFilter -PolicyStore ActiveStore\)\.Count -gt 0/);
+  assert.match(WINDOWS_SCRIPT, /\.Direction\)" -ne "Inbound"/);
+  assert.match(WINDOWS_SCRIPT, /portRules = \$portRules/);
+});
+
+test('自检结论：照引导加了端口规则后不再报 firewall-blocked', async () => {
+  const payload = {
+    profiles: [{ name: 'Public', enabled: true }],
+    apps: [],
+    portRules: [{ action: 'Allow', enabled: true, profile: 'Any', localPort: '51887' }],
+    filters: 0,
+    rules: 0,
+    activeProfiles: ['Public'],
+  };
+  const { exec } = fakeExec({ 'powershell.exe': JSON.stringify(payload) });
+  const check = createConnectionCheck({
+    platform: 'win32',
+    now: () => 1_000_000,
+    status: () => ({ lan: { state: 'listening', port: 51887 }, tunnel: { state: 'off' } }),
+    lanCandidates: () => [],
+    mobileActivity: () => ({ lastMobileAt: 0 }),
+    probeFirewall: (options) => probeFirewall({ ...options, execPath: APP, exec }),
+  });
+  const view = await check.run();
+  assert.equal(view.firewall.allowsApp, true);
+  assert.equal(view.verdict, 'network', '端口已放行：这台没问题，只是手机三十分钟没来过');
+  assert.notEqual(view.verdict, 'firewall-blocked');
+  // 反向钉住结论判据：allowsApp=false 仍是 firewall-blocked，别把这一档放宽。
+  assert.equal(verdictOf({ listeningState: 'listening', firewall: { supported: true, allowsApp: false }, lastMobileAt: 0, now: 1_000_000 }), 'firewall-blocked');
+});
