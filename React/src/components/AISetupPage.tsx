@@ -780,7 +780,6 @@ export function AISetupPage() {
                   </div>
                 </div>
                 <p className="text-xs text-foreground-muted">{state.scope === 'cn' ? '大厂 BGP 网络，每月 20G 流量，超出后 8 毛 1G。' : '每月 200G 流量，线路因运营商而异。'}</p>
-                <p className="text-xs leading-6 text-foreground-muted">价格是查到的目录价估的，最终以下单页为准。切换付费模式时会重新查一次可用地域，哪种模式能开的地域多就显示哪种。</p>
               </>
             )}
 
