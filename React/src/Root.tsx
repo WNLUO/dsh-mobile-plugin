@@ -44,7 +44,7 @@ export function Root() {
   const forcedSettings = path.endsWith('/settings')
   /** `/api/relay/panel/remote`：远程电脑独立页（桌面端那颗电脑图标点开的那一窗）。 */
   const forcedRemote = path.endsWith('/remote')
-  /** `/setup-network`：一键搭建网络预览页（开发地址 `/setup-network`，正式地址后续接宿主路由）。 */
+  /** `/setup-network`：一键搭建网络页（dev 直接走这个后缀，正式走 `/api/relay/panel/setup-network`）。 */
   const forcedAISetup = path.endsWith('/setup-network')
   /** 除强制引导 / 强制主页 / 远程电脑页 / 一键搭建页之外（含根地址与 `/console`）都要先问宿主配过没有。 */
   const needsStatus = !forcedSetup && !forcedSettings && !forcedRemote && !forcedAISetup

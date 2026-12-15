@@ -1,5 +1,20 @@
 // 2026-12-15：一键搭建网络入口：只打开引导页，对话由引导页启动时自动创建。
 // 2026-12-15：改成右下角悬浮胶囊，样式与左下角的 AI 网络排查一致。
+// 2026-12-15：桌面壳里 window.open 被拦，改成页面导航交给壳转给系统浏览器。
+
+/** dev 走 Vite 自己的预览路由，正式面板走宿主吐同一份 HTML 的那条路由。 */
+const TARGET = import.meta.env.DEV ? '/setup-network' : '/api/relay/panel/setup-network'
+
+function openSetupPage() {
+  const href = new URL(TARGET, window.location.href).href
+  // 嵌在桌面壳里时 window.open 一律被拒；沿用「在浏览器里打开」那条路，
+  // 由壳的导航拦截把 http(s) 地址交给系统浏览器。顶层页面照常开新标签。
+  if (window.parent !== window) {
+    window.location.href = href
+    return
+  }
+  window.open(href, '_blank', 'noreferrer')
+}
 
 /** 网络图标：一颗带经纬线的地球，跟 AI 网络排查的问号图标同一描边口径。 */
 function NetworkIcon() {
@@ -18,7 +33,7 @@ export function AISetupLaunch() {
       type="button"
       aria-label="一键搭建网络"
       title="一键搭建网络"
-      onClick={() => window.open('/setup-network', '_blank')}
+      onClick={openSetupPage}
       className="fixed bottom-5 end-5 z-30 inline-flex items-center gap-2 rounded-full border border-border bg-white px-4 py-2.5 text-sm font-medium text-black shadow-lg transition-colors duration-200 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
     >
       <NetworkIcon />
