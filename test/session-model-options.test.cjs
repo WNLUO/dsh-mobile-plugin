@@ -11,8 +11,9 @@
  *     的入口，不能因为 App 传了什么就写什么；
  *  2. 读不到设置（插件没装、宿主没开 settings）要返回空数组，不是抛错：模型目录得照常
  *     下发，少两行不能把整个面板弄没；
- *  3. 写入要带 describe 拿到的 revision（宿主按版本拒绝过期写），写完作废这条会话的
- *     目录缓存，否则手机上拿着旧值直到 20 秒 TTL 到期。
+ *  3. 写入要带 describe 拿到的 revision（宿主按版本拒绝过期写）；附加选项是 provider
+ *     级设置，写完清掉该设备上所有会话的目录缓存，否则手机上拿着旧值直到 20 秒 TTL 到期；
+ *     设置写入不需要会话存在，sessionId 为空串也允许。
  */
 
 const test = require('node:test');
@@ -137,19 +138,21 @@ test('writeModelOption：带 describe 的 revision 写回设置，字段就是�
   });
 });
 
-test('POST /session/model-option：缺字段本地 400，成功写设置并作废这条会话的目录缓存', async () => {
+test('POST /session/model-option：缺字段本地 400，成功写设置并清掉该设备上所有会话的目录缓存', async () => {
   const { ctx, calls } = contextOf();
-  // 先让这条会话的目录缓存里有值，写完必须清掉。
+  // 先让这台设备上两条会话的目录缓存里有值，写完必须都清掉；别的设备不受影响。
   sessionModelsStateOf(ctx, 'legacy', 's1').value = { current: { provider: 'openai-codex', model: 'gpt-6-sol' } };
+  sessionModelsStateOf(ctx, 'legacy', 's2').value = { current: { provider: 'openai-codex', model: 'gpt-6-sol' } };
+  sessionModelsStateOf(ctx, 'other-device', 's1').value = { current: { provider: 'openai-codex', model: 'gpt-6-sol' } };
 
   const server = http.createServer(async (req, res) => { await handleModelOption(ctx, req, res); });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const endpoint = `http://127.0.0.1:${port}/api/mobile/v1/session/model-option`;
 
-  const post = (body) => fetch(endpoint, {
+  const post = (body, headers = {}) => fetch(endpoint, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify(body),
   });
 
@@ -157,6 +160,15 @@ test('POST /session/model-option：缺字段本地 400，成功写设置并作�
     const missing = await post({ sessionId: 's1' });
     assert.equal(missing.status, 400);
     assert.equal((await missing.json()).error.code, 'bad-request');
+
+    for (const body of [
+      { provider: 'openai-codex', optionId: 'speed', value: 'fast' },
+      { sessionId: null, provider: 'openai-codex', optionId: 'speed', value: 'fast' },
+      { sessionId: 42, provider: 'openai-codex', optionId: 'speed', value: 'fast' },
+    ]) {
+      const bad = await post(body);
+      assert.equal(bad.status, 400, `sessionId 不是字符串必须 400: ${JSON.stringify(body.sessionId)}`);
+    }
 
     const unknown = await post({ sessionId: 's1', provider: 'openai-codex', optionId: 'speed', value: 'turbo' });
     assert.equal(unknown.status, 400);
@@ -166,7 +178,30 @@ test('POST /session/model-option：缺字段本地 400，成功写设置并作�
     assert.deepEqual(await ok.json(), { ok: true });
     const mutate = calls.find(([kind]) => kind === 'mutate');
     assert.deepEqual(mutate[1].payload.ops, [{ op: 'set', path: ['outputVerbosity'], value: 'low' }]);
-    assert.equal(sessionModelsStateOf(ctx, 'legacy', 's1').value, null, '写完之后缓存必须是空的');
+    assert.equal(sessionModelsStateOf(ctx, 'legacy', 's1').value, null, '写完之后 s1 缓存必须是空的');
+    assert.equal(sessionModelsStateOf(ctx, 'legacy', 's2').value, null, '同一设备另一条会话的缓存也要清');
+    assert.ok(sessionModelsStateOf(ctx, 'other-device', 's1').value, '别的设备的缓存不跟着清');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('POST /session/model-option：空 sessionId 也能成功写入设置', async () => {
+  const { ctx, calls } = contextOf();
+  const server = http.createServer(async (req, res) => { await handleModelOption(ctx, req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const endpoint = `http://127.0.0.1:${port}/api/mobile/v1/session/model-option`;
+  try {
+    const ok = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: '', provider: 'openai-codex', optionId: 'speed', value: 'fast' }),
+    });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { ok: true });
+    const mutate = calls.find(([kind]) => kind === 'mutate');
+    assert.deepEqual(mutate[1].payload.ops, [{ op: 'set', path: ['speedMode'], value: 'fast' }]);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
