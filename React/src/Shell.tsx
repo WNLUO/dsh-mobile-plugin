@@ -67,8 +67,9 @@ export function Shell() {
         <>
           {/* 全局 AI 问诊入口：引导页和主页共用这一层，所以两页都在（2026-11-24 用户要求）。 */}
           <AiDiagnosisFab />
-          {/* 一键搭建网络：跟 AI 问诊同层，落在右下角；引导页把合作入口开关关掉时一并隐藏，过完引导自恢复。 */}
-          {partnerRailVisible ? <AISetupLaunch /> : null}
+          {/* 一键搭建网络：跟 AI 问诊同层，落在右下角。没过引导的用户最需要它，
+              所以不再跟合作入口共用一个开关（2026-12-15 全流程修复），只受 quietPage 限制。 */}
+          <AISetupLaunch />
           {/* 右侧合作推广入口：竖排刘海 + 点开的合作平台面板，主页显示，引导页通过开关隐藏。 */}
           {partnerRailVisible ? <PartnerRail /> : null}
         </>

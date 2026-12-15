@@ -1,17 +1,25 @@
 // 2026-12-15：一键搭建网络入口：只打开引导页，对话由引导页启动时自动创建。
 // 2026-12-15：改成右下角悬浮胶囊，样式与左下角的 AI 网络排查一致。
 // 2026-12-15：桌面壳里 window.open 和 iframe 自导航都到不了系统浏览器，交给父窗口开。
-// 2026-12-15：兜底弹窗只在面板仍持有焦点时才弹，浏览器真打开就别误报。
+// 2026-12-15：一键搭建全流程修复：地址走 panelApiUrl 同源推算（反代子路径不丢前缀）、
+//   非嵌入分支 window.open 被拦也给复制链接兜底、嵌入分支按真实失焦判浏览器有没有打开。
 
 import { useEffect, useRef, useState } from 'react'
 
 import { requestPanelAction } from './PanelWindowActions.tsx'
+import { panelApiUrl } from '../lib/api.ts'
 
 /** dev 走 Vite 自己的预览路由，正式面板走宿主吐同一份 HTML 的那条路由。 */
 const TARGET = import.meta.env.DEV ? '/setup-network' : '/api/relay/panel/setup-network'
 
-/** 桌面壳里的地址可能是 dsh-app://，弹窗要给用户能粘进浏览器的 http(s) 地址。 */
+/** 网页里页面本身就是同源入口，用 panelApiUrl 推算可保留反代子路径宿主给的地址。 */
+function isWebPage() {
+  return /^https?:$/i.test(window.location.protocol)
+}
+
+/** 桌面壳的地址可能是 dsh-app://，弹窗要给用户能粘进浏览器的 http(s) 地址。 */
 async function browserUrl() {
+  if (isWebPage()) return panelApiUrl(TARGET)
   try {
     const res = await fetch('/api/relay/status')
     const data = await res.json()
@@ -47,14 +55,22 @@ export function AISetupLaunch() {
       // 先请父窗口开系统浏览器，没反应再给复制链接的弹窗兜底。
       requestPanelAction('open-browser', 'setup-network')
       const url = await browserUrl()
+      // 不能只靠 1.2s 时那一下 hasFocus：Windows / Linux 的新窗默认不抢焦点，
+      // 浏览器明明开了也会误报。盯真实的失焦 / 页面隐藏事件，期间失焦过就算打开成功。
+      let opened = document.visibilityState === 'hidden'
+      const onAway = () => { opened = true }
+      window.addEventListener('blur', onAway, { once: true })
+      document.addEventListener('visibilitychange', onAway, { once: true })
       timer.current = window.setTimeout(() => {
-        // 浏览器真打开会把面板切到后台或夺走焦点；焦点还在才说明没弹出来，给链接兜底。
-        if (document.visibilityState === 'hidden' || !document.hasFocus()) return
-        setFallbackUrl(url)
+        window.removeEventListener('blur', onAway)
+        document.removeEventListener('visibilitychange', onAway)
+        if (!opened) setFallbackUrl(url)
       }, 1200)
       return
     }
-    window.open(new URL(TARGET, window.location.href).href, '_blank', 'noreferrer')
+    // 独立浏览器里 window.open 可能被弹窗拦截，返回 null 时给一条能复制的地址，别让按钮点了没反应。
+    const opened = window.open(panelApiUrl(TARGET), '_blank', 'noreferrer')
+    if (!opened) void browserUrl().then(setFallbackUrl)
   }
 
   const copyUrl = async () => {

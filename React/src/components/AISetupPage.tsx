@@ -1,9 +1,10 @@
 // 2026-12-15：一键搭建网络引导页：逐步引导布局，状态读写本机接口，截图点击放大。
 // 2026-12-15：失败通知正文固定取 state.notice，重试时状态字样变化不再换错误正文、不再重投。
 // 2026-12-15：网络审计修订：序号只回退、截图与走过的步留本机、凭证必填与只读验证、地域失败拦截、正向通知清理、重来二次确认。
+// 2026-12-15：全流程审计修订：建会话去重并复用、地域选中与写回对齐、无效凭证与按量余额拦截、回写只带页面字段、付款文案与返回控制台入口。
 import { useEffect, useRef, useState } from 'react'
 
-import { apiGet, apiPost, errorText, replyErrorText } from '../lib/api.ts'
+import { apiGet, apiPost, errorText, panelApiUrl, replyErrorText } from '../lib/api.ts'
 
 import shotMenu from '../../../../docs/aliyun-setup-assets/19-头像与访问控制.jpg'
 import shotRam from '../../../../docs/aliyun-setup-assets/20-RAM用户-创建用户.jpg'
@@ -187,6 +188,7 @@ export function AISetupPage() {
   const restored = useRef(false)
   const devSkipWrite = useRef(false)
   const maxStepRef = useRef(0)
+  const launching = useRef(false)
 
   // 只在 dev 支持 ?step=N 直接落到第 N 步（1 起），方便前端走流程；正式构建里 DEV 恒 false，
   // 这段被摇掉，不带这个入口，也不用事后清 mock。跳步时只覆盖 step，其余字段仍读本机状态。
@@ -266,9 +268,27 @@ export function AISetupPage() {
     if (!restored.current) return
     if (devSkipWrite.current) return
     try { localStorage.setItem(KEY, JSON.stringify(state)) } catch { /* 隐私模式 */ }
-    const payload = { ...state } as Record<string, unknown>
-    // notice 由 setup-notify 单独写；页面带着旧 notice 回写会盖掉 AI 刚留下的异常。
-    delete payload.notice
+    // 只回写页面自己拥有的字段：订单号 / 实例 / 镜像 / IP / 端口由部署脚本写，
+    // 整份回写会把后端刚落下的值用页面里的旧空值盖掉。第八步展示的云侧值本就来自后端，才一起带回。
+    const payload: Record<string, unknown> = {
+      step: state.step,
+      scope: state.scope,
+      billing: state.billing,
+      region: state.region,
+      workspace: state.workspace,
+      model: state.model,
+      bandwidth: state.bandwidth,
+      term: state.term,
+      sessionId: state.sessionId,
+      done: state.done,
+    }
+    if (state.step >= 8) {
+      payload.instanceId = state.instanceId
+      payload.orderId = state.orderId
+      payload.imageId = state.imageId
+      payload.serverIp = state.serverIp
+      payload.frpPorts = state.frpPorts
+    }
     void apiPost<StateReply>('/api/relay/agent/setup-state', payload as Partial<State>).catch(() => {})
   }, [state])
 
@@ -301,6 +321,17 @@ export function AISetupPage() {
   const selectedPrices = selectedRegion?.prices
   const termPrice = selectedPrices?.terms?.[state.term]
   const hourlyPrice = selectedPrices?.hourly
+  const paygBalanceOk = balanceChecked && balance !== null && balance >= 100
+
+  useEffect(() => {
+    // 目录到达或切换线路 / 计费方式后，当前地域若不在可选列表里，高亮会落到第一项，
+    // 但 state.region 还是旧值；这里把真正选中的那项写回，避免弹窗与后端读到两个地域。
+    if (!currentRegions?.length) return
+    if (currentRegions.some((r) => r.id === state.region)) return
+    patch({ region: currentRegions[0].id })
+  // patch 每次渲染都是新函数，这里只按目录与选中地域对齐。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentRegions, state.region])
 
   useEffect(() => {
     if (state.step !== 5) return
@@ -357,7 +388,23 @@ export function AISetupPage() {
   }
 
   useEffect(() => {
-    if (state.step === 6) runBillingFlow()
+    if (state.step === 6) {
+      runBillingFlow()
+      // 回第六步展示订单号时，页面自己没写过云侧字段，得从 setup-state 读后端真实值。
+      void apiGet<StateReply>('/api/relay/agent/setup-state')
+        .then((reply) => {
+          if (!reply.ok || !reply.state) return
+          const saved = reply.state
+          patch({
+            orderId: saved.orderId || '',
+            instanceId: saved.instanceId || '',
+            imageId: saved.imageId || '',
+            serverIp: saved.serverIp || '',
+            frpPorts: saved.frpPorts || state.frpPorts,
+          })
+        })
+        .catch(() => {})
+    }
   // 只在进入第 7 步时跑一次，模式变化由用户点「重新检查」触发。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.step])
@@ -461,6 +508,10 @@ export function AISetupPage() {
   }
 
   const launchConversation = async () => {
+    // 双击第一步或从后面回退再点时，已有会话就复用；并发中的那一发也不再另建会话。
+    if (launching.current) return false
+    if (state.sessionId) return true
+    launching.current = true
     const ids = selectedWorkspace && selectedModel
       ? { workspaceId: selectedWorkspace, modelId: selectedModel }
       : await loadOptions()
@@ -487,10 +538,12 @@ export function AISetupPage() {
       setLaunchError(message)
       notifyFailure(message)
       return false
+    } finally {
+      launching.current = false
     }
   }
 
-  const advance = () => {
+  const advance = (regionOverride?: string) => {
     if (state.step >= STEPS.length - 1) return
     if (state.step === 5 && catalogError) return
     if (state.step === 1) {
@@ -504,7 +557,7 @@ export function AISetupPage() {
     patch({
       step,
       done: step === STEPS.length - 1,
-      region: step === 5 && !state.region ? 'cn-chengdu' : state.region,
+      region: regionOverride || (step === 5 && !state.region ? 'cn-chengdu' : state.region),
     })
   }
   const next = () => {
@@ -530,6 +583,7 @@ export function AISetupPage() {
       setPlanDialog(true)
       return
     }
+    if (state.step === 6 && state.billing === 'payg' && !paygBalanceOk) return
     advance()
   }
   const back = () => patch({ step: Math.max(0, state.step - 1), done: false })
@@ -606,30 +660,34 @@ export function AISetupPage() {
     }
   }
 
-  const verifyCredential = async () => {
+  const verifyCredential = async (): Promise<boolean> => {
     setCredStatus('正在验证凭证…')
     setCredInvalid(false)
-    const classify = (detail: string) => {
+    const classify = (detail: string): boolean => {
       if (/权限|授权|Forbidden|Unauthorized|NoPermission/i.test(detail)) {
         setCredStatus(`凭证已写入，但权限不够：${detail}。请按图补授权后再继续。`)
+        return true
       } else if (/AccessKey|InvalidAccessKeyId|无效|不存在|密钥|\bAK\b/i.test(detail)) {
         setCredStatus(`凭证无效：${detail}。请回到填凭证那张图重新保存。`)
         setCredInvalid(true)
+        return false
       } else {
         setCredStatus(`暂时没验证成功（${detail}），可以先继续，不影响流程。`)
+        return true
       }
     }
     try {
       const reply = await apiGet<{ ok: boolean; balance?: number; error?: unknown }>('/api/relay/agent/setup-balance')
       if (reply.ok && typeof reply.balance === 'number') {
         setCredStatus('凭证可用')
-        return
+        return true
       }
-      classify(replyErrorText(reply, '凭证暂时没能验证'))
+      return classify(replyErrorText(reply, '凭证暂时没能验证'))
     } catch (error) {
       const detail = errorText(error)
-      if (/权限|授权|Forbidden|Unauthorized|NoPermission|AccessKey|InvalidAccessKeyId|无效|不存在|密钥|\bAK\b/i.test(detail)) classify(detail)
-      else setCredStatus(`暂时连不上验证口（${detail}），可以先继续，不影响流程。`)
+      if (/权限|授权|Forbidden|Unauthorized|NoPermission|AccessKey|InvalidAccessKeyId|无效|不存在|密钥|\bAK\b/i.test(detail)) return classify(detail)
+      setCredStatus(`暂时连不上验证口（${detail}），可以先继续，不影响流程。`)
+      return true
     }
   }
 
@@ -650,8 +708,10 @@ export function AISetupPage() {
       return
     }
     setCliSteps([CLI_LABELS[0], CLI_LABELS[1]])
-    await verifyCredential()
+    const credOk = await verifyCredential()
     setCliSteps(CLI_LABELS)
+    // 无效 AccessKey 时弹窗留着，里面有「回去重填凭证」；权限不足 / 网络失败照旧可继续。
+    if (!credOk) return
     setCliDialog(false)
     advance()
   }
@@ -661,6 +721,7 @@ export function AISetupPage() {
       <div className="mx-auto w-full max-w-4xl">
         <div className="mb-8">
           <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground-strong">{STEPS[state.step]}</h1>
+          <a className="mt-2 inline-block text-sm text-foreground-muted hover:text-foreground-strong" href={panelApiUrl('/api/relay/panel/console')}>返回控制台</a>
         </div>
 
         <div className="mb-6 overflow-hidden rounded-xl border border-border bg-background px-4 py-3">
@@ -993,8 +1054,8 @@ export function AISetupPage() {
                       key={scope}
                       type="button"
                       onClick={() => {
-                        const first = catalog?.[scope]?.[chargeType]?.[0]
-                        patch({ scope, bandwidth: scope === 'cn' ? Math.min(state.bandwidth, 200) : state.bandwidth, ...(first ? { region: first.id } : {}) })
+                        // 地域要不要跟着切，由上面的对齐 effect 按到达的目录决定；目录没到就不动 region。
+                        patch({ scope, bandwidth: scope === 'cn' ? Math.min(state.bandwidth, 200) : state.bandwidth })
                       }}
                       className={`-mb-px border-b-2 px-4 py-2 text-sm transition-all ${state.scope === scope ? 'border-foreground-strong font-semibold text-foreground-strong' : 'border-transparent text-foreground-muted hover:text-foreground-strong'}`}
                     >
@@ -1138,7 +1199,7 @@ export function AISetupPage() {
                         </div>
                       </>
                     ) : (
-                      <p className="mt-1 text-foreground-muted">订单还没生成。先点下面的「下一步」开始部署，脚本创建未支付订单后才需要付款。</p>
+                      <p className="mt-1 text-foreground-muted">订单还没生成。先点下面的「下一步」进入自动配置页，再点「开始部署」，脚本创建未支付订单后才需要付款。</p>
                     )}
                   </div>
                 ) : (
@@ -1258,7 +1319,7 @@ export function AISetupPage() {
               </button>
             ) : <span />}
             {state.step < STEPS.length - 1 && !(state.step === 4 && shotIndex < SHOTS.length) && !(state.step === 7 && deployState?.status !== 'done') ? (
-              <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg" onClick={next} disabled={(state.step === 1 && optionsLoading) || (state.step === 5 && !!catalogError)}>{NEXT_LABELS[state.step]}</button>
+              <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg" onClick={next} disabled={(state.step === 1 && optionsLoading) || (state.step === 5 && !!catalogError) || (state.step === 6 && state.billing === 'payg' && !paygBalanceOk)}>{NEXT_LABELS[state.step]}</button>
             ) : (
               state.step === STEPS.length - 1 ? <span className="text-sm text-foreground-muted">全部完成</span> : null
             )}
@@ -1336,7 +1397,7 @@ export function AISetupPage() {
             )}
             <div className="mt-6 flex justify-end gap-3">
               <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={() => setPlanDialog(false)}>我再想想</button>
-              <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => { setPlanDialog(false); advance() }}>确认下一步</button>
+              <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => { setPlanDialog(false); advance(selectedRegion?.id) }}>确认下一步</button>
             </div>
           </div>
         </div>

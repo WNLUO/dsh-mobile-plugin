@@ -56,7 +56,10 @@ test('引导页整页不显示右侧赞助合作入口', () => {
   assert.match(page, /usePartnerRailVisibility\(false\)/, '引导页整页要把合作入口关掉');
   assert.match(shell, /PartnerRailVisibilityContext\.Provider/, '外壳要接页面给的显示开关');
   assert.match(shell, /partnerRailVisible \? <PartnerRail \/> : null/, '外壳要按开关决定挂不挂合作入口');
-  assert.match(shell, /\{partnerRailVisible \? <AISetupLaunch \/> : null\}/, '引导页同时隐藏一键搭建网络按钮，过完引导才出现');
+  // 需求变更（2026-12-15 全流程修复）：一键搭建网络不再跟合作入口共用一个开关——
+  // 没过引导的人恰恰最需要它，引导页也要能看到；只受 quietPage 限制。断言随之改，不是放宽实现。
+  assert.match(shell, /<AISetupLaunch \/>/, '外壳无条件挂一键搭建网络按钮（只受 quietPage 限制）');
+  assert.doesNotMatch(shell, /partnerRailVisible \? <AISetupLaunch/, '一键搭建网络不能与合作入口共用一个开关');
 });
 
 test('第三页「下一步」真进第四页，小白顺着引导走得到扫码页', () => {
@@ -95,25 +98,30 @@ test('第三页服务商一家一行：接好就不给「去配置」，跳过�
   assert.match(footer, /disabled=\{!anyReady\} onClick=\{\(\) => setStep\(4\)\}/, '没配好时下一步是禁用的');
 });
 
-test('skipSetup 先落 onboarded 再进门，避免下次又回到引导页', () => {
-  const start = page.indexOf('async function skipSetup()');
+/** 真守卫：吃源码，验 skipSetup 先落盘再进门、失败吞掉。变异测试也喂它，才能证明守卫有效。 */
+function skipSetupContract(source) {
+  const start = source.indexOf('async function skipSetup()');
   assert.notEqual(start, -1, '要有 skipSetup');
-  const fn = page.slice(start, start + page.slice(start).indexOf('\n  }'));
+  const fn = source.slice(start, start + source.slice(start).indexOf('\n  }'));
   const postAt = fn.indexOf("apiPost('/api/relay/onboarded', {})");
   const enterAt = fn.indexOf('enterNow()');
   assert.notEqual(postAt, -1, '跳过要幂等写一次 onboarded');
   assert.notEqual(enterAt, -1, '跳过要进门');
   assert.ok(postAt < enterAt, '先落盘再进门，写失败也不能卡住进门');
   assert.match(fn, /\.catch\(\(\) => undefined\)/, '落盘失败要吞掉，不能把跳过变成死路');
+}
+
+test('skipSetup 先落 onboarded 再进门，避免下次又回到引导页', () => {
+  skipSetupContract(page);
 });
 
-test('变异证明：把 skipSetup 里的落盘或进门删掉会被上面抓住', () => {
+test('变异证明：把 skipSetup 里的落盘或进门删掉会被真守卫抓住', () => {
   const start = page.indexOf('async function skipSetup()');
   const fn = page.slice(start, start + page.slice(start).indexOf('\n  }'));
   const noPost = fn.replace("apiPost('/api/relay/onboarded', {})", '');
-  assert.throws(() => assert.ok(noPost.includes("apiPost('/api/relay/onboarded', {})")), assert.AssertionError);
+  assert.throws(() => skipSetupContract(page.replace(fn, noPost)), assert.AssertionError);
   const noEnter = fn.replace('enterNow()', '');
-  assert.throws(() => assert.ok(noEnter.includes('enterNow()')), assert.AssertionError);
+  assert.throws(() => skipSetupContract(page.replace(fn, noEnter)), assert.AssertionError);
 });
 
 test('十一门语言的跳过文案齐全、非空', () => {

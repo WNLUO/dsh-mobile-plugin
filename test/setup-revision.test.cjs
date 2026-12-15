@@ -38,6 +38,14 @@ test('部署状态文件损坏时落 error 并停下，不静默从头再买机�
   assert.equal(after.corrupt, true);
 });
 
+test('入口两种地址都能开页：裸 /setup-network 与反代子路径同源推算', () => {
+  const cp = read('lib', 'routes', 'control-plane.js');
+  assert.match(cp, /path: '\/setup-network'/, '正式宿主也要注册短地址，用户贴短地址不能 404');
+  const launch = read('React', 'src', 'components', 'AISetupLaunch.tsx');
+  assert.match(launch, /panelApiUrl\(TARGET\)/, '悬浮按钮打开的地址要走同源推算，反代子路径不丢前缀');
+  assert.match(launch, /if \(!opened\) void browserUrl\(\)\.then\(setFallbackUrl\)/, 'window.open 被拦要给复制链接兜底');
+});
+
 test('心跳过期时 running 立刻自愈，不再等 15 分钟', async () => {
   const mod = await import('../lib/agent/setup-deploy.js');
   writeDeploy({
@@ -141,8 +149,15 @@ test('引导页把 FRP 算作已就绪，搭建页固定中文语种', () => {
   const shell = read('React', 'src', 'Shell.tsx');
   assert.match(shell, /quietPage \? 'zh-Hans' : language/);
   const launch = read('React', 'src', 'components', 'AISetupLaunch.tsx');
-  assert.match(launch, /document\.visibilityState === 'hidden' \|\| !document\.hasFocus\(\)/);
-  assert.doesNotMatch(launch, /setTimeout\(\(\) => setFallbackUrl\(url\), 1200\)/);
+  // 需求变更（2026-12-15 全流程修复）：旧判据只看 1.2s 那一下 hasFocus，Windows/Linux 上新窗
+  // 默认不抢焦点会误报「浏览器没打开」。改成盯真实的 blur / visibilitychange 事件，期间失焦过
+  // 就算打开成功；这一点断言随之改，不是放宽实现。
+  assert.match(launch, /addEventListener\('blur', onAway/);
+  assert.match(launch, /addEventListener\('visibilitychange', onAway/);
+  assert.match(launch, /if \(!opened\) setFallbackUrl\(url\)/);
+  assert.doesNotMatch(launch, /!document\.hasFocus\(\)/);
+  // 独立浏览器 window.open 被拦也要给复制链接兜底，按钮不能点了没反应。
+  assert.match(launch, /if \(!opened\) void browserUrl\(\)\.then\(setFallbackUrl\)/);
 });
 
 test('AI 教程要求收尾总结、失败也回反馈并提醒回 App 扫码', () => {
