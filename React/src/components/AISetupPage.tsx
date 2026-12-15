@@ -63,7 +63,7 @@ const NEXT_LABELS = [
   '凭证已写入，下一步',
   '下一步',
   '下一步',
-  '配置已完成',
+  '下一步',
   '',
 ]
 
@@ -112,6 +112,15 @@ const LOGIN_LINK = 'https://account.aliyun.com/login/login.htm'
 const BILL_LINK = 'https://billing-cost.console.aliyun.com/order/list'
 const RECHARGE_LINK = 'https://billing-cost.console.aliyun.com/recharge'
 
+const DEPLOY_STEPS = [
+  '检查参数与库存',
+  '准备系统镜像',
+  '创建云服务器',
+  '绑定公网 IP 与端口',
+  '安装并启动 frps',
+  '写回插件配置',
+]
+
 const LAUNCH_PROMPT = [
   '用户已打开一键搭建网络页面。按 config/agent-presets/standard/skills/dsh-mobile-kb/references/aliyun-cn-1g-frp-guide.md 这份教程执行，全程盯着流程。',
   '网页是唯一交互入口：每步只回一句短提示，不在对话里提问，也不要让用户把网页操作再发一遍。用户确认由页面按钮完成。',
@@ -150,6 +159,7 @@ export function AISetupPage() {
   const [balance, setBalance] = useState<number | null>(null)
   const [balanceChecked, setBalanceChecked] = useState(false)
   const [flowStep, setFlowStep] = useState(0)
+  const [deployStep, setDeployStep] = useState(0)
   const restored = useRef(false)
   const devSkipWrite = useRef(false)
 
@@ -255,6 +265,21 @@ export function AISetupPage() {
     if (state.step === 6) runBillingFlow()
   // 只在进入第 7 步时跑一次，模式变化由用户点「重新检查」触发。
   // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.step])
+
+  useEffect(() => {
+    if (state.step !== 7) return
+    setDeployStep(0)
+    const timer = window.setInterval(() => {
+      setDeployStep((current) => {
+        if (current >= DEPLOY_STEPS.length) {
+          window.clearInterval(timer)
+          return current
+        }
+        return current + 1
+      })
+    }, 700)
+    return () => window.clearInterval(timer)
   }, [state.step])
 
   const notifyFailure = (message: string) => {
@@ -865,7 +890,32 @@ export function AISetupPage() {
               </>
             )}
 
-            {state.step === 7 && <p>AI 正在下载镜像、建机器、绑公网 IP、装 frps，并把配置写回插件。这一步会显示进度。</p>}
+            {state.step === 7 && (
+              <>
+                <p className="text-foreground-muted">接下来是自动化流程，脚本会依次把服务器、公网 IP 和网络服务配好，你不用操作，等它走完就行。</p>
+                <div className="space-y-3">
+                  {DEPLOY_STEPS.map((label, index) => (
+                    <div key={label} className="flex items-center gap-3 text-sm">
+                      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs ${deployStep > index ? 'bg-primary text-primary-foreground' : deployStep === index ? 'border border-primary text-primary' : 'bg-border text-foreground-muted'}`}>
+                        {deployStep > index ? '✓' : index + 1}
+                      </span>
+                      <span className={deployStep > index ? 'text-foreground-strong' : 'text-foreground-muted'}>{label}</span>
+                    </div>
+                  ))}
+                </div>
+                {deployStep >= DEPLOY_STEPS.length ? (
+                  <div className="rounded-lg border border-border p-4 text-sm">
+                    <p className="font-medium text-foreground-strong">自动化配置已完成</p>
+                    <p className="mt-2 text-foreground-muted">服务器 IP：{state.serverIp}</p>
+                    <p className="mt-1 text-foreground-muted">地域：{state.region}</p>
+                    <p className="mt-1 text-foreground-muted">frp 端口：{state.frpPorts.join(' / ')}</p>
+                    <p className="mt-1 text-xs text-foreground-muted">私钥只留在本机，不显示在这里。</p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-foreground-muted">正在执行第 {Math.min(deployStep + 1, DEPLOY_STEPS.length)} / {DEPLOY_STEPS.length} 步…</p>
+                )}
+              </>
+            )}
 
             {state.step === 8 && (
               <>
@@ -890,10 +940,10 @@ export function AISetupPage() {
           </div>
 
           <div className="mt-8 flex items-center justify-between border-t border-border pt-6">
-            {state.step > 0 && state.step !== 4 ? (
+            {state.step > 0 && state.step !== 4 && state.step !== 7 ? (
               <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={back}>上一步</button>
             ) : <span />}
-            {state.step < STEPS.length - 1 && !(state.step === 4 && shotIndex < SHOTS.length) ? (
+            {state.step < STEPS.length - 1 && !(state.step === 4 && shotIndex < SHOTS.length) && !(state.step === 7 && deployStep < DEPLOY_STEPS.length) ? (
               <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg" onClick={next}>{NEXT_LABELS[state.step]}</button>
             ) : (
               state.step === STEPS.length - 1 ? <span className="text-sm text-foreground-muted">全部完成</span> : null
