@@ -45,7 +45,7 @@
 3. 点「创建用户」。登录名称填 `dsh-<随机后缀>`，显示名称填 `DSH自动化`。截图：`aliyun-setup-assets/06-创建用户空表.jpg`。
 4. 页面下方的访问配置里，**不要勾「使用控制台访问」**，勾上「使用永久 AccessKey 访问」，再勾「我确认必须创建 AccessKey」。截图：`aliyun-setup-assets/07-创建用户已填.jpg`、`aliyun-setup-assets/08-安全验证.jpg`。
 5. 验证身份后，立刻点「保存结果」，把凭证文件存到本地；AccessKey Secret 只显示一次。截图：`aliyun-setup-assets/09-创建成功-AccessKey.jpg`。
-6. 回到用户列表，点刚才的用户 →「权限管理」→「新增授权」，勾选五个策略：`AliyunECSFullAccess`、`AliyunOSSFullAccess`、`AliyunVPCFullAccess`、`AliyunBSSReadOnlyAccess`、`AliyunEIPFullAccess`。截图：`aliyun-setup-assets/12-用户详情-权限管理.jpg` 到 `aliyun-setup-assets/15-授权完成.jpg`。漏掉 EIP 策略会导致申请公网 IP 报 `Forbidden.RAM`。
+6. 回到用户列表，点刚才的用户 →「权限管理」→「新增授权」，勾选五个策略：`AliyunECSFullAccess`、`AliyunOSSFullAccess`、`AliyunVPCFullAccess`、`AliyunBSSReadOnlyAccess`、`AliyunEIPFullAccess`。截图：`aliyun-setup-assets/12-用户详情-权限管理.jpg` 到 `aliyun-setup-assets/15-授权完成.jpg`。漏掉 EIP 策略会导致申请公网 IP 报 `Forbidden.RAM`。这五个权限**不含 RAM 管理权**，所以子账号能建 OSS 桶、传镜像，但不能建镜像导入所需的服务角色——那一步需要主账号在控制台做（见「镜像准备」）。
 
 ### 4. 在网页里填写命令行凭证
 
@@ -98,7 +98,11 @@ AI 对用户只说大白话，不抛 API 名、参数名和报错码。每一步
 - root 可直接用密钥登录，或者镜像文档指定的非 root 用户可用 sudo；
 - BIOS 或 BIOS+UEFI 双模式，避免引导失败。
 
-默认镜像用 Alpine 官方 cloud qcow2（x86_64、cloudinit、BIOS），走国内清华源下载：`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 取自同目录的 `.sha512` 文件，下载后先校验再上传。ISO 安装盘不能导入 ECS，必须用 qcow2。上传到 OSS 后调用导入镜像接口，参数使用 `DiskDeviceMapping.1.Format`、`OSSBucket`、`OSSObject`、`DiskImageSize=1`。首次导入前需要 ECS 服务角色能读 OSS，按控制台提示授权一次。导入完成后立即按镜像 ID 查状态，并确认 system disk 是 1 GiB、cloud-init 可用。账号里若已有可用的 1G 自定义镜像则直接复用，不重复下载。
+默认镜像用 Alpine 官方 cloud qcow2（x86_64、cloudinit、BIOS），走国内清华源下载：`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 取自同目录的 `.sha512` 文件，下载后先校验再上传。ISO 安装盘不能导入 ECS，必须用 qcow2。上传到 OSS 后调用导入镜像接口，参数使用 `DiskDeviceMapping.1.Format`、`OSSBucket`、`OSSObject`、`DiskImageSize=1`。
+
+**镜像导入授权是唯一必须主账号在控制台做的前置步骤**：ECS 导入镜像时不是用调用者的 AK 读 OSS，而是扮演账号里的服务角色 `AliyunECSImageImportDefaultRole`（角色名固定，写错就失败）。没这个角色会报 `NoSetRoletoECSServiceAccount` / `InvalidOperation.CloudBoxImageImportRoleRequired`，给 AK 挂 `AliyunOSSFullAccess` 也没用。主账号到 RAM 控制台「云资源访问授权」点一键授权，或手动建这个普通服务角色（受信服务选云服务器）、挂系统策略 `AliyunECSImageImportRolePolicy`。CLI 虽然有 CreateRole / AttachPolicyToRole，但教程给的五个子账号权限不含 RAM 管理权，所以这个角色不能由脚本代建；若决定给子账号加 `AliyunRAMFullAccess`，就可以脚本化，但要明确这是扩大权限的决定。
+
+导入完成后立即按镜像 ID 查状态，并确认 system disk 是 1 GiB、cloud-init 可用。账号里若已有可用的 1G 自定义镜像则直接复用，不重复下载、也不需要上述授权。
 
 ## 开机器
 
