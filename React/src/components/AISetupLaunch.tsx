@@ -1,16 +1,18 @@
 // 2026-12-15：一键搭建网络入口：只打开引导页，对话由引导页启动时自动创建。
 // 2026-12-15：改成右下角悬浮胶囊，样式与左下角的 AI 网络排查一致。
-// 2026-12-15：桌面壳里 window.open 被拦，改成页面导航交给壳转给系统浏览器。
+// 2026-12-15：桌面壳里 window.open 和 iframe 自导航都到不了系统浏览器，交给父窗口开。
+
+import { requestPanelAction } from './PanelWindowActions.tsx'
 
 /** dev 走 Vite 自己的预览路由，正式面板走宿主吐同一份 HTML 的那条路由。 */
 const TARGET = import.meta.env.DEV ? '/setup-network' : '/api/relay/panel/setup-network'
 
 function openSetupPage() {
   const href = new URL(TARGET, window.location.href).href
-  // 嵌在桌面壳里时 window.open 一律被拒；沿用「在浏览器里打开」那条路，
-  // 由壳的导航拦截把 http(s) 地址交给系统浏览器。顶层页面照常开新标签。
+  // 嵌在桌面壳里时 iframe 自己导航不会触发壳的 will-navigate，window.open 也被拒；
+  // 请父窗口按白名单页名开系统浏览器，地址由父窗口从宿主给的 http(s) 根拼出来。
   if (window.parent !== window) {
-    window.location.href = href
+    requestPanelAction('open-browser', 'setup-network')
     return
   }
   window.open(href, '_blank', 'noreferrer')

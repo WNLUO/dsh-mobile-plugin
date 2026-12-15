@@ -20,10 +20,10 @@ function embedded(): boolean {
   return typeof window !== 'undefined' && window.parent !== window
 }
 
-/** 请父窗口做一件窗外的事：`open-browser` 或 `close`。 */
-export function requestPanelAction(action: 'open-browser' | 'close'): void {
+/** 请父窗口做一件窗外的事：`open-browser` 或 `close`；`page` 只收面板页名。 */
+export function requestPanelAction(action: 'open-browser' | 'close', page?: string): void {
   if (!embedded()) return
-  window.parent.postMessage({ type: MESSAGE_TYPE, action }, '*')
+  window.parent.postMessage({ type: MESSAGE_TYPE, action, page }, '*')
 }
 
 /** 方框加外指箭头：在浏览器里打开。 */
