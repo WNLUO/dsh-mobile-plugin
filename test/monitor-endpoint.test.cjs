@@ -509,6 +509,47 @@ test('待处理的那条把卡片本身也带上（回前台不必等流重连�
   }
 });
 
+/**
+ * 桌面连接器在摘要里把标记和卡一起给：`pendingInteraction` 是它算的，`pendingCard` 是实时流
+ * 推的那一帧（一字不差）。从前只要摘要带了标记，`pendingCardOf` 就一律回 undefined，桌面模式
+ * 下 `/monitor` 只说「有待处理」却没有卡可给，App 回前台反而把上一张卡撤掉。
+ */
+test('摘要自带 pendingInteraction + pendingCard 时原样带回宿主的卡', async () => {
+  const hostCard = {
+    type: 'question/requested',
+    rpcId: 'host-frame-1',
+    sessionId: 'desktop-waiting',
+    questions: [{ id: 'q1', question: '用哪个端口？', options: [{ label: '8787' }] }],
+  };
+  const ctx = makeCtx([session('desktop-waiting', {
+    updatedAt: 2_200,
+    pendingInteraction: 'question',
+    pendingCard: hostCard,
+  })]);
+  // 同一会话上还挂着一张本进程的桥卡：以宿主给的那张为准，不能换成桥自己拼的帧。
+  const cleanup = installPendingQuestion('desktop-waiting');
+  try {
+    const body = await get(ctx, URL_);
+    const item = body.items[0];
+    assert.equal(item.pendingInteraction, 'question');
+    assert.deepEqual(item.pendingCard, hostCard);
+
+    // 宿主给的卡同样进指纹：同一份内容必须仍算「没变」。
+    const again = await get(ctx, `${URL_}?rev=${encodeURIComponent(body.revision)}`);
+    assert.equal(again.unchanged, true);
+  } finally {
+    cleanup();
+  }
+});
+
+test('只有 pendingInteraction、没有卡时不出 pendingCard（缺字段＝不知道）', async () => {
+  const ctx = makeCtx([session('desktop-pending', { updatedAt: 2_300, pendingInteraction: 'plan-review' })]);
+  const body = await get(ctx, URL_);
+  const item = body.items[0];
+  assert.equal(item.pendingInteraction, 'plan-review');
+  assert.equal('pendingCard' in item, false, '没有卡就不出字段，别编一张，也别写成「没有」');
+});
+
 test('离线期间跑坏过的那几轮随 lastTurn 下发（失败→未完成仍保留，读过或成功后清掉）', async () => {
   // 2026-12-15 需求变更：统一按设备已读水位 + 最近成功时刻 + 本进程起点过滤；失败→未完成
   // 之间跨轮保留，遇到下一次成功收尾或读过就清掉（旧断言把成功后的失败账也留下，已改口径）。
