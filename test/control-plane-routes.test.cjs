@@ -1,3 +1,4 @@
+// 2026-12-15：把 Cloudflare 启停/命名隧道与 Tailcat 开关纳入面板管理口匿名守卫（反馈 3994），变异会转红。
 // 2026-12-13：钉住开发机热重载脚本依赖的三条本机路由声明 auth:anonymous，免得宿主登录网关又把脚本挡回去。
 // 2026-12-13：钉住面板五条路由（含远程电脑页）声明 auth:anonymous，免得宿主登录网关把管理入口挡成 401。
 // 2026-12-15：钉住 ZeroNews 六条与配对/设备/P2P/故障/配置这些面板管理口也声明匿名，本机守卫仍是 localOnly。
@@ -88,6 +89,14 @@ const BROWSER_MANAGEMENT_ROUTES = [
   '/api/relay/devices',
   '/api/relay/config',
   '/api/relay/toggle',
+  '/api/cloudflare/start',
+  '/api/cloudflare/stop',
+  '/api/cloudflare/named/configure',
+  '/api/cloudflare/named/start',
+  '/api/cloudflare/named/disconnect',
+  '/api/cloudflare/named/remove',
+  '/api/relay/tailcat/enabled',
+  '/api/relay/tailcat/revoke',
 ];
 
 /** 不随网页管理窗口关闭的控制面通道：必须逐条说明用途。 */
@@ -257,7 +266,7 @@ function browserManagementContract(source) {
   }
 }
 
-test('面板管理口（ZeroNews 六条 + 配对/设备/P2P/故障/配置）匿名 + localOnly', () => {
+test('面板管理口（ZeroNews 六条 + 配对/设备/P2P/故障/配置 + Cloudflare 启停与命名隧道 + Tailcat 开关）匿名 + localOnly', () => {
   browserManagementContract(fs.readFileSync(CONTROL_PLANE, 'utf8'));
 });
 
