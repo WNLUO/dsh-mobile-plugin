@@ -61,7 +61,7 @@ const NEXT_LABELS = [
   '我已注册实名，点我下一步',
   '下一步',
   '凭证已写入，下一步',
-  '地域已确认',
+  '下一步',
   '我已付款或充值',
   '配置已完成',
   '',
@@ -144,6 +144,7 @@ export function AISetupPage() {
   const [selectedModel, setSelectedModel] = useState('')
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [regionsLoading, setRegionsLoading] = useState(false)
+  const [planDialog, setPlanDialog] = useState(false)
   const restored = useRef(false)
   const devSkipWrite = useRef(false)
 
@@ -283,6 +284,10 @@ export function AISetupPage() {
     }
     if (state.step === 2) {
       setRealNameDialog(true)
+      return
+    }
+    if (state.step === 5) {
+      setPlanDialog(true)
       return
     }
     advance()
@@ -868,6 +873,31 @@ export function AISetupPage() {
               ))}
             </div>
             {credStatus ? <p className="mt-4 text-xs text-foreground-muted">{credStatus}</p> : null}
+          </div>
+        </div>
+      )}
+
+      {planDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setPlanDialog(false)}>
+          <div className="w-full max-w-md rounded-2xl border border-border bg-background p-6 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <h2 className="text-xl font-semibold text-foreground-strong">请确认你所选的套餐。</h2>
+            <div className="mt-4 rounded-lg bg-background-muted p-4 text-sm leading-7">
+              <p>地区：{selectedRegion?.name || '-'}</p>
+              <p>线路：{state.scope === 'cn' ? '国内' : '海外'}</p>
+              <p>模式：{state.billing === 'payg' ? '按量付费' : '包年包月'}</p>
+              {state.billing !== 'payg' ? <p>时长：{TERMS.find((t) => t.id === state.term)?.label || '-'}</p> : null}
+              <p>带宽：{state.bandwidth} Mbps</p>
+              <p>价格：{state.billing === 'payg' ? (hourlyPrice ? `${hourlyPrice.toFixed(4)} 元/小时` : '按量计费') : (termPrice ? `${termPrice} 元` : '价格查询中')}</p>
+            </div>
+            {state.scope === 'cn' ? (
+              <p className="mt-4 text-sm leading-6 text-foreground-muted">请确认该地区和你的地理位置相近，这样可以保证更低的延迟。</p>
+            ) : (
+              <p className="mt-4 text-sm font-semibold leading-6 text-error">海外线路绝对没有国内的好，虽然它给的流量多，但并不代表你的网络体验会好，建议慎重选择。</p>
+            )}
+            <div className="mt-6 flex justify-end gap-3">
+              <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={() => setPlanDialog(false)}>我再想想</button>
+              <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => { setPlanDialog(false); advance() }}>确认下一步</button>
+            </div>
           </div>
         </div>
       )}
