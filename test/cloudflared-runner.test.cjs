@@ -603,7 +603,7 @@ test('QUIC 注册失败只回落一次 http2：新进程带 --protocol，且不�
 
 test('进程退出原因按最后一行区分 429 与 QUIC/7844，不让原始末行盖掉拦截提示', async () => {
   for (const [line, want, unwanted] of [
-    ['2026-11-22T10:00:05Z ERR Too many requests, status 429', /频率限制/, /7844/],
+    ['2026-11-22T10:00:05Z ERR Too many requests, status 429', /频率限制.*ZeroNews.*节点小宝.*自建中转/, /7844/],
     ['2026-11-22T10:00:05Z ERR Failed to dial a quic connection error="timeout"', /7844|代理/, /频率限制/],
   ]) {
     const { runner, children } = harness({ port: 18787 });
