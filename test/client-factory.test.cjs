@@ -1,6 +1,7 @@
 /** 客户端服务、界面与嵌入声明的生命周期行为测试；图标物化时把 inject 的 tf 一并传给组件。 */
 // 2026-11-24：反馈附件补 plugin_source / activated_at / shell_changed，并加对应变异。
 // 2026-12-07：网页里设置卡片 / 电脑图标的链接改走同源地址，宿主地址仅桌面壳用；补反馈 2917 回归。
+// 2026-12-15：远程电脑页「在浏览器里打开」补回归——桌面壳里走页面导航，网页里开同源窗口。
 'use strict';
 
 /**
@@ -2138,6 +2139,40 @@ test('桌面壳里页面发 open-browser：交给页面导航开系统浏览器�
     `${readyStatus().panelUrl}/console`,
     '把宿主报的控制台绝对地址交给页面导航，由壳转给系统浏览器',
   );
+  assert.equal(consoleFrame(env), undefined, '开出去就把这一窗收掉');
+});
+
+test('远程电脑页发 open-browser：桌面壳里交给页面导航，不走被拒的 window.open', async () => {
+  // 远程电脑那一窗曾直接 window.open：壳里一律被拒，只剩一句「浏览器拦掉了新窗口」，
+  // 按钮点了跟没点一样。正路与控制台同档——宿主报的绝对地址交给页面导航，由壳转系统浏览器。
+  const { env } = clickEnv({ panelScope: 'loopback', pageProtocol: 'dsh-app:' });
+  env.renderRemoteFooter({}, { wide: false });
+  await env.hooks.flush();
+  const icon = env.renderRemoteFooter({}, { wide: false });
+  await icon.props.onClick({ preventDefault() {} });
+  await settle();
+  sendPanelAction(env, 'open-browser');
+  await settle();
+  assert.equal(env.openedWindows.length, 0, '壳里不许再走 window.open');
+  assert.equal(
+    env.sandbox.window.location.href,
+    `${readyStatus().panelUrl}/remote`,
+    '把宿主报的远程电脑页绝对地址交给页面导航，由壳转给系统浏览器',
+  );
+  assert.equal(consoleFrame(env), undefined, '开出去就把这一窗收掉');
+});
+
+test('远程电脑页发 open-browser：网页里开同源的远程电脑页', async () => {
+  const { env } = clickEnv({ panelScope: 'loopback' });
+  env.renderRemoteFooter({}, { wide: false });
+  await env.hooks.flush();
+  const icon = env.renderRemoteFooter({}, { wide: false });
+  await icon.props.onClick({ preventDefault() {} });
+  await settle();
+  sendPanelAction(env, 'open-browser');
+  await settle();
+  assert.equal(env.openedWindows.length, 1, '网页里按一下开一个窗口');
+  assert.equal(env.openedWindows[0].location.href, remotePageOf(), '开的是同源的远程电脑页');
   assert.equal(consoleFrame(env), undefined, '开出去就把这一窗收掉');
 });
 
