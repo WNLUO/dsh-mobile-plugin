@@ -20,6 +20,8 @@
 - `POST /api/relay/agent/setup-notify` body `{"notice":"..."}`：网页失败时会调用；你也用它把异常留在状态里。有会话 ID 时会补一条消息给你。
 - `dsh_feedback` 工具：流程结束后用它向反馈系统提交问题，见最后一节。
 
+本机端口从 `GET /api/relay/status` 的 `localPort` 取；本机基址就是 `http://127.0.0.1:<localPort>`。例如 `curl -s http://127.0.0.1:<localPort>/api/relay/agent/setup-deploy`。只读状态也可以直接读文件，写状态、继续步骤必须走上面的 HTTP 口。`action:complete` 的 step 只能是 `precheck`、`image`、`instance`、`network`、`frps`、`writeback`，按状态里的步骤 id 填。
+
 本机状态文件：`~/.dsh/mobile-setup-state.json`（流程事实）、`~/.dsh/mobile-deploy-state.json`（六步进度）。私钥在 `~/.dsh/mobile-deploy-key.pem`，token 在 `~/.dsh/mobile-deploy-frp/frp-token`，都是 `0600`。CLI profile 固定 `opc-test`。这些值不进对话、不进反馈、不写进知识库。
 
 ## 脚本的六步
@@ -27,7 +29,7 @@
 固定参数：规格 `ecs.t6-c4m1.large`，系统盘 `cloud_essd/PL0/1GiB`，端口 22、7000、51887，frp 0.72.0。地域、计费、时长从 setup 状态读。
 
 1. 查库存。
-2. 镜像：账号里已有可用的 1G 自定义镜像就复用；否则下载 Alpine 官方 cloud qcow2（`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 在脚本里），上传 OSS 后导入。导入靠服务角色 `AliyunECSImageImportDefaultRole` 读 OSS，脚本会用 RAMFullAccess 自动建并挂 `AliyunECSImageImportRolePolicy`；子账号没这个权限就让用户补上，别把权限问题当成网络问题。
+2. 镜像：只复用状态里记录过的那个镜像；账号里别的自定义镜像不要碰。没有记录就下载 Alpine 官方 cloud qcow2（`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 在脚本里），上传 OSS 后导入。导入靠服务角色 `AliyunECSImageImportDefaultRole` 读 OSS，脚本会用 RAMFullAccess 自动建并挂 `AliyunECSImageImportRolePolicy`；子账号没这个权限就让用户补上，别把权限问题当成网络问题。
 3. 建机器：按量付费直接建；包年包月用 `AutoPay=false` 创建未支付订单，状态变 `awaiting-payment`，页面给付款入口。付款后脚本自己继续。
 4. 绑 EIP：申请按流量计费 EIP，绑到实例，安全组放行三个端口。
 5. 装 frps：脚本用本机私钥 SSH 进去安装。官方镜像登录用户是 `alpine`，不是 root；提权用 `doas -n`，没有 sudo；服务管理是 OpenRC（`rc-update add`、`rc-service`），不是 systemd。若用的是用户自己配过的 systemd 镜像，才用 `systemctl`。服务起来后脚本会从公网连 7000 核验。
@@ -35,10 +37,10 @@
 
 ## 脚本报错时怎么办
 
-1. 从 `GET /api/relay/agent/setup-deploy` 读失败步骤和 error，从 `GET /api/relay/agent/setup-state` 读 notice；不要拿网页截图当证据。
+1. 先看 `GET /api/relay/agent/setup-deploy` 的 `status`：`idle`、`running`、`awaiting-payment`、`done` 都不是错误，不要按故障处理；只有 `error` 才接手。读失败步骤和 error，从 `GET /api/relay/agent/setup-state` 读 notice；不要拿网页截图当证据。
 2. 常见错误：`Forbidden.RAM` + EIP → 漏 `AliyunEIPFullAccess`；`NoSetRoletoECSServiceAccount` → 漏 `AliyunRAMFullAccess` 或服务角色没建；`OperationDenied.NoStock` → 换地域或可用区；`InvalidSystemDiskSize.ValueNotSupported` → 漏 `SystemDisk.PerformanceLevel=PL0`；SSH 登录失败 → 用户不是 `alpine` 或公钥没注入；`rc-service` 不存在 → 镜像是 systemd，不是 OpenRC。
-3. 能在本机修的（补权限、重建服务角色、重装 frps、重导配置）修完调用空 body 的 `POST /api/relay/agent/setup-deploy` 继续同一脚本。需要用户去控制台处理的，只说要他做什么，不索要密码或验证码。
-4. 只能你手工补完时，补完调用 `action:complete` 标记那一步，然后继续往下跑，直到健康接口通过。不要只说「已经好了」就把页面丢在那儿。
+3. 能在本机修的（补权限、重建服务角色、重装 frps、重导配置）照 `lib/agent/setup-deploy.js` 和 `setup-deploy-server.js` 里已有的 aliyun / ssh 命令做，CLI profile 固定 `opc-test`，不要自己发明命令；写回插件用插件包根目录下的 `scripts/agent-network.mjs frp-import`。修完调用空 body 的 `POST /api/relay/agent/setup-deploy` 继续同一脚本。需要用户去控制台处理的，只说要他做什么，不索要密码或验证码。
+4. 只能你手工补完时，先把那一步自己验过（frps 用 `rc-service frps status` 和公网 7000 端口，写回用健康接口），再调用 `action:complete` 标记，然后继续把后面的步骤跑到健康接口通过。不要只说「已经好了」就把页面丢在那儿；也不要拿 `action:complete` 跳过没验证的步骤。
 5. 修的过程中不要把 AccessKey、Secret、token、私钥、服务器公网 IP、订单号写进对话、反馈或状态说明。错误码和现象可以说。
 
 ## 结束后必须回反馈

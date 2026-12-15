@@ -129,8 +129,9 @@ const LAUNCH_PROMPT = [
   '本机脚本会一直跑完部署；付款由页面自动检测，用户不用回来点按钮。流程出错时网页经 /api/relay/agent/setup-notify 通知你，你也从 state.notice 读异常。',
   '你只处理脚本报错：修好后用 /api/relay/agent/setup-deploy 继续；确实由你手工补完时，用同一个接口 action=complete 把那一步标记完成，让页面继续往下走。',
   '全部完成后用 dsh_feedback 工具 submit 一条反馈，只写遇到的问题、怎么修的、还有什么不确定；不写 IP、订单号、AccessKey、token、私钥、验证码。正常跑完没有问题就如实说没问题，不编内容。',
-  '先在本机装好阿里云 CLI、开好终端；凭证由网页写入本机 CLI 配置，不要索要、回显或记录 Secret。',
-  '地域与带宽由用户确认；选地域前先做一次 IP 归属预查当提示，最终以页面确认为准。',
+  '本机端口从 GET /api/relay/status 的 localPort 取；状态可直接读 ~/.dsh/mobile-deploy-state.json 和 ~/.dsh/mobile-setup-state.json，写状态和继续步骤必须走 HTTP 口。',
+  '手工补完的步骤 id 只能是 precheck / image / instance / network / frps / writeback，按状态里的 id 填。',
+  '凭证由网页写入本机 CLI 配置，不要索要、回显或记录 Secret；地域与带宽以页面确认为准。',
 ].join('\n')
 
 function Field({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (value: string) => void; placeholder: string }) {
@@ -150,6 +151,8 @@ export function AISetupPage() {
   const [accessKeySecret, setAccessKeySecret] = useState('')
   const [credStatus, setCredStatus] = useState('')
   const [options, setOptions] = useState<Options | null>(null)
+  const [optionsLoading, setOptionsLoading] = useState(true)
+  const [launchError, setLaunchError] = useState('')
   const [introExpanded, setIntroExpanded] = useState(false)
   const [realNameDialog, setRealNameDialog] = useState(false)
   const [shotIndex, setShotIndex] = useState(0)
@@ -172,24 +175,39 @@ export function AISetupPage() {
   // 这段被摇掉，不带这个入口，也不用事后清 mock。跳步时只覆盖 step，其余字段仍读本机状态。
   const devStep = import.meta.env.DEV ? Number(new URLSearchParams(window.location.search).get('step')) : NaN
 
+  // 第二步必须真把会话开起来；读不到工作区 / 模型就停在这一步，绝不空跑过去。
+  const loadOptions = async () => {
+    setOptionsLoading(true)
+    try {
+      const reply = await apiGet<Options>('/api/relay/agent/ai-options')
+      if (!reply.ok) throw new Error(reply.error?.message || '宿主没有返回可用选项')
+      const workspace = reply.workspaces?.find((w) => w.isDefault) || reply.workspaces?.[0]
+      const workspaceId = workspace ? (workspace.workspaceId || workspace.path || workspace.title) : ''
+      const firstGroup = reply.models?.[0]
+      const firstModel = reply.models?.flatMap((g) => g.models.map((m) => ({ provider: g.provider, id: m.id })))[0]
+      const wanted = reply.defaultModel || (firstGroup && firstModel ? { provider: firstModel.provider, model: firstModel.id } : null)
+      const modelId = wanted ? `${wanted.provider}/${wanted.model}` : ''
+      if (!workspaceId || !modelId) throw new Error('宿主还没有可用的工作区或模型')
+      setOptions(reply)
+      setSelectedWorkspace(workspaceId)
+      setSelectedModel(modelId)
+      setLaunchError('')
+      return { workspaceId, modelId }
+    } catch (error) {
+      setLaunchError(`读不到工作区或模型：${errorText(error)}`)
+      return null
+    } finally {
+      setOptionsLoading(false)
+    }
+  }
+
   useEffect(() => {
     let alive = true
     const normalize = (raw: Partial<State>): State => {
       const step = Number(raw.step)
       return { ...INITIAL, ...raw, step: Number.isInteger(step) && step >= 0 && step < STEPS.length ? step : 0 }
     }
-    void apiGet<Options>('/api/relay/agent/ai-options')
-      .then((reply) => {
-        if (!alive || !reply.ok) return
-        setOptions(reply)
-        const workspace = reply.workspaces?.find((w) => w.isDefault) || reply.workspaces?.[0]
-        if (workspace) setSelectedWorkspace(workspace.workspaceId || workspace.path || workspace.title)
-        const firstGroup = reply.models?.[0]
-        const firstModel = reply.models?.flatMap((g) => g.models.map((m) => ({ provider: g.provider, id: m.id })))[0]
-        const wanted = reply.defaultModel || (firstGroup && firstModel ? { provider: firstModel.provider, model: firstModel.id } : null)
-        if (wanted) setSelectedModel(`${wanted.provider}/${wanted.model}`)
-      })
-      .catch(() => {})
+    void loadOptions()
     void (async () => {
       let current: State = INITIAL
       try {
@@ -220,7 +238,10 @@ export function AISetupPage() {
     if (!restored.current) return
     if (devSkipWrite.current) return
     try { localStorage.setItem(KEY, JSON.stringify(state)) } catch { /* 隐私模式 */ }
-    void apiPost<StateReply>('/api/relay/agent/setup-state', state).catch(() => {})
+    const payload = { ...state } as Record<string, unknown>
+    // notice 由 setup-notify 单独写；页面带着旧 notice 回写会盖掉 AI 刚留下的异常。
+    delete payload.notice
+    void apiPost<StateReply>('/api/relay/agent/setup-state', payload as Partial<State>).catch(() => {})
   }, [state])
 
   const patch = (next: Partial<State>) => setState((current) => ({ ...current, ...next }))
@@ -295,8 +316,11 @@ export function AISetupPage() {
       void apiGet<StateReply>('/api/relay/agent/setup-state')
         .then((reply) => { if (reply.ok && reply.state) patch({ ...reply.state, step: 7, done: false }) })
         .catch(() => {})
+      return
     }
-    const message = `第八步自动化：已完成 ${done}/${deployState.steps?.length || 6} 步，状态 ${deployState.status}${deployState.error ? `，失败：${deployState.error}` : ''}${deployState.notice ? `，${deployState.notice}` : ''}`
+    // 进度留在状态文件里给 AI 读，只有真失败才补发消息；否则 AI 会把正常步骤当故障修。
+    if (deployState.status !== 'error') return
+    const message = `第八步自动化失败（已完成 ${done}/${deployState.steps?.length || 6} 步）：${deployState.error || deployState.notice || '未知错误'}。详情里的 IP / 订单号只用于修复，不要复述进对话或反馈。`
     notifyFailure(message)
   // notifyFailure 每次渲染都是新函数，这里只在关键字段变化时通知。
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -318,24 +342,33 @@ export function AISetupPage() {
   }
 
   const launchConversation = async () => {
-    // 开发期宿主没挂，读不到工作区/模型也照常往下走；上线后真实选项会自动填进来。
-    if (selectedWorkspace && selectedModel) {
-      // 读到真实工作区/模型时才真正开对话，并把 sessionId 存下来给异常通知用。
-      try {
-        const [provider, ...rest] = selectedModel.split('/')
-        const reply = await apiPost<{ ok: boolean; sessionId?: string; error?: { message?: string } }>('/api/relay/agent/ai-launch', {
-          workspaceId: selectedWorkspace,
-          provider,
-          model: rest.join('/'),
-          prompt: LAUNCH_PROMPT,
-        })
-        if (reply.ok && reply.sessionId) patch({ sessionId: reply.sessionId })
-        else notifyFailure(`开启盯流程的对话失败：${reply.error?.message || '启动失败'}`)
-      } catch (error) {
-        notifyFailure(`开启盯流程的对话失败：${errorText(error)}`)
+    const ids = selectedWorkspace && selectedModel
+      ? { workspaceId: selectedWorkspace, modelId: selectedModel }
+      : await loadOptions()
+    if (!ids) return false
+    const [provider, ...rest] = ids.modelId.split('/')
+    try {
+      const reply = await apiPost<{ ok: boolean; sessionId?: string; error?: { message?: string } }>('/api/relay/agent/ai-launch', {
+        workspaceId: ids.workspaceId,
+        provider,
+        model: rest.join('/'),
+        prompt: LAUNCH_PROMPT,
+      })
+      if (!reply.ok || !reply.sessionId) {
+        const message = `开启盯流程的对话失败：${reply.error?.message || '启动失败'}`
+        setLaunchError(message)
+        notifyFailure(message)
+        return false
       }
+      patch({ sessionId: reply.sessionId })
+      setLaunchError('')
+      return true
+    } catch (error) {
+      const message = `开启盯流程的对话失败：${errorText(error)}`
+      setLaunchError(message)
+      notifyFailure(message)
+      return false
     }
-    return true
   }
 
   const advance = () => {
@@ -646,7 +679,14 @@ export function AISetupPage() {
 
             {state.step === 1 && (
               <>
-                <p className="leading-7 text-foreground-muted">请选着一个工作区和模型，让你的AI全程盯着这次配置。</p>
+                <p className="leading-7 text-foreground-muted">请选择一个工作区和模型，让你的 AI 全程盯着这次配置。</p>
+                {optionsLoading ? <p className="text-sm text-foreground-muted">正在读取工作区和模型…</p> : null}
+                {launchError ? (
+                  <div className="rounded-lg border border-error p-3 text-sm text-error">
+                    <p>{launchError}</p>
+                    <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2" onClick={() => { void loadOptions() }}>重新读取</button>
+                  </div>
+                ) : null}
                 <div className="grid gap-4 sm:grid-cols-2">
                   <label className="block rounded-lg border border-border p-4 text-sm">
                     <span className="mb-2 block font-medium text-foreground-strong">工作区</span>
@@ -998,7 +1038,7 @@ export function AISetupPage() {
               </button>
             ) : <span />}
             {state.step < STEPS.length - 1 && !(state.step === 4 && shotIndex < SHOTS.length) && !(state.step === 7 && deployState?.status !== 'done') ? (
-              <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg" onClick={next}>{NEXT_LABELS[state.step]}</button>
+              <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg" onClick={next} disabled={state.step === 1 && optionsLoading}>{NEXT_LABELS[state.step]}</button>
             ) : (
               state.step === STEPS.length - 1 ? <span className="text-sm text-foreground-muted">全部完成</span> : null
             )}
