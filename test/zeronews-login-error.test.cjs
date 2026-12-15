@@ -1,3 +1,4 @@
+// 2026-12-15：交互终端 + OSC 8 控制码这段 usage 原文不再透传，翻成可操作中文。
 // 2026-11-29：permission denied 不再误报成设备名额满 / 管理员拒绝，单列本机目录不可写提示。
 // ZeroNews 登录报错分类：本机目录权限与控制台准入是两回事，其余分类行为保持原样。
 'use strict';
@@ -67,4 +68,17 @@ test('变异证明：把 permission denied 分支还原成 denied，守卫必须
   assert.ok(atWorkdir > 0 && atWorkdir < atDenied, '本机目录分支必须排在通用 denied 之前');
   const mutated = source.replace(/if \(\/permission denied[^\n]*HINTS\.workdir;/, '');
   assert.doesNotMatch(mutated, /return HINTS\.workdir;/, '抹掉该分支后守卫必须转红');
+});
+
+test('交互终端 usage 原文翻成中文提示，不再把整段英文甩给用户', () => {
+  const raw = '→ 请点击或复制下面登录 URL 链接 |8;;https://user.zeronews.cc/cli/login?code=abc \ Error: '
+    + 'login requires an interactive terminal; complete authorization in a Terminal session '
+    + 'Usage: zeronews login [flags] Flags: --client string Global Flags: --workdir string';
+  const hint = friendlyAuthError(raw);
+  assert.match(hint, /交互式终端|重新点|登录好/, '给出能照做的下一步');
+  assert.doesNotMatch(hint, /Usage:|interactive terminal|zeronews login \[flags\]/, '英文 usage 不许透传');
+  assert.match(loginErrorHint(raw), /交互式终端/, '枚举兜底入口也走同一句');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'login-error.cjs'), 'utf8');
+  const mutated = source.replace(/if \(\/interactive terminal[^\n]*HINTS\.interactive;/, '');
+  assert.doesNotMatch(mutated, /return HINTS\.interactive;/, '抹掉该分支后守卫必须转红');
 });

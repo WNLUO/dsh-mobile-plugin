@@ -1,3 +1,4 @@
+// 2026-12-15：OSC 8 控制码 + 中文提示里的确认链接要抓得到，交互终端报错不甩 usage 原文。
 // 2026-12-11：自动恢复撞云端僵住（进程活着但没认下）有界停一次再重拉的守卫，含次数上限与 id=23 边界。
 // 2026-12-11：重启后自动恢复卡 login 档要退避重试的守卫（有身份才排，手动点不排）。
 // 2026-12-10：真 runner 假体的 status 按「是否已拉起客户端」报 connected，配合启动后等云端连上的新守卫。
@@ -1443,6 +1444,36 @@ test('变异证明：login 漏掉 --workdir 时守卫转红', () => {
   assert.match(source, /const args = withWorkDir\(\['login'\], binary\);/, 'login 必须经 withWorkDir 追加参数');
   const mutated = source.replace("const args = withWorkDir(['login'], binary);", "const args = ['login'];");
   assert.doesNotMatch(mutated, /withWorkDir\(\['login'\]/, '抹掉 workdir 后守卫必须转红');
+});
+
+test('OSC 8 控制码 + 中文提示夹着确认链接：仍抓到链接，不把 usage 原文甩给面板', async () => {
+  // 截图场景：新版 CLI 把确认地址包进 OSC 8 超链接并加中文提示，末尾还有
+  // 「login requires an interactive terminal」整段 usage。旧写法只认行首 http，全丢。
+  const noisy = '→ 请点击或复制下面登录 URL 链接，在浏览器中完成客户端的授权认证 '
+    + '\u001b]8;;https://user.zeronews.cc/cli/login?code=abc123\u001b\\'
+    + 'https://user.zeronews.cc/cli/login?code=abc123 \u001b]8;;\u001b\\'
+    + ' Error: login requires an interactive terminal; complete authorization in a Terminal session Usage: zeronews login [flags]';
+  const opened = [];
+  const { facade, cleanup } = mountLogin({
+    spawnImpl: fakeLoginSpawn([], { line: noisy, retain: false }),
+    openUrl: async (url) => { opened.push(url); return true; },
+  });
+  const result = await facade.prepare();
+  assert.equal(result.ok, true, '抓到链接就算接入成功，交给浏览器确认');
+  assert.equal(result.url, 'https://user.zeronews.cc/cli/login?code=abc123', '控制码与中文前缀不影响链接');
+  assert.deepEqual(opened, [AGENT_INVITE_URL, result.url]);
+  cleanup();
+});
+
+test('变异证明：抓链接退回「行首是 http」时守卫转红', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'wiring.cjs'), 'utf8');
+  const body = source.match(/function firstHttpUrl\(text\) \{([\s\S]*?)\n\}/)[1];
+  const current = new Function('text', body);
+  const noisy = '→ 请点击或复制下面登录 URL 链接 \u001b]8;;https://user.zeronews.cc/cli/login?code=abc123 \u001b\\ Error: login requires an interactive terminal';
+  assert.equal(current(noisy), 'https://user.zeronews.cc/cli/login?code=abc123', '当前写法要从整段里抓到');
+  const reverted = "for (const line of String(text || '').split(/\\r?\\n/)) { const trimmed = line.trim(); if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed; } return '';";
+  const old = new Function('text', reverted);
+  assert.equal(old(noisy), '', '旧写法抓不到，证明这条守卫不是摆设');
 });
 
 // ── 反馈 2603：接线上瞬时失败要排一次自愈重连，真配额错误不排 ──────────────────────

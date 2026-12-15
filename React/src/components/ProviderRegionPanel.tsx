@@ -1,3 +1,4 @@
+// 2026-12-15：浏览器没自动弹出时给的登录链接单独留住，两分钟等待超时也还在，方便复制。
 // 2026-12-10：Cloudflare 卡片补「配置」入口（本机 cloudflared 路径），排在「我的账号」左边。
 // 2026-12-07：重置本机设置任何状态都留着——客户端坏了 / 云端删了客户端时登录可能走不通，它是兜底。
 // 2026-11-30：首页「登录」改成胶囊按钮，原地走一键接入，安装 / 等待确认 / 连接三个阶段都写在按钮里。
@@ -226,6 +227,8 @@ function ChinaProviderPanel({ status, onChanged }: {
   const [account, setAccount] = useState<ZeroNewsAccount | null>(() => readZnCache())
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
+  /** 浏览器没自动打开时给的登录链接，单独留住：等待超时只改 note，链接始终可复制。 */
+  const [manualUrl, setManualUrl] = useState('')
   /** 一键接入走到哪一步：按钮里显示的那句由它决定，非 idle 时按钮不可再点。 */
   const [stage, setStage] = useState<'idle' | 'preparing' | 'waiting' | 'connecting'>('idle')
 
@@ -297,6 +300,7 @@ function ChinaProviderPanel({ status, onChanged }: {
   async function connectNow() {
     setStage('connecting')
     setNote('')
+    setManualUrl('')
     try {
       const res = await zeroNewsConnect()
       if (res.phase === 'connected') {
@@ -320,6 +324,7 @@ function ChinaProviderPanel({ status, onChanged }: {
   async function startLink() {
     if (stage !== 'idle') return
     setNote('')
+    setManualUrl('')
     setStage('preparing')
     try {
       const res = await zeroNewsPrepare()
@@ -332,9 +337,9 @@ function ChinaProviderPanel({ status, onChanged }: {
         void connectNow()
         return
       }
-      setNote(!res.opened && res.url
-        ? t('panel.zeronews.openFailed', { url: res.url })
-        : t('panel.zeronews.loginWaiting'))
+      // 链接交给下面单独一行渲染，note 只放状态；这样两分钟超时换掉 note 时链接还在。
+      setManualUrl(!res.opened && res.url ? res.url : '')
+      setNote(!res.opened && res.url ? '' : t('panel.zeronews.loginWaiting'))
       setStage('waiting')
     } catch (error) {
       setNote(errorText(error))
@@ -367,6 +372,7 @@ function ChinaProviderPanel({ status, onChanged }: {
     setStage('idle')
     setBusy(true)
     setNote('')
+    setManualUrl('')
     try {
       const res = await zeroNewsPurge()
       if (!res.ok && res.error) setNote(replyErrorText(res))
@@ -420,6 +426,7 @@ function ChinaProviderPanel({ status, onChanged }: {
         <PlanCompare current={tier} />
 
         {note ? <p className="text-xs leading-5 text-foreground-muted">{note}</p> : null}
+        {manualUrl ? <p className="text-xs leading-5 text-foreground-muted">{t('panel.zeronews.openFailed', { url: manualUrl })}</p> : null}
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-muted pt-3">
           {connected ? (

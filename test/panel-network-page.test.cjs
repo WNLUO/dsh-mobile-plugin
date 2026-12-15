@@ -1,3 +1,4 @@
+// 2026-12-15：浏览器没弹出时给的登录链接独立留住，两分钟超时只换状态文案，链接不可被一起清掉。
 // 2026-12-11：主配置页给 NetworkRegions 多传了本机 frpc/cloudflared 弹窗入口，调用拆成多行；
 // 「挂标签面板」那条断言改认组件与 prop、不再匹配整行字面，并把新增 prop 一并钉住。
 // 2026-12-07：未连接也要能看到并点「重置本机设置」——登录走不通时的兜底入口，不再只挂在已连接分支。
@@ -330,6 +331,28 @@ test('引导页一颗按钮原地接入：装客户端 / 等确认 / 超时收�
   }
 });
 
+test('浏览器没弹出时给的登录链接独立留住，两分钟超时只换状态文案', () => {
+  // 2026-12-15 用户要求：自动弹浏览器失败时把登录链接显示出来给人复制。原来这条链接塞在 note
+  // 里，两分钟后被 loginTimeout 一起冲掉，用户复制不到；现在链接单独一份状态、单独一行渲染。
+  for (const file of ['ProviderRegionPanel.tsx', 'ZeroNewsQuickLink.tsx']) {
+    const src = read('React', 'src', 'components', file);
+    assert.match(src, /const \[manualUrl, setManualUrl\] = useState\(''\)/, `${file} 链接要单独一份状态`);
+    assert.match(src, /setManualUrl\(!res\.opened && res\.url \? res\.url : ''\)/, `${file} 浏览器没开才记链接`);
+    // 超时回调只写 note，不许再把 manualUrl 一起清掉。
+    const timeout = src.match(/setTimeout\(\(\) => \{([\s\S]*?)\}, 120_000\)/);
+    assert.ok(timeout, `${file} 有两分钟超时`);
+    assert.doesNotMatch(timeout[1], /setManualUrl/, `${file} 超时不能清掉链接`);
+    assert.match(timeout[1], /setNote\(t\('panel\.zeronews\.loginTimeout'\)\)/, `${file} 超时只换状态文案`);
+    // 链接单独一行，复用与原 note 相同的一行样式，不新造样式。
+    const render = src.match(/\{manualUrl \? <(?:p|span) className="([^"]+)"/);
+    assert.ok(render, `${file} 链接要单独渲染`);
+    assert.equal(render[1], file === 'ProviderRegionPanel.tsx'
+      ? 'text-xs leading-5 text-foreground-muted'
+      : 'w-full text-xs leading-5 text-foreground-muted', `${file} 沿用既有说明文字样式`);
+    assert.match(src, /t\('panel\.zeronews\.openFailed', \{ url: manualUrl \}\)/, `${file} 复用既有「请手动访问」文案`);
+  }
+});
+
 test('国际（Cloudflare）面板给「我的账号」入口，回调进命名隧道配置页', () => {
   // 2026-11-30 用户反馈：面板里找不到用自己账号做隧道的入口——命名隧道配置页做在 CloudflarePage，
   // 但国际面板只有匿名开关、没有过去的路。这里钉住入口，防止下次改版又把它收掉。
@@ -393,4 +416,3 @@ test('服务商线路标题带推荐语：推荐都用、按需选套餐、免�
   const region = read('React', 'src', 'components', 'NetworkRegions.tsx');
   assert.match(region, /t\('panel\.region\.title'\)/, '标题仍走字典，不在组件写死');
 });
-

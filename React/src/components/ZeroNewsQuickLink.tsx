@@ -1,3 +1,4 @@
+// 2026-12-15：浏览器没弹出时的登录链接单独留住，两分钟超时只改状态说明，链接仍可复制。
 // 2026-11-30：引导页不再进 ZeroNews 配置页，一颗按钮原地完成安装 / 等待确认 / 连接。
 // 引导页的服务商行里用的紧凑接入件：点一下就走「装客户端 → 浏览器确认 → 建隧道」，不换页。
 /**
@@ -26,6 +27,8 @@ export function ZeroNewsQuickLink({ disabled = false, onChanged }: Props) {
   const [stage, setStage] = useState<'idle' | 'preparing' | 'waiting' | 'connecting'>('idle')
   /** 只在出问题时给一句说明（浏览器没弹 / 超时 / 报错）；等确认的常态不重复按钮上的字。 */
   const [note, setNote] = useState('')
+  /** 浏览器没自动打开时给的登录链接，单独留住：等待超时只清 note，链接始终在。 */
+  const [manualUrl, setManualUrl] = useState('')
 
   /** 等浏览器确认：每 1.5 秒看一次账号，登录一真就接着连；两分钟没等到退回可再点。 */
   useEffect(() => {
@@ -56,6 +59,7 @@ export function ZeroNewsQuickLink({ disabled = false, onChanged }: Props) {
   async function connectNow() {
     setStage('connecting')
     setNote('')
+    setManualUrl('')
     try {
       const res = await zeroNewsConnect()
       if (res.phase === 'connected') onChanged?.()
@@ -71,6 +75,7 @@ export function ZeroNewsQuickLink({ disabled = false, onChanged }: Props) {
   async function start() {
     if (stage !== 'idle') return
     setNote('')
+    setManualUrl('')
     setStage('preparing')
     try {
       const res = await zeroNewsPrepare()
@@ -83,8 +88,8 @@ export function ZeroNewsQuickLink({ disabled = false, onChanged }: Props) {
         void connectNow()
         return
       }
-      // 正常等确认时按钮文案已经说清楚了；只有浏览器没打开才需要把地址摆出来。
-      if (!res.opened && res.url) setNote(t('panel.zeronews.openFailed', { url: res.url }))
+      // 链接单独渲染，note 只放状态：两分钟超时换掉 note 时链接还留着给人复制。
+      setManualUrl(!res.opened && res.url ? res.url : '')
       setStage('waiting')
     } catch (error) {
       setNote(errorText(error))
@@ -107,6 +112,7 @@ export function ZeroNewsQuickLink({ disabled = false, onChanged }: Props) {
         {label}
       </Button>
       {note ? <span className="w-full text-xs leading-5 text-foreground-muted">{note}</span> : null}
+      {manualUrl ? <span className="w-full text-xs leading-5 text-foreground-muted">{t('panel.zeronews.openFailed', { url: manualUrl })}</span> : null}
     </>
   )
 }
