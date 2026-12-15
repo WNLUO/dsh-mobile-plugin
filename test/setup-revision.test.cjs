@@ -1,0 +1,159 @@
+// 2026-12-15：一键搭建网络审计修订的回归守卫。
+// 钉住：状态损坏不静默重来、心跳过期立刻自愈、reset 代次、安全组与交换机同 VPC、
+// 页面序号只回退、上一张、凭证必填与校验、地域失败拦截、正向通知清理、AI 收尾教程。
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-revision-'));
+process.env.DSH_HOME = HOME;
+
+const ROOT = path.join(__dirname, '..');
+const read = (...parts) => fs.readFileSync(path.join(ROOT, ...parts), 'utf8');
+const DEPLOY_FILE = path.join(HOME, 'mobile-deploy-state.json');
+const HEARTBEAT = path.join(HOME, 'mobile-deploy-heartbeat');
+
+const STEP_IDS = ['precheck', 'image', 'instance', 'network', 'frps', 'writeback'];
+function writeDeploy(extra = {}) {
+  fs.writeFileSync(DEPLOY_FILE, JSON.stringify({
+    status: 'idle', step: 0,
+    steps: STEP_IDS.map((id, index) => ({ id, label: id, status: index === 0 ? 'done' : 'pending' })),
+    error: '', notice: '', updatedAt: Date.now(), generation: 0, ...extra,
+  }));
+}
+
+test('部署状态文件损坏时落 error 并停下，不静默从头再买机器', async () => {
+  fs.writeFileSync(DEPLOY_FILE, '{坏掉的 json');
+  const mod = await import('../lib/agent/setup-deploy.js');
+  const current = mod.state();
+  assert.equal(current.status, 'error');
+  assert.equal(current.corrupt, true);
+  assert.match(current.error, /状态文件损坏/);
+  const after = await mod.driveToCompletion();
+  assert.equal(after.status, 'error', '损坏态不许继续跑步骤');
+  assert.equal(after.corrupt, true);
+});
+
+test('心跳过期时 running 立刻自愈，不再等 15 分钟', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  writeDeploy({
+    status: 'running', step: 1, updatedAt: Date.now(),
+    steps: STEP_IDS.map((id, index) => ({ id, label: id, status: index === 0 ? 'done' : index === 1 ? 'running' : 'pending' })),
+  });
+  fs.writeFileSync(HEARTBEAT, String(Date.now() - 2 * 60_000));
+  const current = await mod.resumeAfterPayment();
+  assert.equal(current.status, 'idle');
+  assert.match(current.notice, /自动恢复/);
+});
+
+test('心跳新鲜时仍不误判换代中的执行', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  writeDeploy({
+    status: 'running', step: 1, updatedAt: Date.now() - 2 * 60 * 60_000,
+    steps: STEP_IDS.map((id, index) => ({ id, label: id, status: index === 0 ? 'done' : index === 1 ? 'running' : 'pending' })),
+  });
+  fs.writeFileSync(HEARTBEAT, String(Date.now()));
+  const current = await mod.resumeAfterPayment();
+  assert.equal(current.status, 'running');
+});
+
+test('重置递增代次，旧快照收尾时不会盖掉新状态', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  writeDeploy();
+  const first = mod.resetState();
+  assert.equal(first.generation, 1);
+  const second = mod.resetState();
+  assert.equal(second.generation, 2);
+  const source = read('lib', 'agent', 'setup-deploy.js');
+  assert.match(source, /latest\.generation !== gen/);
+  assert.match(source, /driveToCompletion/);
+});
+
+test('交换机只在规格状态与 cloud_essd 都有货时才可选', async () => {
+  const { pickVSwitchId } = await import('../lib/agent/setup-deploy.js');
+  const switches = { VSwitches: { VSwitch: [{ VSwitchId: 'vsw-a', ZoneId: 'z-a' }] } };
+  const zone = (diskStatus, diskCategory, withStatus) => ({
+    AvailableZones: { AvailableZone: [{
+      ZoneId: 'z-a',
+      ...(withStatus ? { Status: 'Available', StatusCategory: 'WithStock' } : {}),
+      AvailableResources: { AvailableResource: [{
+        Type: 'SystemDisk',
+        SupportedResources: { SupportedResource: [{ Value: diskCategory, Status: diskStatus, StatusCategory: diskStatus === 'Available' ? 'WithStock' : 'WithoutStock' }] },
+      }] },
+    }] },
+  });
+  assert.equal(pickVSwitchId(switches, zone('SoldOut', 'cloud_essd', true)), null, '规格有货但磁盘售罄不能下单');
+  assert.equal(pickVSwitchId(switches, zone('Available', 'cloud_efficiency', true)), null, '磁盘不是 cloud_essd 不能下单');
+  assert.equal(pickVSwitchId(switches, zone('Available', 'cloud_essd', true)), 'vsw-a');
+  assert.equal(pickVSwitchId(switches, zone('Available', 'cloud_essd', false)), 'vsw-a', '老接口缺可用区状态时按磁盘能力判');
+});
+
+test('付款超时文案区分已付款和未付款，不再一律叫重新下单', () => {
+  const source = read('lib', 'agent', 'setup-deploy.js');
+  assert.match(source, /如果已经付款，点页面『重试这一步』继续/);
+  assert.match(source, /如果还没付款，请到账单页确认后重新下单/);
+  assert.match(source, /--VpcId/, '建安全组显式指定 VPC');
+  assert.match(source, /DescribeSecurityGroupAttribute/, '旧组 VPC 不一致时核验并重建');
+});
+
+test('地域查询失败不再伪装成没库存', () => {
+  const source = read('lib', 'agent', 'setup-regions.js');
+  assert.match(source, /阿里云凭证无效或没有查库存的权限/);
+  assert.match(source, /查询阿里云地域库存失败/);
+  assert.match(source, /AUTH_FAILURE\.test/, '按 stderr 判定鉴权失败');
+});
+
+test('页面序号只回退、图片能上一张、凭证必填且地域失败拦截', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.match(page, /const clickable = i < state\.step && i <= maxStep/, '不许点序号往前跳');
+  assert.match(page, /onClick=\{prevShot\}/);
+  assert.match(page, /disabled=\{shotIndex === 0\}/);
+  assert.match(page, /请先填写 AccessKey ID 和 Secret/);
+  assert.match(page, /onClick=\{\(\) => setCliDialog\(false\)\}>关闭/, '配置弹窗失败时能关掉');
+  assert.match(page, /onClick=\{backToCredential\}/);
+  assert.match(page, /\(state\.step === 5 && !!catalogError\)/, '地域查询失败时下一步禁用');
+  assert.match(page, /event\.key === 'Escape'/);
+  assert.match(page, /确定重新走一遍？/);
+  assert.match(page, /已有服务器不会被删除/);
+  assert.match(page, /回手机 App 重新扫码绑定/);
+  assert.match(page, /连不上本机，请确认 DSH 开着后重试/);
+  assert.match(page, /const detail = deployState\.notice \|\| deployState\.error/);
+  assert.doesNotMatch(page, /\$\{deployState\.error \|\| deployState\.notice\}/);
+  assert.doesNotMatch(page, /patch\(\{ \.\.\.reply\.state/);
+  assert.match(page, /const POSITIVE_NOTICES = \[/);
+});
+
+test('正向 notice 不再假装叫了 AI', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  for (const prefix of ['已检测到付款', 'AI 接手完成', '全部步骤已完成', '上一次执行中断']) {
+    assert.ok(page.includes(`'${prefix}'`), `正向通知 ${prefix} 要被排除`);
+  }
+  assert.match(page, /POSITIVE_NOTICES\.some/);
+});
+
+test('引导页把 FRP 算作已就绪，搭建页固定中文语种', () => {
+  const onboarding = read('React', 'src', 'Onboarding.tsx');
+  assert.match(onboarding, /status\.frp\?\.running === true && Boolean\(status\.frp\?\.remoteAddress\)/);
+  const shell = read('React', 'src', 'Shell.tsx');
+  assert.match(shell, /quietPage \? 'zh-Hans' : language/);
+  const launch = read('React', 'src', 'components', 'AISetupLaunch.tsx');
+  assert.match(launch, /document\.visibilityState === 'hidden' \|\| !document\.hasFocus\(\)/);
+  assert.doesNotMatch(launch, /setTimeout\(\(\) => setFallbackUrl\(url\), 1200\)/);
+});
+
+test('AI 教程要求收尾总结、失败也回反馈并提醒回 App 扫码', () => {
+  const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
+  assert.match(guide, /收尾：总结 → 反馈 → 停/);
+  assert.match(guide, /修不好、卡住、需要用户去控制台处理/);
+  assert.match(guide, /重新扫码绑定/);
+  assert.match(guide, /OperationDenied\.InconsistentNetwork/);
+  assert.match(guide, /AuthorizeSecurityGroup/);
+});
+
+test.after(() => {
+  fs.rmSync(HOME, { recursive: true, force: true });
+});

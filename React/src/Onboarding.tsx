@@ -13,6 +13,7 @@
 // 2026-11-25：引导页加「跳过」出口——不想接服务商的人也能进控制台自己配线路。
 // 2026-11-25：直连那一行复用错误档带回环 health 被抢的原因。
 // 用途：首次接入引导页；错误处可直接提交脱敏摘要与诊断附件，并回显反馈编号。
+// 2026-12-15：一键搭建配出的 FRP 线路也算已就绪，配完 FRP 照样能取码进下一步。
 /**
  * 首次接入引导（四步）：宿主还没配过、或走 `/api/relay/panel/setup` 时进这一页。
  *
@@ -291,7 +292,9 @@ export function Onboarding({ onDone }: Props) {
   /** 服务商清单（主推排最前）+ 当前地区是否已有能用的线路。 */
   const providers = onboardingProvidersOf(region)
   const readyCtx = { status: status as StatusView }
-  const anyReady = status !== null && regionHasReadyRoute(region, readyCtx)
+  const anyReady =
+    status !== null &&
+    (regionHasReadyRoute(region, readyCtx) || (status.frp?.running === true && Boolean(status.frp?.remoteAddress)))
   /** 只有还需要整页配置的服务商才会占满一屏；能原地接上的（ZeroNews）不在这里。 */
   const ActivePage = providers.find((entry) => entry.provider === providerOpen && entry.Page)?.Page ?? null
 

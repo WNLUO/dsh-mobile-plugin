@@ -38,14 +38,27 @@
 ## 脚本报错时怎么办
 
 1. 先看 `GET /api/relay/agent/setup-deploy` 的 `status` 和 `notice`：失败、执行中断、付款超时、长步骤没进展都会给你补消息，看到就接手看一眼；`idle`、`running`、`awaiting-payment`、`done` 不一定都是故障，但通知里点名的卡住要查。读失败步骤和 error，从 `GET /api/relay/agent/setup-state` 读 notice；不要拿网页截图当证据。
-2. 常见错误：报「本机未安装阿里云 CLI」或 `spawn aliyun ENOENT` → macOS 运行 `brew install aliyun-cli`，或 `/bin/bash -c "$(curl -fsSL https://aliyuncli.alicdn.com/install.sh)"`；Windows 从阿里云官网下载 `aliyun-cli-windows-latest-amd64.zip`，把 `aliyun.exe` 放进用户 PATH 目录（如 `%LOCALAPPDATA%\AliyunCLI`）并把该目录加入 PATH，装完再调部署口继续；`Forbidden.RAM` + EIP → 漏 `AliyunEIPFullAccess`；`NoSetRoletoECSServiceAccount` → 漏 `AliyunRAMFullAccess` 或服务角色没建；`OperationDenied.NoStock` → 换地域或可用区；`InvalidSystemDiskSize.ValueNotSupported` → 漏 `SystemDisk.PerformanceLevel=PL0`；SSH 登录失败 → 用户不是 `alpine` 或公钥没注入；`rc-service` 不存在 → 镜像是 systemd，不是 OpenRC。CLI 安装命令来自阿里云官方安装文档：https://help.aliyun.com/zh/cli/install-update-alibaba-cloud-cli
+2. 常见错误（命令都按脚本的固定写法，profile 固定 `opc-test`，不要发明 aliyun 子命令）：
+   - 报「本机未安装阿里云 CLI」或 `spawn aliyun ENOENT` → macOS 运行 `brew install aliyun-cli`，或 `/bin/bash -c "$(curl -fsSL https://aliyuncli.alicdn.com/install.sh)"`；Windows 从阿里云官网下载 `aliyun-cli-windows-latest-amd64.zip`，把 `aliyun.exe` 放进用户 PATH 目录（如 `%LOCALAPPDATA%\AliyunCLI`）并把该目录加入 PATH，装完再调部署口继续。CLI 安装命令来自阿里云官方安装文档：https://help.aliyun.com/zh/cli/install-update-alibaba-cloud-cli
+   - 建安全组失败、`Forbidden.RAM` → 页面策略里已列 `AliyunECSFullAccess`、`AliyunVPCFullAccess`；子账号没挂这两条，建组或查 VPC 就会报 `Forbidden.RAM`。让用户回 RAM 控制台给这个子账号补上授权再重试，不要当成网络不通去查连通性。
+   - 建机器报「安全组和交换机不在同一 VPC」或 `OperationDenied.InconsistentNetwork` → 本机脚本已修成先定 VPC/交换机、再建组时显式指定交换机所在 VPC：`aliyun ecs CreateSecurityGroup --RegionId <region> --Description "dsh-mobile frp" --VpcId <vpcId> --profile opc-test`，`<vpcId>` 取的就是同一个 setup 状态里的 `vpcId`；旧状态没有 `vpcId` 时退回不带 `--VpcId` 的旧写法。仍遇到就从 setup 状态读 `vpcId`、`vSwitchId`、`securityGroupId`，用脚本里这条固定命令查组实际所在的 VPC：`aliyun ecs DescribeSecurityGroupAttribute --SecurityGroupId <sgId> --RegionId <region> --profile opc-test`；返回值里的 `VpcId` 和状态的 `vpcId` 不一致，就按脚本风格重建专用组（同一条建组命令加三条放行命令，见下一条），别用脚本里没有的子命令。
+   - 报「frps 已启动，但公网 7000 端口连不通」→ 不要只说「检查安全组」：确认 22、7000、51887 三个端口都在本轮建的专用安全组入站规则里（脚本只动专用组，不动用户原有的组）。缺哪条就按脚本写法补一条 `aliyun ecs AuthorizeSecurityGroup --RegionId <region> --SecurityGroupId <sgId> --IpProtocol tcp --PortRange <port>/<port> --SourceCidrIp 0.0.0.0/0 --profile opc-test`，port 依次是 22、7000、51887，重复报 Duplicate 当成功，再重试部署口。
+   - `Forbidden.RAM` + EIP → 漏 `AliyunEIPFullAccess`；`NoSetRoletoECSServiceAccount` → 漏 `AliyunRAMFullAccess` 或服务角色没建；`OperationDenied.NoStock` → 换地域或可用区；`InvalidSystemDiskSize.ValueNotSupported` → 漏 `SystemDisk.PerformanceLevel=PL0`；SSH 登录失败 → 用户不是 `alpine` 或公钥没注入；`rc-service` 不存在 → 镜像是 systemd，不是 OpenRC。
 3. 能在本机修的（补权限、重建服务角色、重装 frps、重导配置）照 `lib/agent/setup-deploy.js` 和 `setup-deploy-server.js` 里已有的 aliyun / ssh 命令做，CLI profile 固定 `opc-test`，不要自己发明命令；写回插件调本机控制面 `POST /api/relay/agent/frp`，不再用发布包外的独立脚本（旧教程里的 agent-network.mjs frp-import 已废弃）。修完调用空 body 的 `POST /api/relay/agent/setup-deploy` 继续同一脚本。需要用户去控制台处理的，只说要他做什么，不索要密码或验证码。
 4. 只能你手工补完时，先把那一步自己验过（frps 用 `rc-service frps status` 和公网 7000 端口，写回用健康接口），再调用 `action:complete` 标记，然后继续把后面的步骤跑到健康接口通过。不要只说「已经好了」就把页面丢在那儿；也不要拿 `action:complete` 跳过没验证的步骤。
 5. 修的过程中不要把 AccessKey、Secret、token、私钥、服务器公网 IP、订单号写进对话、反馈或状态说明。错误码和现象可以说。
 
-## 结束后必须回反馈
+## 收尾：总结 → 反馈 → 停
 
-流程全部完成后，用 `dsh_feedback` 工具 `submit` 一条真实反馈。正常跑完也要回：内容写「按一键搭建流程走完了，没有问题」；遇到并修掉问题时写清现象、失败步骤、错误码、你是怎么修的、还有哪里不确定。只写问题和修复，不带公网 IP、订单号、AccessKey、token、私钥、验证码，也不贴完整配置。不要为了凑内容编问题。
+流程结束（跑通、修好、没修好、卡住都一样）按这个顺序收尾：
+
+1. 先给用户一句简短总结。跑通了要说清公网入口和隧道已经通，并提醒他回手机 App 重新扫码绑定——二维码在控制台配对卡里，引导页可能还没刷新出二维码；一键搭建页的完成页也会写同一句话。没跑通就照实说卡在哪一步、需要他做什么，不写「已修好」。
+2. 再用 `dsh_feedback` 工具 `submit` 一条脱敏反馈，成功和失败同级、都要回：
+   - 正常跑完：写「按一键搭建流程走完了，没有问题」。
+   - 遇到并修掉问题：写清现象、失败步骤、错误码、你是怎么修的、还有哪里不确定。
+   - 修不好、卡住、需要用户去控制台处理：也要回一条，写清失败步骤、错误码、卡在哪、还有什么不确定，不要因为没跑通就不回。
+   - 只写问题和修复，不带公网 IP、订单号、AccessKey、token、私钥、验证码，也不贴完整配置；不要为了凑内容编问题。
+3. 反馈提交完就停止盯流程：不要再等通知，也不要再主动往对话里补过程消息。宿主提供了关闭当前会话的工具就关掉盯流程会话；没有就明确告诉用户可以关掉这条会话。
 
 ## 测试资源收尾
 

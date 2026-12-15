@@ -1,8 +1,9 @@
 // 2026-12-15：一键搭建网络引导页：逐步引导布局，状态读写本机接口，截图点击放大。
 // 2026-12-15：失败通知正文固定取 state.notice，重试时状态字样变化不再换错误正文、不再重投。
+// 2026-12-15：网络审计修订：序号只回退、截图与走过的步留本机、凭证必填与只读验证、地域失败拦截、正向通知清理、重来二次确认。
 import { useEffect, useRef, useState } from 'react'
 
-import { apiGet, apiPost, errorText } from '../lib/api.ts'
+import { apiGet, apiPost, errorText, replyErrorText } from '../lib/api.ts'
 
 import shotMenu from '../../../../docs/aliyun-setup-assets/19-头像与访问控制.jpg'
 import shotRam from '../../../../docs/aliyun-setup-assets/20-RAM用户-创建用户.jpg'
@@ -110,6 +111,8 @@ const INITIAL: State = {
   serverIp: '', frpPorts: [51887], bandwidth: 100, term: '5y', sessionId: '', done: false,
 }
 const KEY = 'dsh-ai-setup-state'
+const MAX_KEY = 'dsh-ai-setup-max-step'
+const SHOT_KEY = 'dsh-ai-setup-shot-index'
 const LINK = 'https://www.aliyun.com/?source=5176.29345612&userCode=ze2wkbeo'
 const LOGIN_LINK = 'https://account.aliyun.com/login/login.htm'
 const BILL_LINK = 'https://billing-cost.console.aliyun.com/order/list'
@@ -123,6 +126,9 @@ const DEPLOY_STEPS = [
   '安装并启动 frps',
   '写回插件配置',
 ]
+
+const CLI_LABELS = ['校验必填', '写凭证', '只读验证', '完成']
+const POSITIVE_NOTICES = ['已检测到付款', 'AI 接手完成', '全部步骤已完成', '上一次执行中断']
 
 const LAUNCH_PROMPT = [
   '用户已打开一键搭建网络页面。按 config/agent-presets/standard/skills/dsh-mobile-kb/references/aliyun-cn-1g-frp-guide.md 这份教程执行，全程盯着流程。',
@@ -170,10 +176,17 @@ export function AISetupPage() {
   const [flowStep, setFlowStep] = useState(0)
   const [deployState, setDeployState] = useState<{ status: string; steps: { id: string; label: string; status: string }[]; error: string; notice: string } | null>(null)
   const [notifyStatus, setNotifyStatus] = useState('')
+  const [maxStep, setMaxStep] = useState(0)
+  const [deployPollError, setDeployPollError] = useState('')
+  const [credInvalid, setCredInvalid] = useState(false)
+  const [cliFailed, setCliFailed] = useState(false)
+  const [copiedPolicy, setCopiedPolicy] = useState('')
+  const [restartDialog, setRestartDialog] = useState(false)
   const lastDeployNotice = useRef('')
   const autoContinue = useRef(false)
   const restored = useRef(false)
   const devSkipWrite = useRef(false)
+  const maxStepRef = useRef(0)
 
   // 只在 dev 支持 ?step=N 直接落到第 N 步（1 起），方便前端走流程；正式构建里 DEV 恒 false，
   // 这段被摇掉，不带这个入口，也不用事后清 mock。跳步时只覆盖 step，其余字段仍读本机状态。
@@ -232,6 +245,17 @@ export function AISetupPage() {
         setState(current)
         devSkipWrite.current = true
       }
+      if (!alive) return
+      // 走过的最大步数只留本机，不进 State、不随状态回写后端；恢复时用存下来的 step 兜底。
+      const rawMax = localStorage.getItem(MAX_KEY)
+      const storedMax = rawMax === null ? NaN : Number(rawMax)
+      const initialMax = Number.isInteger(storedMax) && storedMax >= 0 && storedMax < STEPS.length
+        ? Math.max(storedMax, current.step) : current.step
+      maxStepRef.current = initialMax
+      setMaxStep(initialMax)
+      const rawShot = localStorage.getItem(SHOT_KEY)
+      const storedShot = rawShot === null ? NaN : Number(rawShot)
+      if (Number.isInteger(storedShot) && storedShot >= 0 && storedShot < SHOTS.length) setShotIndex(storedShot)
       restored.current = true
     })()
     return () => { alive = false }
@@ -248,6 +272,27 @@ export function AISetupPage() {
     void apiPost<StateReply>('/api/relay/agent/setup-state', payload as Partial<State>).catch(() => {})
   }, [state])
 
+  // 序号只认走过的最大步：这里只推进本机游标，前进仍由原来的按钮与校验决定。
+  useEffect(() => {
+    if (!restored.current || devSkipWrite.current) return
+    if (state.step <= maxStepRef.current) return
+    maxStepRef.current = state.step
+    setMaxStep(state.step)
+    try { localStorage.setItem(MAX_KEY, String(state.step)) } catch { /* 隐私模式 */ }
+  }, [state.step])
+
+  useEffect(() => {
+    if (!restored.current || devSkipWrite.current) return
+    try { localStorage.setItem(SHOT_KEY, String(shotIndex)) } catch { /* 隐私模式 */ }
+  }, [shotIndex])
+
+  useEffect(() => {
+    if (!zoom) return
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setZoom(null) }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [zoom])
+
   const patch = (next: Partial<State>) => setState((current) => ({ ...current, ...next }))
 
   const chargeType = state.billing === 'payg' ? 'PostPaid' : 'PrePaid'
@@ -262,14 +307,14 @@ export function AISetupPage() {
     let alive = true
     setRegionsLoading(true)
     setCatalogError('')
-    void apiGet<{ ok: boolean; error?: string; cn?: Catalog['cn']; oversea?: Catalog['oversea'] }>('/api/relay/agent/setup-regions')
+    void apiGet<{ ok: boolean; error?: unknown; cn?: Catalog['cn']; oversea?: Catalog['oversea'] }>('/api/relay/agent/setup-regions')
       .then((reply) => {
         if (!alive) return
         if (reply.ok && reply.cn && reply.oversea) {
           setCatalog({ cn: reply.cn, oversea: reply.oversea })
           return
         }
-        setCatalogError(reply.error || '地域和价格没取到，请重试')
+        setCatalogError(replyErrorText(reply, '地域和价格没取到，请重试'))
         setCatalog({ cn: { PrePaid: [], PostPaid: [] }, oversea: { PrePaid: [], PostPaid: [] } })
       })
       .catch(() => { if (alive) { setCatalogError('读不到本机地域查询口，请确认 DSH 开着后重试'); setCatalog({ cn: { PrePaid: [], PostPaid: [] }, oversea: { PrePaid: [], PostPaid: [] } }) } })
@@ -281,10 +326,10 @@ export function AISetupPage() {
     setRegionsLoading(true)
     setCatalogError('')
     try {
-      const reply = await apiGet<{ ok: boolean; error?: string; cn?: Catalog['cn']; oversea?: Catalog['oversea'] }>('/api/relay/agent/setup-regions')
+      const reply = await apiGet<{ ok: boolean; error?: unknown; cn?: Catalog['cn']; oversea?: Catalog['oversea'] }>('/api/relay/agent/setup-regions')
       if (reply.ok && reply.cn && reply.oversea) setCatalog({ cn: reply.cn, oversea: reply.oversea })
       else {
-        setCatalogError(reply.error || '地域和价格没取到，请重试')
+        setCatalogError(replyErrorText(reply, '地域和价格没取到，请重试'))
         setCatalog({ cn: { PrePaid: [], PostPaid: [] }, oversea: { PrePaid: [], PostPaid: [] } })
       }
     } catch {
@@ -322,8 +367,12 @@ export function AISetupPage() {
     let alive = true
     const fetchState = () => {
       void apiGet<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy')
-        .then((reply) => { if (alive && reply.ok && reply.state) setDeployState(reply.state) })
-        .catch(() => {})
+        .then((reply) => {
+          if (!alive) return
+          if (reply.ok && reply.state) { setDeployState(reply.state); setDeployPollError('') }
+          else setDeployPollError('连不上本机，请确认 DSH 开着后重试')
+        })
+        .catch(() => { if (alive) setDeployPollError('连不上本机，请确认 DSH 开着后重试') })
     }
     fetchState()
     const timer = window.setInterval(fetchState, 3000)
@@ -336,17 +385,23 @@ export function AISetupPage() {
     const key = `${deployState.status}:${done}:${deployState.error}:${deployState.notice}`
     if (key === lastDeployNotice.current) return
     lastDeployNotice.current = key
+    const positiveNotice = POSITIVE_NOTICES.some((prefix) => (deployState.notice || '').startsWith(prefix))
+    const cleanDone = deployState.status === 'done' && !deployState.error
+    const cleanIdle = deployState.status === 'idle' && !deployState.error && !deployState.notice
+    if (positiveNotice || cleanDone || cleanIdle) setNotifyStatus('')
     if (deployState.status === 'done') {
       void apiGet<StateReply>('/api/relay/agent/setup-state')
         .then((reply) => {
           if (!reply.ok || !reply.state) return
           const saved = reply.state
-          patch({ step: 7, done: false, region: saved.region, billing: saved.billing, scope: saved.scope, bandwidth: saved.bandwidth, term: saved.term, serverIp: saved.serverIp, frpPorts: saved.frpPorts, sessionId: saved.sessionId })
+          patch({ step: 7, region: saved.region, billing: saved.billing, scope: saved.scope, bandwidth: saved.bandwidth, term: saved.term, serverIp: saved.serverIp, frpPorts: saved.frpPorts, sessionId: saved.sessionId })
         })
         .catch(() => {})
+      if (cleanDone) return
+    } else if (positiveNotice) {
       return
     }
-    // 后端在失败/长等待/恢复时已直接通知 AI；这里只补页面独家看到的卡住形态，requestId 相同不重复打扰。
+    // 后端在失败/长等待时已直接通知 AI；这里只补页面独家看到的卡住形态，同一段错误不重复打扰。
     if (deployState.status === 'running' && !deployState.notice) return
     // 失败后重试会把 error 清掉、保留 notice；只取 notice 才能让同一段错误在 error→running 时正文不变。
     const detail = deployState.notice || deployState.error
@@ -356,7 +411,7 @@ export function AISetupPage() {
     void notifyFailure(message)
   // notifyFailure 每次渲染都是新函数，这里只在关键字段变化时通知。
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.step, deployState?.status, deployState?.steps?.filter((s) => s.status === 'done').length, deployState?.error])
+  }, [state.step, deployState?.status, deployState?.steps?.filter((s) => s.status === 'done').length, deployState?.error, deployState?.notice])
 
   // 点过开始后，脚本每一步完成会停在 idle；页面自动接上下一步，不用用户一路点。
   useEffect(() => {
@@ -379,6 +434,16 @@ export function AISetupPage() {
       }
     } catch (error) {
       notifyFailure(`触发自动化部署失败：${errorText(error)}`)
+    }
+  }
+
+  const retryDeployPoll = async () => {
+    try {
+      const reply = await apiGet<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy')
+      if (reply.ok && reply.state) { setDeployState(reply.state); setDeployPollError('') }
+      else setDeployPollError('连不上本机，请确认 DSH 开着后重试')
+    } catch {
+      setDeployPollError('连不上本机，请确认 DSH 开着后重试')
     }
   }
 
@@ -427,6 +492,7 @@ export function AISetupPage() {
 
   const advance = () => {
     if (state.step >= STEPS.length - 1) return
+    if (state.step === 5 && catalogError) return
     if (state.step === 1) {
       void launchConversation().then((started) => {
         if (!started) return
@@ -443,6 +509,10 @@ export function AISetupPage() {
   }
   const next = () => {
     if (state.step === 4 && shotIndex < SHOTS.length) {
+      if (shotIndex === 5 && (!accessKeyId.trim() || !accessKeySecret.trim())) {
+        setCredStatus('请先填写 AccessKey ID 和 Secret')
+        return
+      }
       if (shotIndex === SHOTS.length - 1) {
         setCliDialog(true)
         void runCliCheck()
@@ -456,6 +526,7 @@ export function AISetupPage() {
       return
     }
     if (state.step === 5) {
+      if (catalogError) return
       setPlanDialog(true)
       return
     }
@@ -463,8 +534,26 @@ export function AISetupPage() {
   }
   const back = () => patch({ step: Math.max(0, state.step - 1), done: false })
 
+  const prevShot = () => setShotIndex((index) => Math.max(0, index - 1))
+
+  const goBackTo = (index: number) => {
+    if (index >= state.step || index > maxStep) return
+    patch({ step: index, done: false })
+    if (index === 4) setShotIndex(5)
+  }
+
+  const backToCredential = () => {
+    setCliDialog(false)
+    setCliFailed(false)
+    setShotIndex(5)
+    patch({ step: 4, done: false })
+  }
+
   const restart = () => {
     setShotIndex(0)
+    maxStepRef.current = 0
+    setMaxStep(0)
+    try { localStorage.setItem(MAX_KEY, '0') } catch { /* 隐私模式 */ }
     setIntroExpanded(false)
     setDeviceConfig('')
     patch({ step: 0, done: false, instanceId: '', orderId: '', imageId: '', serverIp: '', sessionId: '' })
@@ -496,6 +585,7 @@ export function AISetupPage() {
       setCredStatus('请先填写 AccessKey ID 和 Secret')
       return false
     }
+    setCredInvalid(false)
     setCredStatus('写入中…')
     try {
       const reply = await apiPost<{ ok: boolean; error?: { message?: string } }>('/api/relay/agent/aliyun-credential', {
@@ -516,21 +606,52 @@ export function AISetupPage() {
     }
   }
 
+  const verifyCredential = async () => {
+    setCredStatus('正在验证凭证…')
+    setCredInvalid(false)
+    const classify = (detail: string) => {
+      if (/权限|授权|Forbidden|Unauthorized|NoPermission/i.test(detail)) {
+        setCredStatus(`凭证已写入，但权限不够：${detail}。请按图补授权后再继续。`)
+      } else if (/AccessKey|InvalidAccessKeyId|无效|不存在|密钥|\bAK\b/i.test(detail)) {
+        setCredStatus(`凭证无效：${detail}。请回到填凭证那张图重新保存。`)
+        setCredInvalid(true)
+      } else {
+        setCredStatus(`暂时没验证成功（${detail}），可以先继续，不影响流程。`)
+      }
+    }
+    try {
+      const reply = await apiGet<{ ok: boolean; balance?: number; error?: unknown }>('/api/relay/agent/setup-balance')
+      if (reply.ok && typeof reply.balance === 'number') {
+        setCredStatus('凭证可用')
+        return
+      }
+      classify(replyErrorText(reply, '凭证暂时没能验证'))
+    } catch (error) {
+      const detail = errorText(error)
+      if (/权限|授权|Forbidden|Unauthorized|NoPermission|AccessKey|InvalidAccessKeyId|无效|不存在|密钥|\bAK\b/i.test(detail)) classify(detail)
+      else setCredStatus(`暂时连不上验证口（${detail}），可以先继续，不影响流程。`)
+    }
+  }
+
   const runCliCheck = async () => {
-    const labels = ['检查 CLI 是否安装', '运行', '填入', '已完成']
-    setCliSteps([labels[0]])
-    await new Promise((resolve) => setTimeout(resolve, 400))
-    setCliSteps(labels.slice(0, 2))
-    await new Promise((resolve) => setTimeout(resolve, 400))
-    setCliSteps(labels.slice(0, 3))
-    const ok = await writeCredential()
-    if (!ok) {
-      setCliSteps(['检查 CLI 是否安装', '运行', '填入失败，请检查凭证后重试'])
+    setCliFailed(false)
+    setCredInvalid(false)
+    setCliSteps([])
+    setCredStatus('')
+    if (!accessKeyId.trim() || !accessKeySecret.trim()) {
+      setCredStatus('请先填写 AccessKey ID 和 Secret')
+      setCliFailed(true)
       return
     }
-    await new Promise((resolve) => setTimeout(resolve, 400))
-    setCliSteps(labels)
-    await new Promise((resolve) => setTimeout(resolve, 600))
+    setCliSteps([CLI_LABELS[0]])
+    const ok = await writeCredential()
+    if (!ok) {
+      setCliFailed(true)
+      return
+    }
+    setCliSteps([CLI_LABELS[0], CLI_LABELS[1]])
+    await verifyCredential()
+    setCliSteps(CLI_LABELS)
     setCliDialog(false)
     advance()
   }
@@ -544,14 +665,23 @@ export function AISetupPage() {
 
         <div className="mb-6 overflow-hidden rounded-xl border border-border bg-background px-4 py-3">
           <div className="flex items-center justify-between gap-2">
-            {STEPS.map((_, i) => (
-              <div key={i} className="flex min-w-0 flex-1 items-center gap-2">
-                <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-medium ${i <= state.step ? 'bg-primary text-primary-foreground' : 'bg-border text-foreground-muted'}`}>
-                  {i + 1}
-                </span>
-                {i < STEPS.length - 1 ? <span className={`hidden h-0.5 flex-1 sm:block ${i < state.step ? 'bg-primary' : 'bg-border'}`} /> : null}
-              </div>
-            ))}
+            {STEPS.map((_, i) => {
+              const clickable = i < state.step && i <= maxStep
+              return (
+                <div key={i} className="flex min-w-0 flex-1 items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!clickable}
+                    onClick={() => goBackTo(i)}
+                    aria-label={`回到第 ${i + 1} 步：${STEPS[i]}`}
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-medium ${i <= state.step ? 'bg-primary text-primary-foreground' : 'bg-border text-foreground-muted'} ${clickable ? 'cursor-pointer hover:opacity-80' : 'cursor-default'}`}
+                  >
+                    {i + 1}
+                  </button>
+                  {i < STEPS.length - 1 ? <span className={`hidden h-0.5 flex-1 sm:block ${i < state.step ? 'bg-primary' : 'bg-border'}`} /> : null}
+                </div>
+              )
+            })}
           </div>
         </div>
 
@@ -805,7 +935,7 @@ export function AISetupPage() {
                       <p className="text-base font-medium text-foreground-strong">{SHOTS[shotIndex][0]}</p>
                       <span className="text-xs text-foreground-muted">{shotIndex + 1} / {SHOTS.length}</span>
                     </div>
-                    <button type="button" className="block w-full cursor-zoom-in" onClick={() => setZoom(SHOTS[shotIndex][1])}>
+                    <button type="button" aria-label="点击放大截图" className="block w-full cursor-zoom-in" onClick={() => setZoom(SHOTS[shotIndex][1])}>
                       <img className="w-full rounded-lg border border-border object-contain" src={SHOTS[shotIndex][1]} alt={SHOTS[shotIndex][0]} />
                     </button>
                     {SHOTS[shotIndex][2] ? <p className="leading-7 text-foreground-muted">{SHOTS[shotIndex][2]}</p> : null}
@@ -817,6 +947,8 @@ export function AISetupPage() {
                       <Field label="AccessKey ID" value={accessKeyId} placeholder="" onChange={setAccessKeyId} />
                       <Field label="AccessKey Secret" value={accessKeySecret} placeholder="" onChange={setAccessKeySecret} />
                     </div>
+                    {credStatus ? <p className="mt-2 text-sm text-error">{credStatus}</p> : null}
+                    {credInvalid ? <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2" onClick={backToCredential}>回去重填凭证</button> : null}
                   </>
                 )}
                 {shotIndex === SHOTS.length - 1 && (
@@ -827,16 +959,18 @@ export function AISetupPage() {
                           key={policy}
                           type="button"
                           className="flex w-full cursor-pointer items-center rounded border border-border px-3 py-2 text-left text-sm hover:border-primary"
-                          onClick={() => { void navigator.clipboard?.writeText(policy) }}
+                          onClick={() => { void navigator.clipboard?.writeText(policy); setCopiedPolicy(policy) }}
                         >
-                          <span className="font-mono text-xs">{policy}</span>
+                          <span className="font-mono text-xs">{policy}</span>{' '}
+                          <span className="text-xs text-foreground-muted">{copiedPolicy === policy ? '已复制' : '点击复制'}</span>
                         </button>
                       ))}
                     </div>
                   </div>
                 )}
                 {shotIndex < SHOTS.length && (
-                  <div className="flex justify-end pt-2">
+                  <div className="flex justify-end gap-3 pt-2">
+                    <button type="button" className="rounded-lg border border-border px-6 py-2.5 text-sm" onClick={prevShot} disabled={shotIndex === 0}>上一张</button>
                     <button type="button" className="rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground" onClick={next}>
                       {shotIndex < SHOTS.length - 1 ? '下一张' : '下一步'}
                     </button>
@@ -848,6 +982,8 @@ export function AISetupPage() {
             {state.step === 5 && (
               <>
                 <p className="text-foreground-muted">这一步就开始选套餐了，自己选好然后下一步</p>
+                {credStatus ? <p className="text-sm text-foreground-muted">{credStatus}</p> : null}
+                {credInvalid ? <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={backToCredential}>回去重填凭证</button> : null}
                 <div className="flex gap-2 border-b border-border">
                   {([
                     ['cn', '国内'],
@@ -1002,7 +1138,7 @@ export function AISetupPage() {
                         </div>
                       </>
                     ) : (
-                      <p className="mt-1 text-foreground-muted">订单还没生成。先点下面的「执行下一步」开始部署，脚本创建未支付订单后才需要付款。</p>
+                      <p className="mt-1 text-foreground-muted">订单还没生成。先点下面的「下一步」开始部署，脚本创建未支付订单后才需要付款。</p>
                     )}
                   </div>
                 ) : (
@@ -1049,6 +1185,12 @@ export function AISetupPage() {
                 {deployState?.error ? (
                   <p className="text-sm font-semibold text-error">{deployState.error}</p>
                 ) : null}
+                {deployPollError ? (
+                  <div className="rounded-lg border border-border p-3 text-sm">
+                    <p className="text-error">{deployPollError}</p>
+                    <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2" onClick={() => void retryDeployPoll()}>重试</button>
+                  </div>
+                ) : null}
                 {notifyStatus ? <p className="text-sm text-foreground-muted">{notifyStatus}</p> : null}
                 {deployState?.status === 'running' || deployState?.status === 'awaiting-payment' ? (
                   <p className="text-sm text-foreground-muted">某一步超过 5 分钟没进展会自动通知 AI；等待付款最多等 30 分钟，超时也会通知。付款需要你去账单页操作。</p>
@@ -1089,9 +1231,13 @@ export function AISetupPage() {
                   <button type="button" className="shrink-0 rounded-lg border border-border px-4 py-2.5 text-sm" onClick={addDevice}>为另一台设备生成配置</button>
                 </div>
                 <div className="rounded-lg border border-border p-4 text-sm">
+                  <p className="font-medium text-foreground-strong">回手机 App 重新扫码绑定</p>
+                  <p className="mt-1 text-foreground-muted">二维码在控制台配对卡里；如果引导页还没刷新出来，先跳过引导进控制台再取码。</p>
+                </div>
+                <div className="rounded-lg border border-border p-4 text-sm">
                   <p className="font-medium">最后一步：删除临时子账号</p>
                   <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，但服务器和 frp 隧道不受影响。</p>
-                  <button type="button" className="mt-3 block cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
+                  <button type="button" aria-label="点击放大截图" className="mt-3 block cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
                     <img className="max-w-full rounded-lg border border-border" src={shotDeleteUser} alt="在 RAM 用户列表删除临时子账号" />
                   </button>
                   <div className="mt-3 flex justify-center">
@@ -1106,13 +1252,13 @@ export function AISetupPage() {
           </div>
 
           <div className="mt-8 flex items-center justify-between border-t border-border pt-6">
-            {state.step > 0 && state.step !== 4 && state.step !== 7 ? (
-              <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={state.step === STEPS.length - 1 ? restart : back}>
+            {state.step > 0 && state.step !== 7 ? (
+              <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={state.step === STEPS.length - 1 ? () => setRestartDialog(true) : back}>
                 {state.step === STEPS.length - 1 ? '重新走一遍' : '上一步'}
               </button>
             ) : <span />}
             {state.step < STEPS.length - 1 && !(state.step === 4 && shotIndex < SHOTS.length) && !(state.step === 7 && deployState?.status !== 'done') ? (
-              <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg" onClick={next} disabled={state.step === 1 && optionsLoading}>{NEXT_LABELS[state.step]}</button>
+              <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg" onClick={next} disabled={(state.step === 1 && optionsLoading) || (state.step === 5 && !!catalogError)}>{NEXT_LABELS[state.step]}</button>
             ) : (
               state.step === STEPS.length - 1 ? <span className="text-sm text-foreground-muted">全部完成</span> : null
             )}
@@ -1150,7 +1296,7 @@ export function AISetupPage() {
             <h2 className="text-xl font-semibold text-foreground-strong">正在配置本机环境</h2>
             <p className="mt-2 text-sm text-foreground-muted">稍等一下，马上就好。</p>
             <div className="mt-5 space-y-3">
-              {['检查 CLI 是否安装', '运行', '填入', '已完成'].map((label, i) => (
+              {CLI_LABELS.map((label, i) => (
                 <div key={label} className="flex items-center gap-3 text-sm">
                   <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs ${cliSteps.length > i ? 'bg-primary text-primary-foreground' : 'bg-border text-foreground-muted'}`}>
                     {cliSteps.length > i ? '✓' : i + 1}
@@ -1160,6 +1306,13 @@ export function AISetupPage() {
               ))}
             </div>
             {credStatus ? <p className="mt-4 text-xs text-foreground-muted">{credStatus}</p> : null}
+            {credInvalid ? <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2 text-sm" onClick={backToCredential}>回去重填凭证</button> : null}
+            {cliFailed ? (
+              <div className="mt-5 flex justify-end gap-3">
+                <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={backToCredential}>返回填写</button>
+                <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={() => setCliDialog(false)}>关闭</button>
+              </div>
+            ) : null}
           </div>
         </div>
       )}
@@ -1184,6 +1337,19 @@ export function AISetupPage() {
             <div className="mt-6 flex justify-end gap-3">
               <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={() => setPlanDialog(false)}>我再想想</button>
               <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => { setPlanDialog(false); advance() }}>确认下一步</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {restartDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setRestartDialog(false)}>
+          <div className="w-full max-w-md rounded-2xl border border-border bg-background p-6 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <h2 className="text-xl font-semibold text-foreground-strong">确定重新走一遍？</h2>
+            <p className="mt-2 text-sm leading-6 text-foreground-muted">已有服务器不会被删除，重来会再创建一台、继续计费。</p>
+            <div className="mt-6 flex justify-end gap-3">
+              <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={() => setRestartDialog(false)}>取消</button>
+              <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => { setRestartDialog(false); restart() }}>确认重来</button>
             </div>
           </div>
         </div>

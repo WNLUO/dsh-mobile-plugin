@@ -16,6 +16,7 @@
  * 两个入口（`main.tsx` 与 `demo/main.tsx`）都渲染这一个组件，别各写一份。
  */
 // 2026-12-04：右侧合作推广入口（刘海 + 合作面板）挂这一层，两页共用。
+// 2026-12-15：一键搭建页整页中文，读屏语种固定简体中文，不再跟面板语言走。
 import { useEffect, useState } from 'react'
 
 import { AiDiagnosisFab } from './components/AiDiagnosisFab.tsx'
@@ -39,9 +40,9 @@ export function Shell() {
   // 只改这两处，版式一个像素都不动。
   useEffect(() => {
     if (typeof document === 'undefined') return
-    document.documentElement.lang = language
+    document.documentElement.lang = quietPage ? 'zh-Hans' : language
     document.title = t('panel.shell.title')
-  }, [language])
+  }, [language, quietPage])
   // 面板的每一条地址（含录屏用的 demo）都走控制台这一版：配色跟 DSH 走，语言 / 日夜用页面
   // 顶栏自带那一组。外壳不再另挂一组悬浮按钮 —— 否则引导页顶栏那组会和这一组在右上角叠成
   // 两套、日夜互相覆盖（录屏时最明显）。Star / 赞助两颗早进了控制台顶栏，也不由外壳挂。
