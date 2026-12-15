@@ -64,6 +64,22 @@ test('cloud_essd 售罄的可用区不算可选，不拿死可用区的交换机
   assert.equal(pickVSwitchId(switches({ VSwitchId: 'vsw-b', ZoneId: 'cn-chengdu-b' }), soldOut), null);
 });
 
+test('磁盘项只回 Status=Available、不带 StatusCategory 时仍可选（部分地域老接口）', async () => {
+  const { pickVSwitchId } = await import('../lib/agent/setup-deploy.js');
+  const available = stock('cn-chengdu-b');
+  const item = available.AvailableZones.AvailableZone[0].AvailableResources.AvailableResource[0].SupportedResources.SupportedResource[0];
+  delete item.StatusCategory;
+  assert.equal(pickVSwitchId(switches({ VSwitchId: 'vsw-b', ZoneId: 'cn-chengdu-b' }), available), 'vsw-b');
+});
+
+test('磁盘项明确无货（StatusCategory=WithoutStock）仍拒，不因缺字段放宽把真售罄当有货', async () => {
+  const { pickVSwitchId } = await import('../lib/agent/setup-deploy.js');
+  const available = stock('cn-chengdu-b');
+  const item = available.AvailableZones.AvailableZone[0].AvailableResources.AvailableResource[0].SupportedResources.SupportedResource[0];
+  item.StatusCategory = 'WithoutStock';
+  assert.equal(pickVSwitchId(switches({ VSwitchId: 'vsw-b', ZoneId: 'cn-chengdu-b' }), available), null);
+});
+
 test('执行器查 cloud_essd 能力并按可用区挑交换机，不给错误可用区硬下单', () => {
   const source = fs.readFileSync(SOURCE, 'utf8');
   assert.doesNotMatch(source, /VSwitch\?\.\[0\]\?\.VSwitchId/);
