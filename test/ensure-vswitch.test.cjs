@@ -1,0 +1,74 @@
+// 2026-12-15：一键搭建第 3 步的交换机不能取 VSwitch[0]，要落在支持该规格与 cloud_essd 的可用区。
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const SOURCE = path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js');
+
+function switches(...items) {
+  return { VSwitches: { VSwitch: items } };
+}
+
+function stock(...zoneIds) {
+  return {
+    AvailableZones: {
+      AvailableZone: zoneIds.map((zoneId) => ({
+        ZoneId: zoneId,
+        Status: 'Available',
+        StatusCategory: 'WithStock',
+        AvailableResources: {
+          AvailableResource: [{
+            Type: 'SystemDisk',
+            SupportedResources: {
+              SupportedResource: [{ Value: 'cloud_essd', Status: 'Available', StatusCategory: 'WithStock' }],
+            },
+          }],
+        },
+      })),
+    },
+  };
+}
+
+test('第一个交换机在不支持 cloud_essd 的可用区时，改选有货可用区的交换机', async () => {
+  const { pickVSwitchId } = await import('../lib/agent/setup-deploy.js');
+  const id = pickVSwitchId(
+    switches(
+      { VSwitchId: 'vsw-a', ZoneId: 'cn-chengdu-a' },
+      { VSwitchId: 'vsw-b', ZoneId: 'cn-chengdu-b' },
+    ),
+    stock('cn-chengdu-b'),
+  );
+  assert.equal(id, 'vsw-b');
+});
+
+test('有货可用区里没有交换机时返回空，交给执行器给出明确引导', async () => {
+  const { pickVSwitchId } = await import('../lib/agent/setup-deploy.js');
+  const id = pickVSwitchId(
+    switches({ VSwitchId: 'vsw-a', ZoneId: 'cn-chengdu-a' }),
+    stock('cn-chengdu-b'),
+  );
+  assert.equal(id, null);
+});
+
+test('cloud_essd 售罄的可用区不算可选，不拿死可用区的交换机下单', async () => {
+  const { pickVSwitchId } = await import('../lib/agent/setup-deploy.js');
+  const soldOut = stock('cn-chengdu-b');
+  const zone = soldOut.AvailableZones.AvailableZone[0];
+  zone.Status = 'SoldOut';
+  zone.StatusCategory = 'WithoutStock';
+  zone.AvailableResources.AvailableResource[0].SupportedResources.SupportedResource[0].Status = 'SoldOut';
+  zone.AvailableResources.AvailableResource[0].SupportedResources.SupportedResource[0].StatusCategory = 'WithoutStock';
+  assert.equal(pickVSwitchId(switches({ VSwitchId: 'vsw-b', ZoneId: 'cn-chengdu-b' }), soldOut), null);
+});
+
+test('执行器查 cloud_essd 能力并按可用区挑交换机，不给错误可用区硬下单', () => {
+  const source = fs.readFileSync(SOURCE, 'utf8');
+  assert.doesNotMatch(source, /VSwitch\?\.\[0\]\?\.VSwitchId/);
+  assert.match(source, /'--DestinationResource', 'SystemDisk'/);
+  assert.match(source, /'--SystemDiskCategory', DISK_CATEGORY/);
+  assert.match(source, /pickVSwitchId\(switches, available\)/);
+  assert.match(source, /在支持的可用区新建交换机/);
+});
