@@ -1,4 +1,5 @@
 // 2026-12-15：一键搭建网络引导页：逐步引导布局，状态读写本机接口，截图点击放大。
+// 2026-12-15：失败通知正文固定取 state.notice，重试时状态字样变化不再换错误正文、不再重投。
 import { useEffect, useRef, useState } from 'react'
 
 import { apiGet, apiPost, errorText } from '../lib/api.ts'
@@ -347,8 +348,10 @@ export function AISetupPage() {
     }
     // 后端在失败/长等待/恢复时已直接通知 AI；这里只补页面独家看到的卡住形态，requestId 相同不重复打扰。
     if (deployState.status === 'running' && !deployState.notice) return
-    const message = deployState.error || deployState.notice
-      ? `第八步自动化更新（已完成 ${done}/${deployState.steps?.length || 6} 步，状态 ${deployState.status}）：${deployState.error || deployState.notice}。详情里的 IP / 订单号只用于修复，不要复述进对话或反馈。`
+    // 失败后重试会把 error 清掉、保留 notice；只取 notice 才能让同一段错误在 error→running 时正文不变。
+    const detail = deployState.notice || deployState.error
+    const message = detail
+      ? `第八步自动化更新（已完成 ${done}/${deployState.steps?.length || 6} 步，状态 ${deployState.status}）：${detail}。详情里的 IP / 订单号只用于修复，不要复述进对话或反馈。`
       : `第八步自动化卡住（已完成 ${done}/${deployState.steps?.length || 6} 步，状态 ${deployState.status}），请看一眼。`
     void notifyFailure(message)
   // notifyFailure 每次渲染都是新函数，这里只在关键字段变化时通知。
