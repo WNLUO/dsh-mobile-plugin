@@ -8,16 +8,22 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const {
+  PRIVACY_OVERLAY_JXA,
   SCREEN_GUARD_SERVICE,
   buildUnlockScript,
   getScreenState,
   lockScreen,
   parseScreenState,
+  privacyOff,
+  privacyOn,
+  privacyStatus,
   quoteAppleScriptString,
   readScreenPassword,
   registerScreenGuardTool,
   screenGuardStatus,
+  startPrivacyOverlay,
   unlockScreen,
 } = require('../lib/mobile/screen-guard.js');
 
@@ -149,15 +155,92 @@ test('lockScreen 发 Control-Command-Q 的 AppleScript', async () => {
   assert.match(script, /key code 12 using \{command down, control down\}/);
 });
 
-test('registerScreenGuardTool 注册工具名、三动作与渲染；可用注入的 defineTool 不依赖宿主包', async () => {
+test('registerScreenGuardTool 注册工具名、六动作与渲染；可用注入的 defineTool 不依赖宿主包', async () => {
   let registered = null;
   const ctx = { tools: { register: (tool) => { registered = tool; } } };
   const defineTool = (value) => value;
   registerScreenGuardTool(ctx, { defineTool, platform: 'linux' });
   assert.equal(registered.name, 'dsh_screen_guard');
-  assert.deepEqual(registered.parameters.action.enum, ['status', 'unlock', 'lock']);
+  assert.deepEqual(registered.parameters.action.enum, ['status', 'unlock', 'lock', 'privacy_on', 'privacy_off', 'privacy_status']);
   assert.match(registered.description, /never accepts or returns a password/);
   const result = await registered.execute({ action: 'status' });
   assert.equal(result.code, 'unsupported_platform');
   assert.equal(registered.output.render({}, result)[0].type, 'text');
+});
+
+test('PRIVACY_OVERLAY_JXA：全屏黑色置顶窗、加入所有 Space、不参与共享', () => {
+  assert.match(PRIVACY_OVERLAY_JXA, /NSApplicationActivationPolicyAccessory/);
+  assert.match(PRIVACY_OVERLAY_JXA, /NSWindowStyleMaskBorderless/);
+  assert.match(PRIVACY_OVERLAY_JXA, /NSColor\.blackColor/);
+  assert.match(PRIVACY_OVERLAY_JXA, /setLevel\(1000\)/);
+  assert.match(PRIVACY_OVERLAY_JXA, /NSWindowSharingNone/);
+  assert.match(PRIVACY_OVERLAY_JXA, /NSWindowCollectionBehaviorCanJoinAllSpaces/);
+  assert.match(PRIVACY_OVERLAY_JXA, /DSH_PRIVACY_OVERLAY_READY/);
+});
+
+test('privacyOn：非 macOS 直接 unsupported，不启动 helper', async () => {
+  let called = false;
+  const result = await privacyOn({ platform: 'linux', startPrivacyOverlay: async () => { called = true; return { ok: true }; } });
+  assert.equal(result.code, 'unsupported_platform');
+  assert.equal(called, false);
+});
+
+test('privacyOn：启动成功 → privacy_on；已开时不重复启动', async () => {
+  const child = { exitCode: null, signalCode: null, killed: false, once: () => {} };
+  const state = { child: null };
+  let calls = 0;
+  const deps = { platform: 'darwin', privacyState: state, startPrivacyOverlay: async () => { calls += 1; return { ok: true, child }; } };
+  const first = await privacyOn(deps);
+  assert.equal(first.ok, true);
+  assert.equal(first.changed, true);
+  assert.equal(first.state, 'privacy_on');
+  assert.equal(state.child, child);
+  const second = await privacyOn(deps);
+  assert.equal(second.code, 'already_on');
+  assert.equal(calls, 1);
+  assert.equal(privacyStatus(deps).state, 'privacy_on');
+});
+
+test('privacyOn：helper 起不来 → privacy_unavailable，不改变状态', async () => {
+  const state = { child: null };
+  const result = await privacyOn({ platform: 'darwin', privacyState: state, startPrivacyOverlay: async () => ({ ok: false, error: 'boom' }) });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'privacy_unavailable');
+  assert.match(result.message, /boom/);
+  assert.equal(state.child, null);
+});
+
+test('privacyOff：kill helper → privacy_off；没开时只报 not_on', async () => {
+  let killed = false;
+  const child = { exitCode: null, signalCode: null, killed: false, kill: () => { killed = true; return true; } };
+  const state = { child };
+  const first = await privacyOff({ platform: 'darwin', privacyState: state });
+  assert.equal(first.ok, true);
+  assert.equal(first.changed, true);
+  assert.equal(first.state, 'privacy_off');
+  assert.equal(killed, true);
+  assert.equal(state.child, null);
+  const second = await privacyOff({ platform: 'darwin', privacyState: state });
+  assert.equal(second.code, 'not_on');
+  assert.equal(privacyStatus({ platform: 'darwin', privacyState: state }).state, 'privacy_off');
+});
+
+test('startPrivacyOverlay：等 helper 的 READY 标记才 resolve', async () => {
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.exitCode = null;
+  child.signalCode = null;
+  child.killed = false;
+  child.kill = () => { child.killed = true; return true; };
+  let seen = null;
+  const pending = startPrivacyOverlay({ spawn: (file, args, options) => { seen = { file, args, options }; return child; }, privacyStartTimeoutMs: 1000 });
+  child.stderr.emit('data', 'noise\nDSH_PRIVACY_OVERLAY_READY 1\n');
+  const result = await pending;
+  assert.equal(result.ok, true);
+  assert.equal(result.child, child);
+  assert.equal(seen.file, '/usr/bin/osascript');
+  assert.equal(seen.args[0], '-l');
+  assert.equal(seen.args[1], 'JavaScript');
+  assert.equal(seen.args[3], PRIVACY_OVERLAY_JXA);
 });
