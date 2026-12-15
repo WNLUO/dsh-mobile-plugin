@@ -167,6 +167,7 @@ export function AISetupPage() {
   const [balanceChecked, setBalanceChecked] = useState(false)
   const [flowStep, setFlowStep] = useState(0)
   const [deployState, setDeployState] = useState<{ status: string; steps: { id: string; label: string; status: string }[]; error: string; notice: string } | null>(null)
+  const [notifyStatus, setNotifyStatus] = useState('')
   const lastDeployNotice = useRef('')
   const autoContinue = useRef(false)
   const restored = useRef(false)
@@ -310,19 +311,25 @@ export function AISetupPage() {
   useEffect(() => {
     if (state.step !== 7 || !deployState) return
     const done = deployState.steps?.filter((s) => s.status === 'done').length || 0
-    const key = `${deployState.status}:${done}:${deployState.error}`
+    const key = `${deployState.status}:${done}:${deployState.error}:${deployState.notice}`
     if (key === lastDeployNotice.current) return
     lastDeployNotice.current = key
     if (deployState.status === 'done') {
       void apiGet<StateReply>('/api/relay/agent/setup-state')
-        .then((reply) => { if (reply.ok && reply.state) patch({ ...reply.state, step: 7, done: false }) })
+        .then((reply) => {
+          if (!reply.ok || !reply.state) return
+          const saved = reply.state
+          patch({ step: 7, done: false, region: saved.region, billing: saved.billing, scope: saved.scope, bandwidth: saved.bandwidth, term: saved.term, serverIp: saved.serverIp, frpPorts: saved.frpPorts, sessionId: saved.sessionId })
+        })
         .catch(() => {})
       return
     }
-    // 进度留在状态文件里给 AI 读，只有真失败才补发消息；否则 AI 会把正常步骤当故障修。
-    if (deployState.status !== 'error') return
-    const message = `第八步自动化失败（已完成 ${done}/${deployState.steps?.length || 6} 步）：${deployState.error || deployState.notice || '未知错误'}。详情里的 IP / 订单号只用于修复，不要复述进对话或反馈。`
-    notifyFailure(message)
+    // 后端在失败/长等待/恢复时已直接通知 AI；这里只补页面独家看到的卡住形态，requestId 相同不重复打扰。
+    if (deployState.status === 'running' && !deployState.notice) return
+    const message = deployState.error || deployState.notice
+      ? `第八步自动化更新（已完成 ${done}/${deployState.steps?.length || 6} 步，状态 ${deployState.status}）：${deployState.error || deployState.notice}。详情里的 IP / 订单号只用于修复，不要复述进对话或反馈。`
+      : `第八步自动化卡住（已完成 ${done}/${deployState.steps?.length || 6} 步，状态 ${deployState.status}），请看一眼。`
+    void notifyFailure(message)
   // notifyFailure 每次渲染都是新函数，这里只在关键字段变化时通知。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.step, deployState?.status, deployState?.steps?.filter((s) => s.status === 'done').length, deployState?.error])
@@ -351,11 +358,17 @@ export function AISetupPage() {
     }
   }
 
-  const notifyFailure = (message: string) => {
+  const notifyFailure = async (message: string) => {
     // 部署口是已验证可达的本机口，先走它；旧通知口只在热重载残留时作兜底。
-    void apiPost<{ ok: boolean }>('/api/relay/agent/setup-deploy', { action: 'notify', notice: message })
-      .then((reply) => { if (!reply.ok) return apiPost('/api/relay/agent/setup-notify', { notice: message }) })
-      .catch(() => { void apiPost('/api/relay/agent/setup-notify', { notice: message }).catch(() => {}) })
+    // 只看 delivered，不看 ok——没有盯流程会话时后端也会回 ok:true。
+    try {
+      const reply = await apiPost<{ ok: boolean; delivered?: boolean }>('/api/relay/agent/setup-deploy', { action: 'notify', notice: message })
+      if (reply.ok && reply.delivered) { setNotifyStatus('已通知 AI 接手'); return }
+      const fallback = await apiPost<{ ok: boolean; delivered?: boolean }>('/api/relay/agent/setup-notify', { notice: message })
+      setNotifyStatus(fallback.ok && fallback.delivered ? '已通知 AI 接手' : 'AI 当前不在，情况已记录，请回对话确认')
+    } catch {
+      setNotifyStatus('AI 当前不在，情况已记录，请回对话确认')
+    }
   }
 
   const launchConversation = async () => {
@@ -1001,19 +1014,25 @@ export function AISetupPage() {
                 {deployState?.error ? (
                   <p className="text-sm font-semibold text-error">{deployState.error}</p>
                 ) : null}
+                {notifyStatus ? <p className="text-sm text-foreground-muted">{notifyStatus}</p> : null}
+                {deployState?.status === 'running' || deployState?.status === 'awaiting-payment' ? (
+                  <p className="text-sm text-foreground-muted">某一步超过 5 分钟没进展会自动通知 AI；等待付款最多等 30 分钟，超时也会通知。付款需要你去账单页操作。</p>
+                ) : null}
                 {deployState?.status === 'awaiting-payment' ? (
                   <div className="rounded-lg border border-border p-4 text-sm">
                     <p className="font-medium text-foreground-strong">等待付款</p>
-                    <p className="mt-1 text-foreground-muted">未支付订单已创建，去阿里云账单页付款；页面会自动检测，付完不用回来点按钮。</p>
+                    <p className="mt-1 text-foreground-muted">未支付订单已创建，去阿里云账单页付款；页面会自动检测，没检测到时可以点下面的按钮重新检查。</p>
                     <div className="mt-3 flex flex-wrap gap-3">
                       <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={BILL_LINK} target="_blank" rel="noreferrer">去账单页付款</a>
+                      <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={deployNext}>我已付款，重新检查</button>
                     </div>
                   </div>
                 ) : null}
                 {deployState?.status === 'done' ? (
                   <p className="rounded-lg border border-border p-4 text-sm text-foreground-strong">全部配置完成，点下面的「下一步」看结果。</p>
                 ) : (
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap justify-end gap-3">
+                    <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={() => void notifyFailure(`请 AI 看一下第八步：当前状态 ${deployState?.status || '未知'}，${deployState?.steps?.filter((s) => s.status === 'done').length || 0}/${deployState?.steps?.length || 6} 步完成。${deployState?.error || deployState?.notice || ''}`)}>叫 AI 看看</button>
                     <button type="button" className="rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground" onClick={deployNext} disabled={deployState?.status === 'running'}>
                       {deployState?.status === 'running' ? '正在执行…' : deployState?.status === 'error' ? '重试这一步' : deployState?.steps?.some((s) => s.status === 'done') ? '执行下一步' : '开始部署'}
                     </button>

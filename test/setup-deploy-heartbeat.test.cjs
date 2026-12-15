@@ -81,3 +81,30 @@ test('写回不再依赖发布包外的脚本，直接打本机匿名口', () =>
   assert.doesNotMatch(source, /agent-network\.mjs/, '发布包不带 scripts/，写回不能再 exec 那个脚本');
   assert.match(source, /\/api\/relay\/agent\/frp/, '写回要走已有的本机匿名口');
 });
+
+test('手工标记完成必须在失败或待执行步骤上，运行中不许覆盖', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  fs.writeFileSync(path.join(HOME, 'mobile-deploy-state.json'), JSON.stringify({
+    status: 'running', step: 0,
+    steps: STEP_IDS.map((id, index) => ({ id, label: id, status: index === 0 ? 'pending' : 'pending' })),
+    error: '', notice: '', updatedAt: Date.now(),
+  }));
+  assert.throws(() => mod.completeStep('precheck', 'done'), /部署正在执行/);
+  const latest = JSON.parse(fs.readFileSync(path.join(HOME, 'mobile-deploy-state.json'), 'utf8'));
+  assert.equal(latest.steps[0].status, 'pending');
+});
+
+test('卡住/等待有主动通知与有界等待，不再只写状态', () => {
+  const deploy = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js'), 'utf8');
+  const notify = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-notify.js'), 'utf8');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'React', 'src', 'components', 'AISetupPage.tsx'), 'utf8');
+  assert.match(deploy, /async function notifyAI/, '执行器要能自己叫 AI');
+  assert.match(deploy, /ensurePaymentWatch/, '等付款要有界轮询');
+  assert.match(deploy, /LONG_STEP_NOTIFY_MS/, '长步骤要有超时提醒');
+  assert.doesNotMatch(deploy, /只有 status=error 才需要接手/);
+  assert.doesNotMatch(notify, /只有 status=error 才需要接手/);
+  assert.match(page, /叫 AI 看看/, '页面要有手动呼救入口');
+  assert.match(page, /我已付款，重新检查/, '付款未检测到时要有明确入口');
+  assert.match(page, /超过 5 分钟/, '页面要说清等待时长');
+  assert.doesNotMatch(page, /patch\(\{ \.\.\.reply\.state/, '不能把旧快照整份回写盖掉云侧 ID');
+});
