@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.192",
+  "version": "0.5.193",
   "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x / 0.3.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
@@ -120,23 +120,24 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.192",
+    "version": "0.5.193",
     "kinds": [
+      "feature",
       "fix",
       "other"
     ],
     "notes": {
-      "zh-Hans": "- 修面板远程控制总开关报 401 打不开\n- Cloudflare 快隧道 429 提示补国内线路兜底\n- Windows 安装阿里云 CLI 的步骤写进技能指南",
-      "zh-Hant": "- 修面板遠端控制總開關報 401 打不開\n- Cloudflare 快隧道 429 提示補國內線路兜底\n- Windows 安裝阿里雲 CLI 的步驟寫進技能指南",
-      "en": "- Fix the 401 error that blocked the remote-control toggle in the panel\n- Cloudflare quick tunnel 429 message now lists domestic fallback routes\n- Add Windows Alibaba Cloud CLI install steps to the skill guide",
-      "ja": "- パネルのリモート制御トグルが401で開けない問題を修正\n- Cloudflare クイックトンネルの429メッセージに国内代替回線を追加\n- Windows の Alibaba Cloud CLI インストール手順をスキルガイドに追加",
-      "ko": "- 패널 원격 제어 토글이 401로 열리지 않던 문제 수정\n- Cloudflare 퀵 터널 429 메시지에 국내 대체 경로 추가\n- Windows용 Alibaba Cloud CLI 설치 단계를 스킬 가이드에 추가",
-      "de": "- Behebt den 401-Fehler, der den Fernsteuerungsschalter im Panel blockierte\n- Die Cloudflare-Quick-Tunnel-429-Meldung nennt jetzt inländische Alternativrouten\n- Windows-Schritte zur Installation der Alibaba-Cloud-CLI in der Anleitung ergänzt",
-      "es": "- Corrige el error 401 que bloqueaba el interruptor de control remoto en el panel\n- El mensaje 429 del túnel rápido de Cloudflare ahora indica rutas alternativas nacionales\n- Se añaden los pasos de instalación de Alibaba Cloud CLI en Windows a la guía",
-      "fr": "- Corrige l'erreur 401 qui bloquait l'interrupteur de contrôle à distance dans le panneau\n- Le message 429 du tunnel rapide Cloudflare indique désormais des routes de secours nationales\n- Ajout des étapes d'installation d'Alibaba Cloud CLI sur Windows au guide",
-      "pt": "- Corrige o erro 401 que bloqueava o botão de controle remoto no painel\n- A mensagem 429 do túnel rápido da Cloudflare agora lista rotas alternativas nacionais\n- Etapas de instalação da Alibaba Cloud CLI no Windows adicionadas ao guia",
-      "ru": "- Исправлена ошибка 401, блокировавшая переключатель удалённого управления на панели\n- В сообщении 429 быстрого туннеля Cloudflare теперь указаны отечественные резервные маршруты\n- В руководство добавлены шаги установки Alibaba Cloud CLI на Windows",
-      "tr": "- Paneldeki uzaktan kontrol anahtarını açamayan 401 hatası düzeltildi\n- Cloudflare hızlı tünel 429 mesajı artık yerel alternatif rotaları listeliyor\n- Windows için Alibaba Cloud CLI kurulum adımları kılavuza eklendi"
+      "zh-Hans": "- 正式版发布后自动关闭测试版开关\n- 完善网络引导页的序号、凭证与地域校验\n- 会话行缓存按会话 id 有界，修复流式期间 JS 堆耗尽\n- 强公告弹窗点外部与返回键不再关闭\n- 镜像本批 6 处确认缺陷修复与反馈交接记录\n- 对端 FIN 后立即销毁半开流，消除 keep-alive 池复用死连接导致的间歇 502",
+      "zh-Hant": "- 正式版發布後自動關閉測試版開關\n- 完善網路引導頁的序號、憑證與地域校驗\n- 工作階段行快取按工作階段 id 有上限，修復串流期間 JS 堆耗盡\n- 強公告彈窗點外部與返回鍵不再關閉\n- 鏡像本批 6 處確認缺陷修復與回饋交接記錄\n- 對端 FIN 後立即銷毀半開串流，消除 keep-alive 池複用死連線導致的間歇 502",
+      "en": "- Turn off the beta switch automatically after a stable release\n- Improve step tracking, credentials, and region checks in the network setup wizard\n- Bound the session-row cache by session ID to fix JS heap exhaustion during streaming\n- Clicking outside or pressing Back no longer closes hard-announcement dialogs\n- Mirror the 6 confirmed defect fixes and feedback handoff notes from this batch\n- Destroy half-open streams immediately after peer FIN to eliminate intermittent 502s from dead keep-alive pool connections",
+      "ja": "- 正式版リリース後にベータ版スイッチを自動でオフ\n- ネットワーク導入手順のステップ番号・認証情報・地域チェックを改善\n- セッション行キャッシュをセッション ID で上限付けし、ストリーミング中の JS ヒープ枯渇を修正\n- 強制お知らせダイアログは外部クリックや戻るキーで閉じなくなる\n- 本バッチの確認済み不具合 6 件の修正とフィードバック引き継ぎ記録を反映\n- 相手の FIN 後に半開ストリームを即時破棄し、keep-alive プールの死んだ接続再利用による断続的な 502 を解消",
+      "ko": "- 정식 버전 공개 후 베타 스위치 자동 끄기\n- 네트워크 설치 안내의 단계 번호, 자격 증명, 지역 검사를 개선\n- 세션 행 캐시를 세션 ID 기준으로 제한해 스트리밍 중 JS 힙 고갈 수정\n- 강제 공지 팝업은 바깥 클릭이나 뒤로 가기로 닫히지 않음\n- 이번 배치에서 확인된 6건의 결함 수정과 피드백 인계 기록 반영\n- 상대 FIN 후 반열린 스트림을 즉시 파괴해 keep-alive 풀의 죽은 연결 재사용으로 인한 간헐적 502 제거",
+      "de": "- Beta-Schalter nach dem Release der stabilen Version automatisch ausschalten\n- Schritte, Anmeldedaten und Regionsprüfung im Netzwerk-Einrichtungsassistenten verbessert\n- Sitzungszeilen-Cache nach Sitzungs-ID begrenzt und JS-Heap-Erschöpfung beim Streaming behoben\n- Klicks außerhalb oder Zurück-Taste schließen Pflicht-Hinweisdialoge nicht mehr\n- Die 6 bestätigten Fehlerbehebungen und Feedback-Übergabenotizen dieses Batches übernommen\n- Halboffene Streams nach Peer-FIN sofort zerstören, um sporadische 502 durch tote Keep-Alive-Pool-Verbindungen zu beseitigen",
+      "es": "- Desactivar automáticamente el interruptor beta tras la versión estable\n- Mejorar el seguimiento de pasos, credenciales y comprobación de regiones del asistente de red\n- Limitar la caché de filas de sesión por ID de sesión para corregir el agotamiento del heap JS durante el streaming\n- Los diálogos de avisos obligatorios ya no se cierran al pulsar fuera o con Atrás\n- Incluir las 6 correcciones confirmadas de este lote y las notas de traspaso de comentarios\n- Destruir los streams medio abiertos tras el FIN del par para eliminar 502 intermitentes por conexiones muertas del pool keep-alive",
+      "fr": "- Désactiver automatiquement le commutateur bêta après la version stable\n- Améliorer le suivi des étapes, les identifiants et la vérification des régions dans l'assistant réseau\n- Borner le cache des lignes de session par ID de session pour corriger l'épuisement du tas JS pendant le streaming\n- Les dialogues d'annonces obligatoires ne se ferment plus par clic extérieur ou bouton Retour\n- Reprendre les 6 correctifs confirmés de ce lot et les notes de passation des retours\n- Détruire immédiatement les flux semi-ouverts après le FIN du pair pour éliminer les 502 intermittents dus aux connexions mortes du pool keep-alive",
+      "pt": "- Desligar automaticamente a chave beta após o lançamento estável\n- Melhorar o acompanhamento de etapas, credenciais e verificação de regiões no assistente de rede\n- Limitar o cache de linhas de sessão por ID de sessão para corrigir o esgotamento do heap JS durante o streaming\n- Diálogos de avisos obrigatórios deixam de fechar ao clicar fora ou pressionar Voltar\n- Incluir as 6 correções confirmadas deste lote e as notas de repasse de feedback\n- Destruir fluxos semiabertos imediatamente após o FIN do par para eliminar 502 intermitentes por conexões mortas do pool keep-alive",
+      "ru": "- Автоматически отключать переключатель бета-версии после стабильного релиза\n- Улучшить отслеживание шагов, данные доступа и проверку регионов в мастере настройки сети\n- Ограничить кэш строк сессий по ID сессии и исправить исчерпание JS-кучи при потоковой передаче\n- Диалоги обязательных объявлений больше не закрываются кликом снаружи или кнопкой «Назад»\n- Включить 6 подтверждённых исправлений этого выпуска и заметки о передаче обратной связи\n- Уничтожать полуоткрытые потоки сразу после FIN от пира, чтобы устранить периодические 502 из-за мёртвых соединений в keep-alive пуле",
+      "tr": "- Kararlı sürüm yayınlandıktan sonra beta anahtarını otomatik kapat\n- Ağ kurulum sihirbazında adım takibi, kimlik bilgileri ve bölge denetimini iyileştir\n- Oturum satırı önbelleğini oturum kimliğine göre sınırla, akış sırasındaki JS yığın tükenmesini düzelt\n- Zorunlu duyuru pencereleri dışarı tıklama veya Geri tuşuyla artık kapanmıyor\n- Bu partideki 6 doğrulanmış hata düzeltmesini ve geri bildirim devir notlarını yansıt\n- Eş FIN gönderdikten sonra yarı açık akışları hemen yok et, keep-alive havuzundaki ölü bağlantıların yol açtığı aralıklı 502'leri gider"
     }
   }
 }
