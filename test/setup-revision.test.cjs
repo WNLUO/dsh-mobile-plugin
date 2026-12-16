@@ -138,6 +138,17 @@ test('页面序号只回退、图片能上一张、凭证必填且地域不可�
   assert.match(page, /const POSITIVE_NOTICES = \[/);
 });
 
+test('第二步复用会话只认本轮新建，状态文件残留的旧 id 必须真的建新会话', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.match(page, /const sessionCreatedHere = useRef\(false\)/, '要有「本轮是否建过会话」的标记');
+  // 复用判断必须同时看本轮标记和 sessionId。只看恢复出来的旧 id 会让第二步点「开启对话」直接跳过建会话，
+  // 页面照常推进到第三步，但工作区里根本没有新对话（用户报的 bug）。
+  assert.match(page, /if \(!force && sessionCreatedHere\.current && state\.sessionId\) return true/);
+  assert.doesNotMatch(page, /if \(!force && state\.sessionId\) return true/, '不许只凭 state.sessionId 就复用');
+  assert.match(page, /patch\(\{ sessionId: reply\.sessionId \}\)\s*\n\s*sessionCreatedHere\.current = true/, '建成后要立标记');
+  assert.match(page, /sessionCreatedHere\.current = false/, '重新走一遍要清标记');
+});
+
 test('正向 notice 不再假装叫了 AI', () => {
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
   for (const prefix of ['已检测到付款', 'AI 接手完成', '全部步骤已完成', '上一次执行中断']) {

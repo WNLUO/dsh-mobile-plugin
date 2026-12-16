@@ -145,6 +145,12 @@ const POSITIVE_NOTICES = ['已检测到付款', 'AI 接手完成', '全部步骤
 /** 配好之后按「已删除了，点我」进的那一页；反代子路径下用 panelApiUrl 保留前缀。 */
 const NETWORK_TARGET = import.meta.env.DEV ? '/network' : '/api/relay/panel/network'
 
+/** 宿主默认工作区的标题是英文 default-workspace，界面里显示的是「默认工作区」。 */
+function workspaceLabel(title: string, fallback = '') {
+  const text = title || fallback
+  return text === 'default-workspace' ? '默认工作区' : text
+}
+
 /** 开发预览：dev 里凭证预填假值，不用真填也能把流程走完；正式构建是空串，照旧必须填真的。 */
 const DEV_CREDENTIAL = import.meta.env.DEV
   ? { id: 'LTAI5tDevPreviewKey', secret: 'dev-preview-secret' }
@@ -278,6 +284,10 @@ export function AISetupPage() {
   const devSkipWrite = useRef(false)
   const maxStepRef = useRef(0)
   const launching = useRef(false)
+  // 只认本轮页面自己建起来的会话。从 setup-state 恢复的旧 sessionId 不能算——否则流程停在
+  // 第二步又带着上次残留的会话时，点「开启对话并下一步」会直接复用旧会话、根本不建新的，
+  // 用户推进到第三步后工作区里看不到任何新对话。
+  const sessionCreatedHere = useRef(false)
   const deployingRef = useRef(false)
   const credVerified = useRef(false)
   const orderStarted = useRef(false)
@@ -371,18 +381,11 @@ export function AISetupPage() {
     return () => { alive = false }
   }, [])
 
-  // 悬浮状态只表示「盯流程的会话在不在」，不展开描述。
+  // 悬浮状态：只认这条流程自己已经建好的会话；页面还没走到开会话那一步就显示橙点，
+  // 不拿状态文件里的旧 sessionId 冒充「在线」。
   useEffect(() => {
-    let alive = true
-    const load = () => {
-      void apiGet<{ ok: boolean; state?: { sessionId?: string } }>('/api/relay/agent/setup-state')
-        .then((reply) => { if (alive) setAiOnline(Boolean(reply.ok && reply.state?.sessionId)) })
-        .catch(() => { if (alive) setAiOnline(false) })
-    }
-    load()
-    const timer = window.setInterval(load, 10_000)
-    return () => { alive = false; window.clearInterval(timer) }
-  }, [])
+    setAiOnline(Boolean(state.sessionId) && state.step >= 2)
+  }, [state.sessionId, state.step])
 
   // 第 7 步做完自动进第 8 步：包年包月等付款确认，按量等余额检查通过。
   useEffect(() => {
@@ -459,6 +462,10 @@ export function AISetupPage() {
 
   const chargeType = state.billing === 'payg' ? 'PostPaid' : 'PrePaid'
   const currentRegions = catalog?.[state.scope]?.[chargeType]
+  const selectedWorkspaceTitle = workspaceLabel(
+    options?.workspaces?.find((workspace) => (workspace.workspaceId || workspace.path || workspace.title) === selectedWorkspace)?.title || '',
+    selectedWorkspace,
+  )
   const selectedRegion = currentRegions?.find((r) => r.id === state.region) || currentRegions?.[0]
   const selectedPrices = selectedRegion?.prices
   const termPrice = selectedPrices?.terms?.[state.term]
@@ -783,7 +790,7 @@ export function AISetupPage() {
   const launchConversation = async (force = false) => {
     // 双击第一步或从后面回退再点时，已有会话就复用；并发中的那一发也不再另建会话。
     if (launching.current) return false
-    if (!force && state.sessionId) return true
+    if (!force && sessionCreatedHere.current && state.sessionId) return true
     launching.current = true
     try {
       const ids = selectedWorkspace && selectedModel
@@ -802,6 +809,7 @@ export function AISetupPage() {
         return false
       }
       patch({ sessionId: reply.sessionId })
+      sessionCreatedHere.current = true
       setLaunchError('')
       return true
     } catch (error) {
@@ -913,6 +921,7 @@ export function AISetupPage() {
     orderStarted.current = false
     orderRequested.current = false
     autoAdvance.current = ''
+    sessionCreatedHere.current = false
     setLaunchError('')
     setAiLost(false)
     setNotifyStatus('')
@@ -1158,7 +1167,7 @@ export function AISetupPage() {
                       {!options?.workspaces?.length ? <option value="">暂无可用工作区</option> : null}
                       {options?.workspaces?.map((workspace) => {
                         const key = workspace.workspaceId || workspace.path || workspace.title
-                        return <option key={key} value={key}>{workspace.title || workspace.path || key}</option>
+                        return <option key={key} value={key}>{workspaceLabel(workspace.title || '', workspace.path || key)}</option>
                       })}
                     </select>
                   </label>
@@ -1178,12 +1187,15 @@ export function AISetupPage() {
                     </select>
                   </label>
                 </div>
-                <p className="leading-7 text-foreground-muted">为了避免自动化流程出问题，你的 AI 会帮你解决。</p>
+                <p className="text-sm text-foreground-muted">点「开启对话并下一步」会把对话建在「{selectedWorkspaceTitle || '所选工作区'}」；如果那边没看到，先刷新一下 DSH 的会话列表。</p>
               </>
             )}
 
             {state.step === 2 && (
               <>
+                {state.sessionId ? (
+                  <p className="rounded-lg bg-background-muted p-3 text-sm text-foreground-muted">跟踪对话已创建，在「{selectedWorkspaceTitle || '所选工作区'}」工作区里查看。</p>
+                ) : null}
                 <p>这一步需要你打开并进入阿里云网站。如果还没有注册，就先去注册并完成实名；如果已经注册过，就直接登录，然后回到这个页面。</p>
                 <div className="flex justify-center py-2">
                   <a className="inline-flex items-center justify-center rounded-lg bg-primary px-10 py-4 text-base font-medium text-primary-foreground" href={LOGIN_LINK} target="_blank" rel="noreferrer">点我跳转阿里云</a>
