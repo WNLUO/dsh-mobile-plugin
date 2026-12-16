@@ -22,7 +22,7 @@ const path = require('node:path');
 // 持久副本落在 DSH_HOME 下：整套指到自己的临时目录，别写进真家目录。
 process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-local-images-home-'));
 
-const { inlineTextImages, createTextImageBudget, localImagePathOf, localImageOf, imageSizeOf } = require('../lib/mobile/local-images.js');
+const { inlineTextImages, createTextImageBudget, localImagePathOf, localImageOf, imageSizeOf, withTextImageSignature } = require('../lib/mobile/local-images.js');
 const { resolveEventAttachments } = require('../lib/mobile/attachments.js');
 const { deriveMessages } = require('../lib/mobile/sessions.js');
 
@@ -341,6 +341,17 @@ test('接线：事件文本里的本机图片在派生出的消息里也是内�
   const untouched = await resolveEventAttachments({}, 'sess-1', event, { budget: { remaining: 0 } });
   assert.ok(deriveMessages([untouched])[0].text.includes(`![截图](${shot})`), '预算用尽时保持字面 markdown');
 }));
+
+test('派生指纹：同一批图片编号顺序无关，多一张就换指纹，没有图时不改投影键', () => {
+  const a = createTextImageBudget();
+  const b = createTextImageBudget();
+  a.signature.push('aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb');
+  b.signature.push('bbbbbbbbbbbbbbbb', 'aaaaaaaaaaaaaaaa');
+  assert.equal(withTextImageSignature('inlined', a), withTextImageSignature('inlined', b), '解析顺序会浮动，指纹不能跟着抖');
+  b.signature.push('cccccccccccccccc');
+  assert.notEqual(withTextImageSignature('inlined', a), withTextImageSignature('inlined', b), '多补上一张就是新结果');
+  assert.equal(withTextImageSignature('inlined', createTextImageBudget()), 'inlined', '没有图时与老投影键逐字一致');
+});
 
 // 接线（相对地址）：工作区目录取自会话列表摘要，一条响应只查一次；会话不在列表里
 // （或宿主没回）就退回「相对地址保持字面」，绝不抛。

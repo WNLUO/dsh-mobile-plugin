@@ -1,3 +1,4 @@
+// 2026-12-17：补「同一页图后到，第二次派生必须重新折」的接线守卫。
 // 2026-12-16：钉住同路径取过字节后，交付声明的 size/mtime 会重新量。
 'use strict';
 
@@ -9,6 +10,11 @@ const http = require('node:http');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+
+// 本文件会真的登记一张本机图片：整个进程指到自己的临时 DSH_HOME，别写进真家目录。
+// 必须在 require 插件模块之前设：local-images.js 加载时就会读持久索引。
+process.env.DSH_HOME = require('node:fs').mkdtempSync(path.join(os.tmpdir(), 'dsh-session-messages-home-'));
+
 const { handleMessages, buildMessagesSnapshot } = require('../lib/mobile/session-snapshot.js');
 const { thinEntryMessages } = require('../lib/mobile/history-derive.js');
 const artifacts = require('../lib/mobile/session-artifacts.js');
@@ -674,4 +680,40 @@ test('补格是纯函数形态：原数组不被就地改，没声明时原样�
   const messages = [{ id: 'a1', role: 'assistant', text: '没有交付声明' }];
   const out = await withPresentedFileStats(ctx, 's1', messages);
   assert.equal(out, messages, '一条声明都没有时不许造新数组');
+});
+
+// 派生缓存的指纹只看事件序号/类型，不把「这次有没有换成图片编号」算进去。第一页在文件
+// 还没就绪时折出字面正文，之后文件在了，同一页必须重新折成编号（否则手机上刷新、重进
+// 都还是一串源码）。这里走真实接线：handleMessages → resolveEventAttachments →
+// deriveMessages → 缓存。
+test('同一页的本机图后到：第二次取历史必须换成编号，不能命中字面正文', async (t) => {
+  const sid = 'late-local-image';
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-late-image-'));
+  t.after(async () => { await fs.rm(dir, { recursive: true, force: true }); });
+  const shot = path.join(dir, 'late.png');
+  const events = [{
+    event: {
+      type: 'assistant/message',
+      seq: 7,
+      time: 1_700_000_000_300,
+      data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: `看图：\n\n![image](${shot})` }] } },
+    },
+  }];
+  const host = await serve({ sessionId: sid, sessionsHistory: async () => okValue({ events, hasMore: false }) });
+  try {
+    const first = await pageOf(host);
+    const firstText = first.items.find((item) => item.role === 'assistant').text;
+    assert.ok(firstText.includes(`![image](${shot})`), firstText);
+
+    // 图落盘（PNG 魔术字节够登记模块认成位图）。
+    await fs.writeFile(shot, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('body')]));
+    const second = await pageOf(host);
+    const secondText = second.items.find((item) => item.role === 'assistant').text;
+    assert.ok(secondText.includes('dsh-local-image:'), secondText);
+    assert.ok(!secondText.includes(shot), '不能还留着原路径');
+    assert.notEqual(secondText, firstText, '图后到必须重新折，不能一直交回第一次那份');
+    assert.equal(host.calls.length, 2, '两次都是同一份事件，缓存不该替我们省掉第二次解析');
+  } finally {
+    await host.close();
+  }
 });
