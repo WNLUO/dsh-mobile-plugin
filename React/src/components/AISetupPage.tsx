@@ -156,6 +156,43 @@ const LAUNCH_PROMPT = [
   '凭证由网页写入本机 CLI 配置，不要索要、回显或记录 Secret；地域与带宽以页面确认为准。',
 ].join('\n')
 
+/** 第 7/8 步共用的流程项：左侧编号、勾或进行中。 */
+function FlowItem({ index, title, detail, ok, active }: { index: number; title: string; detail?: string; ok?: boolean; active?: boolean }) {
+  return (
+    <div className="flex items-start gap-3 text-sm">
+      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs ${ok ? 'bg-primary text-primary-foreground' : active ? 'border border-primary text-primary' : 'bg-border text-foreground-muted'}`}>
+        {ok ? '✓' : index}
+      </span>
+      <div className="min-w-0">
+        <p className={ok || active ? 'text-foreground-strong' : 'text-foreground-muted'}>{title}</p>
+        {detail ? <p className="mt-1 text-xs leading-5 text-foreground-muted">{detail}</p> : null}
+      </div>
+    </div>
+  )
+}
+
+/** 类终端输出：只读展示后端写下的部署日志，自动滚到底。 */
+function DeployLog({ lines }: { lines: string[] }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [lines])
+  return (
+    <div className="rounded-xl border border-border bg-background p-3">
+      <div className="mb-2 flex items-center justify-between text-xs text-foreground-muted">
+        <span>执行日志</span>
+        <span>实时刷新</span>
+      </div>
+      <div ref={ref} className="h-80 overflow-y-auto rounded-lg bg-black/70 p-3 font-mono text-xs leading-5 text-foreground-muted">
+        {lines.length === 0 ? <p>等待开始…</p> : lines.map((line, index) => (
+          <p key={`${index}-${line}`} className="whitespace-pre-wrap break-all">{line.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})\.\d+Z\s*/, '$2 ')}</p>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function Field({ label, value, onChange, placeholder, secret = false }: { label: string; value: string; onChange: (value: string) => void; placeholder: string; secret?: boolean }) {
   const [revealed, setRevealed] = useState(false)
   return (
@@ -211,7 +248,6 @@ export function AISetupPage() {
   const [planDialog, setPlanDialog] = useState(false)
   const [balance, setBalance] = useState<number | null>(null)
   const [balanceChecked, setBalanceChecked] = useState(false)
-  const [flowStep, setFlowStep] = useState(0)
   const [lanPort, setLanPort] = useState<number | null>(null)
   const [deployState, setDeployState] = useState<{ status: string; steps: { id: string; label: string; status: string }[]; error: string; notice: string } | null>(null)
   const [deploying, setDeploying] = useState(false)
@@ -220,6 +256,9 @@ export function AISetupPage() {
   const [relaunching, setRelaunching] = useState(false)
   const [maxStep, setMaxStep] = useState(0)
   const [deployPollError, setDeployPollError] = useState('')
+  const [deployLogs, setDeployLogs] = useState<string[]>([])
+  const [orderRunning, setOrderRunning] = useState(false)
+  const [paymentChecking, setPaymentChecking] = useState(false)
   const [credInvalid, setCredInvalid] = useState(false)
   const [copiedPolicy, setCopiedPolicy] = useState('')
   const [restartDialog, setRestartDialog] = useState(false)
@@ -231,6 +270,10 @@ export function AISetupPage() {
   const launching = useRef(false)
   const deployingRef = useRef(false)
   const credVerified = useRef(false)
+  const orderStarted = useRef(false)
+  const orderRequested = useRef(false)
+  const stepRef = useRef(state.step)
+  stepRef.current = state.step
 
   // 只在 dev 支持 ?step=N 直接落到第 N 步（1 起），方便前端走流程；正式构建里 DEV 恒 false，
   // 这段被摇掉，不带这个入口，也不用事后清 mock。跳步时只覆盖 step，其余字段仍读本机状态。
@@ -385,6 +428,10 @@ export function AISetupPage() {
   const hourlyPrice = selectedPrices?.hourly
   const paygBalanceOk = balanceChecked && balance !== null && balance >= 100
   const noRegions = !regionsLoading && catalog !== null && (!currentRegions || currentRegions.length === 0)
+  const awaitingPayment = deployState?.status === 'awaiting-payment'
+  const doneCount = deployState?.steps?.filter((step) => step.status === 'done').length || 0
+  const stepCount = deployState?.steps?.length || DEPLOY_STEPS.length
+  const failedStepLabel = deployState?.steps?.find((step) => step.status === 'error')?.label || ''
   const priceMissing = !!selectedRegion && (state.billing === 'payg' ? hourlyPrice == null : termPrice == null)
   const planBlocked = !selectedRegion || regionsLoading || priceMissing
   const credToneClass = credTone === 'success' ? 'text-success' : credTone === 'error' ? 'text-error' : 'text-foreground-muted'
@@ -438,7 +485,6 @@ export function AISetupPage() {
   }
 
   const runBillingFlow = () => {
-    setFlowStep(1)
     setBalanceChecked(false)
     if (state.billing === 'payg') {
       void apiGet<{ ok: boolean; balance?: number }>('/api/relay/agent/setup-balance')
@@ -447,9 +493,8 @@ export function AISetupPage() {
           else setBalance(null)
         })
         .catch(() => setBalance(null))
-        .finally(() => { setBalanceChecked(true); setFlowStep(2) })
+        .finally(() => { setBalanceChecked(true) })
     } else {
-      setFlowStep(2)
     }
   }
 
@@ -476,7 +521,7 @@ export function AISetupPage() {
   }, [state.step])
 
   useEffect(() => {
-    if (state.step !== 7) return
+    if (state.step !== 6 && state.step !== 7) return
     let alive = true
     let timer = 0
     let inFlight = false
@@ -485,10 +530,11 @@ export function AISetupPage() {
       inFlight = true
       let status = ''
       try {
-        const reply = await apiGet<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy', { timeoutMs: 8000 })
+        const reply = await apiGet<{ ok: boolean; state?: typeof deployState; logs?: string[] }>('/api/relay/agent/setup-deploy', { timeoutMs: 8000 })
         if (!alive) return ''
         if (reply.ok && reply.state) {
           setDeployState(reply.state)
+          setDeployLogs(Array.isArray(reply.logs) ? reply.logs : [])
           setDeployPollError('')
           status = reply.state.status
         } else {
@@ -506,12 +552,34 @@ export function AISetupPage() {
       await fetchState()
       if (!alive) return
       // 状态口只读；等付款的阿里云查询交给后台每分钟一次和「我已付款」的 POST。后台标签页仍降频。
-      const delay = document.hidden ? 30_000 : 3_000
+      const delay = document.hidden ? 30_000 : 2_000
       timer = window.setTimeout(() => { void tick() }, delay)
     }
     void tick()
     return () => { alive = false; window.clearTimeout(timer) }
   }, [state.step])
+
+  // 订单号由后端写进 setup 状态，下单完成后拉一次补到页面上。
+  useEffect(() => {
+    if (state.step !== 6 || state.billing !== 'five-years') return
+    if (!deployState || !['idle', 'awaiting-payment', 'done'].includes(deployState.status)) return
+    void apiGet<StateReply>('/api/relay/agent/setup-state')
+      .then((reply) => {
+        const orderId = reply.ok ? reply.state?.orderId : ''
+        if (orderId && stepRef.current === 6) patch({ orderId })
+      })
+      .catch(() => {})
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.step, state.billing, deployState?.status])
+
+  // 包年包月进这一页就自动生成未支付订单；按量付费不生成订单。
+  useEffect(() => {
+    if (state.step !== 6 || state.billing !== 'five-years') return
+    if (orderStarted.current) return
+    orderStarted.current = true
+    void startOrder()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.step, state.billing])
 
   useEffect(() => {
     if (state.step !== 7 || !deployState) return
@@ -529,6 +597,8 @@ export function AISetupPage() {
       void apiGet<StateReply>('/api/relay/agent/setup-state')
         .then((reply) => {
           if (!reply.ok || !reply.state) return
+          // 用户可能已经点下一步或重新走一遍，迟到的响应不能再把人拉回这一步。
+          if (stepRef.current !== 7) return
           const saved = reply.state
           patch({ step: 7, region: saved.region, billing: saved.billing, scope: saved.scope, bandwidth: saved.bandwidth, term: saved.term, serverIp: saved.serverIp, frpPorts: saved.frpPorts, sessionId: saved.sessionId })
         })
@@ -557,11 +627,49 @@ export function AISetupPage() {
     if (deployingRef.current) return
     if (autoContinue.current) return
     autoContinue.current = true
-    void apiPost<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy', {})
+    deployingRef.current = true
+    void apiPost<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy', {}, { timeoutMs: 30 * 60_000 })
       .then((reply) => { if (reply.ok && reply.state) setDeployState(reply.state) })
       .catch(() => {})
-      .finally(() => { autoContinue.current = false })
+      .finally(() => { autoContinue.current = false; deployingRef.current = false })
   }, [state.step, deployState?.status, deployState?.steps?.map((s) => s.status).join(',')])
+
+  /** 第 7 步「生成订单」：后端只跑到下单就停，包年包月会停在等待付款。 */
+  const startOrder = async () => {
+    if (orderRequested.current) return
+    orderRequested.current = true
+    setOrderRunning(true)
+    try {
+      const reply = await apiPost<{ ok: boolean; state?: typeof deployState }>(
+        '/api/relay/agent/setup-deploy', { action: 'order' }, { timeoutMs: 20 * 60_000 },
+      )
+      if (reply.ok && reply.state) setDeployState(reply.state)
+    } catch {
+      setDeployPollError('生成订单的请求中断了；进度会自动刷新，一直不动就点「重新生成订单」。')
+    } finally {
+      orderRequested.current = false
+      setOrderRunning(false)
+    }
+  }
+
+  const retryOrder = () => {
+    orderStarted.current = true
+    void startOrder()
+  }
+
+  /** 用户点了「我已付款」：让后端复核一次订单状态。 */
+  const checkPayment = async () => {
+    if (paymentChecking) return
+    setPaymentChecking(true)
+    try {
+      const reply = await apiPost<{ ok: boolean; state?: typeof deployState }>(
+        '/api/relay/agent/setup-deploy', { action: 'check-payment' }, { timeoutMs: 60_000 },
+      )
+      if (reply.ok && reply.state) setDeployState(reply.state)
+    } catch { /* 轮询会补上最新状态 */ } finally {
+      setPaymentChecking(false)
+    }
+  }
 
   const deployNext = async () => {
     if (deployingRef.current) return
@@ -590,18 +698,26 @@ export function AISetupPage() {
     }
   }
 
-  const notifyFailure = async (message: string) => {
+  const notifyFailure = async (message: string, manual = false) => {
     // 部署口是已验证可达的本机口，先走它；旧通知口只在热重载残留时作兜底。
     // 只看 delivered，不看 ok——没有盯流程会话时后端也会回 ok:true。
     try {
-      const reply = await apiPost<{ ok: boolean; delivered?: boolean }>('/api/relay/agent/setup-deploy', { action: 'notify', notice: message })
-      if (reply.ok && reply.delivered) { setNotifyStatus('已通知 AI 接手'); setAiLost(false); return }
+      const reply = await apiPost<{ ok: boolean; delivered?: boolean }>('/api/relay/agent/setup-deploy', { action: 'notify', notice: message, manual })
+      if (reply.ok && reply.delivered) {
+        setNotifyStatus('已把情况发给 AI。回 DSH 工作区里那条一键搭建对话看原因和处理，页面会自动刷新进度。')
+        setAiLost(false)
+        return
+      }
       const fallback = await apiPost<{ ok: boolean; delivered?: boolean }>('/api/relay/agent/setup-notify', { notice: message })
-      if (fallback.ok && fallback.delivered) { setNotifyStatus('已通知 AI 接手'); setAiLost(false); return }
-      setNotifyStatus('AI 当前不在，情况已记录；可以重新开启对话')
+      if (fallback.ok && fallback.delivered) {
+        setNotifyStatus('已把情况发给 AI。回 DSH 工作区里那条一键搭建对话看原因和处理，页面会自动刷新进度。')
+        setAiLost(false)
+        return
+      }
+      setNotifyStatus('AI 当前不在。回 DSH 工作区打开（或重新开启）那条一键搭建对话，再点一次「叫 AI 看看」。')
       setAiLost(true)
     } catch {
-      setNotifyStatus('AI 当前不在，情况已记录；可以重新开启对话')
+      setNotifyStatus('AI 当前不在。回 DSH 工作区打开（或重新开启）那条一键搭建对话，再点一次「叫 AI 看看」。')
       setAiLost(true)
     }
   }
@@ -1241,35 +1357,90 @@ export function AISetupPage() {
 
             {state.step === 6 && (
               <>
-                <p className="text-foreground-muted">{state.billing === 'five-years' ? '包年包月会先生成一笔未支付订单，你付完款 AI 才会开始开机器。' : '按量付费先从账户余额扣钱，先确认余额够不够。'}</p>
-                <div className="space-y-3">
-                  {(state.billing === 'five-years'
-                    ? ['确认地域与套餐', '生成未支付订单', '去账单页付款', 'AI 开始配置']
-                    : ['确认地域与套餐', '检查账户余额', 'AI 开始配置']
-                  ).map((label, index) => (
-                    <div key={label} className="flex items-center gap-3 text-sm">
-                      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs ${flowStep > index && (label !== '生成未支付订单' || state.orderId) ? 'bg-primary text-primary-foreground' : 'bg-border text-foreground-muted'}`}>
-                        {flowStep > index && (label !== '生成未支付订单' || state.orderId) ? '✓' : index + 1}
-                      </span>
-                      <span className={flowStep > index && (label !== '生成未支付订单' || state.orderId) ? 'text-foreground-strong' : 'text-foreground-muted'}>{label}</span>
-                    </div>
-                  ))}
+                <p className="text-foreground-muted">
+                  {state.billing === 'five-years'
+                    ? '这一页会按刚才选的地区和套餐真实生成一笔未支付订单；付完款再进下一步开始配置。'
+                    : '按量付费不生成订单，开机器时直接从账户余额扣钱；先确认余额够用，再进下一步开始配置。'}
+                </p>
+                <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+                  <div className="space-y-4">
+                    <FlowItem
+                      index={1}
+                      title="确认地域与套餐"
+                      ok
+                      detail={`${selectedRegion?.name || state.region || '待选'} · ${state.billing === 'payg' ? '按量付费' : (TERMS.find((t) => t.id === state.term)?.label || '1 个月')} · ${state.bandwidth} Mbps`}
+                    />
+                    {state.billing === 'five-years' ? (
+                      <>
+                        <FlowItem
+                          index={2}
+                          title="生成未支付订单"
+                          ok={Boolean(state.orderId)}
+                          active={orderRunning || deploying || deployState?.status === 'running'}
+                          detail={state.orderId ? `订单号：${state.orderId}` : orderRunning ? '正在准备镜像并创建订单，右边日志实时输出。' : '进入这一步会自动开始。'}
+                        />
+                        <FlowItem
+                          index={3}
+                          title="去账单页付款"
+                          ok={Boolean(state.orderId) && !awaitingPayment}
+                          active={awaitingPayment}
+                          detail={awaitingPayment ? '订单已生成，去阿里云付款；页面会自动检测。' : Boolean(state.orderId) ? '已付款。' : '订单生成后这里会给付款入口。'}
+                        />
+                        <FlowItem
+                          index={4}
+                          title="确认付款"
+                          ok={Boolean(state.orderId) && !awaitingPayment}
+                          detail={awaitingPayment ? '付款后页面自动检测，也可以手动检查。' : Boolean(state.orderId) ? '可以进下一步了。' : ''}
+                        />
+                      </>
+                    ) : (
+                      <FlowItem
+                        index={2}
+                        title="检查账户余额"
+                        ok={balance !== null && balance >= 100}
+                        active={!balanceChecked}
+                        detail={!balanceChecked ? '正在查询…' : balance === null ? '余额查询失败，稍后重试。' : `当前余额 ${balance} 元${balance < 100 ? '，不够开按量付费的机器。' : '，可以继续。'}`}
+                      />
+                    )}
+                  </div>
+                  <DeployLog lines={deployLogs} />
                 </div>
 
                 {state.billing === 'five-years' ? (
                   <div className="rounded-lg border border-border p-4 text-sm">
-                    <p className="font-medium text-foreground-strong">去付款</p>
-                    {state.orderId ? (
+                    {awaitingPayment ? (
                       <>
-                        <p className="mt-1 text-foreground-muted">订单已生成，到阿里云账单页付款后回来，下一步会自动检测。</p>
-                        <p className="mt-2 text-foreground-strong">订单号：{state.orderId}</p>
+                        <p className="font-medium text-foreground-strong">等待付款</p>
+                        <p className="mt-1 text-foreground-muted">未支付订单已创建，去阿里云账单页付款。页面会自动检测，也可以手动检查。</p>
+                        {state.orderId ? <p className="mt-2 text-foreground-strong">订单号：{state.orderId}</p> : null}
                         <div className="mt-3 flex flex-wrap gap-3">
                           <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={BILL_LINK} target="_blank" rel="noreferrer">去账单页付款</a>
+                          <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50" onClick={() => void checkPayment()} disabled={paymentChecking}>
+                            {paymentChecking ? '正在检查…' : '我已付款，重新检查'}
+                          </button>
+                        </div>
+                      </>
+                    ) : Boolean(state.orderId) ? (
+                      <p className="font-medium text-foreground-strong">订单已就绪，点「下一步」开始配置。</p>
+                    ) : deployState?.status === 'error' ? (
+                      <>
+                        <p className="font-semibold text-error">订单没生成成功：{deployState.error || deployState.notice || '未知原因'}</p>
+                        <p className="mt-1 text-foreground-muted">可以重新生成订单；也可以回 DSH 工作区让 AI 看日志排查。</p>
+                        <div className="mt-3 flex flex-wrap gap-3">
+                          <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50" onClick={retryOrder} disabled={orderRunning}>重新生成订单</button>
+                          <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={() => void notifyFailure(`第七步生成订单失败：${deployState?.error || deployState?.notice || '未知原因'}`, true)}>叫 AI 看看</button>
                         </div>
                       </>
                     ) : (
-                      <p className="mt-1 text-foreground-muted">订单还没生成。先点下面的「下一步」进入自动配置页，再点「开始部署」，脚本创建未支付订单后才需要付款。</p>
+                      <p className="text-foreground-muted">{orderRunning || deployState?.status === 'running' ? '正在准备镜像并创建订单，请稍等；上面的日志会实时更新。' : '订单还没开始生成，稍等一下会自动开始。'}</p>
                     )}
+                    {notifyStatus ? <p className="mt-3 text-sm text-foreground-muted">{notifyStatus}</p> : null}
+                    {deployPollError ? (
+                      <div className="mt-3 rounded-lg border border-border p-3">
+                        <p className="text-error">{deployPollError}</p>
+                        <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2 text-sm" onClick={() => void retryDeployPoll()}>重试</button>
+                      </div>
+                    ) : null}
                   </div>
                 ) : (
                   <div className="rounded-lg border border-border p-4 text-sm">
@@ -1277,7 +1448,7 @@ export function AISetupPage() {
                       <p className="text-foreground-muted">正在检查账户余额…</p>
                     ) : balance === null ? (
                       <>
-                        <p className="font-semibold text-error">余额查询失败，请稍后重试或到阿里云确认账户状态。</p>
+                        <p className="font-semibold text-error">余额查询失败，请确认本机 CLI 凭证是否就绪，或稍后重试。</p>
                         <button type="button" className="mt-3 rounded-lg border border-border px-5 py-2.5" onClick={runBillingFlow}>重新检查</button>
                       </>
                     ) : balance < 100 ? (
@@ -1291,7 +1462,7 @@ export function AISetupPage() {
                     ) : (
                       <>
                         <p className="font-medium text-foreground-strong">余额充足（{balance} 元），可以继续了。</p>
-                        <p className="mt-1 text-foreground-muted">按量付费不用先付款，接下来 AI 会直接开机器，按实际用量扣费。</p>
+                        <p className="mt-1 text-foreground-muted">按量付费不用先付款，下一步会直接开机器，按实际用量扣费。</p>
                       </>
                     )}
                   </div>
@@ -1304,55 +1475,58 @@ export function AISetupPage() {
                 <p className="text-foreground-muted">接下来是自动化流程：脚本会把服务器、公网 IP、frps 和插件配置一次做完；出问题会通知 AI 处理。这一步会真实创建云资源、产生费用。</p>
                 {lanPort && lanPort !== 51887 ? (
                   <div className="rounded-lg border border-error p-4 text-sm">
-                    <p className="text-error">本机面板现在监听 {lanPort}，一键搭建的隧道固定连 51887；先把控制台里的局域网端口改回 51887，再点开始部署，否则装完手机也连不上。</p>
+                    <p className="text-error">本机面板现在监听 {lanPort}，一键搭建的隧道固定连 51887；先把控制台里的局域网端口改回 51887，再点开始配置，否则装完手机也连不上。</p>
                   </div>
                 ) : null}
-                <div className="space-y-3">
-                  {(deployState?.steps || DEPLOY_STEPS.map((label) => ({ label, status: 'pending' }))).map((step, index) => (
-                    <div key={step.label} className="flex items-center gap-3 text-sm">
-                      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs ${step.status === 'done' ? 'bg-primary text-primary-foreground' : step.status === 'running' ? 'border border-primary text-primary' : step.status === 'error' ? 'bg-error text-error-foreground' : 'bg-border text-foreground-muted'}`}>
-                        {step.status === 'done' ? '✓' : index + 1}
-                      </span>
-                      <span className={step.status === 'done' || step.status === 'running' ? 'text-foreground-strong' : 'text-foreground-muted'}>{step.label}</span>
-                    </div>
-                  ))}
+                <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+                  <div className="space-y-3">
+                    {(deployState?.steps || DEPLOY_STEPS.map((label) => ({ label, status: 'pending' }))).map((step, index) => (
+                      <FlowItem
+                        key={step.label}
+                        index={index + 1}
+                        title={step.label}
+                        ok={step.status === 'done'}
+                        active={step.status === 'running'}
+                        detail={step.status === 'error' ? '失败，等待处理' : undefined}
+                      />
+                    ))}
+                  </div>
+                  <DeployLog lines={deployLogs} />
                 </div>
-                {deployState?.error ? (
-                  <p className="text-sm font-semibold text-error">{deployState.error}</p>
-                ) : null}
-                {deployState?.notice ? (
-                  <p className="rounded-lg bg-background-muted p-3 text-sm leading-6 text-foreground-muted">{deployState.notice}</p>
-                ) : null}
-                {deployPollError ? (
-                  <div className="rounded-lg border border-border p-3 text-sm">
-                    <p className="text-error">{deployPollError}</p>
-                    <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2" onClick={() => void retryDeployPoll()}>重试</button>
+
+                {deployState?.status === 'error' ? (
+                  <div className="rounded-lg border border-error p-4 text-sm">
+                    <p className="text-error">流程卡在「{failedStepLabel || '某一步'}」：{deployState.error || deployState.notice || '未知原因'}</p>
+                    <p className="mt-1 text-foreground-muted">已经通知 AI。回 DSH 工作区里那条一键搭建对话看原因和处理进度，这里会自动刷新。也可以点下面「重试这一步」，或让 AI 修好后再继续。</p>
+                    <div className="mt-3">
+                      <button type="button" className="rounded-lg border border-border px-4 py-2 text-sm" onClick={() => void notifyFailure(`请 AI 看一下第八步：卡在「${failedStepLabel || '未知步骤'}」，${deployState.error || deployState.notice || ''}`, true)}>再叫一次 AI</button>
+                    </div>
                   </div>
                 ) : null}
-                {notifyStatus ? <p className="text-sm text-foreground-muted">{notifyStatus}</p> : null}
+
                 {deployState?.status === 'running' || deployState?.status === 'awaiting-payment' ? (
                   <p className="text-sm text-foreground-muted">某一步超过 5 分钟没进展会自动通知 AI；等待付款最多等 30 分钟，超时也会通知。付款需要你去账单页操作。</p>
                 ) : null}
-                {deployState?.status === 'awaiting-payment' ? (
-                  <div className="rounded-lg border border-border p-4 text-sm">
-                    <p className="font-medium text-foreground-strong">等待付款</p>
-                    <p className="mt-1 text-foreground-muted">未支付订单已创建，去阿里云账单页付款；页面会自动检测，没检测到时可以点下面的按钮重新检查。</p>
-                    <div className="mt-3 flex flex-wrap gap-3">
-                      <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={BILL_LINK} target="_blank" rel="noreferrer">去账单页付款</a>
-                      <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50" onClick={deployNext} disabled={deploying}>{deploying ? '正在检查…' : '我已付款，重新检查'}</button>
-                    </div>
-                  </div>
-                ) : null}
                 {deployState?.status === 'done' ? (
                   <p className="rounded-lg border border-border p-4 text-sm text-foreground-strong">全部配置完成，点下面的「下一步」看结果。</p>
+                ) : deployState?.status === 'awaiting-payment' ? (
+                  <div className="rounded-lg border border-border p-4 text-sm">
+                    <p className="font-medium text-foreground-strong">等待付款</p>
+                    <p className="mt-1 text-foreground-muted">未支付订单已创建，去阿里云账单页付款；页面会自动检测。</p>
+                    <div className="mt-3 flex flex-wrap gap-3">
+                      <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={BILL_LINK} target="_blank" rel="noreferrer">去账单页付款</a>
+                      <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50" onClick={() => void checkPayment()} disabled={paymentChecking}>{paymentChecking ? '正在检查…' : '我已付款，重新检查'}</button>
+                    </div>
+                  </div>
                 ) : (
                   <div className="flex flex-wrap justify-end gap-3">
-                    <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={() => void notifyFailure(`请 AI 看一下第八步：当前状态 ${deployState?.status || '未知'}，${deployState?.steps?.filter((s) => s.status === 'done').length || 0}/${deployState?.steps?.length || 6} 步完成。${deployState?.error || deployState?.notice || ''}`)}>叫 AI 看看</button>
+                    <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={() => void notifyFailure(`请 AI 看一下第八步：当前状态 ${deployState?.status || '未知'}，${doneCount}/${stepCount} 步完成。${deployState?.error || deployState?.notice || ''}`, true)}>叫 AI 看看</button>
                     <button type="button" className="rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50" onClick={deployNext} disabled={deploying || deployState?.status === 'running'}>
-                      {deploying || deployState?.status === 'running' ? '正在执行…' : deployState?.status === 'error' ? '重试这一步' : deployState?.steps?.some((s) => s.status === 'done') ? '执行下一步' : '开始部署'}
+                      {deploying || deployState?.status === 'running' ? '正在执行…' : deployState?.status === 'error' ? '重试这一步' : '继续配置'}
                     </button>
                   </div>
                 )}
+                {notifyStatus ? <p className="text-sm text-foreground-muted">{notifyStatus}</p> : null}
               </>
             )}
 
@@ -1399,7 +1573,7 @@ export function AISetupPage() {
               </button>
             ) : <span />}
             {state.step < STEPS.length - 1 && !(state.step === 4 && shotIndex < SHOTS.length) && !(state.step === 7 && deployState?.status !== 'done') ? (
-              <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg disabled:cursor-not-allowed disabled:opacity-50" onClick={next} disabled={(state.step === 1 && optionsLoading) || (state.step === 5 && (!!catalogError || regionsLoading || noRegions)) || (state.step === 6 && state.billing === 'payg' && !paygBalanceOk)}>{NEXT_LABELS[state.step]}</button>
+              <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg disabled:cursor-not-allowed disabled:opacity-50" onClick={next} disabled={(state.step === 1 && optionsLoading) || (state.step === 5 && (!!catalogError || regionsLoading || noRegions)) || (state.step === 6 && state.billing === 'payg' && !paygBalanceOk) || (state.step === 6 && state.billing === 'five-years' && !state.orderId)}>{NEXT_LABELS[state.step]}</button>
             ) : (
               state.step === STEPS.length - 1 ? <span className="text-sm text-foreground-muted">全部完成</span> : null
             )}

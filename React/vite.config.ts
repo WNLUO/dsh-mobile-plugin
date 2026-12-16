@@ -53,6 +53,7 @@ type DevDeployState = {
   steps: { id: string; label: string; status: string }[]
   error: string
   notice: string
+  logs: string[]
   updatedAt: number
 }
 
@@ -79,6 +80,7 @@ function createDevSetupBackend() {
       steps: DEV_DEPLOY_STEPS.map((s) => ({ id: s.id, label: s.label, status: 'pending' })),
       error: '',
       notice: '',
+      logs: [],
       updatedAt: Date.now(),
     }
   }
@@ -105,13 +107,16 @@ function createDevSetupBackend() {
     const pending = deploy.steps.find((s) => s.status !== 'done')
     if (!pending) return
     pending.status = 'done'
+    deploy.logs.push(`[${pending.id}] 完成「${pending.label}」`)
     const allDone = deploy.steps.every((s) => s.status === 'done')
     deploy.status = allDone ? 'done' : 'idle'
     deploy.step = deploy.steps.filter((s) => s.status === 'done').length
     deploy.error = ''
     deploy.notice = allDone ? '全部步骤已完成' : ''
     deploy.updatedAt = Date.now()
+    if (pending.id === 'instance') setup = { ...setup, orderId: '200000000000001' }
     if (allDone) fillFakeCloudFields()
+    if (deploy.logs.length > 120) deploy.logs = deploy.logs.slice(-120)
   }
 
   function complete(stepId: unknown) {
@@ -158,7 +163,7 @@ function createDevSetupBackend() {
 
     deploy: {
       get() {
-        return { ok: true, state: snapshot(), labels: DEV_DEPLOY_STEPS.map((s) => s.label) }
+        return { ok: true, state: snapshot(), labels: DEV_DEPLOY_STEPS.map((s) => s.label), logs: [...deploy.logs] }
       },
       post(input: Record<string, unknown>) {
         if (input.action === 'reset') {
@@ -169,6 +174,22 @@ function createDevSetupBackend() {
         } else if (input.action === 'notify') {
           // dev 里没有盯流程的会话可投递，页面据此显示「AI 当前不在」。
           return { ok: true, delivered: false }
+        } else if (input.action === 'order') {
+          // 模拟「只跑到下单」：镜像就绪后停在等待付款，和真实后端一致。
+          while (deploy.steps.find((step) => step.id === 'image')?.status !== 'done') advance()
+          const instance = deploy.steps.find((step) => step.id === 'instance')
+          if (instance && instance.status !== 'done') instance.status = 'pending'
+          deploy.status = 'awaiting-payment'
+          setup = { ...setup, orderId: '200000000000001' }
+          deploy.logs.push('[instance] 未支付订单已创建，等待付款')
+        } else if (input.action === 'check-payment') {
+          // dev 里点了「我已付款」就当作付款成功。
+          if (deploy.status === 'awaiting-payment') {
+            const instance = deploy.steps.find((step) => step.id === 'instance')
+            if (instance) instance.status = 'done'
+            deploy.status = 'idle'
+            deploy.logs.push('已检测到付款')
+          }
         } else {
           advance()
         }

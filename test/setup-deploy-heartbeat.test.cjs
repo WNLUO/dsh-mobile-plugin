@@ -137,5 +137,6 @@ test('地域查询缺 CLI 与 OSS 未开通都给可读提示，付款入口等�
   assert.doesNotMatch(guide, /scripts\/agent-network\.mjs frp-import/, '指南不能再叫 AI 用发布包外脚本');
   assert.match(page, /catalogError/, '地域价格失败要有错误态');
   assert.match(page, /重试查询/, '地域价格失败要能步内重试');
-  assert.match(page, /label !== '生成未支付订单' \|\| state\.orderId/, '没订单不能先打勾');
+  // 2026-12-17：下单挪到第 7 步，页面改用订单号做门禁。
+  assert.match(page, /state\.billing === 'five-years' && !state\.orderId/, '没订单不能进下一步');
 });
