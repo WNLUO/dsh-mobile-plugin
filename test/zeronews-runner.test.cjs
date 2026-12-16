@@ -25,7 +25,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const {
-  platformId, downloadUrlOf, runDir, extractFromTar, ensureZeroNews, withWorkDir,
+  platformId, downloadUrlOf, runDir, ensureZeroNews, withWorkDir,
 } = require('../lib/zeronews/provision.cjs');
 const {
   endpointUrl, pickEndpoint, parseConfigIdentity, createZeroNewsRunner,
@@ -135,13 +135,26 @@ test('ensure 按 PATH → 缓存 → 下载的优先级，用户不动手装', a
   assert.equal(files['/fresh/zeronews'].toString(), 'downloaded');
 });
 
-test('Linux 的 tar 只挑出 zeronews 可执行文件', () => {
-  const name = Buffer.alloc(100); name.write('zeronews/zeronews');
-  const size = Buffer.alloc(12); size.write(String(Buffer.from('BIN').length).padStart(11, '0') + '\0');
-  const header = Buffer.alloc(512);
-  name.copy(header, 0); size.copy(header, 124); header[156] = 0x30;
-  const body = Buffer.concat([Buffer.from('BIN'), Buffer.alloc(509)]);
-  assert.equal(extractFromTar(Buffer.concat([header, body])).toString(), 'BIN');
+test('Linux 使用版本无关的裸二进制地址，不再依赖会下架的版本 tar', async () => {
+  assert.equal(downloadUrlOf('linux', 'x64'), 'https://download.v2.zeronews.cc/linux/x86_x64/zeronews');
+  assert.equal(downloadUrlOf('linux', 'arm64'), 'https://download.v2.zeronews.cc/linux/arm64/zeronews');
+  const files = {};
+  const seen = [];
+  const fsImpl = {
+    statSync() { throw new Error('no'); },
+    mkdirSync() {},
+    writeFileSync(p, data) { files[p] = data; },
+  };
+  const result = await ensureZeroNews({
+    env: () => '', fsImpl, platform: { platform: 'linux', arch: 'x64' }, root: '/fresh',
+    fetchImpl: async (url) => {
+      seen.push(url);
+      return { ok: true, arrayBuffer: async () => Uint8Array.from(Buffer.from('ELF')).buffer };
+    },
+  });
+  assert.equal(result.source, 'downloaded');
+  assert.deepEqual(seen, ['https://download.v2.zeronews.cc/linux/x86_x64/zeronews']);
+  assert.equal(files['/fresh/zeronews'].toString(), 'ELF');
 });
 
 test('withWorkDir：普通二进制仍追加 --workdir 可执行文件所在目录', (t) => {
