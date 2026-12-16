@@ -80,9 +80,11 @@ export function NetworkManagePage() {
       <div className="mx-auto w-full max-w-5xl space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-lg font-semibold text-foreground-strong">我的网络</h1>
-          <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => setRestarting(true)}>
-            重新配置一台服务器
-          </button>
+          {configured ? (
+            <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => setRestarting(true)}>
+              重新配置一台服务器
+            </button>
+          ) : null}
         </div>
 
         {error ? (
@@ -95,10 +97,12 @@ export function NetworkManagePage() {
         {!error && facts === null ? <p className="text-foreground-muted">正在读取本机配置…</p> : null}
 
         {!error && facts && !configured ? (
-          <div className="rounded-lg border border-border p-4">
-            <p className="font-medium text-foreground-strong">这台机器还没配过网络</p>
-            <p className="mt-1 text-foreground-muted">先走一遍一键搭建，配好后这里会显示服务器信息和设备接入方式。</p>
-            <button type="button" className="mt-3 rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" onClick={openSetupPage}>去配置网络</button>
+          <div className="rounded-lg border border-border p-8">
+            <div className="flex flex-col items-center text-center">
+              <p className="font-medium text-foreground-strong">这台机器还没配过网络</p>
+              <p className="mt-2 text-foreground-muted">先走一遍一键搭建，配好后这里会显示服务器信息和设备接入方式。</p>
+              <button type="button" className="mt-4 rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" onClick={openSetupPage}>去配置网络</button>
+            </div>
           </div>
         ) : null}
 
