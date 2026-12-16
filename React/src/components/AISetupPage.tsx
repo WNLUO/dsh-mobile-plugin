@@ -226,7 +226,6 @@ function Field({ label, value, onChange, placeholder, secret = false }: { label:
 export function AISetupPage() {
   const [state, setState] = useState<State>(INITIAL)
   const [zoom, setZoom] = useState<string | null>(null)
-  const [deviceConfig, setDeviceConfig] = useState('')
   const [accessKeyId, setAccessKeyId] = useState(DEV_CREDENTIAL.id)
   const [accessKeySecret, setAccessKeySecret] = useState(DEV_CREDENTIAL.secret)
   const [credStatus, setCredStatus] = useState('')
@@ -889,30 +888,10 @@ export function AISetupPage() {
     setMaxStep(0)
     try { localStorage.setItem(MAX_KEY, '0') } catch { /* 隐私模式 */ }
     setIntroExpanded(false)
-    setDeviceConfig('')
     patch({ step: 0, done: false, instanceId: '', orderId: '', imageId: '', serverIp: '', sessionId: '' })
     void apiPost<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy', { action: 'reset' })
       .then((reply) => { if (reply.ok && reply.state) setDeployState(reply.state) })
       .catch(() => {})
-  }
-
-  const addDevice = () => {
-    const port = Math.max(...state.frpPorts, 51887) + 1
-    const localPort = lanPort || 51887
-    patch({ frpPorts: [...state.frpPorts, port] })
-    setDeviceConfig([
-      `serverAddr = "${state.serverIp || '<公网 IP>'}"`,
-      'serverPort = 7000',
-      'auth.method = "token"',
-      'auth.token = "<与服务器相同>"',
-      '',
-      '[[proxies]]',
-      `name = "dsh-mobile-${port}"`,
-      'type = "tcp"',
-      'localIP = "127.0.0.1"',
-      `localPort = ${localPort}`,
-      `remotePort = ${port}`,
-    ].join('\n'))
   }
 
   const writeCredential = async (): Promise<boolean> => {
@@ -1566,19 +1545,12 @@ export function AISetupPage() {
 
             {state.step === 8 && (
               <>
-                <div className="flex items-start justify-between gap-4">
-                  <div className="space-y-2">
-                    <p className="text-foreground-strong">配置已完成</p>
-                    <p>服务器 IP：{state.serverIp || '<公网 IP>'}</p>
-                    <p>地域：{state.region || '-'}</p>
-                    <p>frp 端口：{state.frpPorts.join(' / ')}</p>
-                    <p className="text-xs text-foreground-muted">私钥只在本机，不显示在这里。</p>
-                  </div>
-                  <button type="button" className="shrink-0 rounded-lg border border-border px-4 py-2.5 text-sm" onClick={addDevice}>为另一台设备生成配置</button>
-                </div>
-                <div className="rounded-lg border border-border p-4 text-sm">
-                  <p className="font-medium text-foreground-strong">回手机 App 重新扫码绑定</p>
-                  <p className="mt-1 text-foreground-muted">二维码在控制台配对卡里；如果引导页还没刷新出来，先跳过引导进控制台再取码。</p>
+                <div className="space-y-2">
+                  <p className="text-foreground-strong">配置已完成</p>
+                  <p>服务器 IP：{state.serverIp || '<公网 IP>'}</p>
+                  <p>地域：{state.region || '-'}</p>
+                  <p>frp 端口：{state.frpPorts.join(' / ')}</p>
+                  <p className="text-xs text-foreground-muted">私钥只在本机，不显示在这里。</p>
                 </div>
                 <div className="rounded-lg border border-border p-4 text-sm">
                   <p className="font-medium">最后一步：删除临时子账号</p>
@@ -1590,12 +1562,6 @@ export function AISetupPage() {
                     <a className="inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
                   </div>
                 </div>
-                {deviceConfig ? (
-                  <>
-                    <p className="text-xs leading-6 text-error">新端口 {state.frpPorts[state.frpPorts.length - 1]} 要先在阿里云安全组放行；token 用部署时生成的那一个，不要外传。</p>
-                    <textarea className="h-40 w-full rounded-md border border-border p-2 font-mono text-xs" readOnly value={deviceConfig} onFocus={(e) => e.currentTarget.select()} />
-                  </>
-                ) : null}
               </>
             )}
           </div>
