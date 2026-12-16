@@ -70,6 +70,8 @@ export function NetworkManagePage() {
   const [facts, setFacts] = useState<Facts | null>(null)
   const [error, setError] = useState('')
   const [restarting, setRestarting] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const [welcome, setWelcome] = useState(new URLSearchParams(window.location.search).get('welcome') === '1')
 
   const [frpc, setFrpc] = useState<{ port: number; content: string; note: string; warning: string } | null>(null)
   const [viewOpen, setViewOpen] = useState(false)
@@ -111,6 +113,15 @@ export function NetworkManagePage() {
   }, [viewOpen, genOpen])
 
   const configured = Boolean(facts && (facts.done || facts.serverIp))
+
+  const resetAndReconfigure = async () => {
+    if (resetting) return
+    setResetting(true)
+    try {
+      await apiPost('/api/relay/agent/setup-deploy', { action: 'reset' }, { timeoutMs: 20_000 })
+    } catch { /* 重置失败也去引导页，页面会重新读本机状态 */ }
+    window.location.assign(panelApiUrl(SETUP_TARGET))
+  }
 
   const copyText = async (text: string, which: string) => {
     try {
@@ -384,15 +395,42 @@ export function NetworkManagePage() {
         </div>
       ) : null}
 
+      {welcome ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-background p-6 shadow-2xl">
+            <h2 className="text-lg font-semibold text-foreground-strong">恭喜，你的网络配置完成了！</h2>
+            <p className="mt-2 text-sm leading-6 text-foreground-muted">
+              打开手机 App，找到「设置 &gt; 设备管理 &gt; 网络」，看一下有没有 FRP。如果没有，可以重启一下 App，等它连上设备获取线路后会自动把这条网络线路加上。
+            </p>
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground"
+                onClick={() => {
+                  setWelcome(false)
+                  const url = new URL(window.location.href)
+                  url.searchParams.delete('welcome')
+                  window.history.replaceState(null, '', url.toString())
+                }}
+              >
+                知道了
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {restarting ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setRestarting(false)}>
           <div className="w-full max-w-md rounded-2xl border border-border bg-background p-6 shadow-2xl" onClick={(event) => event.stopPropagation()}>
             <h2 className="text-lg font-semibold text-foreground-strong">重新配置一台服务器？</h2>
             <p className="mt-2 text-sm leading-6 text-foreground-muted">会重新走一遍引导，按你选的地区和套餐再开一台机器。现在这台不会被删除，仍会在阿里云继续计费；如果不再需要，记得去控制台退订。</p>
-            <p className="mt-2 text-sm leading-6 text-foreground-muted">已经配好的这台仍然可以正常用，不会因为重新配置而断开。</p>
+            <p className="mt-2 text-sm leading-6 text-foreground-muted">已经配好的这台仍然可以正常用，不会因为重新配置而断开。确认后本机会清掉这台服务器的配置记录，再带你重新走一遍。</p>
             <div className="mt-5 flex justify-end gap-3">
-              <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => setRestarting(false)}>取消</button>
-              <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" onClick={openSetupPage}>确认重新配置</button>
+              <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => setRestarting(false)} disabled={resetting}>取消</button>
+              <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50" onClick={() => void resetAndReconfigure()} disabled={resetting}>
+                {resetting ? '正在清理本机记录…' : '确认重新配置'}
+              </button>
             </div>
           </div>
         </div>

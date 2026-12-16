@@ -247,6 +247,8 @@ export function AISetupPage() {
   const [prepareHint, setPrepareHint] = useState({ text: '', failed: false })
   const [permChecking, setPermChecking] = useState(false)
   const [permChecks, setPermChecks] = useState<{ id: string; label: string; ok: boolean; code?: string; detail: string }[]>([])
+  const [aiOnline, setAiOnline] = useState(false)
+  const autoAdvance = useRef('')
   const [selectedWorkspace, setSelectedWorkspace] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
   const [catalog, setCatalog] = useState<Catalog | null>(null)
@@ -368,6 +370,40 @@ export function AISetupPage() {
       .catch(() => {})
     return () => { alive = false }
   }, [])
+
+  // 悬浮状态只表示「盯流程的会话在不在」，不展开描述。
+  useEffect(() => {
+    let alive = true
+    const load = () => {
+      void apiGet<{ ok: boolean; state?: { sessionId?: string } }>('/api/relay/agent/setup-state')
+        .then((reply) => { if (alive) setAiOnline(Boolean(reply.ok && reply.state?.sessionId)) })
+        .catch(() => { if (alive) setAiOnline(false) })
+    }
+    load()
+    const timer = window.setInterval(load, 10_000)
+    return () => { alive = false; window.clearInterval(timer) }
+  }, [])
+
+  // 第 7 步做完自动进第 8 步：包年包月等付款确认，按量等余额检查通过。
+  useEffect(() => {
+    if (state.step !== 6) return
+    const ready = state.billing === 'five-years'
+      ? (deployState?.status === 'idle' && Boolean(state.orderId))
+      : (balanceChecked && (balance !== null ? balance >= 100 : balanceCode === 'network'))
+    if (!ready || autoAdvance.current === 'order') return
+    autoAdvance.current = 'order'
+    patch({ step: 7 })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.step, state.billing, deployState?.status, state.orderId, balanceChecked, balance, balanceCode])
+
+  // 第 8 步配置完成自动进第 9 步，不再让用户点下一步。
+  useEffect(() => {
+    if (state.step !== 7 || deployState?.status !== 'done') return
+    if (autoAdvance.current === 'done') return
+    autoAdvance.current = 'done'
+    patch({ step: 8 })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.step, deployState?.status])
 
   // 进第二步就代表用户准备把流程走完：后台先把本机 CLI 与系统镜像备好。
   // 接口只触发、立刻返回；失败由它自己写状态并通知盯流程的 AI，这里不拦用户。
@@ -877,6 +913,7 @@ export function AISetupPage() {
     setPermChecks([])
     orderStarted.current = false
     orderRequested.current = false
+    autoAdvance.current = ''
     setLaunchError('')
     setAiLost(false)
     setNotifyStatus('')
@@ -1591,7 +1628,18 @@ export function AISetupPage() {
               </>
             )}
 
-            {state.step === 8 && (
+            {state.step === 8 && !state.serverIp ? (
+              <div className="rounded-lg border border-border p-6 text-center text-sm">
+                <p className="font-medium text-foreground-strong">配置状态还没同步过来</p>
+                <p className="mt-2 text-foreground-muted">先别急着删子账号：本机还没读到服务器信息，可能是部署刚结束或状态文件异常。</p>
+                <div className="mt-4 flex flex-wrap justify-center gap-3">
+                  <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => window.location.reload()}>重新读取</button>
+                  <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => void notifyFailure('第 9 步读不到服务器信息，请检查 setup 状态和部署结果。', true)}>叫 AI 看看</button>
+                </div>
+              </div>
+            ) : null}
+
+            {state.step === 8 && state.serverIp ? (
               <div className="rounded-lg border border-border p-4 text-sm">
                 <p className="font-medium">最后一步：删除临时子账号</p>
                 <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，服务器和 frp 隧道不受影响；但之后再给其他设备加网络、重新配置都需要新子账号，所以先加完设备再删。</p>
@@ -1600,10 +1648,10 @@ export function AISetupPage() {
                 </button>
                 <div className="mt-3 flex flex-wrap justify-center gap-3">
                   <a className="inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
-                  <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => window.location.assign(panelApiUrl(NETWORK_TARGET))}>已删除了，点我</button>
+                  <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => window.location.assign(`${panelApiUrl(NETWORK_TARGET)}?welcome=1`)}>已删除了，点我</button>
                 </div>
               </div>
-            )}
+            ) : null}
           </div>
 
           <div className="mt-8 flex items-center justify-between border-t border-border pt-6">
@@ -1691,6 +1739,12 @@ export function AISetupPage() {
           </div>
         </div>
       )}
+      {state.step >= 1 ? (
+        <div className="fixed bottom-5 end-5 z-40 inline-flex items-center gap-2 rounded-full border border-border bg-background px-4 py-2 text-xs text-foreground-muted shadow-lg">
+          <span className={`h-2 w-2 rounded-full ${aiOnline ? 'bg-green-500' : 'bg-orange-500'}`} />
+          AI在线，有问题请回到DSH
+        </div>
+      ) : null}
     </main>
   )
 }
