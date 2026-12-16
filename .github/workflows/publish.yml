@@ -110,13 +110,19 @@ jobs:
       # 10:06 就成功了，而注册表上查到它已经是 10:09:52 —— 比当时「20 次 × 15 秒 = 5 分钟」
       # 的窗口晚了一截，于是最后一步红、一条成功的发布被记成失败。次数写死时窗口跟着
       # 重试间隔走，改间隔就会悄悄改窗口；现在只写一个截止时间，间隔管等待粒度。
-      # 15 分钟是照着「同步比 5 分钟还慢」那次留的余量：它只在上游真慢时才耗满，
-      # 正常几十秒就退出。
+      #
+      # **45 分钟是照 npm 的自动审核留的**（2026-12-16 实测 0.5.196）：npm 现在把新版本
+      # 放进 automated review，期间 Versions 页显示 Validating，`npm view` / 版本文档 /
+      # tarball 全是 404，审核自己结束、无需人工，观测到约 30 分钟、个例更久。15 分钟窗口
+      # 比审核还短，于是每次发版都被记成失败（发布其实成功了）。45 分钟覆盖这段时长，
+      # 正常几十秒就退出，只有上游真慢才耗满。
+      # 审核期间**绝不重发**：同一版本第二次 publish 会 E409「cannot publish over previously
+      # published version」，等它自己过审才是正路。
       - name: 核对注册表版本
         run: |
           want=$(node -p "require('./package.json').version")
           start=$(date +%s)
-          deadline=$(( start + 900 ))
+          deadline=$(( start + 2700 ))
           attempt=0
           while [ "$(date +%s)" -lt "$deadline" ]; do
             attempt=$((attempt + 1))
@@ -128,5 +134,9 @@ jobs:
             echo "第 $attempt 次：registry.npmjs.org/dsh-mobile-plugin/$want 回 $code，等 15 秒再查"
             sleep 15
           done
-          echo "15 分钟内注册表上仍取不到 $want（最后回 $code，共查 $attempt 次，用时 $(( $(date +%s) - start )) 秒）" >&2
+          echo "::error::45 分钟内注册表上仍取不到 $want（最后回 $code，共查 $attempt 次，用时 $(( $(date +%s) - start )) 秒）" >&2
+          echo "发布命令已成功，版本很可能卡在 npm 的自动审核（Automated review）。" >&2
+          echo "打开 https://www.npmjs.com/package/dsh-mobile-plugin?activeTab=versions 看 $want 是否显示 Validating：" >&2
+          echo "  · 显示 Validating —— 审核会自己结束、无需人工。等它变成可装后重跑这条失败的 job 即可，脚本会跳过已发的版本。" >&2
+          echo "  · 没有显示这个版本 —— 查 npm 状态页后重跑，不要重新 publish 同一版本（会 E409 冲突）。" >&2
           exit 1
