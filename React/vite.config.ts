@@ -245,8 +245,10 @@ function devSetupMockPlugin() {
         sendJson(res, backend.regions())
       })
 
-      server.middlewares.use('/api/relay/agent/setup-balance', async (_req: IncomingMessage, res: ServerResponse) => {
-        sendJson(res, backend.balance())
+      server.middlewares.use('/api/relay/agent/setup-balance', async (req: IncomingMessage, res: ServerResponse) => {
+        const mode = new URL(req.url || '/', 'http://127.0.0.1').searchParams.get('mode')
+        // 凭证身份校验和余额查询是两种 mode：真接口 mode=identity 回 identity:true，dev 要对齐。
+        sendJson(res, mode === 'identity' ? { ok: true, identity: true } : backend.balance())
       })
 
       // 部署口：POST 空 body 推进一步，reset 回初始，complete 标记某步，notify 不投递。

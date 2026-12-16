@@ -103,7 +103,10 @@ test('交换机只在规格状态与 cloud_essd 都有货时才可选', async ()
 
 test('付款超时文案区分已付款和未付款，不再一律叫重新下单', () => {
   const source = read('lib', 'agent', 'setup-deploy.js');
-  assert.match(source, /如果已经付款，点页面『重试这一步』继续/);
+  // 2026-12-17 需求变更：付款超时发生在第 7 步，那里只有「我已付款，重新检查」，
+  // 「重试这一步」是第 8 步按钮，旧文案会让用户找不到按钮，故断言随之改。
+  assert.match(source, /如果已经付款，点付款页的『我已付款，重新检查』继续/);
+  assert.doesNotMatch(source, /点页面『重试这一步』继续/);
   assert.match(source, /如果还没付款，请到账单页确认后重新下单/);
   assert.match(source, /--VpcId/, '建安全组显式指定 VPC');
   assert.match(source, /DescribeSecurityGroupAttribute/, '旧组 VPC 不一致时核验并重建');
@@ -165,6 +168,18 @@ test('右下角 AI 状态分连接中 / 在线 / 未连接三态，文案随状�
   assert.doesNotMatch(page, /\{aiStatus === 'online' \? 'bg-green-500' : 'bg-orange-500'\}\s*\n\s*AI在线/, '不许退回固定文案');
 });
 
+test('凭证页 CLI 没就绪会主动触发预取，cli-missing 也会重跑准备，不让用户干等', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  // 填凭证页读预取状态时，idle（从没开始过，如刷新恢复到本步）要主动 POST 启动。
+  assert.match(page, /cli\.status === 'idle'[\s\S]{0,240}?apiPost\('\/api\/relay\/agent\/setup-prepare'/, 'idle 要主动触发预取');
+  assert.match(page, /prepareKicked/, '要有防重复触发的标记');
+  // verifyCredential 收到 cli-missing 时也要重新触发预取，而不是只显示一句死提示。
+  const idx = page.indexOf("reply.code === 'cli-missing'");
+  const branch = page.slice(idx, idx + 500);
+  assert.match(branch, /apiPost\('\/api\/relay\/agent\/setup-prepare'/, 'cli-missing 要重新触发准备');
+  assert.match(branch, /setPrepareHint/, 'cli-missing 要给准备进度提示');
+});
+
 test('正向 notice 不再假装叫了 AI', () => {
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
   for (const prefix of ['已检测到付款', 'AI 接手完成', '全部步骤已完成', '上一次执行中断']) {
@@ -194,9 +209,37 @@ test('AI 教程要求收尾总结、失败也回反馈并提醒回 App 扫码', 
   const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
   assert.match(guide, /收尾：总结 → 反馈 → 停/);
   assert.match(guide, /修不好、卡住、需要用户去控制台处理/);
-  assert.match(guide, /重新扫码绑定/);
+  // 2026-12-17 需求变更：线路靠心跳自动下发、完成页没有二维码，旧教程「提醒回 App 重新扫码
+  // 绑定」会误导用户做一次不需要的操作。改成明确禁止，故断言从「提醒扫码」改为「不要让用户扫码」。
+  assert.match(guide, /不要让用户重新扫码绑定/);
+  assert.doesNotMatch(guide, /并提醒他回手机 App 重新扫码绑定/);
   assert.match(guide, /OperationDenied\.InconsistentNetwork/);
   assert.match(guide, /AuthorizeSecurityGroup/);
+});
+
+test('会话失效时 duplicate 不再被当成已送达，会手动补投一次叫醒 AI', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  const idx = page.indexOf('const notifyFailure');
+  const body = page.slice(idx, idx + 1400);
+  // 送达判定只看 delivered，不再把 duplicate 当成功。
+  assert.match(body, /if \(reply\.ok && reply\.delivered\)/, '只有真送达才算成功');
+  assert.doesNotMatch(body, /reply\.delivered \|\| reply\.reason === 'duplicate'/, '不许把 duplicate 当送达');
+  // duplicate 时用 manual=true 补投一次（后端手动呼救不受正文去重限制）。
+  assert.match(body, /reply\.reason === 'duplicate' && !manual/);
+  assert.match(body, /manual: true/, 'duplicate 要手动补投');
+});
+
+test('喂给 AI 的措辞：反馈成功失败都发、付款超时指的是付款页按钮', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.match(page, /流程结束（跑通、修好、没修好、卡住都一样）都要用 dsh_feedback/, '成功和失败都要发反馈');
+  assert.doesNotMatch(page, /全部完成后用 dsh_feedback/);
+  // 付款超时告诉用户点付款页的真实按钮，不是第 8 步那个。
+  const notify = read('lib', 'agent', 'setup-notify.js');
+  assert.match(notify, /流程结束（跑通、修好、没修好、卡住都一样）都要用 dsh_feedback/);
+  const deploy = read('lib', 'agent', 'setup-deploy.js');
+  assert.match(deploy, /如果已经付款，点付款页的『我已付款，重新检查』继续/);
+  // 11 张截图最后一张（勾六个策略）有引导文案，不能是空串。
+  assert.match(page, /\['勾选六个策略', shotSixPolicies, '[^']/);
 });
 
 test.after(() => {

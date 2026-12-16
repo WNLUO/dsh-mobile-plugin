@@ -94,7 +94,7 @@ const SHOTS = [
   ['点返回', shotReturn, '下载完之后点「返回」。'],
   ['点创建的用户', shotPickUser, '点击你刚刚创建的用户。'],
   ['新增授权', shotAddPolicy, '点「权限管理」，再点「新增授权」。'],
-  ['勾选六个策略', shotSixPolicies, ''],
+  ['勾选六个策略', shotSixPolicies, '在左侧权限管理里把下面六个策略都勾上；名字可以点一下复制，去 RAM 控制台逐个搜到勾好，再回来点「下一张」。'],
 ] as const
 
 const POLICIES = [
@@ -164,9 +164,9 @@ const LAUNCH_PROMPT = [
   '部署/重试用空 body POST；只在页面进入自动配置后才真正开跑。手工补完用 {action:"complete",step}，步骤 id 只能是 precheck / image / instance / network / frps / writeback。',
   '失败通知：页面发 {action:"notify",notice}；用户点「叫 AI 看看」会带 manual:true，同一错误也能再提醒。修好后用空 body POST 继续。',
   '设备接入：GET/POST /api/relay/agent/setup-frpc 生成其他设备的 frpc 配置，GET /api/relay/agent/setup-frpc-check?port= 检测隧道；预取看 GET/POST /api/relay/agent/setup-prepare，权限看 GET /api/relay/agent/setup-permissions。',
-  '付款由页面检测，最多等 30 分钟；超时会通知你，同时提示用户点页面「重试这一步」。',
+  '付款由页面检测，最多等 30 分钟；超时会通知你，此时提示用户点付款页的「我已付款，重新检查」（不是第 8 步那个「重试这一步」）。',
   '网页是唯一交互入口：每步只回一句短提示，不在对话里提问。凭证由页面写入本机 CLI，不要索要、回显或记录 Secret；地域与带宽以页面为准。',
-  '本机端口从 GET /api/relay/status 的 localPort 取。全部完成后用 dsh_feedback 工具提交一条脱敏反馈，只写问题和修法；不写 IP、订单号、AccessKey、token、私钥、验证码。',
+  '本机端口从 GET /api/relay/status 的 localPort 取。流程结束（跑通、修好、没修好、卡住都一样）都要用 dsh_feedback 工具提交一条脱敏反馈，成功也发、失败也发；只写问题和修法，不写 IP、订单号、AccessKey、token、私钥、验证码。',
 ].join('\n')
 
 /** 第 7/8 步共用的流程项：左侧编号、勾或进行中。 */
@@ -286,6 +286,8 @@ export function AISetupPage() {
   const devSkipWrite = useRef(false)
   const maxStepRef = useRef(0)
   const launching = useRef(false)
+  // 填凭证页是否已主动触发过一次预取：防止每 5 秒轮询重复 POST，也允许重试时重新触发。
+  const prepareKicked = useRef(false)
   // 只认本轮页面自己建起来的会话。从 setup-state 恢复的旧 sessionId 不能算——否则流程停在
   // 第二步又带着上次残留的会话时，点「开启对话并下一步」会直接复用旧会话、根本不建新的，
   // 用户推进到第三步后工作区里看不到任何新对话。
@@ -605,6 +607,8 @@ export function AISetupPage() {
   }, [state.step])
 
   // 填凭证那张图盯着本机预取：CLI 没准备好时先别让人白填，失败给重试入口。
+  // 进这张图时若 CLI 还没就绪，主动触发一次预取 —— 覆盖「刷新后恢复到第五步」「dev 跳步」，
+  // 这些路径不会经过第二步那次触发，否则用户会在这一页无限等一个永远不会开始的下载。
   useEffect(() => {
     if (state.step !== 4 || shotIndex !== 5) { setPrepareHint({ text: '', failed: false }); return }
     let alive = true
@@ -615,6 +619,14 @@ export function AISetupPage() {
         const cli = reply.state.cli
         if (cli.status === 'downloading') setPrepareHint({ text: '本机 CLI 正在后台准备，稍等几秒再点「下一张」。', failed: false })
         else if (cli.status === 'failed') setPrepareHint({ text: `本机 CLI 准备失败：${cli.detail || '未知原因'}`, failed: true })
+        else if (cli.status === 'idle') {
+          // 从没开始过：这一页主动启动，别等第二步那次（刷新恢复时不会重放）。
+          if (!prepareKicked.current) {
+            prepareKicked.current = true
+            void apiPost('/api/relay/agent/setup-prepare', {}, { timeoutMs: 5000 }).catch(() => {})
+          }
+          setPrepareHint({ text: '正在后台准备本机 CLI，稍等几秒。', failed: false })
+        }
         else setPrepareHint({ text: '', failed: false })
       } catch { /* 读不到预取状态就不提示 */ }
     }
@@ -624,6 +636,7 @@ export function AISetupPage() {
   }, [state.step, shotIndex])
 
   const retryPrepare = () => {
+    prepareKicked.current = false
     void apiPost('/api/relay/agent/setup-prepare', {}, { timeoutMs: 5000 }).catch(() => {})
     setPrepareHint({ text: '已重新开始准备本机环境，稍等几秒。', failed: false })
   }
@@ -769,11 +782,25 @@ export function AISetupPage() {
   const notifyFailure = async (message: string, manual = false) => {
     // 部署口是已验证可达的本机口，先走它；旧通知口只在热重载残留时作兜底。
     // 只看 delivered，不看 ok——没有盯流程会话时后端也会回 ok:true。
+    // duplicate 不能当成送达：它只表示「这段正文通知过」，可那条会话可能已经被删/失效。
+    // 会话失效时同一错误重发会一直撞 duplicate，页面却以为 AI 收到了，无人接手。
+    // 这里用 manual=true 补投一次（后端手动呼救不受正文去重限制），确保能叫醒当前会话。
     try {
       const reply = await apiPost<{ ok: boolean; delivered?: boolean; reason?: string }>('/api/relay/agent/setup-deploy', { action: 'notify', notice: message, manual })
-      if (reply.ok && (reply.delivered || reply.reason === 'duplicate')) {
+      if (reply.ok && reply.delivered) {
         setNotifyStatus('已把情况发给 AI。回 DSH 工作区里那条一键搭建对话看原因和处理，页面会自动刷新进度。')
         setAiLost(false)
+        return
+      }
+      if (reply.ok && reply.reason === 'duplicate' && !manual) {
+        const repush = await apiPost<{ ok: boolean; delivered?: boolean; reason?: string }>('/api/relay/agent/setup-deploy', { action: 'notify', notice: message, manual: true })
+        if (repush.ok && repush.delivered) {
+          setNotifyStatus('已把情况发给 AI。回 DSH 工作区里那条一键搭建对话看原因和处理，页面会自动刷新进度。')
+          setAiLost(false)
+          return
+        }
+        setNotifyStatus('AI 当前不在。回 DSH 工作区打开（或重新开启）那条一键搭建对话，再点一次「叫 AI 看看」。')
+        setAiLost(true)
         return
       }
       const fallback = await apiPost<{ ok: boolean; delivered?: boolean }>('/api/relay/agent/setup-notify', { notice: message })
@@ -986,6 +1013,10 @@ export function AISetupPage() {
       }
       const detail = reply.error?.message || '凭证暂时没能验证'
       if (reply.code === 'cli-missing') {
+        // 真的是 CLI 跑不起来：当场重新触发后台准备，让它自己下载，不让人干等或退回第二步。
+        prepareKicked.current = false
+        void apiPost('/api/relay/agent/setup-prepare', {}, { timeoutMs: 5000 }).catch(() => {})
+        setPrepareHint({ text: '本机 CLI 没就绪，已重新开始准备；等它就绪后再点「下一张」。', failed: false })
         setCredStatus(`本机 CLI 还没准备好：${detail}`)
         setCredTone('error')
         return false

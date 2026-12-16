@@ -209,7 +209,10 @@ export function setupFlowMockPlugin() {
           }
 
           if (pathname === '/api/relay/agent/setup-balance') {
-            return sendJson(res, { ok: true, balance: 126.5, currency: 'CNY' })
+            const mode = new URL(req.url || '/', 'http://x').searchParams.get('mode')
+            return mode === 'identity'
+              ? sendJson(res, { ok: true, identity: true })
+              : sendJson(res, { ok: true, balance: 126.5, currency: 'CNY' })
           }
 
           if (pathname === '/api/relay/agent/aliyun-credential') {
