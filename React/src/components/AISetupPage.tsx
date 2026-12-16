@@ -1015,9 +1015,9 @@ export function AISetupPage() {
                       <p className="text-base font-medium text-foreground-strong">{SHOTS[shotIndex][0]}</p>
                       <span className="text-xs text-foreground-muted">{shotIndex + 1} / {SHOTS.length}</span>
                     </div>
-                <button type="button" aria-label="点击放大截图" className="block w-full cursor-zoom-in" onClick={() => setZoom(SHOTS[shotIndex][1])}>
-                  <img className="mx-auto block max-w-full rounded-lg border border-border object-contain" src={SHOTS[shotIndex][1]} alt={SHOTS[shotIndex][0]} />
-                </button>
+                    <button type="button" aria-label="点击放大截图" className="block w-full cursor-zoom-in" onClick={() => setZoom(SHOTS[shotIndex][1])}>
+                      <img className="mx-auto block max-w-full rounded-lg border border-border object-contain" src={SHOTS[shotIndex][1]} alt={SHOTS[shotIndex][0]} />
+                    </button>
                     {SHOTS[shotIndex][2] ? <p className="leading-7 text-foreground-muted">{SHOTS[shotIndex][2]}</p> : null}
                   </>
                 )}
