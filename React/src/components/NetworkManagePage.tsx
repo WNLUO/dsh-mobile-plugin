@@ -35,11 +35,9 @@ function wait(ms: number) {
 /** 给另一台设备的 AI 看的提示词：把配置原样塞进去，让它在本机导入。 */
 function installPrompt(config: string) {
   return [
-    '我有一台设备要接入我的 DSH 一键搭建网络，公网中转服务器已经配好了。请在这台设备上帮我完成接入：',
-    '1. 打开 DSH 控制台，往下找到「网络配置」里的「FRP」一栏，点「导入」；如果这台设备还没装 DSH，先告诉我需要装什么。',
-    '2. 把下面的配置原样粘进去并保存，不要改端口和 token。',
+    '当前电脑装着 DSH 移动端插件。请把下面这份 FRP 配置添加到它的网络里，不要改端口和 token。',
     '',
-    '导入后告诉我 frpc 有没有启动成功；失败就把报错发我。',
+    '完成后告诉我 frpc 有没有启动成功；失败就把报错发我。',
     '',
     '```toml',
     config,
@@ -259,7 +257,7 @@ export function NetworkManagePage() {
                   <div className="rounded-xl border border-border p-4">
                     <p className="font-medium text-foreground-strong">我能进入那台设备的插件面板</p>
                     <p className="mt-1 text-sm leading-6 text-foreground-muted">打开那台设备的 DSH 控制台，往下找到「网络配置」里的「FRP」一栏，点「导入」，把配置粘进去保存。</p>
-                    <div className="mt-3">
+                    <div className="mt-3 flex justify-end">
                       <button type="button" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => void copyText(frpc?.content || '', 'dialog-config')}>
                         {copied === 'dialog-config' ? '已复制' : '复制配置'}
                       </button>
@@ -270,9 +268,11 @@ export function NetworkManagePage() {
                   <div className="rounded-xl border border-border p-4">
                     <p className="font-medium text-foreground-strong">我只能通过 App 或 AI 操作它</p>
                     <p className="mt-1 text-sm leading-6 text-foreground-muted">打开 App，给那台设备发一条新对话，把下面的提示词发给它，它就能帮你导入。</p>
-                    <button type="button" className="mt-3 rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => void copyText(installPrompt(frpc?.content || ''), 'dialog-prompt')}>
-                      {copied === 'dialog-prompt' ? '已复制' : '复制 AI 安装提示词'}
-                    </button>
+                    <div className="mt-3 flex justify-end">
+                      <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => void copyText(installPrompt(frpc?.content || ''), 'dialog-prompt')}>
+                        {copied === 'dialog-prompt' ? '已复制' : '复制 AI 提示词'}
+                      </button>
+                    </div>
                     {copied === 'dialog-prompt' ? <p className="mt-2 text-xs text-foreground-muted">已复制。发给那条对话里的 AI，它会帮你导入并告诉你结果。</p> : null}
                   </div>
                 </div>
