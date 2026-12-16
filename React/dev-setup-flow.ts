@@ -97,6 +97,20 @@ export function setupFlowMockPlugin() {
         timer = null
       }
 
+      /** 假对话的快照：第一次要时只有用户那句，几秒后补 AI 的回话；每报一步进度再补一句。 */
+      const chatSnapshot = () => {
+        const sessionId = typeof state.sessionId === 'string' ? state.sessionId : ''
+        if (!sessionId) return { sessionId: '', messages: [] }
+        if (!chatStartedAt) {
+          chatStartedAt = Date.now()
+          chatLog = [{ role: 'user', text: '帮我配一台自己的服务器，全程盯着这一步。', time: chatStartedAt }]
+        }
+        if (chatLog.length === 1 && Date.now() - chatStartedAt > 2500) {
+          chatLog.push({ role: 'assistant', text: '好，我在看着。你按页面步骤注册、实名、建临时子账号，有拿不准的随时回 DSH 对话里问我。', time: Date.now() })
+        }
+        return { sessionId, messages: chatLog.slice(-6) }
+      }
+
       /** 跑下一步：先把当前步置 running，稍后置 done；最后一步写完云侧字段再收尾。 */
       const runNext = (): DeployState => {
         if (deploy.status === 'running') return deploy
@@ -161,7 +175,11 @@ export function setupFlowMockPlugin() {
           const body = method === 'POST' ? await readBody(req) : {}
 
           if (pathname === '/api/relay/agent/setup-state') {
-            if (method === 'GET') return sendJson(res, { ok: true, state })
+            if (method === 'GET') {
+              const url = new URL(req.url || '/', 'http://x')
+              if (url.searchParams.get('chat') === '1') return sendJson(res, { ok: true, state, chat: chatSnapshot() })
+              return sendJson(res, { ok: true, state })
+            }
             for (const key of STATE_FIELDS) {
               if (Object.prototype.hasOwnProperty.call(body, key)) state[key] = body[key]
             }
@@ -209,32 +227,17 @@ export function setupFlowMockPlugin() {
           }
 
           if (pathname === '/api/relay/agent/setup-notify') {
+            if (body.progress === true) {
+              if (!chatStartedAt) chatStartedAt = Date.now()
+              const stepNo = Number(body.step) + 1
+              const label = typeof body.label === 'string' ? body.label : ''
+              chatLog.push({ role: 'assistant', text: `第 ${stepNo} 步「${label}」：按页面说明走就行，我这边盯着，卡住了会接手。`, time: Date.now() })
+            }
             return sendJson(res, { ok: true, delivered: true })
           }
 
           if (pathname === '/api/relay/agent/setup-session-archive') {
             return sendJson(res, { ok: true })
-          }
-
-          if (pathname === '/api/relay/agent/setup-chat') {
-            const sessionId = typeof state.sessionId === 'string' ? state.sessionId : ''
-            if (!sessionId) return sendJson(res, { ok: true, sessionId: '', messages: [] })
-            if (!chatStartedAt) {
-              chatStartedAt = Date.now()
-              chatLog = [{ role: 'user', text: '帮我配一台自己的服务器，全程盯着这一步。', time: chatStartedAt }]
-            }
-            if (chatLog.length === 1 && Date.now() - chatStartedAt > 2500) {
-              chatLog.push({ role: 'assistant', text: '好，我在看着。你按页面步骤注册、实名、建临时子账号，有拿不准的随时回 DSH 对话里问我。', time: Date.now() })
-            }
-            return sendJson(res, { ok: true, sessionId, messages: chatLog.slice(-6) })
-          }
-
-          if (pathname === '/api/relay/agent/setup-step') {
-            if (!chatStartedAt) chatStartedAt = Date.now()
-            const stepNo = Number(body.step) + 1
-            const label = typeof body.label === 'string' ? body.label : ''
-            chatLog.push({ role: 'assistant', text: `第 ${stepNo} 步「${label}」：按页面说明走就行，我这边盯着，卡住了会接手。`, time: Date.now() })
-            return sendJson(res, { ok: true, delivered: true })
           }
 
           sendJson(res, { ok: false, error: { message: '演示宿主没有这条路由' } }, 404)

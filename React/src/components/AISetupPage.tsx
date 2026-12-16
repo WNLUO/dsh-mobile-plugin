@@ -4,12 +4,10 @@
 // 2026-12-15：全流程审计修订：建会话去重并复用、地域选中与写回对齐、无效凭证与按量余额拦截、回写只带页面字段、付款文案与返回控制台入口。
 // 2026-12-17：流量三栏改为整张线路示意图，国内/海外线路与超额计费一图带过。
 // 2026-12-17：八步格子改为整张流程图，手动四步与自动四步一图分清。
-// 2026-12-17：第二步开启对话后右侧挂只读预览窗，让人在页面上看得见 AI 已经在盯。
 import { useEffect, useRef, useState } from 'react'
 
 import { apiGet, apiPost, errorText, replyErrorText } from '../lib/api.ts'
 
-import { SetupChatHud } from './SetupChatHud.tsx'
 import networkPlans from '../assets/network-plans.jpg'
 import aliyunFlow from '../assets/aliyun-flow.jpg'
 import billingPlans from '../assets/billing-plans.jpg'
@@ -227,8 +225,6 @@ export function AISetupPage() {
   const maxStepRef = useRef(0)
   const launching = useRef(false)
   const deployingRef = useRef(false)
-  /** 已经给 AI 报过进度的步骤：同一步只报一次，回退再进不重复。 */
-  const stepNotified = useRef(-1)
 
   // 只在 dev 支持 ?step=N 直接落到第 N 步（1 起），方便前端走流程；正式构建里 DEV 恒 false，
   // 这段被摇掉，不带这个入口，也不用事后清 mock。跳步时只覆盖 step，其余字段仍读本机状态。
@@ -315,15 +311,6 @@ export function AISetupPage() {
       .catch(() => {})
     return () => { alive = false }
   }, [])
-
-  // 每进一页给盯流程的会话报一次进度，AI 回的那一两句话会出现在右侧预览里；
-  // 同一步只报一次，回退再进来不重复打扰。
-  useEffect(() => {
-    if (!state.sessionId || state.step === 0) return
-    if (stepNotified.current === state.step) return
-    stepNotified.current = state.step
-    void apiPost('/api/relay/agent/setup-step', { step: state.step, label: STEPS[state.step] }).catch(() => {})
-  }, [state.step, state.sessionId])
 
   useEffect(() => {
     // 恢复完成前不要写，否则首次渲染的初始值会先把已存的进度覆盖掉。
@@ -736,7 +723,6 @@ export function AISetupPage() {
     setDeployPollError('')
     lastDeployNotice.current = ''
     autoContinue.current = false
-    stepNotified.current = -1
     maxStepRef.current = 0
     setMaxStep(0)
     try { localStorage.setItem(MAX_KEY, '0') } catch { /* 隐私模式 */ }
@@ -1376,8 +1362,6 @@ export function AISetupPage() {
           </div>
         </section>
       </div>
-
-      <SetupChatHud sessionId={state.sessionId} />
 
       {zoom && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-8" onClick={() => setZoom(null)}>
