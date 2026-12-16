@@ -850,7 +850,7 @@ export function AISetupPage() {
   }
 
   return (
-    <main className="min-h-screen bg-background px-4 py-10 text-sm 2xl:pr-72">
+    <main className="min-h-screen bg-background px-4 py-10 text-sm">
       <div className="mx-auto w-full max-w-6xl">
         {aiLost ? (
           <div className="mb-6 rounded-xl border border-error bg-background p-4 text-sm">

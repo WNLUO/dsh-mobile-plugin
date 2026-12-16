@@ -55,7 +55,7 @@ export function SetupChatHud({ sessionId }: { sessionId: string }) {
   const joined = messages.some((message) => message.role === 'assistant')
 
   return (
-    <aside className="fixed right-4 top-20 z-40 hidden w-72 flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl 2xl:flex">
+    <aside className="fixed right-4 top-32 z-40 hidden w-72 flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl 2xl:flex">
       <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
         <span className="flex items-center gap-2 text-sm font-medium text-foreground-strong">
           <span className={`h-2 w-2 rounded-full ${joined ? 'bg-primary' : 'animate-pulse bg-foreground-muted'}`} />
