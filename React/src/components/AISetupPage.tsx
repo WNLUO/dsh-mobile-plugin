@@ -291,6 +291,8 @@ export function AISetupPage() {
   const launching = useRef(false)
   // 填凭证页是否已主动触发过一次预取：防止每 5 秒轮询重复 POST，也允许重试时重新触发。
   const prepareKicked = useRef(false)
+  // 本次盯流程是否已经自动重建过一次会话：失败只自动救一次，避免通知失败互相递归。
+  const autoRelaunched = useRef(false)
   // 只认本轮页面自己建起来的会话。从 setup-state 恢复的旧 sessionId 不能算——否则流程停在
   // 第二步又带着上次残留的会话时，点「开启对话并下一步」会直接复用旧会话、根本不建新的，
   // 用户推进到第三步后工作区里看不到任何新对话。
@@ -803,7 +805,7 @@ export function AISetupPage() {
           return
         }
         setNotifyStatus('AI 当前不在。回 DSH 工作区打开（或重新开启）那条一键搭建对话，再点一次「叫 AI 看看」。')
-        setAiLost(true)
+        await recoverAiLink(message)
         return
       }
       const fallback = await apiPost<{ ok: boolean; delivered?: boolean }>('/api/relay/agent/setup-notify', { notice: message })
@@ -812,12 +814,35 @@ export function AISetupPage() {
         setAiLost(false)
         return
       }
-      setNotifyStatus('AI 当前不在。回 DSH 工作区打开（或重新开启）那条一键搭建对话，再点一次「叫 AI 看看」。')
-      setAiLost(true)
+      await recoverAiLink(message)
     } catch {
+      await recoverAiLink(message)
+    }
+  }
+
+  // 通知发不出去（会话被删/失效）：自动重建一次会话并补发，尽量不让用户回来点两次。
+  // launchConversation(true) 只建会话发首句、不会再调 notifyFailure，所以不会递归。
+  const recoverAiLink = async (message: string) => {
+    if (autoRelaunched.current) {
       setNotifyStatus('AI 当前不在。回 DSH 工作区打开（或重新开启）那条一键搭建对话，再点一次「叫 AI 看看」。')
       setAiLost(true)
+      return
     }
+    autoRelaunched.current = true
+    setNotifyStatus('盯流程会话没连上，正在自动重建并补发…')
+    try {
+      const ok = await launchConversation(true)
+      if (ok) {
+        const again = await apiPost<{ ok: boolean; delivered?: boolean }>('/api/relay/agent/setup-deploy', { action: 'notify', notice: message, manual: true })
+        if (again.ok && again.delivered) {
+          setNotifyStatus('已自动重建盯流程会话并把情况发给 AI，回 DSH 工作区那条一键搭建对话看处理。')
+          setAiLost(false)
+          return
+        }
+      }
+    } catch { /* 落到下面的手动提示 */ }
+    setNotifyStatus('自动重建会话也没成功。回 DSH 工作区手动开一条一键搭建对话，再点一次「叫 AI 看看」。')
+    setAiLost(true)
   }
 
   const launchConversation = async (force = false) => {
@@ -968,9 +993,13 @@ export function AISetupPage() {
     try { localStorage.setItem(MAX_KEY, '0') } catch { /* 隐私模式 */ }
     setIntroExpanded(false)
     patch({ step: 0, done: false, instanceId: '', orderId: '', imageId: '', serverIp: '', sessionId: '' })
-    void apiPost<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy', { action: 'reset' })
-      .then((reply) => { if (reply.ok && reply.state) setDeployState(reply.state) })
-      .catch(() => {})
+    void apiPost<{ ok: boolean; state?: typeof deployState; error?: { message?: string } }>('/api/relay/agent/setup-deploy', { action: 'reset' })
+      .then((reply) => {
+        if (reply.ok && reply.state) { setDeployState(reply.state); return }
+        // 有步骤正在跑时后端会拒绝重置：如实告诉用户，别让界面假装已重来、后台却还在跑旧的。
+        setNotifyStatus(`重置没成功：${reply.error?.message || '可能有步骤还在执行，稍等它结束再点重新走一遍。'}`)
+      })
+      .catch(() => { setNotifyStatus('重置没成功：连不上本机，请确认 DSH 开着后重试。') })
   }
 
   const writeCredential = async (): Promise<boolean> => {
@@ -1079,11 +1108,14 @@ export function AISetupPage() {
       const missing = checks.filter((check) => !check.ok)
       const denied = missing.filter((check) => check.code === 'denied')
       const oss = missing.filter((check) => check.code === 'oss-disabled')
+      const cliMissing = missing.filter((check) => check.code === 'cli-missing')
       const reason = denied.length
         ? `缺权限：${denied.map((check) => check.label).join('、')}`
         : oss.length
           ? 'OSS 服务还没开通'
-          : '网络不通，先重试一次'
+          : cliMissing.length
+            ? '本机 CLI 还没装好，正在后台准备，稍等再点下一步'
+            : '网络不通，先重试一次'
       void notifyFailure(`第 4 步权限自检没通过（${reason}）。`, true)
     } catch {
       setPermChecks([{ id: 'network', label: '权限检查', ok: false, detail: '连不上本机检查口，稍后重试' }])
@@ -1316,6 +1348,8 @@ export function AISetupPage() {
                           <p className="pt-1 text-xs text-foreground-muted">
                             {permChecks.some((check) => !check.ok && check.code === 'oss-disabled')
                               ? 'OSS 服务还没开通：让主账号到 OSS 控制台开通后再点下一步。'
+                              : permChecks.some((check) => !check.ok && check.code === 'cli-missing')
+                                ? '本机 CLI 还没装好，正在后台准备，稍等它就绪再点下一步；一直不行就回 DSH 让 AI 看看。'
                               : permChecks.some((check) => !check.ok && check.code === 'denied')
                                 ? '回 RAM 控制台把缺的策略挂给这个子账号，再点下一步。'
                                 : '这次是网络没通，稍等一会儿再点下一步；也可以回 DSH 让 AI 看看。'}

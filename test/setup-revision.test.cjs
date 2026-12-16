@@ -287,6 +287,63 @@ test('部署 done 必须与页面 step 交叉校验，手动阶段的 done 是�
   assert.match(guide, /不许收尾、不许发反馈、不许说「可以关掉会话」/);
 });
 
+test('付款确认后自动续跑、长步骤不喊 AI 接手、订单号缺失也拦付款校验', () => {
+  const source = read('lib', 'agent', 'setup-deploy.js');
+  // 检测到已付要自己往下跑，不再停在 idle 等页面 / AI。
+  assert.match(source, /已检测到付款，正在自动继续部署/);
+  assert.match(source, /void driveToCompletion\(\)/, '付款后自动续跑');
+  // 长步骤仍在执行是正常耗时，不再喊 AI 接手（它接不了 running）。
+  assert.match(source, /暂时不用你动手/, '长步骤如实报进度');
+  assert.doesNotMatch(source, /若需要你处理请接手/);
+  // 包年包月不管订单号有没有查到，都必须确认 paid 才算实例建好。
+  const idx = source.indexOf('if (current.instanceId) {');
+  const seg = source.slice(idx, idx + 700);
+  assert.match(seg, /if \(prepaid\) \{/, '付款校验只以 prepaid 为条件，不再要求先有 orderId');
+  assert.doesNotMatch(seg, /if \(prepaid && current\.orderId\)/);
+});
+
+test('设备接入失败通知脱敏、frpc 端口不越界、Linux CLI 指引与权限 cli-missing', () => {
+  const frpc = read('lib', 'agent', 'setup-frpc.js');
+  const notifyIdx = frpc.indexOf('async function notifyDeviceIssue');
+  const notifyBody = frpc.slice(notifyIdx, notifyIdx + 600);
+  assert.ok(notifyBody.includes('<IP>'), '通知前抹公网 IP');
+  assert.ok(notifyBody.includes('notifyAI(safe'), '脱敏后再发给 AI');
+  // nextPort 起始端口超过 65535 就回绕到 1024 重找，绝不算出 65536（守卫钉在函数开头这处，
+  // 不是 while 循环里那处回绕，否则删错一处仍会绿）。
+  assert.match(frpc, /let port = Math\.max\(\.\.\.used, LOCAL_PORT\) \+ 1;\s*\n\s*if \(port > PORT_MAX\) port = PORT_MIN;/, '起始端口回绕');
+  const regions = read('lib', 'agent', 'setup-regions.js');
+  assert.match(regions, /process\.platform === 'linux'/, 'Linux 给 Linux 指引');
+  const perm = read('lib', 'agent', 'setup-permissions.js');
+  assert.match(perm, /return 'cli-missing'/, '权限自检认出没装 CLI');
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.ok(page.includes("check.code === 'cli-missing'"), '页面识别权限自检的 cli-missing');
+  assert.ok(page.includes('本机 CLI 还没装好，正在后台准备'), '页面给 cli-missing 专门文案');
+});
+
+test('CLI 与镜像并行预取、状态写入串行不互相覆盖', () => {
+  const prepare = read('lib', 'agent', 'setup-prepare.js');
+  assert.match(prepare, /Promise\.all\(\[ensureCli\(\), ensureImage\(\)\]\)/, '并行预取');
+  assert.match(prepare, /function patchSerial/, '状态写入串行');
+  assert.match(prepare, /await writeChain/, '返回前等写入落盘');
+});
+
+test('盯流程通知发不出去时自动重建一次会话再补发', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.match(page, /const autoRelaunched = useRef\(false\)/, '只自动救一次');
+  const idx = page.indexOf('const recoverAiLink');
+  const seg = page.slice(idx, idx + 900);
+  assert.match(seg, /launchConversation\(true\)/, '自动重建会话');
+  assert.match(seg, /manual: true/, '重建后补发通知');
+});
+
+test('文档：真实搭建的反馈不算连通性探测、六步与 step id 对齐、付款后自续跑', () => {
+  const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
+  assert.match(guide, /不是连通性测试或自动探测/, '讲清反馈契约');
+  assert.match(guide, /## 脚本的六步（对应 action:complete 的 step id）/);
+  assert.match(guide, /检测到付款后脚本自动继续往下跑/);
+  assert.match(guide, /在有货可用区新建一个，不用你去控制台/);
+});
+
 test.after(() => {
   fs.rmSync(HOME, { recursive: true, force: true });
 });

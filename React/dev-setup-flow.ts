@@ -215,17 +215,45 @@ export function setupFlowMockPlugin() {
               : sendJson(res, { ok: true, balance: 126.5, currency: 'CNY' })
           }
 
+          // 权限自检、本机预取、设备接入：演示宿主一律给通过，让九步能走到头。
+          if (pathname === '/api/relay/agent/setup-permissions') {
+            const checks = [
+              { id: 'ecs', label: '云服务器 ECS' }, { id: 'vpc', label: '专有网络 VPC' },
+              { id: 'eip', label: '弹性公网 IP' }, { id: 'oss', label: '对象存储 OSS' },
+              { id: 'ram', label: 'RAM 访问控制' }, { id: 'bss', label: '费用与成本' },
+            ].map((item) => ({ ...item, ok: true, detail: '' }))
+            return sendJson(res, { ok: true, checks })
+          }
+          if (pathname === '/api/relay/agent/setup-prepare') {
+            return sendJson(res, { ok: true, state: {
+              cli: { status: 'ready', detail: '' }, image: { status: 'ready', detail: '' },
+            } })
+          }
+          if (pathname === '/api/relay/agent/setup-frpc') {
+            return sendJson(res, {
+              ok: true, port: 51888,
+              content: '# dev 演示配置\nserverAddr = "47.108.55.21"\nremotePort = 51888',
+              note: '另一台设备上的 DSH 面板要监听 51887。', warning: '',
+            })
+          }
+          if (pathname === '/api/relay/agent/setup-frpc-check') {
+            return sendJson(res, { ok: true, reachable: true, detail: '隧道已通，那台设备已经接进来了。' })
+          }
+
           if (pathname === '/api/relay/agent/aliyun-credential') {
             return sendJson(res, { ok: true })
           }
 
           if (pathname === '/api/relay/agent/setup-deploy') {
-            if (method === 'GET') return sendJson(res, { ok: true, state: deploy })
+            if (method === 'GET') return sendJson(res, { ok: true, state: deploy, logs: ['[dev] 演示部署进度'] })
             if (body.action === 'reset') {
               resetAll()
               return sendJson(res, { ok: true, state: deploy })
             }
             if (body.action === 'notify') return sendJson(res, { ok: true, delivered: true })
+            // 下单 / 复核付款也当作推进一步，别让默认包年包月流程在订单号上卡死。
+            if (body.action === 'order') return sendJson(res, { ok: true, state: runNext() })
+            if (body.action === 'check-payment') return sendJson(res, { ok: true, state: deploy })
             return sendJson(res, { ok: true, state: runNext() })
           }
 

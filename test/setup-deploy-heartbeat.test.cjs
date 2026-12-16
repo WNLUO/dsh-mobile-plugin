@@ -55,6 +55,9 @@ test('重置清掉订单与实例状态，保留用户选的区域与计费档',
     orderId: 'order-1', instanceId: 'i-1', imageId: 'm-1',
     securityGroupId: 'sg-1', vSwitchId: 'vsw-1', serverIp: '1.2.3.4',
     notice: '上次失败', noticeAt: 1,
+    // 损坏标记与云侧 ID 都要随重置清掉，否则读回后 driveToCompletion 永久报错 / 拿旧实例续跑。
+    configError: '坏档', eipAssociated: true, allocationId: 'eip-1',
+    orderChargeType: 'PrePaid', orderRegion: 'cn-chengdu', frpPorts: [7000],
   };
   fs.writeFileSync(path.join(HOME, 'mobile-setup-state.json'), JSON.stringify(setup));
   const after = mod.resetState();
@@ -62,7 +65,8 @@ test('重置清掉订单与实例状态，保留用户选的区域与计费档',
   assert.equal(after.status, 'idle');
   assert.equal(saved.region, 'cn-chengdu');
   assert.equal(saved.billing, 'subscription');
-  for (const key of ['done', 'orderId', 'instanceId', 'imageId', 'securityGroupId', 'vSwitchId', 'serverIp', 'notice', 'noticeAt']) {
+  for (const key of ['done', 'orderId', 'instanceId', 'imageId', 'securityGroupId', 'vSwitchId', 'serverIp',
+    'notice', 'noticeAt', 'configError', 'eipAssociated', 'allocationId', 'orderChargeType', 'orderRegion', 'frpPorts']) {
     assert.ok(!(key in saved), `${key} 应随重置清掉`);
   }
 });

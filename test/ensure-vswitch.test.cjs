@@ -105,5 +105,18 @@ test('执行器查 cloud_essd 能力并按可用区挑交换机，不给错误�
   assert.match(source, /'--DestinationResource', 'SystemDisk'/);
   assert.match(source, /'--SystemDiskCategory', DISK_CATEGORY/);
   assert.match(source, /pickVSwitchId\(switches, available\)/);
-  assert.match(source, /在支持的可用区新建交换机/);
+  // 需求变更：现有交换机都不在有货可用区时脚本自己 CreateVSwitch，不再让用户去控制台建。
+  assert.match(source, /'vpc', 'CreateVSwitch'/);
+  assert.match(source, /availableZones/);
+  assert.doesNotMatch(source, /请到控制台在支持的可用区新建交换机/);
+});
+
+test('新交换机网段从 VPC 网段派生、跳过已用，绝不算出非法网段', async () => {
+  const { chooseSubnetCidr } = await import('../lib/agent/setup-deploy.js');
+  assert.equal(chooseSubnetCidr('10.0.0.0/16', []), '10.0.1.0/24');
+  assert.equal(chooseSubnetCidr('10.0.0.0/16', ['10.0.1.0/24']), '10.0.2.0/24');
+  assert.equal(chooseSubnetCidr('172.16.0.0/16', ['172.16.1.0/24', '172.16.2.0/24']), '172.16.3.0/24');
+  assert.equal(chooseSubnetCidr('not-a-cidr', []), '');
+  const all = Array.from({ length: 254 }, (_, i) => `10.1.${i + 1}.0/24`);
+  assert.equal(chooseSubnetCidr('10.1.0.0/16', all), '', '网段占满回空，不硬造');
 });

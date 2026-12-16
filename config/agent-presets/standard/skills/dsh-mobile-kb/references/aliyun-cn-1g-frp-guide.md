@@ -6,7 +6,7 @@
 
 - 用户本人做：注册、实名、下单付款、创建 RAM 子账号、在网页填 AccessKey。身份和钱的事不代办。
 - 网页做：入口、凭证写入本机 CLI 配置、进度展示。
-- 本机脚本做：查库存、导镜像、建实例、绑 EIP、装 frps、写回插件、外网健康复核。付款由页面和后台检测，检测到已付会停在待续跑状态，靠页面空闲 POST 或你空 body POST 继续，脚本不会自己往下跑。
+- 本机脚本做：查库存、导镜像、建实例、绑 EIP、装 frps、写回插件、外网健康复核。付款由后台每分钟检测，检测到已付就自动继续部署，不用用户回来点按钮；真卡住会通知你。
 - 你做：接手先主动读状态盘点（见下一节），之后盯 `state.notice` 与部署状态；脚本失败时读错误、修好、让脚本继续；脚本实在修不通才手工收尾；最后提交反馈。
 
 不要向用户提问网页已经问过的事，也不要把网页上的推广、注册、付款引导搬到对话里。
@@ -40,17 +40,16 @@
 
 本机状态文件：`~/.dsh/mobile-setup-state.json`（流程事实）、`~/.dsh/mobile-deploy-state.json`（六步进度）、`~/.dsh/mobile-prepare-state.json`（CLI 与镜像预取）。部署日志在 `~/.dsh/mobile-deploy.log`（已脱敏，可直接看尾部）。私钥在 `~/.dsh/mobile-deploy-key.pem`，token 在 `~/.dsh/mobile-deploy-frp/frp-token`，都是 `0600`。CLI profile 固定 `opc-test`。这些值不进对话、不进反馈、不写进知识库。
 
-## 脚本的六步
+## 脚本的六步（对应 action:complete 的 step id）
 
-固定参数：规格 `ecs.t6-c4m1.large`，系统盘 `cloud_essd/PL0/1GiB`，端口 22、7000、51887，frp 0.72.0。地域、计费、时长从 setup 状态读。
+固定参数：规格 `ecs.t6-c4m1.large`，系统盘 `cloud_essd/PL0/1GiB`，端口 22、7000、51887，frp 0.72.0。地域、计费、时长从 setup 状态读。下面六条和 `action:complete` 的 step id 一一对应，别把安全组单列成一步。
 
-1. 查库存。
-2. 安全组：建组时一次放行 `1/65535/tcp`（旧服务器由设备接入时补开全端口），不要再按端口逐个补。
-3. 镜像：只复用状态里记录过的那个镜像；账号里别的自定义镜像不要碰。没有记录就下载 Alpine 官方 cloud qcow2（`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 在脚本里），上传 OSS 后导入。若 `oss mb` 报 403 `UserDisable`，是主账号还没开通 OSS 服务，让主账号到 OSS 控制台开通后再试，RAM 子账号权限再大也替代不了开通。导入靠服务角色 `AliyunECSImageImportDefaultRole` 读 OSS，脚本会用 RAMFullAccess 自动建并挂 `AliyunECSImageImportRolePolicy`；子账号没这个权限就让用户补上，别把权限问题当成网络问题。
-4. 建机器：按量付费直接建；包年包月用 `AutoPay=false` 创建未支付订单，状态变 `awaiting-payment`，页面给付款入口。付款后由页面进入下一步继续；页面关着时停在 idle，重开页面或 AI 空 body POST 才会续跑。
-5. 绑 EIP：申请按流量计费 EIP，绑到实例，安全组放行三个端口。
-6. 装 frps：脚本用本机私钥 SSH 进去安装。官方镜像登录用户是 `alpine`，不是 root；提权用 `doas -n`，没有 sudo；服务管理是 OpenRC（`rc-update add`、`rc-service`），不是 systemd。若用的是用户自己配过的 systemd 镜像，才用 `systemctl`。服务起来后脚本会从公网连 7000 核验。
-7. 写回插件：生成 token，写本机 `frpc.toml`，调用本机控制面 `POST /api/relay/agent/frp` 导入配置（不再依赖发布包外的 `scripts/agent-network.mjs`），再请求 `http://<公网 IP>:51887/api/mobile/v1/health`，要拿到 `ok:true` 且 `service` 为 `dsh-mobile-plugin`。
+1. precheck：查库存、准备密钥、建安全组并一次放行 `1/65535/tcp`（旧服务器由设备接入时补开全端口），不按端口逐个补。
+2. image：只复用状态里记录过的那个镜像；账号里别的自定义镜像不要碰。没有记录就下载 Alpine 官方 cloud qcow2（`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 在脚本里），上传 OSS 后导入。若 `oss mb` 报 403 `UserDisable`，是主账号还没开通 OSS 服务，让主账号到 OSS 控制台开通后再试，RAM 子账号权限再大也替代不了开通。导入靠服务角色 `AliyunECSImageImportDefaultRole` 读 OSS，脚本会用 RAMFullAccess 自动建并挂 `AliyunECSImageImportRolePolicy`；子账号没这个权限就让用户补上，别把权限问题当成网络问题。
+3. instance：建机器时若现有交换机都不在支持该规格与 cloud_essd 的可用区，脚本会在有货可用区新建一个，不用你去控制台。按量付费直接建；包年包月用 `AutoPay=false` 创建未支付订单，状态变 `awaiting-payment`。检测到付款后脚本自动继续往下跑，不用回来点按钮。
+4. network：申请按流量计费 EIP，绑到实例。
+5. frps：脚本用本机私钥 SSH 进去安装。官方镜像登录用户是 `alpine`，不是 root；提权用 `doas -n`，没有 sudo；服务管理是 OpenRC（`rc-update add`、`rc-service`），不是 systemd。若用的是用户自己配过的 systemd 镜像，才用 `systemctl`。服务起来后脚本会从公网连 7000 核验。
+6. writeback：生成 token，写本机 `frpc.toml`，调用本机控制面 `POST /api/relay/agent/frp` 导入配置（不再依赖发布包外的 `scripts/agent-network.mjs`），再请求 `http://<公网 IP>:51887/api/mobile/v1/health`，要拿到 `ok:true` 且 `service` 为 `dsh-mobile-plugin`。
 
 ## 给其他设备接入
 
@@ -83,7 +82,7 @@
 流程结束（跑通、修好、没修好、卡住都一样）按这个顺序收尾：
 
 1. 先给用户一句简短总结。跑通了要说清公网入口和隧道已经通。线路是靠心跳自动下发到手机 App 的，不要让用户重新扫码绑定——完成页没有二维码、也没有这句话，引导页全程也不出二维码；只有 App 没自动出现这条线路时才让它重启一下 App。没跑通就照实说卡在哪一步、需要他做什么，不写「已修好」。
-2. 再用 `dsh_feedback` 工具 `submit` 一条脱敏反馈，成功和失败同级、都要回：
+2. 再用 `dsh_feedback` 工具 `submit` 一条脱敏反馈，成功和失败同级、都要回。这是用户真实花钱走完的一次搭建，不是连通性测试或自动探测，可以进人工反馈队列；只有纯探测才不该发（那是工具契约里唯一禁止 submit 的情形）：
    - 正常跑完：写「按一键搭建流程走完了，没有问题」。
    - 遇到并修掉问题：写清现象、失败步骤、错误码、你是怎么修的、还有哪里不确定。
    - 修不好、卡住、需要用户去控制台处理：也要回一条，写清失败步骤、错误码、卡在哪、还有什么不确定，不要因为没跑通就不回。
