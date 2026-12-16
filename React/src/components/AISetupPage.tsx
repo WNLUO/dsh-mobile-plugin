@@ -238,6 +238,7 @@ export function AISetupPage() {
   const [realNameDialog, setRealNameDialog] = useState(false)
   const [shotIndex, setShotIndex] = useState(0)
   const [credChecking, setCredChecking] = useState(false)
+  const [prepareHint, setPrepareHint] = useState({ text: '', failed: false })
   const [permChecking, setPermChecking] = useState(false)
   const [permChecks, setPermChecks] = useState<{ id: string; label: string; ok: boolean; detail: string }[]>([])
   const [selectedWorkspace, setSelectedWorkspace] = useState('')
@@ -558,6 +559,30 @@ export function AISetupPage() {
     void tick()
     return () => { alive = false; window.clearTimeout(timer) }
   }, [state.step])
+
+  // 填凭证那张图盯着本机预取：CLI 没准备好时先别让人白填，失败给重试入口。
+  useEffect(() => {
+    if (state.step !== 4 || shotIndex !== 5) { setPrepareHint({ text: '', failed: false }); return }
+    let alive = true
+    const load = async () => {
+      try {
+        const reply = await apiGet<{ ok: boolean; state?: { cli?: { status?: string; detail?: string } } }>('/api/relay/agent/setup-prepare', { timeoutMs: 5000 })
+        if (!alive || !reply.state?.cli) return
+        const cli = reply.state.cli
+        if (cli.status === 'downloading') setPrepareHint({ text: '本机 CLI 正在后台准备，稍等几秒再点「下一张」。', failed: false })
+        else if (cli.status === 'failed') setPrepareHint({ text: `本机 CLI 准备失败：${cli.detail || '未知原因'}`, failed: true })
+        else setPrepareHint({ text: '', failed: false })
+      } catch { /* 读不到预取状态就不提示 */ }
+    }
+    void load()
+    const timer = window.setInterval(() => { void load() }, 5000)
+    return () => { alive = false; window.clearInterval(timer) }
+  }, [state.step, shotIndex])
+
+  const retryPrepare = () => {
+    void apiPost('/api/relay/agent/setup-prepare', {}, { timeoutMs: 5000 }).catch(() => {})
+    setPrepareHint({ text: '已重新开始准备本机环境，稍等几秒。', failed: false })
+  }
 
   // 订单号由后端写进 setup 状态，下单完成后拉一次补到页面上。
   useEffect(() => {
@@ -924,34 +949,35 @@ export function AISetupPage() {
     setCredStatus('正在验证凭证…')
     setCredTone('info')
     setCredInvalid(false)
-    const classify = (detail: string): boolean => {
-      if (/权限|授权|Forbidden|Unauthorized|NoPermission/i.test(detail)) {
-        setCredStatus(`凭证已写入，但权限不够：${detail}。请按图补授权后再继续。`)
-        setCredTone('error')
-        return true
-      } else if (/AccessKey|InvalidAccessKeyId|无效|不存在|密钥|\bAK\b/i.test(detail)) {
-        setCredStatus(`凭证无效：${detail}。请回到填凭证那张图重新保存。`)
-        setCredTone('error')
-        setCredInvalid(true)
-        return false
-      } else {
-        setCredStatus(`暂时没验证成功（${detail}），可以先继续，不影响流程。`)
-        setCredTone('info')
-        return true
-      }
-    }
     try {
-      const reply = await apiGet<{ ok: boolean; balance?: number; error?: unknown }>('/api/relay/agent/setup-balance', { timeoutMs: 30_000 })
+      const reply = await apiGet<{ ok: boolean; balance?: number; code?: string; error?: { message?: string } }>('/api/relay/agent/setup-balance', { timeoutMs: 30_000 })
       if (reply.ok && typeof reply.balance === 'number') {
         setCredStatus('凭证可用')
         setCredTone('success')
         return true
       }
-      return classify(replyErrorText(reply, '凭证暂时没能验证'))
+      const detail = reply.error?.message || '凭证暂时没能验证'
+      if (reply.code === 'cli-missing') {
+        setCredStatus(`本机 CLI 还没准备好：${detail}`)
+        setCredTone('error')
+        return false
+      }
+      if (reply.code === 'invalid-credential') {
+        setCredStatus(`凭证无效：${detail}`)
+        setCredTone('error')
+        setCredInvalid(true)
+        return false
+      }
+      if (reply.code === 'forbidden') {
+        setCredStatus(`凭证已写入，但缺少查询余额的权限：${detail}。按图把 BSS 只读权限补上再继续。`)
+        setCredTone('error')
+        return true
+      }
+      setCredStatus(`暂时没验证成功（${detail}），可以先继续，不影响流程。`)
+      setCredTone('info')
+      return true
     } catch (error) {
-      const detail = errorText(error)
-      if (/权限|授权|Forbidden|Unauthorized|NoPermission|AccessKey|InvalidAccessKeyId|无效|不存在|密钥|\bAK\b/i.test(detail)) return classify(detail)
-      setCredStatus(`暂时连不上验证口（${detail}），可以先继续，不影响流程。`)
+      setCredStatus(`暂时连不上验证口（${errorText(error)}），可以先继续，不影响流程。`)
       setCredTone('info')
       return true
     }
@@ -1169,6 +1195,14 @@ export function AISetupPage() {
                 )}
                 {shotIndex === 5 && (
                   <>
+                    {prepareHint.text ? (
+                      <div className="rounded-lg border border-border p-3 text-sm">
+                        <p className={prepareHint.failed ? 'text-error' : 'text-foreground-muted'}>{prepareHint.text}</p>
+                        {prepareHint.failed ? (
+                          <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2 text-sm" onClick={retryPrepare}>重试准备</button>
+                        ) : null}
+                      </div>
+                    ) : null}
                     <div className="grid gap-3 sm:grid-cols-2">
                       <Field label="AccessKey ID" value={accessKeyId} placeholder="粘贴 AccessKey ID" onChange={setAccessKeyId} />
                       <Field label="AccessKey Secret" value={accessKeySecret} placeholder="粘贴 AccessKey Secret" onChange={setAccessKeySecret} secret />

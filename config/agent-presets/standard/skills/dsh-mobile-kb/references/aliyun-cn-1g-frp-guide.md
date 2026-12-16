@@ -18,11 +18,13 @@
 - `POST /api/relay/agent/setup-deploy`（空 body）：执行下一步，失败后重试也是这个口。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"complete","step":"frps","note":"..."}`：你手工补完某一步后，把它标记完成，让页面继续。只接固定步骤 id，不接命令和路径。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"notify","notice":"..."}`：网页失败时会调用；它把 notice 留在状态里，有会话 ID 时补一条消息给你。独立的 `/api/relay/agent/setup-notify-v2` 与旧口只作兼容。
+- `GET /api/relay/agent/setup-prepare`：本机环境预取状态（CLI 与系统镜像）。`POST` 同一路径是重试；这是后台准备，失败不要为此调用部署口。
+- `GET /api/relay/agent/setup-permissions?region=<region>`：六个产品的只读权限自检，页面在第 11 张图点「下一步」时调用。
 - `dsh_feedback` 工具：流程结束后用它向反馈系统提交问题，见最后一节。
 
 本机端口从 `GET /api/relay/status` 的 `localPort` 取；本机基址就是 `http://127.0.0.1:<localPort>`。例如 `curl -s http://127.0.0.1:<localPort>/api/relay/agent/setup-deploy`。只读状态也可以直接读文件，写状态、继续步骤必须走上面的 HTTP 口。`action:complete` 的 step 只能是 `precheck`、`image`、`instance`、`network`、`frps`、`writeback`，按状态里的步骤 id 填。
 
-本机状态文件：`~/.dsh/mobile-setup-state.json`（流程事实）、`~/.dsh/mobile-deploy-state.json`（六步进度）。私钥在 `~/.dsh/mobile-deploy-key.pem`，token 在 `~/.dsh/mobile-deploy-frp/frp-token`，都是 `0600`。CLI profile 固定 `opc-test`。这些值不进对话、不进反馈、不写进知识库。
+本机状态文件：`~/.dsh/mobile-setup-state.json`（流程事实）、`~/.dsh/mobile-deploy-state.json`（六步进度）、`~/.dsh/mobile-prepare-state.json`（CLI 与镜像预取）。部署日志在 `~/.dsh/mobile-deploy.log`（已脱敏，可直接看尾部）。私钥在 `~/.dsh/mobile-deploy-key.pem`，token 在 `~/.dsh/mobile-deploy-frp/frp-token`，都是 `0600`。CLI profile 固定 `opc-test`。这些值不进对话、不进反馈、不写进知识库。
 
 ## 脚本的六步
 
@@ -39,7 +41,8 @@
 
 1. 先看 `GET /api/relay/agent/setup-deploy` 的 `status` 和 `notice`：失败、执行中断、付款超时、长步骤没进展都会给你补消息，看到就接手看一眼；`idle`、`running`、`awaiting-payment`、`done` 不一定都是故障，但通知里点名的卡住要查。读失败步骤和 error，从 `GET /api/relay/agent/setup-state` 读 notice；不要拿网页截图当证据。
 2. 常见错误（命令都按脚本的固定写法，profile 固定 `opc-test`，不要发明 aliyun 子命令）：
-   - 报「本机未安装阿里云 CLI」或 `spawn aliyun ENOENT` → 页面进第二步时已经自动下过一份，放在插件工具目录 `~/.dsh/tools/aliyun/`，地域、余额、部署都会优先用它。先看 `GET /api/relay/agent/setup-prepare` 的 `cli.status`：`failed` 就按 `detail` 处理，再不行才手动装——macOS 运行 `brew install aliyun-cli`，或 `/bin/bash -c "$(curl -fsSL https://aliyuncli.alicdn.com/install.sh)"`；Linux 运行 `/bin/bash -c "$(curl -fsSL https://aliyuncli.alicdn.com/install.sh)"`；Windows 从阿里云官网下载 `aliyun-cli-windows-latest-amd64.zip`，把 `aliyun.exe` 放进用户 PATH 目录（如 `%LOCALAPPDATA%\AliyunCLI`）并把该目录加入 PATH。装完先用同一环境跑 `aliyun version` 验证；若刚改过 PATH，要请用户重启 DSH 再继续（重启服务由用户做，你不自行重启），然后空 body 调部署口续跑。CLI 安装命令来自阿里云官方安装文档：https://help.aliyun.com/zh/cli/install-update-alibaba-cloud-cli
+   - 报「本机未安装阿里云 CLI」或 `spawn aliyun ENOENT` → 页面进第二步时已经自动下过一份，放在插件工具目录 `~/.dsh/tools/aliyun/`，地域、余额、部署都会优先用它。先看 `GET /api/relay/agent/setup-prepare` 的 `cli.status`：`downloading` 就等，`failed` 就按 `detail` 处理；这是后台预取，不要为了它调部署口。再不行才手动装——macOS 运行 `brew install aliyun-cli`，或 `/bin/bash -c "$(curl -fsSL https://aliyuncli.alicdn.com/install.sh)"`；Linux 运行 `/bin/bash -c "$(curl -fsSL https://aliyuncli.alicdn.com/install.sh)"`；Windows 从阿里云官网下载 `aliyun-cli-windows-latest-amd64.zip`，把 `aliyun.exe` 放进用户 PATH 目录（如 `%LOCALAPPDATA%\AliyunCLI`）并把该目录加入 PATH。装完先用同一环境跑 `aliyun version` 验证；若刚改过 PATH，要请用户重启 DSH 再继续（重启服务由用户做，你不自行重启），然后空 body 调部署口续跑。CLI 安装命令来自阿里云官方安装文档：https://help.aliyun.com/zh/cli/install-update-alibaba-cloud-cli
+   - 镜像预取失败（`GET /api/relay/agent/setup-prepare` 的 `image.status=failed`）→ 不影响前面的步骤，部署到镜像那一步会重试；也可以 `POST` 一次同一个口重试。不要为了预取失败去调部署口。
    - 建安全组失败、`Forbidden.RAM` → 页面策略里已列 `AliyunECSFullAccess`、`AliyunVPCFullAccess`；子账号没挂这两条，建组或查 VPC 就会报 `Forbidden.RAM`。让用户回 RAM 控制台给这个子账号补上授权再重试，不要当成网络不通去查连通性。
    - 建机器报「安全组和交换机不在同一 VPC」或 `OperationDenied.InconsistentNetwork` → 本机脚本已修成先定 VPC/交换机、再建组时显式指定交换机所在 VPC：`aliyun ecs CreateSecurityGroup --RegionId <region> --Description "dsh-mobile frp" --VpcId <vpcId> --profile opc-test`，`<vpcId>` 取的就是同一个 setup 状态里的 `vpcId`；旧状态没有 `vpcId` 时退回不带 `--VpcId` 的旧写法。仍遇到就从 setup 状态读 `vpcId`、`vSwitchId`、`securityGroupId`，用脚本里这条固定命令查组实际所在的 VPC：`aliyun ecs DescribeSecurityGroupAttribute --SecurityGroupId <sgId> --RegionId <region> --profile opc-test`；返回值里的 `VpcId` 和状态的 `vpcId` 不一致，就按脚本风格重建专用组（同一条建组命令加三条放行命令，见下一条），别用脚本里没有的子命令。
    - 报「frps 已启动，但公网 7000 端口连不通」→ 不要只说「检查安全组」：确认 22、7000、51887 三个端口都在本轮建的专用安全组入站规则里（脚本只动专用组，不动用户原有的组）。缺哪条就按脚本写法补一条 `aliyun ecs AuthorizeSecurityGroup --RegionId <region> --SecurityGroupId <sgId> --IpProtocol tcp --PortRange <port>/<port> --SourceCidrIp 0.0.0.0/0 --profile opc-test`，port 依次是 22、7000、51887，重复报 Duplicate 当成功，再重试部署口。
