@@ -678,10 +678,9 @@ export function AISetupPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.step, deployState?.status, deployState?.steps?.filter((s) => s.status === 'done').length, deployState?.error, deployState?.notice])
 
-  // 点过开始后，脚本每一步完成会停在 idle；页面自动接上下一步，不用用户一路点。
+  // 进第 8 步就自动开跑：按量付费没有任何已完成步骤，也必须自动开始，不能等用户点。
   useEffect(() => {
     if (state.step !== 7 || !deployState || deployState.status !== 'idle') return
-    if (!deployState.steps?.some((s) => s.status === 'done')) return
     if (!deployState.steps?.some((s) => s.status === 'pending')) return
     if (deployingRef.current) return
     if (autoContinue.current) return
