@@ -1545,21 +1545,23 @@ export function AISetupPage() {
 
             {state.step === 8 && (
               <>
-                <div className="space-y-2">
-                  <p className="text-foreground-strong">配置已完成</p>
-                  <p>服务器 IP：{state.serverIp || '<公网 IP>'}</p>
-                  <p>地域：{state.region || '-'}</p>
-                  <p>frp 端口：{state.frpPorts.join(' / ')}</p>
-                  <p className="text-xs text-foreground-muted">私钥只在本机，不显示在这里。</p>
-                </div>
-                <div className="rounded-lg border border-border p-4 text-sm">
-                  <p className="font-medium">最后一步：删除临时子账号</p>
-                  <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，但服务器和 frp 隧道不受影响。</p>
-                  <button type="button" aria-label="点击放大截图" className="mt-3 block cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
-                    <img className="max-w-full rounded-lg border border-border" src={shotDeleteUser} alt="在 RAM 用户列表删除临时子账号" />
-                  </button>
-                  <div className="mt-3 flex justify-center">
-                    <a className="inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
+                <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+                  <div className="space-y-2">
+                    <p className="text-foreground-strong">配置已完成</p>
+                    <p>服务器 IP：{state.serverIp || '<公网 IP>'}</p>
+                    <p>地域：{state.region || '-'}</p>
+                    <p>frp 端口：{state.frpPorts.join(' / ')}</p>
+                    <p className="text-xs text-foreground-muted">私钥只在本机，不显示在这里。</p>
+                  </div>
+                  <div className="rounded-lg border border-border p-4 text-sm">
+                    <p className="font-medium">最后一步：删除临时子账号</p>
+                    <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，但服务器和 frp 隧道不受影响。</p>
+                    <button type="button" aria-label="点击放大截图" className="mt-3 block cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
+                      <img className="max-w-full rounded-lg border border-border" src={shotDeleteUser} alt="在 RAM 用户列表删除临时子账号" />
+                    </button>
+                    <div className="mt-3 flex justify-center">
+                      <a className="inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
+                    </div>
                   </div>
                 </div>
               </>
