@@ -267,6 +267,26 @@ test('盯流程首句要求 AI 接手即主动读状态报进度，不再空等�
   assert.doesNotMatch(guide, /脚本会自己检测到并继续/);
 });
 
+test('部署 done 必须与页面 step 交叉校验，手动阶段的 done 是旧残留不许收尾', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  const idx = page.indexOf('const LAUNCH_PROMPT');
+  const prompt = page.slice(idx, page.indexOf("].join('\\n')", idx));
+  // 首句必须要求把 step 和 status 对着看，且明确 step>=7 才算本次完成。
+  assert.match(prompt, /必须把 step 和 status 对着看/, '不许只看 status=done');
+  assert.match(prompt, /step≥7.*status=done.*本次真完成/, '要有本次完成的联合判据');
+  // step<7 的 done 必须判定为旧残留，并禁止收尾/发反馈/建议关会话。
+  assert.match(prompt, /step<7.*旧状态/, '手动阶段的 done 要认成旧残留');
+  assert.match(prompt, /不许收尾、不许发反馈、不许说「可以关掉会话」/, '明确禁止这些收尾动作');
+  // 不能再有「读到 done 就收尾」这种不看 step 的裸指令。
+  assert.doesNotMatch(prompt, /读到 done 就按收尾要求发反馈并停止/);
+
+  const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
+  assert.match(guide, /`done` 要和 `step` 对着看/);
+  assert.match(guide, /`step≥7`.*`status=done`/, 'guide 也要有联合判据');
+  assert.match(guide, /上一次跑完残留的旧状态/);
+  assert.match(guide, /不许收尾、不许发反馈、不许说「可以关掉会话」/);
+});
+
 test.after(() => {
   fs.rmSync(HOME, { recursive: true, force: true });
 });
