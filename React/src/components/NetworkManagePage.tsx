@@ -1,8 +1,8 @@
-// 2026-12-17：网络管理页。一键搭建走完后再进来就是这一页：看服务器信息、加设备、重新走引导；
-// 没配过的用户进来会给一条回去配置的入口。数据只读本机 setup 状态，私钥只显示路径。
+// 2026-12-17：「我的网络」页。配好之后从这里看服务器、给其他设备生成 frpc 配置、重新走引导。
+// 数据只读本机 setup 状态；私钥只显示路径；frpc 配置按需生成，token 只出现在可复制的文本里。
 import { useEffect, useState } from 'react'
 
-import { apiGet } from '../lib/api.ts'
+import { apiGet, apiPost } from '../lib/api.ts'
 
 type Facts = {
   serverIp: string
@@ -14,9 +14,10 @@ type Facts = {
   done: boolean
 }
 
+type FrpcReply = { ok: boolean; port?: number; content?: string; note?: string; error?: { message?: string } }
+
 const EMPTY: Facts = { serverIp: '', region: '', frpPorts: [], instanceId: '', imageId: '', keyFile: '', done: false }
 
-/** dev 走 Vite 的预览路由，正式面板走宿主吐同一份 HTML 的那条路由。 */
 const SETUP_TARGET = import.meta.env.DEV ? '/setup-network' : '/api/relay/panel/setup-network'
 
 function openSetupPage() {
@@ -26,6 +27,11 @@ function openSetupPage() {
 export function NetworkManagePage() {
   const [facts, setFacts] = useState<Facts | null>(null)
   const [error, setError] = useState('')
+  const [restarting, setRestarting] = useState(false)
+  const [frpc, setFrpc] = useState<{ port: number; content: string; note: string } | null>(null)
+  const [frpcLoading, setFrpcLoading] = useState(false)
+  const [frpcError, setFrpcError] = useState('')
+  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -41,16 +47,41 @@ export function NetworkManagePage() {
 
   const configured = Boolean(facts && (facts.done || facts.serverIp))
 
+  const generateFrpc = async () => {
+    if (frpcLoading) return
+    setFrpcLoading(true)
+    setFrpcError('')
+    try {
+      const reply = await apiPost<FrpcReply>('/api/relay/agent/setup-frpc', {})
+      if (reply.ok && reply.content) {
+        setFrpc({ port: reply.port || 0, content: reply.content, note: reply.note || '' })
+        setFacts((current) => (current ? { ...current, frpPorts: [...new Set([...current.frpPorts, reply.port || 0])].sort((a, b) => a - b) } : current))
+      } else {
+        setFrpcError(reply.error?.message || '生成失败，稍后再试')
+      }
+    } catch {
+      setFrpcError('连不上本机，请确认 DSH 开着后重试')
+    } finally {
+      setFrpcLoading(false)
+    }
+  }
+
+  const copyFrpc = async () => {
+    if (!frpc) return
+    try {
+      await navigator.clipboard.writeText(frpc.content)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    } catch { /* 浏览器不让写剪贴板时文本域仍可手动复制 */ }
+  }
+
   return (
     <main className="min-h-screen bg-background px-4 py-10 text-sm">
       <div className="mx-auto w-full max-w-5xl space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-semibold text-foreground-strong">我的网络</h1>
-            <p className="mt-1 text-foreground-muted">已经配置好就到这里看，不用再走一遍引导。</p>
-          </div>
-          <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={openSetupPage}>
-            {configured ? '重新配置一台服务器' : '去配置网络'}
+          <h1 className="text-lg font-semibold text-foreground-strong">我的网络</h1>
+          <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => setRestarting(true)}>
+            重新配置一台服务器
           </button>
         </div>
 
@@ -66,47 +97,86 @@ export function NetworkManagePage() {
         {!error && facts && !configured ? (
           <div className="rounded-lg border border-border p-4">
             <p className="font-medium text-foreground-strong">这台机器还没配过网络</p>
-            <p className="mt-1 text-foreground-muted">先走一遍一键搭建，配好后这里会显示服务器信息和设备入口。</p>
+            <p className="mt-1 text-foreground-muted">先走一遍一键搭建，配好后这里会显示服务器信息和设备接入方式。</p>
             <button type="button" className="mt-3 rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" onClick={openSetupPage}>去配置网络</button>
           </div>
         ) : null}
 
         {!error && configured && facts ? (
           <>
-            <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-              <div className="space-y-3">
-                <div className="rounded-lg border border-border p-4">
-                  <p className="font-medium text-foreground-strong">配置已完成</p>
-                  <p className="mt-2">服务器 IP：{facts.serverIp || '<公网 IP>'}</p>
-                  <p>地域：{facts.region || '-'}</p>
-                  <p>frp 端口：{facts.frpPorts.length ? facts.frpPorts.join(' / ') : '-'}</p>
-                  <p className="mt-1 text-xs text-foreground-muted">私钥只在本机，不显示在这里。</p>
+            <div className="rounded-lg border border-border p-4">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <p className="text-xs text-foreground-muted">公网 IP</p>
+                  <p className="mt-1 font-medium text-foreground-strong">{facts.serverIp || '-'}</p>
                 </div>
-                <div className="rounded-lg border border-border p-4">
-                  <button type="button" className="w-full rounded-lg border border-dashed border-border px-4 py-5 text-sm text-foreground-muted transition-colors hover:border-primary hover:text-foreground-strong">
-                    为其他设备添加网络
-                  </button>
+                <div>
+                  <p className="text-xs text-foreground-muted">地域</p>
+                  <p className="mt-1 font-medium text-foreground-strong">{facts.region || '-'}</p>
                 </div>
-              </div>
-              <div className="rounded-lg border border-border p-4">
-                <p className="font-medium text-foreground-strong">服务器信息</p>
-                <div className="mt-2 space-y-1 text-foreground-muted">
-                  <p>公网 IP：{facts.serverIp || '-'}</p>
-                  <p>地域：{facts.region || '-'}</p>
-                  <p>实例 ID：{facts.instanceId || '-'}</p>
-                  <p>镜像 ID：{facts.imageId || '-'}</p>
-                  <p>frp 端口：{facts.frpPorts.length ? facts.frpPorts.join(' / ') : '-'}</p>
+                <div>
+                  <p className="text-xs text-foreground-muted">隧道端口</p>
+                  <p className="mt-1 font-medium text-foreground-strong">{facts.frpPorts.length ? facts.frpPorts.join(' / ') : '-'}</p>
                 </div>
-                <div className="mt-3 space-y-1 border-t border-border pt-3 text-foreground-muted">
-                  <p>SSH 登录：用户 <span className="font-mono text-xs">alpine</span>，端口 22 已放行；只认私钥，不设密码。</p>
-                  <p className="break-all">私钥：<span className="font-mono text-xs">{facts.keyFile || '~/.dsh/mobile-deploy-key.pem'}</span></p>
-                  <p className="text-xs">私钥只保存在本机，权限 0600，别外传。</p>
+                <div>
+                  <p className="text-xs text-foreground-muted">frps 端口</p>
+                  <p className="mt-1 font-medium text-foreground-strong">7000</p>
                 </div>
               </div>
+              <div className="mt-4 border-t border-border pt-3 text-xs leading-6 text-foreground-muted">
+                <p>SSH：用户 alpine，22 端口已放行，只认私钥。</p>
+                <p className="break-all">私钥：<span className="font-mono">{facts.keyFile || '~/.dsh/mobile-deploy-key.pem'}</span></p>
+                <p className="break-all">实例：{facts.instanceId || '-'} · 镜像：{facts.imageId || '-'}</p>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-border p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="font-medium text-foreground-strong">为其他设备添加网络</p>
+                  <p className="mt-1 text-foreground-muted">在你另一台电脑上也接进这条隧道。生成一份客户端配置，在那台设备上启动就行。</p>
+                </div>
+                <button type="button" className="rounded-lg bg-primary px-4 py-2.5 font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50" onClick={() => void generateFrpc()} disabled={frpcLoading}>
+                  {frpcLoading ? '正在生成…' : frpc ? '再生成一个端口' : '生成设备配置'}
+                </button>
+              </div>
+
+              {frpcError ? <p className="mt-3 text-sm text-error">{frpcError}</p> : null}
+
+              {frpc ? (
+                <div className="mt-4 space-y-3">
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="rounded-md bg-background-muted px-2 py-1 font-mono text-xs">远程端口 {frpc.port}</span>
+                    <button type="button" className="rounded-lg border border-border px-3 py-1.5 text-xs" onClick={() => void copyFrpc()}>{copied ? '已复制' : '复制配置'}</button>
+                  </div>
+                  <textarea className="h-44 w-full rounded-lg border border-border bg-background p-3 font-mono text-xs leading-5" readOnly value={frpc.content} onFocus={(event) => event.currentTarget.select()} />
+                  {frpc.note ? <p className="text-xs leading-6 text-error">{frpc.note}</p> : null}
+                  <div className="rounded-lg bg-background-muted p-3 text-xs leading-6 text-foreground-muted">
+                    <p className="font-medium text-foreground-strong">在另一台设备上这样用：</p>
+                    <p className="mt-1">1. 装好 frp 客户端（frpc），把上面的内容保存成 frpc.toml。</p>
+                    <p>2. 先到阿里云安全组放行上面这个远程端口，再启动 frpc。</p>
+                    <p>3. 那台设备上的 DSH 面板保持监听 51887；然后用手机连它的公网地址和端口。</p>
+                  </div>
+                </div>
+              ) : null}
             </div>
           </>
         ) : null}
       </div>
+
+      {restarting ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setRestarting(false)}>
+          <div className="w-full max-w-md rounded-2xl border border-border bg-background p-6 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <h2 className="text-lg font-semibold text-foreground-strong">重新配置一台服务器？</h2>
+            <p className="mt-2 text-sm leading-6 text-foreground-muted">会重新走一遍引导，按你选的地区和套餐再开一台机器。现在这台不会被删除，仍会在阿里云继续计费；如果不再需要，记得去控制台退订。</p>
+            <p className="mt-2 text-sm leading-6 text-foreground-muted">已经配好的这台仍然可以正常用，不会因为重新配置而断开。</p>
+            <div className="mt-5 flex justify-end gap-3">
+              <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => setRestarting(false)}>取消</button>
+              <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" onClick={openSetupPage}>确认重新配置</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </main>
   )
 }

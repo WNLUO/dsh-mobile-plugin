@@ -252,6 +252,31 @@ function devSetupMockPlugin() {
         sendJson(res, { ok: true })
       })
 
+      // 给其他设备生成 frpc 配置：dev 里发一份假 token 的配置，端口逐个递增。
+      let frpcPort = 51888
+      server.middlewares.use('/api/relay/agent/setup-frpc', async (_req: IncomingMessage, res: ServerResponse) => {
+        if (_req.method === 'POST') frpcPort += 1
+        const port = frpcPort
+        sendJson(res, {
+          ok: true,
+          port,
+          content: [
+            'serverAddr = "203.0.113.10"',
+            'serverPort = 7000',
+            'auth.method = "token"',
+            'auth.token = "dev-mock-token"',
+            '',
+            '[[proxies]]',
+            `name = "dsh-mobile-${port}"`,
+            'type = "tcp"',
+            'localIP = "127.0.0.1"',
+            'localPort = 51887',
+            `remotePort = ${port}`,
+          ].join('\n'),
+          note: `端口 ${port} 还要在阿里云安全组放行；另一台设备上的 DSH 面板要监听 51887。`,
+        })
+      })
+
       // 本机环境预取也是假的：dev 里不下载 CLI、不下载镜像。
       server.middlewares.use('/api/relay/agent/setup-prepare', async (_req: IncomingMessage, res: ServerResponse) => {
         sendJson(res, {
