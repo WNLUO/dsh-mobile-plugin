@@ -5,6 +5,7 @@
 // 2026-12-17：流量三栏改为整张线路示意图，国内/海外线路与超额计费一图带过。
 // 2026-12-17：八步格子改为整张流程图，手动四步与自动四步一图分清。
 import { useEffect, useRef, useState } from 'react'
+import { Spinner } from '@appica/ui-react/spinner'
 
 import { apiGet, apiPost, errorText, replyErrorText } from '../lib/api.ts'
 
@@ -136,7 +137,6 @@ const DEPLOY_STEPS = [
   '写回插件配置',
 ]
 
-const CLI_LABELS = ['校验必填', '写凭证', '只读验证', '完成']
 const POSITIVE_NOTICES = ['已检测到付款', 'AI 接手完成', '全部步骤已完成', '上一次执行中断']
 
 const LAUNCH_PROMPT = [
@@ -196,8 +196,7 @@ export function AISetupPage() {
   const [introExpanded, setIntroExpanded] = useState(false)
   const [realNameDialog, setRealNameDialog] = useState(false)
   const [shotIndex, setShotIndex] = useState(0)
-  const [cliDialog, setCliDialog] = useState(false)
-  const [cliSteps, setCliSteps] = useState<string[]>([])
+  const [credChecking, setCredChecking] = useState(false)
   const [selectedWorkspace, setSelectedWorkspace] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
   const [catalog, setCatalog] = useState<Catalog | null>(null)
@@ -216,7 +215,6 @@ export function AISetupPage() {
   const [maxStep, setMaxStep] = useState(0)
   const [deployPollError, setDeployPollError] = useState('')
   const [credInvalid, setCredInvalid] = useState(false)
-  const [cliFailed, setCliFailed] = useState(false)
   const [copiedPolicy, setCopiedPolicy] = useState('')
   const [restartDialog, setRestartDialog] = useState(false)
   const lastDeployNotice = useRef('')
@@ -312,6 +310,13 @@ export function AISetupPage() {
       .catch(() => {})
     return () => { alive = false }
   }, [])
+
+  // 进第二步就代表用户准备把流程走完：后台先把本机 CLI 与系统镜像备好。
+  // 接口只触发、立刻返回；失败由它自己写状态并通知盯流程的 AI，这里不拦用户。
+  useEffect(() => {
+    if (state.step !== 1) return
+    void apiPost('/api/relay/agent/setup-prepare', {}, { timeoutMs: 5000 }).catch(() => {})
+  }, [state.step])
 
   useEffect(() => {
     // 恢复完成前不要写，否则首次渲染的初始值会先把已存的进度覆盖掉。
@@ -666,17 +671,27 @@ export function AISetupPage() {
   }
   const next = () => {
     if (state.step === 4 && shotIndex < SHOTS.length) {
-      if (shotIndex === 5 && (!accessKeyId.trim() || !accessKeySecret.trim())) {
-        setCredStatus('请先填写 AccessKey ID 和 Secret')
-        setCredTone('error')
+      if (shotIndex === 5) {
+        if (!accessKeyId.trim() || !accessKeySecret.trim()) {
+          setCredStatus('请先填写 AccessKey ID 和 Secret')
+          setCredTone('error')
+          return
+        }
+        void checkCredentialAndAdvance()
         return
       }
       if (shotIndex === SHOTS.length - 1) {
-        setCliDialog(true)
-        void runCliCheck()
-      } else {
-        setShotIndex((index) => index + 1)
+        // 刷新后回到最后一张时凭证字段已清空：回第 6 张重填，别把没校验过的凭证带进下一步。
+        if (!accessKeyId.trim() || !accessKeySecret.trim()) {
+          setShotIndex(5)
+          setCredStatus('请先填好 AccessKey ID 和 Secret 再继续')
+          setCredTone('error')
+          return
+        }
+        advance()
+        return
       }
+      setShotIndex((index) => index + 1)
       return
     }
     if (state.step === 2) {
@@ -702,8 +717,6 @@ export function AISetupPage() {
   }
 
   const backToCredential = () => {
-    setCliDialog(false)
-    setCliFailed(false)
     setShotIndex(5)
     patch({ step: 4, done: false })
   }
@@ -717,7 +730,6 @@ export function AISetupPage() {
     setCredStatus('')
     setCredTone('info')
     setCredInvalid(false)
-    setCliFailed(false)
     setLaunchError('')
     setAiLost(false)
     setNotifyStatus('')
@@ -821,31 +833,20 @@ export function AISetupPage() {
     }
   }
 
-  const runCliCheck = async () => {
-    setCliFailed(false)
+  /** 填完凭证点「下一张」：当场写进本机 CLI 并做只读验证，过了才往下翻。 */
+  const checkCredentialAndAdvance = async () => {
+    if (credChecking) return
+    setCredChecking(true)
     setCredInvalid(false)
-    setCliSteps([])
-    setCredStatus('')
+    setCredStatus('正在检测凭证…')
     setCredTone('info')
-    if (!accessKeyId.trim() || !accessKeySecret.trim()) {
-      setCredStatus('请先填写 AccessKey ID 和 Secret')
-      setCredTone('error')
-      setCliFailed(true)
-      return
+    try {
+      if (!(await writeCredential())) return
+      if (!(await verifyCredential())) return
+      setShotIndex((index) => index + 1)
+    } finally {
+      setCredChecking(false)
     }
-    setCliSteps([CLI_LABELS[0]])
-    const ok = await writeCredential()
-    if (!ok) {
-      setCliFailed(true)
-      return
-    }
-    setCliSteps([CLI_LABELS[0], CLI_LABELS[1]])
-    const credOk = await verifyCredential()
-    setCliSteps(CLI_LABELS)
-    // 无效 AccessKey 时弹窗留着，里面有「回去重填凭证」；权限不足 / 网络失败照旧可继续。
-    if (!credOk) return
-    setCliDialog(false)
-    advance()
   }
 
   return (
@@ -1055,8 +1056,8 @@ export function AISetupPage() {
                 {shotIndex < SHOTS.length && (
                   <div className="flex justify-end gap-3 pt-2">
                     <button type="button" className="rounded-lg border border-border px-6 py-2.5 text-sm" onClick={prevShot} disabled={shotIndex === 0}>上一张</button>
-                    <button type="button" className="rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground" onClick={next}>
-                      {shotIndex < SHOTS.length - 1 ? '下一张' : '下一步'}
+                    <button type="button" className="flex items-center gap-2 rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50" onClick={next} disabled={credChecking}>
+                      {credChecking ? (<><Spinner />正在检测…</>) : (shotIndex < SHOTS.length - 1 ? '下一张' : '下一步')}
                     </button>
                   </div>
                 )}
@@ -1387,33 +1388,6 @@ export function AISetupPage() {
                 <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => { setRealNameDialog(false); patch({ step: 3 }) }}>我已实名，继续</button>
               </div>
             </div>
-          </div>
-        </div>
-      )}
-
-      {cliDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-border bg-background p-6 shadow-2xl">
-            <h2 className="text-xl font-semibold text-foreground-strong">正在配置本机环境</h2>
-            <p className="mt-2 text-sm text-foreground-muted">稍等一下，马上就好。</p>
-            <div className="mt-5 space-y-3">
-              {CLI_LABELS.map((label, i) => (
-                <div key={label} className="flex items-center gap-3 text-sm">
-                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs ${cliSteps.length > i ? 'bg-primary text-primary-foreground' : 'bg-border text-foreground-muted'}`}>
-                    {cliSteps.length > i ? '✓' : i + 1}
-                  </span>
-                  <span className={cliSteps.length > i ? 'text-foreground-strong' : 'text-foreground-muted'}>{label}</span>
-                </div>
-              ))}
-            </div>
-            {credStatus ? <p className={`mt-4 text-xs ${credToneClass}`}>{credStatus}</p> : null}
-            {credInvalid ? <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2 text-sm" onClick={backToCredential}>回去重填凭证</button> : null}
-            {cliFailed ? (
-              <div className="mt-5 flex justify-end gap-3">
-                <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={backToCredential}>返回填写</button>
-                <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={() => setCliDialog(false)}>关闭</button>
-              </div>
-            ) : null}
           </div>
         </div>
       )}

@@ -231,6 +231,14 @@ function devSetupMockPlugin() {
         sendJson(res, { ok: true })
       })
 
+      // 本机环境预取也是假的：dev 里不下载 CLI、不下载镜像。
+      server.middlewares.use('/api/relay/agent/setup-prepare', async (_req: IncomingMessage, res: ServerResponse) => {
+        sendJson(res, {
+          ok: true,
+          state: { cli: { status: 'ready', detail: '' }, image: { status: 'ready', detail: '' } },
+        })
+      })
+
       server.middlewares.use('/api/relay/agent/setup-notify', async (_req: IncomingMessage, res: ServerResponse) => {
         sendJson(res, { ok: true, delivered: false })
       })

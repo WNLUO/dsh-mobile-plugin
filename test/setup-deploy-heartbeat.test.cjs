@@ -111,13 +111,14 @@ test('卡住/等待有主动通知与有界等待，不再只写状态', () => {
 
 test('地域查询缺 CLI 与 OSS 未开通都给可读提示，付款入口等订单生成', () => {
   const regions = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-regions.js'), 'utf8');
+  const cli = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'aliyun-bin.js'), 'utf8');
   const deploy = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js'), 'utf8');
   const page = fs.readFileSync(path.join(__dirname, '..', 'React', 'src', 'components', 'AISetupPage.tsx'), 'utf8');
   const guide = fs.readFileSync(path.join(__dirname, '..', 'config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md'), 'utf8');
-  // 需求变更（2026-12-15 全流程修复）：CLI 走 resolveExecutable 解析的绝对路径，GUI/Dock 拉起
-  // 继承不到终端 PATH 时也能查到地域。断言钉住解析来源与用 ALIYUN_BIN 预检，不再是裸名 aliyun。
-  assert.match(regions, /resolveExecutable\('aliyun'/, '地域查询要解析 aliyun 绝对路径');
-  assert.match(regions, /execFileSync\(ALIYUN_BIN/, '地域查询要用解析出的路径预检本机 CLI');
+  // 需求变更（2026-12-17 本机环境预取）：CLI 解析收进共享模块，地域/余额/部署共用一份，
+  // 提前下载到插件工具目录的那份优先。断言钉住解析来源与用解析结果预检，不再是裸名 aliyun。
+  assert.match(cli, /resolveExecutable\('aliyun'/, 'CLI 要解析绝对路径，GUI/Dock 拉起才能用');
+  assert.match(regions, /execFileSync\(aliyunBin\(\)/, '地域查询要用解析出的路径预检本机 CLI');
   assert.doesNotMatch(regions, /execFileSync\('aliyun'/, '不能退回裸名，GUI 拉起会因 PATH 缺失误报未安装');
   assert.match(regions, /ok: false/, '缺 CLI 要回可区分错误');
   assert.match(deploy, /UserDisable/, 'OSS 未开通要映射成可读引导');
