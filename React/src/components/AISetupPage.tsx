@@ -161,6 +161,7 @@ const LAUNCH_PROMPT = [
   '之后按 dsh-mobile-kb 技能里的 aliyun-cn-1g-frp-guide.md 执行，全程盯着流程：不要等用户出问题才来看，主动按下面的判据发现卡住/失败并接手。',
   '状态判据：setup-state 的 step 是页面步数（0 起，1=开对话、4=填凭证、6=地域/付款、7=自动配置、8=完成）；setup-deploy 的 status 是 idle/running/awaiting-payment/error/done，steps 是六步进度，error/notice 是失败原因，corrupt 为真是状态文件坏了。读到 running 就盯进度；读到 error/卡住/notice 点名的故障就按 guide 修。',
   '重要：判断「本次是否跑完」必须把 step 和 status 对着看，不能只看 status=done。只有页面 step≥7（已进入自动配置/完成）且 status=done 才是本次真完成，才按收尾要求发反馈并停止。页面 step<7（还在开对话/凭证/地域等手动阶段）时，status=done 一定是上一次跑完残留的旧状态，不是本次成果——这时绝对不许收尾、不许发反馈、不许说「可以关掉会话」，也不要去碰部署口；如实告诉用户「脚本显示上次部署已完成，但你现在还在第 N 步的手动阶段，我陪着你往下走，到自动配置再盯」，然后待命等页面推进。',
+  '进度是实时推给你的：用户每走到一步，页面会往这条会话发一条「进度更新：用户已走到第 N 步」的消息，这是正常进度、不是故障，不用处理，据此更新你对当前步骤的认知即可；到自动配置步再按 guide 盯部署、失败时会另有通知叫你。',
   '前四步是用户手动操作（注册、实名、RAM 子账号），这几步先别碰部署口；页面走到自动配置后再动手。',
   '状态与动作：GET /api/relay/agent/setup-state、GET /api/relay/agent/setup-deploy（含 error/notice/logs）。',
   '页面第 7 步用 POST /api/relay/agent/setup-deploy {action:"order"} 生成未支付订单，{action:"check-payment"} 复核付款；重来是 {action:"reset"}。',
@@ -293,6 +294,8 @@ export function AISetupPage() {
   const prepareKicked = useRef(false)
   // 本次盯流程是否已经自动重建过一次会话：失败只自动救一次，避免通知失败互相递归。
   const autoRelaunched = useRef(false)
+  // 已经向盯流程会话报过进度的步数：同一 step 只报一次，避免轮询/回退重复打扰会话。
+  const reportedStep = useRef(-1)
   // 只认本轮页面自己建起来的会话。从 setup-state 恢复的旧 sessionId 不能算——否则流程停在
   // 第二步又带着上次残留的会话时，点「开启对话并下一步」会直接复用旧会话、根本不建新的，
   // 用户推进到第三步后工作区里看不到任何新对话。
@@ -446,6 +449,19 @@ export function AISetupPage() {
     }
     void apiPost<StateReply>('/api/relay/agent/setup-state', payload as Partial<State>).catch(() => {})
   }, [state])
+
+  // 用户每走到一步就主动报给盯流程会话：AI 不用等失败通知、也不用轮询，就能实时知道进度。
+  // 只在本轮真建过会话、且往前推进到新步时报；同一 step 只报一次，失败通知走另一通道不混。
+  useEffect(() => {
+    if (!restored.current || devSkipWrite.current) return
+    if (!sessionCreatedHere.current || !state.sessionId) return
+    if (state.step < 2) return
+    if (reportedStep.current >= state.step) return
+    reportedStep.current = state.step
+    void apiPost('/api/relay/agent/setup-deploy', {
+      action: 'progress', step: state.step, label: STEPS[state.step] || '',
+    }, { timeoutMs: 5000 }).catch(() => {})
+  }, [state.step, state.sessionId])
 
   // 序号只认走过的最大步：这里只推进本机游标，前进仍由原来的按钮与校验决定。
   useEffect(() => {
@@ -982,6 +998,7 @@ export function AISetupPage() {
     orderRequested.current = false
     autoAdvance.current = ''
     sessionCreatedHere.current = false
+    reportedStep.current = -1
     setLaunchError('')
     setAiLost(false)
     setNotifyStatus('')

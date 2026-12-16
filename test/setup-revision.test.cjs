@@ -344,6 +344,33 @@ test('文档：真实搭建的反馈不算连通性探测、六步与 step id �
   assert.match(guide, /在有货可用区新建一个，不用你去控制台/);
 });
 
+test('AI 实时感知进度：页面推进主动报进度，盯流程会话收得到', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  // 页面 step 往前推进时主动 POST 进度，只在本轮会话建好后、同一 step 只报一次。
+  assert.match(page, /action: 'progress', step: state\.step/, '页面报进度');
+  assert.match(page, /reportedStep\.current >= state\.step/, '同一步只报一次');
+  assert.match(page, /sessionCreatedHere\.current[\s\S]{0,120}state\.sessionId/, '只在本轮会话报');
+  assert.match(page, /进度是实时推给你的/, '首句告诉 AI 进度会推来');
+  // 后端有 progress 分支，按 step 固定 requestId 去重，不写失败通道 notice。
+  const deploy = read('lib', 'agent', 'setup-deploy.js');
+  assert.match(deploy, /body\.action === 'progress'/, '后端认 progress');
+  assert.match(deploy, /panel-setup-progress:/, '按 step 固定 id 去重');
+  const idx = deploy.indexOf("body.action === 'progress'");
+  const seg = deploy.slice(idx, idx + 700);
+  assert.doesNotMatch(seg, /writeNotice|patch\(/, '进度不写失败通道');
+  const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
+  assert.match(guide, /进度更新：用户已走到第 N 步/, 'guide 说明进度推送');
+});
+
+test('同机 agent 模块用 require 加载，dev reload 能真正换掉而不是吃旧 ESM 缓存', () => {
+  const mountAll = read('lib', 'agent', 'mount-all.js');
+  // 根因：静态 import 的 ESM 子模块不进 require.cache，外壳 evictCommonJsTree 清不到，
+  // 于是 reload 报成功、agent 口却还是旧实现。改成 createRequire 后子模块进 require.cache 可被清。
+  assert.match(mountAll, /createRequire/, '用 createRequire 加载 agent 子模块');
+  assert.match(mountAll, /require\('\.\/setup-billing\.js'\)/, '凭证校验模块走 require');
+  assert.doesNotMatch(mountAll, /^import \{ registerAgentBillingRoutes \}/m, '不再静态 import 子模块');
+});
+
 test.after(() => {
   fs.rmSync(HOME, { recursive: true, force: true });
 });
