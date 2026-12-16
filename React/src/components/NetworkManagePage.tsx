@@ -36,8 +36,8 @@ function wait(ms: number) {
 function installPrompt(config: string) {
   return [
     '我有一台设备要接入我的 DSH 一键搭建网络，公网中转服务器已经配好了。请在这台设备上帮我完成接入：',
-    '1. 打开 DSH 控制台，找到「导入 frpc 配置」；如果这台设备还没装 DSH，先告诉我需要装什么。',
-    '2. 把下面的配置原样导入并启动 frpc，不要改端口和 token。',
+    '1. 打开 DSH 控制台，往下找到「网络配置」里的「FRP」一栏，点「导入」；如果这台设备还没装 DSH，先告诉我需要装什么。',
+    '2. 把下面的配置原样粘进去并保存，不要改端口和 token。',
     '',
     '导入后告诉我 frpc 有没有启动成功；失败就把报错发我。',
     '',
@@ -258,22 +258,22 @@ export function NetworkManagePage() {
                 <div className="mt-4 space-y-3">
                   <div className="rounded-xl border border-border p-4">
                     <p className="font-medium text-foreground-strong">我能进入那台设备的插件面板</p>
-                    <p className="mt-1 text-sm leading-6 text-foreground-muted">在那台设备上打开 DSH 控制台，找到「导入 frpc 配置」，把配置粘进去保存。</p>
+                    <p className="mt-1 text-sm leading-6 text-foreground-muted">打开那台设备的 DSH 控制台，往下找到「网络配置」里的「FRP」一栏，点「导入」，把配置粘进去保存。</p>
                     <div className="mt-3">
                       <button type="button" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => void copyText(frpc?.content || '', 'dialog-config')}>
                         {copied === 'dialog-config' ? '已复制' : '复制配置'}
                       </button>
                     </div>
-                    {copied === 'dialog-config' ? <p className="mt-2 text-xs text-foreground-muted">已复制。去那台设备的 DSH 控制台「导入 frpc 配置」粘贴保存。</p> : null}
+                    {copied === 'dialog-config' ? <p className="mt-2 text-xs text-foreground-muted">已复制。去那台设备的 DSH 控制台 → 网络配置 → FRP → 导入，粘贴保存。</p> : null}
                   </div>
 
                   <div className="rounded-xl border border-border p-4">
                     <p className="font-medium text-foreground-strong">我只能通过 App 或 AI 操作它</p>
-                    <p className="mt-1 text-sm leading-6 text-foreground-muted">用手机 App 连上那台设备，把下面的提示词发给它的 AI，让它帮你导入并检查结果。</p>
+                    <p className="mt-1 text-sm leading-6 text-foreground-muted">打开 App，给那台设备发一条新对话，把下面的提示词发给它，它就能帮你导入。</p>
                     <button type="button" className="mt-3 rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => void copyText(installPrompt(frpc?.content || ''), 'dialog-prompt')}>
                       {copied === 'dialog-prompt' ? '已复制' : '复制 AI 安装提示词'}
                     </button>
-                    {copied === 'dialog-prompt' ? <p className="mt-2 text-xs text-foreground-muted">已复制。发给那台设备上的 AI，让它导入后告诉你结果。</p> : null}
+                    {copied === 'dialog-prompt' ? <p className="mt-2 text-xs text-foreground-muted">已复制。发给那条对话里的 AI，它会帮你导入并告诉你结果。</p> : null}
                   </div>
                 </div>
 
@@ -302,7 +302,7 @@ export function NetworkManagePage() {
               <h2 className="text-lg font-semibold text-foreground-strong">设备配置</h2>
               <button type="button" aria-label="关闭" className="rounded-md px-2 py-1 text-foreground-muted hover:text-foreground-strong" onClick={() => setViewOpen(false)}>✕</button>
             </div>
-            <p className="mt-1 text-sm text-foreground-muted">复制这段配置，到那台设备的 DSH 控制台「导入 frpc 配置」里粘贴保存。</p>
+            <p className="mt-1 text-sm text-foreground-muted">复制这段配置，到那台设备的 DSH 控制台 → 网络配置 → FRP → 导入，粘贴保存。</p>
             <textarea className="mt-3 h-56 w-full rounded-lg border border-border bg-background-muted p-3 font-mono text-xs leading-5" readOnly value={frpc.content} onFocus={(event) => event.currentTarget.select()} />
             {copyFailed ? <p className="mt-2 text-xs text-error">浏览器没给剪贴板权限，请手动选中上面的内容复制。</p> : null}
             <div className="mt-4 flex justify-end">
