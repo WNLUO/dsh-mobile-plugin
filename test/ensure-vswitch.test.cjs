@@ -1,4 +1,5 @@
 // 2026-12-15：一键搭建第 3 步的交换机不能取 VSwitch[0]，要落在支持该规格与 cloud_essd 的可用区。
+// 2026-12-16：磁盘 StatusCategory 为空串时仍按字段缺失容忍、可选有货可用区；明确 WithoutStock 仍拒。
 'use strict';
 
 const test = require('node:test');
@@ -76,6 +77,24 @@ test('磁盘项明确无货（StatusCategory=WithoutStock）仍拒，不因缺�
   const { pickVSwitchId } = await import('../lib/agent/setup-deploy.js');
   const available = stock('cn-chengdu-b');
   const item = available.AvailableZones.AvailableZone[0].AvailableResources.AvailableResource[0].SupportedResources.SupportedResource[0];
+  item.StatusCategory = 'WithoutStock';
+  assert.equal(pickVSwitchId(switches({ VSwitchId: 'vsw-b', ZoneId: 'cn-chengdu-b' }), available), null);
+});
+
+test('磁盘项 StatusCategory 为空串时仍按字段缺失容忍、可选有货可用区', async () => {
+  const { pickVSwitchId } = await import('../lib/agent/setup-deploy.js');
+  const available = stock('cn-chengdu-b');
+  const item = available.AvailableZones.AvailableZone[0].AvailableResources.AvailableResource[0].SupportedResources.SupportedResource[0];
+  item.StatusCategory = '';
+  assert.equal(pickVSwitchId(switches({ VSwitchId: 'vsw-b', ZoneId: 'cn-chengdu-b' }), available), 'vsw-b');
+});
+
+test('空串容忍不放宽明确无货：磁盘项 StatusCategory=WithoutStock 仍拒', async () => {
+  const { pickVSwitchId } = await import('../lib/agent/setup-deploy.js');
+  const available = stock('cn-chengdu-b');
+  const item = available.AvailableZones.AvailableZone[0].AvailableResources.AvailableResource[0].SupportedResources.SupportedResource[0];
+  item.StatusCategory = '';
+  assert.equal(pickVSwitchId(switches({ VSwitchId: 'vsw-b', ZoneId: 'cn-chengdu-b' }), available), 'vsw-b');
   item.StatusCategory = 'WithoutStock';
   assert.equal(pickVSwitchId(switches({ VSwitchId: 'vsw-b', ZoneId: 'cn-chengdu-b' }), available), null);
 });

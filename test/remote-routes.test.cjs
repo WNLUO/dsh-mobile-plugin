@@ -1,3 +1,4 @@
+// 2026-12-16：钉住远程电脑管理口在宿主层声明 auth:anonymous，本机匿名可读、经代理转发仍拒。
 'use strict';
 // 管理动作不按来源拦截，只拒绝经中转 / 局域网代理转发来的请求；来访电脑清单与撤销响应不得包含密钥。
 // 桌面壳入口带专属标记，普通浏览器入口保持原样；壳没起来时按原因码提示，原始 stderr 不外发。
@@ -5,7 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { createRemoteRoutes } = require('../lib/remote/routes.cjs');
+const { createRemoteRoutes, PREFIX, METHODS } = require('../lib/remote/routes.cjs');
 async function invoke(routes, suffix, patch = {}) {
   const req = new EventEmitter();
   Object.assign(req, { method: suffix ? 'POST' : 'GET', url: '/api/relay/remote-computers' + suffix,
@@ -58,6 +59,26 @@ test('同源本机可查看来访电脑，结果不包含手机或凭据，能�
   const revoked = await invoke(routes, '/revoke', { body: { deviceId: 'B' } });
   assert.equal(revoked.body.revoked, 1);
   assert.deepEqual(calls, ['A:B', 'closed:B']);
+});
+test('管理口对宿主层声明匿名：本机匿名可读，经中转 / 局域网代理转发仍按 localOnly 拒绝', async () => {
+  const { routes } = setup();
+  const registered = [];
+  routes.register(route => registered.push(route));
+  const suffixes = Object.keys(METHODS);
+  assert.equal(registered.length, suffixes.length);
+  assert.deepEqual(registered.map(route => route.path).sort(), suffixes.map(suffix => PREFIX + suffix).sort());
+  for (const route of registered) {
+    assert.equal(route.kind, 'exact');
+    assert.equal(route.auth, 'anonymous', `${route.path} 要在宿主层声明匿名，否则外部浏览器被登录网关挡成 401`);
+  }
+  // 用真正注册出去的那条列表 handler 走一遍，证明匿名放行的只是宿主登录网关，本机守卫没松。
+  const list = { handler: () => registered.find(route => route.path === PREFIX).handler };
+  const anonymous = await invoke(list, '', { headers: { host: '127.0.0.1:1234', 'content-type': 'application/json' } });
+  assert.equal(anonymous.status, 200);
+  assert.equal(anonymous.body.ok, true);
+  const proxied = await invoke(list, '', { headers: { host: '127.0.0.1:1234', 'x-dsh-via': 'tunnel', 'content-type': 'application/json' } });
+  assert.equal(proxied.status, 403);
+  assert.equal(proxied.body.error.code, 'local_only');
 });
 test('经中转 / 局域网代理转发来的拒绝；其余来源一律放行（本机、局域网、公网直连、跨站）', async () => {
   const { routes, calls } = setup();

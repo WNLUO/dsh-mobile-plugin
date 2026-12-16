@@ -1,4 +1,5 @@
 // 2026-12-16：一键搭建 frps 那步的公网 7000 端口改为有界轮询，启动命令返回后端口晚几秒 bind 完成不再误判失败。
+// 2026-12-16：实例一到 Running 首次 SSH 也改为有界重试探活，sshd 晚几秒就绪不再被 Connection closed 误判失败。
 'use strict';
 
 const test = require('node:test');
@@ -85,4 +86,64 @@ test('frps 那步接的是有界探活，仍保留原来的安全组报错语义
   assert.match(source, /async function waitTcpOpen/, '要有有界轮询助手');
   assert.match(source, /if \(!await probe\(ip, FRP_CONTROL_PORT\)\) throw new Error\('frps 已启动，但公网 7000 端口连不通，检查安全组'\)/);
   assert.doesNotMatch(source, /if \(!await tcpOpen\(ip, FRP_CONTROL_PORT\)\)/, '不能退回单次探测');
+});
+
+test('实例刚 Running 时 sshd 未就绪：前两次 Connection closed 后第三次成功，stepFrps 继续', async () => {
+  seedSetup();
+  const { stepFrps, waitSshReady } = await serverPromise;
+  const base = fakeDeps();
+  const results = [
+    () => { throw new Error('Connection closed by 22'); },
+    () => { throw new Error('Connection closed by 22'); },
+    () => 'alpine',
+  ];
+  let calls = 0;
+  const pauses = [];
+  const sshFn = async (ip, command) => {
+    if (command === 'id -un') return results[calls++]();
+    return base.sshFn(ip, command);
+  };
+  const waitSsh = (ip, fn) => waitSshReady(ip, fn, {
+    attempts: 5,
+    interval: 1234,
+    pause: async (ms) => { pauses.push(ms); },
+  });
+
+  const secret = await stepFrps({ sshFn, scpFn: base.scpFn, waitSsh });
+
+  assert.match(secret, /^[0-9a-f]{48}$/);
+  assert.equal(calls, 3, '前两次失败后第三次探活成功就该往下走');
+  assert.deepEqual(pauses, [1234, 1234], '成功之后不再多等一轮');
+  assert.ok(base.commands.some((command) => command.includes('install.sh')));
+});
+
+test('SSH 始终连不上：到重试上限就停，报「检查安全组/密钥」而不是无限等', async () => {
+  seedSetup();
+  const { stepFrps, waitSshReady } = await serverPromise;
+  const base = fakeDeps();
+  let calls = 0;
+  const pauses = [];
+  const sshFn = async (ip, command) => {
+    if (command === 'id -un') { calls += 1; throw new Error('Connection closed by 22'); }
+    return base.sshFn(ip, command);
+  };
+  const waitSsh = (ip, fn) => waitSshReady(ip, fn, {
+    attempts: 3,
+    interval: 7,
+    pause: async (ms) => { pauses.push(ms); },
+  });
+
+  await assert.rejects(stepFrps({ sshFn, scpFn: base.scpFn, waitSsh }), /检查安全组\/密钥/);
+
+  assert.equal(calls, 3, '探到上限就收手，不能一直重试');
+  assert.equal(pauses.length, 2, '最后一次失败后不再多睡一轮');
+  assert.ok(!base.commands.some((command) => command.includes('install.sh')), 'SSH 没就绪就不该往下装 frps');
+});
+
+test('frps 那步首次 SSH 接的是有界探活，不再单次直连', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy-server.js'), 'utf8');
+  assert.match(source, /async function waitSshReady/, '要有 SSH 有界探活助手');
+  assert.match(source, /const who = await waitSsh\(ip, sshFn\)/, '首次 SSH 走有界探活');
+  assert.doesNotMatch(source, /const who = await sshFn\(ip, 'id -un'\)/, '不能退回单次 SSH');
+  assert.match(source, /检查安全组\/密钥/, '失败报错保留安全组/密钥语义');
 });

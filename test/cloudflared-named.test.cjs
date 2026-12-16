@@ -3,6 +3,7 @@
 // 不真起进程、不联网：fetch/spawn/二进制都注入假体。
 // 另钉两件事：tunnel 层 flag 必须在 run 子命令之前；退出/Usage 错误要进 error 且 token 脱敏。
 // 2026-12-07：新增命名隧道 EFTYPE spawn 错误必须说成人话的断言。
+// 2026-12-16：新增注册成功后必须清掉连接阶段红字（running=true/url 非空/error 为空）、注册后 ERR 仍记录的守卫。
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -349,6 +350,30 @@ test('runner：只有 Registered tunnel connection 才报对外地址，地址�
   assert.equal(address, '');
   children[0].stdout.emit('data', 'Registered tunnel connection connIndex=0\n');
   assert.equal(address, 'https://t.example.com');
+  runner.dispose();
+});
+
+test('runner：注册成功清掉连接阶段旧 ERR，running 不再挂红字；注册后的 ERR 仍记录', async () => {
+  const children = [];
+  const runner = createNamedRunner({
+    tokenOf: () => 'TOK', hostnameOf: () => 't.example.com', portOf: () => 51887,
+    ensureBin: async () => ({ path: '/bin/cloudflared' }),
+    spawnImpl: () => { const c = fakeChild(); children.push(c); return c; },
+  });
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  // 连接阶段先来一条 ERR（QUIC 重试之类），此时面板挂着红字
+  children[0].stderr.emit('data', 'ERR Failed to dial a quic connection error="timeout"\n');
+  assert.match(runner.status().error, /quic/, '连接阶段 ERR 要让 error 非空');
+  // 注册成功：running=true、url 有值、旧红字必须清掉
+  children[0].stdout.emit('data', 'Registered tunnel connection connIndex=0\n');
+  const st = runner.status();
+  assert.equal(st.running, true, '注册成功必须 running=true');
+  assert.equal(st.error, '', '注册成功后不能残留连接阶段的旧 ERR 红字');
+  assert.equal(st.url, 'https://t.example.com', '地址来自配置的域名');
+  // 运行期真出错仍要记录，别把错误语义一并清没了
+  children[0].stderr.emit('data', 'ERR Failed to proxy request: dial tcp connection reset by peer\n');
+  assert.match(runner.status().error, /Failed to proxy request/, '注册后的运行期 ERR 仍要进 error');
   runner.dispose();
 });
 

@@ -1,3 +1,4 @@
+// 2026-12-16：钉住 /api/relay/tailcat 状态口声明 auth:anonymous 且本机可读，变异会转红。
 // 2026-12-15：把 Cloudflare 启停/命名隧道与 Tailcat 开关纳入面板管理口匿名守卫（反馈 3994），变异会转红。
 // 2026-12-13：钉住开发机热重载脚本依赖的三条本机路由声明 auth:anonymous，免得宿主登录网关又把脚本挡回去。
 // 2026-12-13：钉住面板五条路由（含远程电脑页）声明 auth:anonymous，免得宿主登录网关把管理入口挡成 401。
@@ -95,6 +96,8 @@ const BROWSER_MANAGEMENT_ROUTES = [
   '/api/cloudflare/named/start',
   '/api/cloudflare/named/disconnect',
   '/api/cloudflare/named/remove',
+  // 状态口也走匿名：浏览器无登录 Cookie 读面板时靠它显示 Tailcat 那一格，漏声明就被宿主挡 401。
+  '/api/relay/tailcat',
   '/api/relay/tailcat/enabled',
   '/api/relay/tailcat/revoke',
 ];
@@ -266,7 +269,7 @@ function browserManagementContract(source) {
   }
 }
 
-test('面板管理口（ZeroNews 六条 + 配对/设备/P2P/故障/配置 + Cloudflare 启停与命名隧道 + Tailcat 开关）匿名 + localOnly', () => {
+test('面板管理口（ZeroNews 六条 + 配对/设备/P2P/故障/配置 + Cloudflare 启停与命名隧道 + Tailcat 状态口与开关）匿名 + localOnly', () => {
   browserManagementContract(fs.readFileSync(CONTROL_PLANE, 'utf8'));
 });
 
@@ -276,6 +279,30 @@ test('变异：面板管理口退回 required 会被契约拒绝', () => {
     `path: '${route}', auth: 'anonymous',`, `path: '${route}',`,
   ), source);
   assert.throws(() => browserManagementContract(mutated), assert.AssertionError);
+});
+
+test('/api/relay/tailcat 状态口本机可读，转发来的仍被 localOnly 挡掉', async () => {
+  // 匿名只放宿主登录网关；本机守卫不能跟着松。浏览器读面板要能拿到快照，
+  // 经中转 / 局域网 / 隧道代理转发来的请求一律 403。
+  const table = controlRoutes({
+    state: { instanceId: 'i1' },
+    localOnly: routing.localOnly,
+    trustedLocalUi: routing.trustedLocalUi,
+    tailcat: { status: () => ({ available: true, enabled: true }), allowedClients: () => ['nodekey:aa'] },
+  });
+  const handler = table.get('/api/relay/tailcat');
+  assert.ok(handler, '状态口必须注册上来');
+  const local = networkResponse();
+  await handler(networkRequest('/api/relay/tailcat', '127.0.0.1', '127.0.0.1:19387'), local);
+  assert.equal(local.status, 200);
+  assert.deepEqual(local.body, {
+    ok: true, status: { available: true, enabled: true }, allowedClients: ['nodekey:aa'],
+  });
+  for (const via of ['relay', 'lan', 'tunnel']) {
+    const proxied = networkResponse();
+    await handler(networkRequest('/api/relay/tailcat', '127.0.0.1', '127.0.0.1:19387', { headers: { 'x-dsh-via': via } }), proxied);
+    assert.equal(proxied.status, 403, `经 ${via} 转发的状态口请求必须被挡`);
+  }
 });
 
 test('改配置的路由逐字段校验，不接受任意键', () => {
