@@ -1,0 +1,223 @@
+// 2026-12-17：一键搭建流程的本地演示宿主：把九步要打的 agent 接口全在这里答掉，点「下一步」就能推进，
+// 第 8 步的自动化按秒跑完，不碰阿里云、不花钱、不落任何真实凭证。
+/**
+ * 为什么单独一份配置：`vite.config.ts` 的 `/api` 代理指向真实宿主，走完流程就是真下单。
+ * 演示配置（`vite.flow.config.ts`）拆掉代理、换成本文件的假宿主，漏了哪条路由也只会 404，
+ * 摸不到正在用的那台机器。正式构建只走 `vite.config.ts`，本文件进不了产物。
+ */
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { ViteDevServer } from 'vite'
+
+const AGENT_PREFIX = '/api/relay/agent/'
+
+/** 与宿主 `lib/agent/setup-regions.js` 的候选地域同一份，价格是演示用的固定值。 */
+const REGIONS = [
+  { id: 'cn-chengdu', name: '成都', scope: 'cn', note: '示例价 5 年 168 元，每月 20G 流量' },
+  { id: 'cn-hangzhou', name: '杭州', scope: 'cn', note: '华东地区常用' },
+  { id: 'cn-beijing', name: '北京', scope: 'cn', note: '华北地区常用' },
+  { id: 'cn-shanghai', name: '上海', scope: 'cn', note: '华东地区常用' },
+  { id: 'cn-hongkong', name: '中国香港', scope: 'oversea', note: '离大陆近，电信线路通常较好' },
+  { id: 'ap-southeast-1', name: '新加坡', scope: 'oversea', note: '流量便宜，移动/联通有时更稳' },
+  { id: 'ap-northeast-1', name: '日本东京', scope: 'oversea', note: '移动/联通有时更稳' },
+]
+
+const TERM_PRICES: Record<string, number> = { '1m': 9, '1y': 71.4, '2y': 120.6, '3y': 140.58, '5y': 168 }
+const HOURLY_PRICE = 0.089
+
+const DEPLOY_LABELS = ['检查参数与库存', '准备系统镜像', '创建云服务器', '绑定公网 IP 与端口', '安装并启动 frps', '写回插件配置']
+
+/** 每步模拟耗时：够页面看清「进行中」，又不至于让人干等。 */
+const STEP_MS = 700
+
+type DeployStep = { id: string; label: string; status: 'pending' | 'running' | 'done' }
+type DeployState = {
+  status: 'idle' | 'running' | 'done' | 'error' | 'awaiting-payment'
+  step: number
+  steps: DeployStep[]
+  error: string
+  notice: string
+  updatedAt: number
+}
+
+const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8' }
+
+function sendJson(res: ServerResponse, body: unknown, status = 200): void {
+  res.statusCode = status
+  for (const [key, value] of Object.entries(JSON_HEADERS)) res.setHeader(key, value)
+  res.end(JSON.stringify(body))
+}
+
+async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  let raw = ''
+  for await (const chunk of req) raw += chunk
+  try {
+    const parsed = JSON.parse(raw || '{}')
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+function freshDeploy(): DeployState {
+  return {
+    status: 'idle',
+    step: 0,
+    steps: DEPLOY_LABELS.map((label, index) => ({ id: `s${index}`, label, status: 'pending' })),
+    error: '',
+    notice: '',
+    updatedAt: Date.now(),
+  }
+}
+
+/** 页面回写 setup 状态时只认这几个字段，与宿主白名单一致。 */
+const STATE_FIELDS = [
+  'step', 'scope', 'billing', 'region', 'workspace', 'model',
+  'instanceId', 'orderId', 'imageId', 'serverIp', 'frpPorts', 'bandwidth', 'term',
+  'vpcId', 'vSwitchId', 'instanceCreatedAt',
+  'sessionId', 'notice', 'noticeAt', 'done',
+]
+
+export function setupFlowMockPlugin() {
+  return {
+    name: 'dsh-dev-setup-flow',
+    configureServer(server: ViteDevServer) {
+      const state: Record<string, unknown> = {
+        step: 0, scope: 'cn', billing: 'five-years', region: 'cn-chengdu',
+        workspace: '', model: '', instanceId: '', orderId: '', imageId: '',
+        serverIp: '', frpPorts: [51887], bandwidth: 100, term: '5y', sessionId: '', done: false,
+      }
+      let deploy = freshDeploy()
+      let timer: ReturnType<typeof setTimeout> | null = null
+
+      const stopTimer = () => {
+        if (timer) clearTimeout(timer)
+        timer = null
+      }
+
+      /** 跑下一步：先把当前步置 running，稍后置 done；最后一步写完云侧字段再收尾。 */
+      const runNext = (): DeployState => {
+        if (deploy.status === 'running') return deploy
+        const next = deploy.steps.find((step) => step.status === 'pending')
+        if (!next) {
+          deploy.status = 'done'
+          deploy.updatedAt = Date.now()
+          return deploy
+        }
+        deploy.status = 'running'
+        next.status = 'running'
+        deploy.updatedAt = Date.now()
+        stopTimer()
+        timer = setTimeout(() => {
+          next.status = 'done'
+          deploy.updatedAt = Date.now()
+          if (next.label === '创建云服务器') {
+            state.orderId = '202612170000000123456'
+            state.instanceId = 'i-2ze8demo0mock123'
+          }
+          if (next.label === '写回插件配置') {
+            state.serverIp = '47.108.55.21'
+            state.imageId = 'm-2ze8demo0mock456'
+            state.frpPorts = [7000, 51887]
+            deploy.status = 'done'
+          } else {
+            deploy.status = 'idle'
+          }
+          timer = null
+        }, STEP_MS)
+        return deploy
+      }
+
+      const resetAll = () => {
+        stopTimer()
+        deploy = freshDeploy()
+        Object.assign(state, {
+          step: 0, scope: 'cn', billing: 'five-years', region: 'cn-chengdu',
+          workspace: '', model: '', instanceId: '', orderId: '', imageId: '',
+          serverIp: '', frpPorts: [51887], bandwidth: 100, term: '5y', sessionId: '', done: false,
+        })
+      }
+
+      server.middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
+        const pathname = (req.url || '').split('?')[0]
+        const method = req.method || 'GET'
+
+        if (pathname === '/api/relay/status') {
+          if (method !== 'GET') return next()
+          sendJson(res, {
+            ok: true,
+            enabled: true,
+            lan: { port: 51887, requestedPort: 51887, enabled: true, state: 'listening', error: null, adjusted: false },
+          })
+          return
+        }
+        if (!pathname.startsWith(AGENT_PREFIX)) return next()
+
+        void (async () => {
+          const body = method === 'POST' ? await readBody(req) : {}
+
+          if (pathname === '/api/relay/agent/setup-state') {
+            if (method === 'GET') return sendJson(res, { ok: true, state })
+            for (const key of STATE_FIELDS) {
+              if (Object.prototype.hasOwnProperty.call(body, key)) state[key] = body[key]
+            }
+            return sendJson(res, { ok: true, state })
+          }
+
+          if (pathname === '/api/relay/agent/ai-options') {
+            return sendJson(res, {
+              ok: true,
+              defaultModel: { provider: 'modelgo', model: 'deepseek-v4.1-flash' },
+              workspaces: [{ workspaceId: 'ws-demo', title: '演示工作区', path: '/tmp/demo-workspace', isDefault: true }],
+              models: [{ provider: 'modelgo', models: [{ id: 'deepseek-v4.1-flash' }] }],
+            })
+          }
+
+          if (pathname === '/api/relay/agent/ai-launch') {
+            return sendJson(res, { ok: true, sessionId: `mock-session-${Date.now().toString(36)}` })
+          }
+
+          if (pathname === '/api/relay/agent/setup-regions') {
+            const priced = REGIONS.map((region) => ({ ...region, prices: { terms: TERM_PRICES, hourly: HOURLY_PRICE } }))
+            const group = (scope: string) => ({
+              PrePaid: priced.filter((region) => region.scope === scope),
+              PostPaid: priced.filter((region) => region.scope === scope),
+            })
+            return sendJson(res, { ok: true, cn: group('cn'), oversea: group('oversea'), checkedAt: Date.now() })
+          }
+
+          if (pathname === '/api/relay/agent/setup-balance') {
+            return sendJson(res, { ok: true, balance: 126.5, currency: 'CNY' })
+          }
+
+          if (pathname === '/api/relay/agent/aliyun-credential') {
+            return sendJson(res, { ok: true })
+          }
+
+          if (pathname === '/api/relay/agent/setup-deploy') {
+            if (method === 'GET') return sendJson(res, { ok: true, state: deploy })
+            if (body.action === 'reset') {
+              resetAll()
+              return sendJson(res, { ok: true, state: deploy })
+            }
+            if (body.action === 'notify') return sendJson(res, { ok: true, delivered: true })
+            return sendJson(res, { ok: true, state: runNext() })
+          }
+
+          if (pathname === '/api/relay/agent/setup-notify') {
+            return sendJson(res, { ok: true, delivered: true })
+          }
+
+          if (pathname === '/api/relay/agent/setup-session-archive') {
+            return sendJson(res, { ok: true })
+          }
+
+          sendJson(res, { ok: false, error: { message: '演示宿主没有这条路由' } }, 404)
+        })().catch((error: unknown) => {
+          sendJson(res, { ok: false, error: { message: String(error instanceof Error ? error.message : error) } }, 500)
+        })
+      })
+
+      server.httpServer?.once('close', stopTimer)
+    },
+  }
+}

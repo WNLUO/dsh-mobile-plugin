@@ -8,7 +8,8 @@
     "demo": "vite --config vite.demo.config.ts --open /demo.html",
     "build": "tsc -b && vite build && node scripts/inline.mjs",
     "preview": "vite preview",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "dev:flow": "vite --config vite.flow.config.ts"
   },
   "dependencies": {
     "@appica/ui-react": "1.2.0",

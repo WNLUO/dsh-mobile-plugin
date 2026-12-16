@@ -2,10 +2,17 @@
 // 2026-12-15：失败通知正文固定取 state.notice，重试时状态字样变化不再换错误正文、不再重投。
 // 2026-12-15：网络审计修订：序号只回退、截图与走过的步留本机、凭证必填与只读验证、地域失败拦截、正向通知清理、重来二次确认。
 // 2026-12-15：全流程审计修订：建会话去重并复用、地域选中与写回对齐、无效凭证与按量余额拦截、回写只带页面字段、付款文案与返回控制台入口。
+// 2026-12-17：流量三栏改为整张线路示意图，国内/海外线路与超额计费一图带过。
+// 2026-12-17：八步格子改为整张流程图，手动四步与自动四步一图分清。
 import { useEffect, useRef, useState } from 'react'
 
-import { apiGet, apiPost, errorText, panelApiUrl, replyErrorText } from '../lib/api.ts'
+import { apiGet, apiPost, errorText, replyErrorText } from '../lib/api.ts'
 
+import networkPlans from '../assets/network-plans.jpg'
+import aliyunFlow from '../assets/aliyun-flow.jpg'
+import billingPlans from '../assets/billing-plans.jpg'
+import serverSpec from '../assets/server-spec.jpg'
+import serverPitch from '../assets/server-pitch.jpg'
 import shotMenu from '../../../../docs/aliyun-setup-assets/19-头像与访问控制.jpg'
 import shotRam from '../../../../docs/aliyun-setup-assets/20-RAM用户-创建用户.jpg'
 import shotUsers from '../../../../docs/aliyun-setup-assets/21-填写登录名.jpg'
@@ -503,6 +510,8 @@ export function AISetupPage() {
     const cleanDone = deployState.status === 'done' && !deployState.error
     const cleanIdle = deployState.status === 'idle' && !deployState.error && !deployState.notice
     if (positiveNotice || cleanDone || cleanIdle) setNotifyStatus('')
+    // 还没开跑（idle 且干净）不是卡住：直接返回，别把「开始部署」之前的状态当成故障通知 AI。
+    if (cleanIdle) return
     if (deployState.status === 'done') {
       void apiGet<StateReply>('/api/relay/agent/setup-state')
         .then((reply) => {
@@ -840,12 +849,7 @@ export function AISetupPage() {
 
   return (
     <main className="min-h-screen bg-background px-4 py-10 text-sm">
-      <div className="mx-auto w-full max-w-4xl">
-        <div className="mb-8">
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground-strong">{STEPS[state.step]}</h1>
-          <a className="mt-2 inline-block text-sm text-foreground-muted hover:text-foreground-strong" href={panelApiUrl('/api/relay/panel/console')}>返回控制台</a>
-        </div>
-
+      <div className="mx-auto w-full max-w-6xl">
         {aiLost ? (
           <div className="mb-6 rounded-xl border border-error bg-background p-4 text-sm">
             <p className="text-error">故障通知没送到 AI（对话可能被删了，或 DSH 暂时没响应）。</p>
@@ -897,118 +901,29 @@ export function AISetupPage() {
                   </button>
                   {introExpanded && (
                     <div className="space-y-5">
-                <p className="leading-7 text-foreground-muted">
-                  想在外面也能稳定的连接设备，最推荐的方式就是用一台服务器去给你提供网络。这边需要使用的是
-                  <strong className="font-semibold text-error">阿里云的服务器，服务器归你所有</strong>
-                  ，前提是你得买服务器，价格不贵，看你自己的想法（
-                  <strong className="font-semibold text-error">钱给阿里云的，不是给我</strong>
-                  ）。这个页面会带着你从注册到购买再到帮你配置整体
-                  <strong className="font-semibold text-error">几乎是一条龙的搞完全流程</strong>
-                  。
-                </p>
-                <p className="leading-7 text-foreground-muted">
-                  推荐的是买国内的服务器，
-                  <strong className="font-semibold text-error">5 年只要 168 元，算下来一个月 2.8 元，然后每个月免费 20G 流量，超出后就是 8 毛 / G</strong>
-                  ，流量超了也可以按量付费。
-                  <strong className="font-semibold text-error">大厂 BGP 网络，带宽至高 200Mbps，稳定的一批</strong>
-                  。
-                </p>
-                <p className="text-sm text-foreground-muted">带宽从 1Mbps 往上可选，具体能开到多少看账号，以控制台实际可选项为准。</p>
-                <p className="leading-7 text-foreground-muted">
-                  我觉得这个方案已经可以
-                  <strong className="font-semibold text-error">吊打市面上所有的网络方案</strong>
-                  ：网络独享、高速带宽、价格实惠，前期自己选择价格，建议无脑冲 5 年；犹豫的可以按月或者按量体验再说。
-                </p>
-                <p className="text-foreground-muted">服务器和网络都由阿里云提供。阿里云是阿里巴巴旗下的云计算平台，国内数一数二的服务器大厂，稳定性和安全保障都靠谱。我们和阿里云没有任何关系，只是帮你完成配置，不经手你的钱。</p>
+                <div className="overflow-hidden rounded-lg border border-border">
+                  <img src={serverPitch} alt="为什么要配置一台自己的服务器：阿里云服务器归你所有，价格实惠，5 年 168 元；每月免费 20G 流量，超出 8 毛/G；大厂 BGP 网络，至高 200Mbps；带宽 1Mbps 往上可选" className="block w-full" />
+                </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <span className="block text-base font-medium text-foreground-strong">关于服务器</span>
-                  <div className="mt-3 grid grid-cols-3 gap-3">
-                    <div className="rounded-lg border border-border px-3 py-3 text-center">
-                      <p className="text-xl font-semibold text-foreground-strong">2 核</p>
-                      <p className="mt-1 text-xs text-foreground-muted">0.5G 内存</p>
-                    </div>
-                    <div className="rounded-lg border border-border px-3 py-3 text-center">
-                      <p className="text-xl font-semibold text-foreground-strong">1G</p>
-                      <p className="mt-1 text-xs text-foreground-muted">ESSD 硬盘</p>
-                    </div>
-                    <div className="rounded-lg border border-border px-3 py-3 text-center">
-                      <p className="text-xl font-semibold text-foreground-strong">200Mbps</p>
-                      <p className="mt-1 text-xs text-foreground-muted">至高带宽</p>
-                    </div>
+                  <div className="mt-3 overflow-hidden rounded-lg border border-border">
+                    <img src={serverSpec} alt="2 核 0.5G 内存、1G ESSD 硬盘、至高 200Mbps 带宽；服务器只给你一个人用，整个流程都在你自己的账号下操作，密钥只留在本机" className="block w-full" />
                   </div>
-                  <span className="mt-3 block text-sm leading-6 text-foreground-muted">只给你一个人用，完全够用。整个流程都在你自己的账号下操作，密钥只留在本机，用完会提醒你删掉临时账号，安全由你自己掌握。</span>
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <p className="text-base font-medium text-foreground-strong">
                     关于费用<span className="font-semibold text-error">（钱都交给阿里云，我们一分不收）</span>
                   </p>
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-lg border border-border p-4">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-base font-medium text-foreground-strong">包年包月</span>
-                        <span className="text-xs text-foreground-muted">长期稳定</span>
-                      </div>
-                      <div className="mt-3 space-y-1.5 text-sm">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-foreground-muted">1 个月</span>
-                          <span className="font-medium text-foreground-strong">9 元</span>
-                        </div>
-                        {[
-                          ['1 年', '71.4 元'],
-                          ['2 年', '120.6 元'],
-                          ['3 年', '140.58 元'],
-                        ].map(([term, price]) => (
-                          <div key={term} className="flex items-center justify-between gap-2">
-                            <span className="text-foreground-muted">{term}</span>
-                            <span className="font-medium text-foreground-strong">{price}</span>
-                          </div>
-                        ))}
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="flex items-center gap-2">
-                            <span className="text-foreground-strong">5 年</span>
-                            <span className="rounded bg-primary px-1.5 py-0.5 text-xs font-medium text-primary-foreground">最划算</span>
-                          </span>
-                          <span className="font-semibold text-foreground-strong">168 元</span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-border p-4">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-base font-medium text-foreground-strong">按量付费</span>
-                        <span className="text-xs text-foreground-muted">先尝鲜</span>
-                      </div>
-                      <p className="mt-3 text-lg font-semibold text-foreground-strong">需要预充值 100 元 <span className="text-xs font-normal text-foreground-muted">（阿里云规则）</span></p>
-                      <div className="mt-3 flex flex-wrap gap-1.5">
-                        {['余额可提现', '不用可退款'].map((tag) => (
-                          <span key={tag} className="rounded border border-border px-2 py-0.5 text-xs text-foreground-muted">{tag}</span>
-                        ))}
-                      </div>
-                      <p className="mt-3 text-sm font-semibold text-error">机器可能随时被阿里云停用，选这种方式前请先想清楚。</p>
-                    </div>
+                  <div className="mt-3 overflow-hidden rounded-lg border border-border">
+                    <img src={billingPlans} alt="包年包月：1 个月 9 元、1 年 71.4 元、2 年 120.6 元、3 年 140.58 元、5 年 168 元；按量付费需预充值 100 元，余额可提现、不用可退款；不满意可在阿里云「费用与成本 - 资源退订」申请退款" className="block w-full" />
                   </div>
-                  <p className="mt-2 text-xs text-error">到时候用着不满意，可以去阿里云那边退款，在「费用与成本 - 资源退订」申请，约 2 个工作日到账。</p>
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <p className="text-base font-medium text-foreground-strong">
-                    流量<span className="font-semibold">（后续配置你可以选国内线路或者海外线路，流量超出都一样，都是 8 毛一个 G）</span>
+                    流量<span className="font-semibold">（在配置流程中你可以选择国内或者海外的服务器，流量超出计费都一样，都是 0.8 元/G）</span>
                   </p>
-                  <div className="mt-3 flex items-stretch overflow-hidden rounded-lg border border-border">
-                    <div className="flex-1 px-3 py-3 text-center">
-                      <p className="text-xl font-semibold text-foreground-strong">免费 20G <span className="text-xs font-normal text-foreground-muted">/月</span></p>
-                      <p className="mt-1 text-xs text-foreground-strong">国内 BGP 网络</p>
-                      <p className="mt-1 text-xs text-foreground-muted">大厂线路，最稳定</p>
-                    </div>
-                    <span className="flex items-center text-3xl text-foreground-muted">/</span>
-                    <div className="flex-1 px-3 py-3 text-center">
-                      <p className="text-xl font-semibold text-foreground-strong">免费 200G <span className="text-xs font-normal text-foreground-muted">/月</span></p>
-                      <p className="mt-1 text-xs text-foreground-strong">海外普通网络</p>
-                      <p className="mt-1 text-xs text-foreground-muted">流量大，线路没那么稳</p>
-                    </div>
-                    <span className="flex items-center text-3xl text-foreground-muted">/</span>
-                    <div className="flex-1 px-3 py-3 text-center">
-                      <p className="text-xl font-semibold text-foreground-strong">0.8 元/G</p>
-                      <p className="mt-1 text-xs text-foreground-strong">超出后每 GB 费用</p>
-                    </div>
+                  <div className="mt-3 overflow-hidden rounded-lg border border-border">
+                    <img src={networkPlans} alt="国内线路每月免费 20G、海外线路每月免费 200G、超额流量 0.8 元/GB" className="block w-full" />
                   </div>
                   <p className="mt-3 text-xs text-foreground-muted">用得越多单价越低，超出部分按阶梯计费，流量大的话会更便宜。</p>
                 </div>
@@ -1017,44 +932,8 @@ export function AISetupPage() {
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
                   <p className="text-base font-medium text-foreground-strong">接下来要做的</p>
-                  <div className="mt-4">
-                    <div className="flex items-stretch gap-1">
-                      {[
-                        ['1', '注册账号'],
-                        ['2', '实名认证'],
-                        ['3', '建临时子账号'],
-                        ['4', '付款'],
-                      ].flatMap(([num, label], i) => [
-                        <div key={num} className="flex flex-1 flex-col items-center rounded-lg border border-border px-2 py-3 text-center">
-                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-xs font-medium text-primary-foreground">{num}</span>
-                          <span className="mt-2 text-xs text-foreground-strong">{label}</span>
-                        </div>,
-                        ...(i < 3 ? [<span key={`a${num}`} className="self-center text-foreground-muted">→</span>] : []),
-                      ])}
-                    </div>
-                    <div className="my-1 flex items-stretch gap-1 text-center text-foreground-muted">
-                      <span className="flex-1" />
-                      <span className="self-center invisible">→</span>
-                      <span className="flex-1" />
-                      <span className="self-center invisible">→</span>
-                      <span className="flex-1" />
-                      <span className="self-center invisible">→</span>
-                      <span className="flex-1">↓</span>
-                    </div>
-                    <div className="flex flex-row-reverse items-stretch gap-1">
-                      {[
-                        ['5', '选地域'],
-                        ['6', '建机器'],
-                        ['7', '装服务'],
-                        ['8', '专属线路'],
-                      ].flatMap(([num, label], i) => [
-                        <div key={num} className="flex flex-1 flex-col items-center rounded-lg border border-border px-2 py-3 text-center">
-                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-xs font-medium text-primary-foreground">{num}</span>
-                          <span className="mt-2 text-xs text-foreground-strong">{label}</span>
-                        </div>,
-                        ...(i < 3 ? [<span key={`a${num}`} className="self-center text-foreground-muted">←</span>] : []),
-                      ])}
-                    </div>
+                  <div className="mt-4 overflow-hidden rounded-lg border border-border">
+                    <img src={aliyunFlow} alt="1 注册账号、2 实名认证、3 建临时子账号、4 付款由用户手动完成；5 选地域、6 建机器、7 装服务、8 专属线路由网页与 AI 自动完成" className="block w-full" />
                   </div>
                   <p className="mt-3 text-xs leading-6 text-foreground-muted">前四步由你点一下，后四步由网页和 AI 完成；临时子账号用完就删。先看清楚，再决定要不要往下走。</p>
                 </div>
