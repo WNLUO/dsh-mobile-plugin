@@ -264,6 +264,11 @@ function devSetupMockPlugin() {
         sendJson(res, { ok: true })
       })
 
+      // 先注册更长的路径：connect 的 use 是前缀匹配，否则会被 setup-frpc 吞掉。
+      server.middlewares.use('/api/relay/agent/setup-frpc-check', async (_req: IncomingMessage, res: ServerResponse) => {
+        sendJson(res, { ok: true, reachable: true, detail: '隧道已通，那台设备已经接进来了。' })
+      })
+
       // 给其他设备生成 frpc 配置：dev 里发一份假 token 的配置，端口逐个递增。
       let frpcPort = 51888
       server.middlewares.use('/api/relay/agent/setup-frpc', async (_req: IncomingMessage, res: ServerResponse) => {

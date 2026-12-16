@@ -37,6 +37,15 @@
 5. 装 frps：脚本用本机私钥 SSH 进去安装。官方镜像登录用户是 `alpine`，不是 root；提权用 `doas -n`，没有 sudo；服务管理是 OpenRC（`rc-update add`、`rc-service`），不是 systemd。若用的是用户自己配过的 systemd 镜像，才用 `systemctl`。服务起来后脚本会从公网连 7000 核验。
 6. 写回插件：生成 token，写本机 `frpc.toml`，调用本机控制面 `POST /api/relay/agent/frp` 导入配置（不再依赖发布包外的 `scripts/agent-network.mjs`），再请求 `http://<公网 IP>:51887/api/mobile/v1/health`，要拿到 `ok:true` 且 `service` 为 `dsh-mobile-plugin`。
 
+## 给其他设备接入
+
+- 页面「我的网络」里生成设备配置：`POST /api/relay/agent/setup-frpc`。读本机 `serverIp` 与 frp token，端口在已有端口后顺延。
+- 生成前会先探测服务器 7000 端口；连不上时接口回 `code: "server-unreachable"`，先修 frps 或安全组，别急着去另一台设备上折腾。
+- 生成时会把安全组一次开到 `1/65535`，旧服务器顺带修好；全开失败才只放行单个端口，仍失败会回 `warning`，按提示手动放行。
+- 装好后检测：`GET /api/relay/agent/setup-frpc-check?port=<远程端口>`。端口能连上、健康接口还回 `ok:true` 才算真的通了。
+- 那台设备上的导入方式：DSH 控制台 → 网络配置 → FRP → 导入（接口 `POST /api/relay/frp/import`），插件会把 `localPort` 对齐到真实监听端口。
+- 连不通的常见原因：frpc 没启动、`serverAddr`/token 不一致、安全组或那台设备的防火墙拦了端口、那台设备的 DSH 面板没监听 51887。
+
 ## 脚本报错时怎么办
 
 1. 先看 `GET /api/relay/agent/setup-deploy` 的 `status` 和 `notice`：失败、执行中断、付款超时、长步骤没进展都会给你补消息，看到就接手看一眼；`idle`、`running`、`awaiting-payment`、`done` 不一定都是故障，但通知里点名的卡住要查。读失败步骤和 error，从 `GET /api/relay/agent/setup-state` 读 notice；不要拿网页截图当证据。

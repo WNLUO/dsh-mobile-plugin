@@ -16,7 +16,7 @@ type Facts = {
   done: boolean
 }
 
-type FrpcReply = { ok: boolean; port?: number; content?: string; note?: string; warning?: string; error?: { message?: string } }
+type FrpcReply = { ok: boolean; code?: string; port?: number; content?: string; note?: string; warning?: string; error?: { message?: string } }
 
 const EMPTY: Facts = { serverIp: '', region: '', scope: 'cn', frpPorts: [], instanceId: '', imageId: '', keyFile: '', done: false }
 
@@ -30,6 +30,27 @@ function openSetupPage() {
 
 function wait(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
+/** 那台设备导入后连不通时，给它的 AI 的排查话术。 */
+function troublePrompt(serverIp: string, port: number, detail: string) {
+  return [
+    '这台的 FRP 接入没连上，请帮我排查并修好。',
+    `- 中转服务器：${serverIp}:7000（frps）`,
+    `- 这台设备的远程端口：${port}`,
+    `- 现象：${detail}`,
+    '请检查这台设备的 frpc 是否在运行、配置里的 serverAddr / token 是否正确、端口有没有被防火墙或安全组拦住；直接改好并启动，然后把结果告诉我。',
+  ].join('\n')
+}
+
+/** 连不上服务器本身时的排查话术。 */
+function serverTroublePrompt(serverIp: string, detail: string) {
+  return [
+    '这台电脑连不上中转服务器的 7000 端口，一键搭建的隧道可能断了，请帮我排查并修好。',
+    `- 服务器：${serverIp}:7000`,
+    `- 现象：${detail}`,
+    '请检查服务器上的 frps 是否在运行、阿里云安全组有没有放行 7000，修好后告诉我。',
+  ].join('\n')
 }
 
 /** 给另一台设备的 AI 看的提示词：把配置原样塞进去，让它在本机导入。 */
@@ -59,6 +80,9 @@ export function NetworkManagePage() {
   const [genOpen, setGenOpen] = useState(false)
   const [genStep, setGenStep] = useState(0)
   const [genError, setGenError] = useState('')
+  const [genCode, setGenCode] = useState('')
+  const [checking, setChecking] = useState(false)
+  const [checkResult, setCheckResult] = useState<{ reachable: boolean; detail: string } | null>(null)
   const genPending = useRef(false)
 
   useEffect(() => {
@@ -101,18 +125,38 @@ export function NetworkManagePage() {
     }
   }
 
+  const checkConnection = async () => {
+    if (!frpc || checking) return
+    setChecking(true)
+    setCheckResult(null)
+    try {
+      const reply = await apiGet<{ ok: boolean; reachable?: boolean; detail?: string; error?: { message?: string } }>(
+        `/api/relay/agent/setup-frpc-check?port=${frpc.port}`,
+      )
+      if (reply.ok) setCheckResult({ reachable: reply.reachable === true, detail: reply.detail || '' })
+      else setCheckResult({ reachable: false, detail: reply.error?.message || '检测失败' })
+    } catch {
+      setCheckResult({ reachable: false, detail: '连不上本机，请确认 DSH 开着后重试' })
+    } finally {
+      setChecking(false)
+    }
+  }
+
   const generateFrpc = async () => {
     if (genPending.current) return
     genPending.current = true
     setGenOpen(true)
     setGenStep(1)
     setGenError('')
+    setGenCode('')
+    setCheckResult(null)
     await wait(450)
     setGenStep(2)
     try {
       const reply = await apiPost<FrpcReply>('/api/relay/agent/setup-frpc', {})
       if (!reply.ok || !reply.content) {
         setGenError(reply.error?.message || '生成失败，稍后再试')
+        setGenCode(reply.code || '')
         setGenStep(4)
         return
       }
@@ -243,6 +287,14 @@ export function NetworkManagePage() {
               <>
                 <h2 className="text-lg font-semibold text-foreground-strong">没能生成配置</h2>
                 <p className="mt-2 text-sm text-error">{genError}</p>
+                {genCode === 'server-unreachable' ? (
+                  <div className="mt-3 rounded-lg border border-error p-3 text-xs leading-6 text-error">
+                    <p>把服务器的情况交给 AI 排查：</p>
+                    <button type="button" className="mt-1 text-sm text-error hover:text-foreground-strong" onClick={() => void copyText(serverTroublePrompt(facts?.serverIp || '', genError), 'server-trouble')}>
+                      {copied === 'server-trouble' ? '已复制' : '复制排查提示词'}
+                    </button>
+                  </div>
+                ) : null}
                 <div className="mt-5 flex justify-end gap-3">
                   <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => setGenOpen(false)}>关闭</button>
                   <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => void generateFrpc()}>重试</button>
@@ -285,8 +337,26 @@ export function NetworkManagePage() {
                   </div>
                 ) : null}
 
+                {checkResult ? (
+                  checkResult.reachable ? (
+                    <p className="mt-3 text-xs text-foreground-strong">{checkResult.detail}</p>
+                  ) : (
+                    <div className="mt-3 rounded-lg border border-error p-3 text-xs leading-6 text-error">
+                      <p>{checkResult.detail}</p>
+                      <button type="button" className="mt-1 text-sm text-error hover:text-foreground-strong" onClick={() => void copyText(troublePrompt(facts?.serverIp || '', frpc?.port || 0, checkResult.detail), 'trouble')}>
+                        {copied === 'trouble' ? '已复制' : '复制排查提示词'}
+                      </button>
+                    </div>
+                  )
+                ) : null}
+
                 <div className="mt-5 flex items-center justify-between gap-3">
-                  <button type="button" className="text-sm text-foreground-muted hover:text-foreground-strong" onClick={() => setViewOpen(true)}>查看配置</button>
+                  <div className="flex items-center gap-4">
+                    <button type="button" className="text-sm text-foreground-muted hover:text-foreground-strong" onClick={() => setViewOpen(true)}>查看配置</button>
+                    <button type="button" className="text-sm text-foreground-muted hover:text-foreground-strong disabled:cursor-not-allowed disabled:opacity-50" onClick={() => void checkConnection()} disabled={checking}>
+                      {checking ? '检测中…' : '检测连接'}
+                    </button>
+                  </div>
                   <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => setGenOpen(false)}>完成</button>
                 </div>
               </>
