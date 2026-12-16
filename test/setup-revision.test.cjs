@@ -242,6 +242,31 @@ test('喂给 AI 的措辞：反馈成功失败都发、付款超时指的是付�
   assert.match(page, /\['勾选六个策略', shotSixPolicies, '[^']/);
 });
 
+test('盯流程首句要求 AI 接手即主动读状态报进度，不再空等结束', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  const idx = page.indexOf('const LAUNCH_PROMPT');
+  const prompt = page.slice(idx, page.indexOf("].join('\\n')", idx));
+  // 首句第一条必须是主动 curl 读两个状态口、判断进度并回报，不能只是「我会盯着」。
+  assert.match(prompt, /第一件事不是等待/, '不许空等');
+  assert.match(prompt, /主动读本机 GET \/api\/relay\/agent\/setup-state/);
+  assert.match(prompt, /GET \/api\/relay\/agent\/setup-deploy/);
+  assert.match(prompt, /判断用户现在走到第几步/);
+  assert.match(prompt, /如实回报/, '要让用户看到 AI 已接手并看清进度');
+  // 给出明确的 step/status/corrupt 判据，AI 才知道怎么判断卡在哪。
+  assert.match(prompt, /corrupt 为真/, '要给状态损坏判据');
+  assert.match(prompt, /awaiting-payment/, '要给付款状态判据');
+  assert.match(prompt, /不要等用户出问题才来看/, '要主动发现故障');
+
+  // 知识库教程要有「接手先盘点」章节，和首句一致，AI 二次被唤醒也照此办理。
+  const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
+  assert.match(guide, /## 接手先盘点，不要空等/);
+  assert.match(guide, /第一件事不是回一句/);
+  assert.match(guide, /setup-deploy\.status/);
+  assert.match(guide, /不要等用户来问才去看/);
+  // 过时的「付款后脚本自己继续」说法要改掉。
+  assert.doesNotMatch(guide, /脚本会自己检测到并继续/);
+});
+
 test.after(() => {
   fs.rmSync(HOME, { recursive: true, force: true });
 });
