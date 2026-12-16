@@ -1,6 +1,7 @@
 // 2026-12-17：「我的网络」页。配好之后从这里看服务器、给其他设备生成 frpc 配置、重新走引导。
-// 数据只读本机 setup 状态；私钥只显示路径；frpc 配置按需生成，token 只出现在可复制的文本里。
-import { useEffect, useState } from 'react'
+// 设备配置按需生成，生成时先展示「连接服务器 → 添加隧道配置 → 放行端口」的过程；
+// 配置默认收起。数据只读本机 setup 状态；私钥只显示路径。
+import { useEffect, useRef, useState } from 'react'
 
 import { apiGet, apiPost } from '../lib/api.ts'
 
@@ -21,18 +22,29 @@ const EMPTY: Facts = { serverIp: '', region: '', scope: 'cn', frpPorts: [], inst
 
 const SETUP_TARGET = import.meta.env.DEV ? '/setup-network' : '/api/relay/panel/setup-network'
 
+const GEN_STEPS = ['连接服务器', '添加隧道配置', '放行端口']
+
 function openSetupPage() {
   window.location.assign(SETUP_TARGET)
+}
+
+function wait(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
 
 export function NetworkManagePage() {
   const [facts, setFacts] = useState<Facts | null>(null)
   const [error, setError] = useState('')
   const [restarting, setRestarting] = useState(false)
+
   const [frpc, setFrpc] = useState<{ port: number; content: string; note: string; warning: string } | null>(null)
-  const [frpcLoading, setFrpcLoading] = useState(false)
-  const [frpcError, setFrpcError] = useState('')
+  const [configOpen, setConfigOpen] = useState(false)
   const [copied, setCopied] = useState(false)
+  const copiedTimer = useRef(0)
+
+  const [genOpen, setGenOpen] = useState(false)
+  const [genStep, setGenStep] = useState(0)
+  const [genError, setGenError] = useState('')
 
   useEffect(() => {
     let alive = true
@@ -46,24 +58,32 @@ export function NetworkManagePage() {
     return () => { alive = false }
   }, [])
 
+  useEffect(() => () => window.clearTimeout(copiedTimer.current), [])
+
   const configured = Boolean(facts && (facts.done || facts.serverIp))
 
   const generateFrpc = async () => {
-    if (frpcLoading) return
-    setFrpcLoading(true)
-    setFrpcError('')
+    if (genOpen) return
+    setGenOpen(true)
+    setGenStep(1)
+    setGenError('')
+    setConfigOpen(false)
+    await wait(400)
+    setGenStep(2)
     try {
       const reply = await apiPost<FrpcReply>('/api/relay/agent/setup-frpc', {})
-      if (reply.ok && reply.content) {
-        setFrpc({ port: reply.port || 0, content: reply.content, note: reply.note || '', warning: reply.warning || '' })
-        setFacts((current) => (current ? { ...current, frpPorts: [...new Set([...current.frpPorts, reply.port || 0])].sort((a, b) => a - b) } : current))
-      } else {
-        setFrpcError(reply.error?.message || '生成失败，稍后再试')
+      if (!reply.ok || !reply.content) {
+        setGenError(reply.error?.message || '生成失败，稍后再试')
+        setGenStep(5)
+        return
       }
+      setGenStep(3)
+      await wait(350)
+      setFrpc({ port: reply.port || 0, content: reply.content, note: reply.note || '', warning: reply.warning || '' })
+      setGenStep(4)
     } catch {
-      setFrpcError('连不上本机，请确认 DSH 开着后重试')
-    } finally {
-      setFrpcLoading(false)
+      setGenError('连不上本机，请确认 DSH 开着后重试')
+      setGenStep(5)
     }
   }
 
@@ -72,8 +92,14 @@ export function NetworkManagePage() {
     try {
       await navigator.clipboard.writeText(frpc.content)
       setCopied(true)
-      window.setTimeout(() => setCopied(false), 1500)
+      window.clearTimeout(copiedTimer.current)
+      copiedTimer.current = window.setTimeout(() => setCopied(false), 1500)
     } catch { /* 浏览器不让写剪贴板时文本域仍可手动复制 */ }
+  }
+
+  const closeGen = () => {
+    setGenOpen(false)
+    if (frpc) setConfigOpen(true)
   }
 
   return (
@@ -121,17 +147,17 @@ export function NetworkManagePage() {
                 </div>
                 <div>
                   <p className="text-xs text-foreground-muted">流量</p>
-                  <p className="mt-1 font-medium text-foreground-strong">{facts.scope === 'oversea' ? '每月 200G 免费' : '每月 20G 免费'}</p>
-                  <p className="mt-0.5 text-xs text-foreground-muted">超出后 0.8 元/G</p>
+                  <p className="mt-1 font-medium text-foreground-strong">
+                    {facts.scope === 'oversea' ? '每月 200G 免费' : '每月 20G 免费'}，超出 0.8 元/G
+                  </p>
                 </div>
                 <div>
                   <p className="text-xs text-foreground-muted">网络类型</p>
                   <p className="mt-1 font-medium text-foreground-strong">{facts.scope === 'oversea' ? '普通线路' : 'BGP 多线'}</p>
-                  <p className="mt-0.5 text-xs text-foreground-muted">{facts.scope === 'oversea' ? '按运营商，线路可能随时变化' : '大厂多线 BGP'}</p>
                 </div>
               </div>
               <div className="mt-4 border-t border-border pt-3 text-xs leading-6 text-foreground-muted">
-                <p>SSH：用户 alpine，22 端口已放行，只认私钥。</p>
+                <p>SSH：用户 alpine，只认私钥。</p>
                 <p className="break-all">私钥：<span className="font-mono">{facts.keyFile || '~/.dsh/mobile-deploy-key.pem'}</span></p>
                 <p className="break-all">实例：{facts.instanceId || '-'} · 镜像：{facts.imageId || '-'}</p>
               </div>
@@ -141,36 +167,76 @@ export function NetworkManagePage() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <p className="font-medium text-foreground-strong">为其他设备添加网络</p>
-                  <p className="mt-1 text-foreground-muted">在你另一台电脑上也接进这条隧道。生成一份客户端配置，在那台设备上启动就行。</p>
+                  <p className="mt-1 text-foreground-muted">给另一台电脑也接进这条隧道：生成配置，在那台电脑的 DSH 里导入就行。</p>
                 </div>
-                <button type="button" className="rounded-lg bg-primary px-4 py-2.5 font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50" onClick={() => void generateFrpc()} disabled={frpcLoading}>
-                  {frpcLoading ? '正在生成…' : frpc ? '再生成一个端口' : '生成设备配置'}
+                <button type="button" className="rounded-lg bg-primary px-4 py-2.5 font-medium text-primary-foreground" onClick={() => void generateFrpc()}>
+                  {frpc ? '再给一台设备' : '生成设备配置'}
                 </button>
               </div>
 
-              {frpcError ? <p className="mt-3 text-sm text-error">{frpcError}</p> : null}
-
               {frpc ? (
-                <div className="mt-4 space-y-3">
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <span className="rounded-md bg-background-muted px-2 py-1 font-mono text-xs">远程端口 {frpc.port}</span>
-                    <button type="button" className="rounded-lg border border-border px-3 py-1.5 text-xs" onClick={() => void copyFrpc()}>{copied ? '已复制' : '复制配置'}</button>
-                  </div>
-                  <textarea className="h-44 w-full rounded-lg border border-border bg-background p-3 font-mono text-xs leading-5" readOnly value={frpc.content} onFocus={(event) => event.currentTarget.select()} />
-                  {frpc.warning ? <p className="text-xs leading-6 text-error">{frpc.warning}</p> : null}
-                  {frpc.note ? <p className="text-xs leading-6 text-foreground-muted">{frpc.note}</p> : null}
-                  <div className="rounded-lg bg-background-muted p-3 text-xs leading-6 text-foreground-muted">
-                    <p className="font-medium text-foreground-strong">在另一台设备上这样用：</p>
-                    <p className="mt-1">1. 装好 frp 客户端（frpc），把上面的内容保存成 frpc.toml。</p>
-                    <p>2. 端口已经自动在安全组放行；如果上面提示放行失败，先到阿里云手动放行再启动 frpc。</p>
-                    <p>3. 那台设备上的 DSH 面板保持监听 51887；然后用手机连它的公网地址和端口。</p>
-                  </div>
+                <div className="mt-4">
+                  <button type="button" className="flex w-full items-center justify-between rounded-lg bg-background-muted px-3 py-2.5 text-sm" onClick={() => setConfigOpen((open) => !open)}>
+                    <span className="font-medium text-foreground-strong">设备配置已生成</span>
+                    <span className="text-xs text-foreground-muted">{configOpen ? '收起' : '展开'}</span>
+                  </button>
+
+                  {configOpen ? (
+                    <div className="mt-3 space-y-3">
+                      <div className="flex items-center justify-end">
+                        <button type="button" className="rounded-lg border border-border px-3 py-1.5 text-xs" onClick={() => void copyFrpc()}>{copied ? '已复制' : '复制配置'}</button>
+                      </div>
+                      <textarea className="h-44 w-full rounded-lg border border-border bg-background p-3 font-mono text-xs leading-5" readOnly value={frpc.content} onFocus={(event) => event.currentTarget.select()} />
+                      {frpc.warning ? <p className="text-xs leading-6 text-error">{frpc.warning}</p> : null}
+                      <div className="rounded-lg bg-background-muted p-3 text-xs leading-6 text-foreground-muted">
+                        <p className="font-medium text-foreground-strong">在另一台电脑上这样接入：</p>
+                        <p className="mt-1">1. 打开那台电脑的 DSH 控制台，找到「导入 frpc 配置」，把上面的内容整段贴进去并保存；插件会自动启动 frpc。</p>
+                        <p>2. 手机 App 添加设备时，填这台中转服务器的公网 IP 和端口（直连栏填「IP:端口」；iOS 上优先用它，别用 http 明文地址）。</p>
+                        <p>3. 那台电脑的 DSH 面板保持监听 51887，配对后就能从手机上连过去。</p>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>
           </>
         ) : null}
       </div>
+
+      {genOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-background p-6 shadow-2xl">
+            <h2 className="text-lg font-semibold text-foreground-strong">正在为设备生成配置</h2>
+            <p className="mt-1 text-sm text-foreground-muted">给这台网络加一条到另一台电脑的隧道。</p>
+            <div className="mt-5 space-y-3">
+              {GEN_STEPS.map((label, index) => {
+                const done = genStep === 4 || (genStep >= 3 && index < 2) || (genStep >= 2 && index < 1)
+                const active = genStep === index + 1 && genStep < 4
+                return (
+                  <div key={label} className="flex items-center gap-3 text-sm">
+                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs ${done ? 'bg-primary text-primary-foreground' : active ? 'border border-primary text-primary' : 'bg-border text-foreground-muted'}`}>
+                      {done ? '✓' : index + 1}
+                    </span>
+                    <span className={done || active ? 'text-foreground-strong' : 'text-foreground-muted'}>{label}</span>
+                  </div>
+                )
+              })}
+            </div>
+            {genError ? <p className="mt-4 text-sm text-error">{genError}</p> : null}
+            {genStep === 4 ? (
+              <div className="mt-5 flex justify-end gap-3">
+                <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => setGenOpen(false)}>关闭</button>
+                <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" onClick={closeGen}>查看配置</button>
+              </div>
+            ) : genStep === 5 ? (
+              <div className="mt-5 flex justify-end gap-3">
+                <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => setGenOpen(false)}>关闭</button>
+                <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => void generateFrpc()}>重试</button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       {restarting ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setRestarting(false)}>
