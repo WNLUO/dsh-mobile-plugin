@@ -1568,22 +1568,22 @@ export function AISetupPage() {
 
             {state.step === 8 && (
               <>
-                <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-                  <div className="space-y-3">
-                    <div className="rounded-lg border border-border p-4 text-sm">
-                      <p className="font-medium text-foreground-strong">配置已完成</p>
-                      <p className="mt-2">服务器 IP：{state.serverIp || '<公网 IP>'}</p>
-                      <p>地域：{state.region || '-'}</p>
-                      <p>frp 端口：{state.frpPorts.join(' / ')}</p>
-                      <p className="mt-1 text-xs text-foreground-muted">私钥只在本机，不显示在这里。</p>
+                {cleanupDismissed ? (
+                  <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+                    <div className="space-y-3">
+                      <div className="rounded-lg border border-border p-4 text-sm">
+                        <p className="font-medium text-foreground-strong">配置已完成</p>
+                        <p className="mt-2">服务器 IP：{state.serverIp || '<公网 IP>'}</p>
+                        <p>地域：{state.region || '-'}</p>
+                        <p>frp 端口：{state.frpPorts.join(' / ')}</p>
+                        <p className="mt-1 text-xs text-foreground-muted">私钥只在本机，不显示在这里。</p>
+                      </div>
+                      <div className="rounded-lg border border-border p-4 text-sm">
+                        <button type="button" className="w-full rounded-lg border border-dashed border-border px-4 py-5 text-sm text-foreground-muted transition-colors hover:border-primary hover:text-foreground-strong">
+                          为其他设备添加网络
+                        </button>
+                      </div>
                     </div>
-                    <div className="rounded-lg border border-border p-4 text-sm">
-                      <button type="button" className="w-full rounded-lg border border-dashed border-border px-4 py-5 text-sm text-foreground-muted transition-colors hover:border-primary hover:text-foreground-strong">
-                        为其他设备添加网络
-                      </button>
-                    </div>
-                  </div>
-                  {cleanupDismissed ? (
                     <div className="rounded-lg border border-border p-4 text-sm">
                       <p className="font-medium text-foreground-strong">服务器信息</p>
                       <div className="mt-2 space-y-1 text-foreground-muted">
@@ -1599,20 +1599,20 @@ export function AISetupPage() {
                         <p className="text-xs">私钥只保存在本机，权限 0600，别外传。删除临时子账号后 CLI 凭证会失效，服务器和 frp 隧道照常。</p>
                       </div>
                     </div>
-                  ) : (
-                    <div className="rounded-lg border border-border p-4 text-sm">
-                      <p className="font-medium">最后一步：删除临时子账号</p>
-                      <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，但服务器和 frp 隧道不受影响。</p>
-                      <button type="button" aria-label="点击放大截图" className="mx-auto mt-3 block cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
-                        <img className="max-w-full rounded-lg border border-border" src={shotDeleteUser} alt="在 RAM 用户列表删除临时子账号" />
-                      </button>
-                      <div className="mt-3 flex flex-wrap justify-center gap-3">
-                        <a className="inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
-                        <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => setCleanupDismissed(true)}>已删除了，点我</button>
-                      </div>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-border p-4 text-sm">
+                    <p className="font-medium">最后一步：删除临时子账号</p>
+                    <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，但服务器和 frp 隧道不受影响。</p>
+                    <button type="button" aria-label="点击放大截图" className="mx-auto mt-3 block cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
+                      <img className="max-w-full rounded-lg border border-border" src={shotDeleteUser} alt="在 RAM 用户列表删除临时子账号" />
+                    </button>
+                    <div className="mt-3 flex flex-wrap justify-center gap-3">
+                      <a className="inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
+                      <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => setCleanupDismissed(true)}>已删除了，点我</button>
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
               </>
             )}
           </div>
