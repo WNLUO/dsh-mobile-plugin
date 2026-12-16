@@ -31,7 +31,7 @@ import { Root } from './Root.tsx'
 
 export function Shell() {
   const path = window.location.pathname.replace(/\/+$/, '')
-  const quietPage = path.endsWith('/setup-network')
+  const quietPage = path.endsWith('/setup-network') || path.endsWith('/network')
   const [partnerRailVisible, setPartnerRailVisible] = useState(true)
   // 订阅语言状态：换语言时这一层重渲，下面的页面跟着整棵重绘。
   const language = usePanelLanguage()

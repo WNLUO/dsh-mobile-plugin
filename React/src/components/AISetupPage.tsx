@@ -142,6 +142,9 @@ const DEPLOY_STEPS = [
 
 const POSITIVE_NOTICES = ['已检测到付款', 'AI 接手完成', '全部步骤已完成', '上一次执行中断']
 
+/** 配好之后按「已删除了，点我」进的那一页。 */
+const NETWORK_TARGET = import.meta.env.DEV ? '/network' : '/api/relay/panel/network'
+
 /** 开发预览：dev 里凭证预填假值，不用真填也能把流程走完；正式构建是空串，照旧必须填真的。 */
 const DEV_CREDENTIAL = import.meta.env.DEV
   ? { id: 'LTAI5tDevPreviewKey', secret: 'dev-preview-secret' }
@@ -263,8 +266,6 @@ export function AISetupPage() {
   const [paymentChecking, setPaymentChecking] = useState(false)
   const [credInvalid, setCredInvalid] = useState(false)
   const [copiedPolicy, setCopiedPolicy] = useState('')
-  const [cleanupDismissed, setCleanupDismissed] = useState(false)
-  const [serverFacts, setServerFacts] = useState({ keyFile: '', keyPairName: '' })
   const [restartDialog, setRestartDialog] = useState(false)
   const lastDeployNotice = useRef('')
   const autoContinue = useRef(false)
@@ -561,24 +562,6 @@ export function AISetupPage() {
     }
     void tick()
     return () => { alive = false; window.clearTimeout(timer) }
-  }, [state.step])
-
-  // 完成页把私钥位置和实例信息补全，展示用；私钥内容不读、不传。
-  useEffect(() => {
-    if (state.step !== 8) return
-    void apiGet<{ ok: boolean; state?: { keyFile?: string; keyPairName?: string; instanceId?: string; imageId?: string } }>('/api/relay/agent/setup-state')
-      .then((reply) => {
-        if (!reply.ok || !reply.state) return
-        setServerFacts({
-          keyFile: reply.state.keyFile || '',
-          keyPairName: reply.state.keyPairName || '',
-        })
-        if (reply.state.instanceId || reply.state.imageId) {
-          patch({ instanceId: reply.state.instanceId || state.instanceId, imageId: reply.state.imageId || state.imageId })
-        }
-      })
-      .catch(() => {})
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.step])
 
   // 填凭证那张图盯着本机预取：CLI 没准备好时先别让人白填，失败给重试入口。
@@ -898,7 +881,6 @@ export function AISetupPage() {
     setCredStatus('')
     setCredTone('info')
     setCredInvalid(false)
-    setCleanupDismissed(false)
     credVerified.current = false
     setPermChecks([])
     setLaunchError('')
@@ -1567,53 +1549,17 @@ export function AISetupPage() {
             )}
 
             {state.step === 8 && (
-              <>
-                {cleanupDismissed ? (
-                  <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-                    <div className="space-y-3">
-                      <div className="rounded-lg border border-border p-4 text-sm">
-                        <p className="font-medium text-foreground-strong">配置已完成</p>
-                        <p className="mt-2">服务器 IP：{state.serverIp || '<公网 IP>'}</p>
-                        <p>地域：{state.region || '-'}</p>
-                        <p>frp 端口：{state.frpPorts.join(' / ')}</p>
-                        <p className="mt-1 text-xs text-foreground-muted">私钥只在本机，不显示在这里。</p>
-                      </div>
-                      <div className="rounded-lg border border-border p-4 text-sm">
-                        <button type="button" className="w-full rounded-lg border border-dashed border-border px-4 py-5 text-sm text-foreground-muted transition-colors hover:border-primary hover:text-foreground-strong">
-                          为其他设备添加网络
-                        </button>
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-border p-4 text-sm">
-                      <p className="font-medium text-foreground-strong">服务器信息</p>
-                      <div className="mt-2 space-y-1 text-foreground-muted">
-                        <p>公网 IP：{state.serverIp || '-'}</p>
-                        <p>地域：{state.region || '-'}</p>
-                        <p>实例 ID：{state.instanceId || '-'}</p>
-                        <p>镜像 ID：{state.imageId || '-'}</p>
-                        <p>frp 端口：{state.frpPorts.join(' / ')}</p>
-                      </div>
-                      <div className="mt-3 space-y-1 border-t border-border pt-3 text-foreground-muted">
-                        <p>SSH 登录：用户 <span className="font-mono text-xs">alpine</span>，端口 22 已放行；只认私钥，不设密码。</p>
-                        <p className="break-all">私钥：<span className="font-mono text-xs">{serverFacts.keyFile || '~/.dsh/mobile-deploy-key.pem'}</span></p>
-                        <p className="text-xs">私钥只保存在本机，权限 0600，别外传。删除临时子账号后 CLI 凭证会失效，服务器和 frp 隧道照常。</p>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="rounded-lg border border-border p-4 text-sm">
-                    <p className="font-medium">最后一步：删除临时子账号</p>
-                    <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，但服务器和 frp 隧道不受影响。</p>
-                    <button type="button" aria-label="点击放大截图" className="mx-auto mt-3 block cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
-                      <img className="max-w-full rounded-lg border border-border" src={shotDeleteUser} alt="在 RAM 用户列表删除临时子账号" />
-                    </button>
-                    <div className="mt-3 flex flex-wrap justify-center gap-3">
-                      <a className="inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
-                      <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => setCleanupDismissed(true)}>已删除了，点我</button>
-                    </div>
-                  </div>
-                )}
-              </>
+              <div className="rounded-lg border border-border p-4 text-sm">
+                <p className="font-medium">最后一步：删除临时子账号</p>
+                <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，但服务器和 frp 隧道不受影响。</p>
+                <button type="button" aria-label="点击放大截图" className="mx-auto mt-3 block cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
+                  <img className="max-w-full rounded-lg border border-border" src={shotDeleteUser} alt="在 RAM 用户列表删除临时子账号" />
+                </button>
+                <div className="mt-3 flex flex-wrap justify-center gap-3">
+                  <a className="inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
+                  <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => window.location.assign(NETWORK_TARGET)}>已删除了，点我</button>
+                </div>
+              </div>
             )}
           </div>
 
