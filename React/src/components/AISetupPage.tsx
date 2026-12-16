@@ -46,6 +46,8 @@ type State = {
   term: string
   sessionId: string
   done: boolean
+  keyFile?: string
+  keyPairName?: string
 }
 
 type StateReply = { ok: boolean; state?: Partial<State>; error?: { message?: string } }
@@ -262,6 +264,7 @@ export function AISetupPage() {
   const [credInvalid, setCredInvalid] = useState(false)
   const [copiedPolicy, setCopiedPolicy] = useState('')
   const [cleanupDismissed, setCleanupDismissed] = useState(false)
+  const [serverFacts, setServerFacts] = useState({ keyFile: '', keyPairName: '' })
   const [restartDialog, setRestartDialog] = useState(false)
   const lastDeployNotice = useRef('')
   const autoContinue = useRef(false)
@@ -558,6 +561,24 @@ export function AISetupPage() {
     }
     void tick()
     return () => { alive = false; window.clearTimeout(timer) }
+  }, [state.step])
+
+  // 完成页把私钥位置和实例信息补全，展示用；私钥内容不读、不传。
+  useEffect(() => {
+    if (state.step !== 8) return
+    void apiGet<{ ok: boolean; state?: { keyFile?: string; keyPairName?: string; instanceId?: string; imageId?: string } }>('/api/relay/agent/setup-state')
+      .then((reply) => {
+        if (!reply.ok || !reply.state) return
+        setServerFacts({
+          keyFile: reply.state.keyFile || '',
+          keyPairName: reply.state.keyPairName || '',
+        })
+        if (reply.state.instanceId || reply.state.imageId) {
+          patch({ instanceId: reply.state.instanceId || state.instanceId, imageId: reply.state.imageId || state.imageId })
+        }
+      })
+      .catch(() => {})
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.step])
 
   // 填凭证那张图盯着本机预取：CLI 没准备好时先别让人白填，失败给重试入口。
@@ -1562,7 +1583,23 @@ export function AISetupPage() {
                       </button>
                     </div>
                   </div>
-                  {!cleanupDismissed ? (
+                  {cleanupDismissed ? (
+                    <div className="rounded-lg border border-border p-4 text-sm">
+                      <p className="font-medium text-foreground-strong">服务器信息</p>
+                      <div className="mt-2 space-y-1 text-foreground-muted">
+                        <p>公网 IP：{state.serverIp || '-'}</p>
+                        <p>地域：{state.region || '-'}</p>
+                        <p>实例 ID：{state.instanceId || '-'}</p>
+                        <p>镜像 ID：{state.imageId || '-'}</p>
+                        <p>frp 端口：{state.frpPorts.join(' / ')}</p>
+                      </div>
+                      <div className="mt-3 space-y-1 border-t border-border pt-3 text-foreground-muted">
+                        <p>SSH 登录：用户 <span className="font-mono text-xs">alpine</span>，端口 22 已放行；只认私钥，不设密码。</p>
+                        <p className="break-all">私钥：<span className="font-mono text-xs">{serverFacts.keyFile || '~/.dsh/mobile-deploy-key.pem'}</span></p>
+                        <p className="text-xs">私钥只保存在本机，权限 0600，别外传。删除临时子账号后 CLI 凭证会失效，服务器和 frp 隧道照常。</p>
+                      </div>
+                    </div>
+                  ) : (
                     <div className="rounded-lg border border-border p-4 text-sm">
                       <p className="font-medium">最后一步：删除临时子账号</p>
                       <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，但服务器和 frp 隧道不受影响。</p>
@@ -1574,7 +1611,7 @@ export function AISetupPage() {
                         <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => setCleanupDismissed(true)}>已删除了，点我</button>
                       </div>
                     </div>
-                  ) : null}
+                  )}
                 </div>
               </>
             )}
