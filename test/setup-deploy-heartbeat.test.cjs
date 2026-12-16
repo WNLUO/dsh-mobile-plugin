@@ -109,6 +109,17 @@ test('卡住/等待有主动通知与有界等待，不再只写状态', () => {
   assert.doesNotMatch(page, /patch\(\{ \.\.\.reply\.state/, '不能把旧快照整份回写盖掉云侧 ID');
 });
 
+test('第 11 张点下一步做权限自检，不再拿凭证空值把人踢回第 6 张', () => {
+  const page = fs.readFileSync(path.join(__dirname, '..', 'React', 'src', 'components', 'AISetupPage.tsx'), 'utf8');
+  const perms = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-permissions.js'), 'utf8');
+  assert.match(page, /setup-permissions\?region=/, '最后一张要调权限自检口');
+  assert.match(page, /credVerified\.current/, '凭证只认这一轮验过的标记，不再看输入框是否为空');
+  assert.doesNotMatch(page, /刷新后回到最后一张时凭证字段已清空/, '不能再用凭证空值把用户踢回填写页');
+  assert.match(perms, /'oss', 'ls'/, 'OSS 权限要真发一条只读请求');
+  assert.match(perms, /'ram', 'ListUsers'/, 'RAM 权限要真发一条只读请求');
+  assert.match(perms, /ok: checks\.every/, '全部通过才算通过');
+});
+
 test('地域查询缺 CLI 与 OSS 未开通都给可读提示，付款入口等订单生成', () => {
   const regions = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-regions.js'), 'utf8');
   const cli = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'aliyun-bin.js'), 'utf8');

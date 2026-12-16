@@ -201,6 +201,8 @@ export function AISetupPage() {
   const [realNameDialog, setRealNameDialog] = useState(false)
   const [shotIndex, setShotIndex] = useState(0)
   const [credChecking, setCredChecking] = useState(false)
+  const [permChecking, setPermChecking] = useState(false)
+  const [permChecks, setPermChecks] = useState<{ id: string; label: string; ok: boolean; detail: string }[]>([])
   const [selectedWorkspace, setSelectedWorkspace] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
   const [catalog, setCatalog] = useState<Catalog | null>(null)
@@ -228,6 +230,7 @@ export function AISetupPage() {
   const maxStepRef = useRef(0)
   const launching = useRef(false)
   const deployingRef = useRef(false)
+  const credVerified = useRef(false)
 
   // 只在 dev 支持 ?step=N 直接落到第 N 步（1 起），方便前端走流程；正式构建里 DEV 恒 false，
   // 这段被摇掉，不带这个入口，也不用事后清 mock。跳步时只覆盖 step，其余字段仍读本机状态。
@@ -685,14 +688,14 @@ export function AISetupPage() {
         return
       }
       if (shotIndex === SHOTS.length - 1) {
-        // 刷新后回到最后一张时凭证字段已清空：回第 6 张重填，别把没校验过的凭证带进下一步。
-        if (!accessKeyId.trim() || !accessKeySecret.trim()) {
+        // 凭证在第 6 张已经验过；这里验的是刚勾完的六个策略，不是再验一遍凭证。
+        if (!credVerified.current) {
           setShotIndex(5)
-          setCredStatus('请先填好 AccessKey ID 和 Secret 再继续')
+          setCredStatus('请先把这一页的 AccessKey 填好并完成检测，再回来继续')
           setCredTone('error')
           return
         }
-        advance()
+        void checkPermissionsAndAdvance()
         return
       }
       setShotIndex((index) => index + 1)
@@ -733,6 +736,8 @@ export function AISetupPage() {
     setCredStatus('')
     setCredTone('info')
     setCredInvalid(false)
+    credVerified.current = false
+    setPermChecks([])
     setLaunchError('')
     setAiLost(false)
     setNotifyStatus('')
@@ -846,9 +851,30 @@ export function AISetupPage() {
     try {
       if (!(await writeCredential())) return
       if (!(await verifyCredential())) return
+      credVerified.current = true
       setShotIndex((index) => index + 1)
     } finally {
       setCredChecking(false)
+    }
+  }
+
+  /** 勾完策略点「下一步」：用只读请求把六个产品权限验一遍，缺了停在这页列出来。 */
+  const checkPermissionsAndAdvance = async () => {
+    if (permChecking) return
+    setPermChecking(true)
+    setPermChecks([])
+    try {
+      const reply = await apiGet<{ ok: boolean; checks?: { id: string; label: string; ok: boolean; detail: string }[] }>(
+        `/api/relay/agent/setup-permissions?region=${encodeURIComponent(state.region || 'cn-chengdu')}`,
+        { timeoutMs: 30_000 },
+      )
+      const checks = reply.checks || []
+      setPermChecks(checks)
+      if (reply.ok) advance()
+    } catch {
+      setPermChecks([{ id: 'network', label: '权限检查', ok: false, detail: '连不上本机检查口，稍后重试' }])
+    } finally {
+      setPermChecking(false)
     }
   }
 
@@ -1054,13 +1080,25 @@ export function AISetupPage() {
                         </button>
                       ))}
                     </div>
+                    {permChecks.length > 0 ? (
+                      <div className="space-y-1 border-t border-border pt-3 text-sm">
+                        {permChecks.map((check) => (
+                          <p key={check.id} className={check.ok ? 'text-foreground-muted' : 'text-error'}>
+                            {check.ok ? '✓' : '✗'} {check.label}{check.ok ? '' : `：${check.detail || '没有权限'}`}
+                          </p>
+                        ))}
+                        {permChecks.some((check) => !check.ok) ? (
+                          <p className="pt-1 text-xs text-foreground-muted">回 RAM 控制台把缺的策略挂给这个子账号，再点下一步。检查只发只读请求。</p>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
                 )}
                 {shotIndex < SHOTS.length && (
                   <div className="flex justify-end gap-3 pt-2">
                     <button type="button" className="rounded-lg border border-border px-6 py-2.5 text-sm" onClick={prevShot} disabled={shotIndex === 0}>上一张</button>
-                    <button type="button" className="flex items-center gap-2 rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50" onClick={next} disabled={credChecking}>
-                      {credChecking ? (<><Spinner />正在检测…</>) : (shotIndex < SHOTS.length - 1 ? '下一张' : '下一步')}
+                    <button type="button" className="flex items-center gap-2 rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50" onClick={next} disabled={credChecking || permChecking}>
+                      {permChecking ? (<><Spinner />正在检查权限…</>) : credChecking ? (<><Spinner />正在检测…</>) : (shotIndex < SHOTS.length - 1 ? '下一张' : '下一步')}
                     </button>
                   </div>
                 )}

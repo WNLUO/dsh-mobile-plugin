@@ -239,6 +239,22 @@ function devSetupMockPlugin() {
         })
       })
 
+      // 权限自检也是假的：dev 里六个产品一律算通过。
+      server.middlewares.use('/api/relay/agent/setup-permissions', async (_req: IncomingMessage, res: ServerResponse) => {
+        sendJson(res, {
+          ok: true,
+          region: 'cn-chengdu',
+          checks: [
+            { id: 'ecs', label: '云服务器 ECS', ok: true, detail: '' },
+            { id: 'vpc', label: '专有网络 VPC', ok: true, detail: '' },
+            { id: 'eip', label: '弹性公网 IP', ok: true, detail: '' },
+            { id: 'oss', label: '对象存储 OSS', ok: true, detail: '' },
+            { id: 'ram', label: 'RAM 访问控制', ok: true, detail: '' },
+            { id: 'bss', label: '费用与成本', ok: true, detail: '' },
+          ],
+        })
+      })
+
       server.middlewares.use('/api/relay/agent/setup-notify', async (_req: IncomingMessage, res: ServerResponse) => {
         sendJson(res, { ok: true, delivered: false })
       })
