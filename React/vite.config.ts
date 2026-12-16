@@ -70,7 +70,18 @@ const DEV_SETUP_FIELDS: DevSetupField[] = [
  * 也不写 `~/.dsh/mobile-setup-state.json` 或部署状态文件。正式构建不加载这段。
  */
 function createDevSetupBackend() {
-  let setup: Record<string, unknown> = {}
+  // dev 默认当成「已经配好」：网络管理页一进来就有服务器信息；引导流程的 step 仍是 0，
+  // 从第一步开始走，订单号留空让它照常自动下单。
+  let setup: Record<string, unknown> = {
+    step: 0,
+    region: 'cn-chengdu',
+    serverIp: '203.0.113.10',
+    frpPorts: [51887, 51888, 51889],
+    instanceId: 'i-dev-mock',
+    imageId: 'm-dev-mock',
+    keyFile: '/Users/dev/.dsh/mobile-deploy-key.pem',
+    done: true,
+  }
   let deploy: DevDeployState = freshDeploy()
 
   function freshDeploy(): DevDeployState {
