@@ -88,8 +88,9 @@ export function setupFlowMockPlugin() {
       }
       let deploy = freshDeploy()
       let timer: ReturnType<typeof setTimeout> | null = null
-      /** 假对话的第一拍：让悬浮窗先显示「正在接入」，几秒后再出 AI 回复。 */
+      /** 假对话：第一次打开时先只有用户那句，几秒后补 AI 的回话；每报一步进度再补一句。 */
       let chatStartedAt = 0
+      let chatLog: Array<{ role: 'user' | 'assistant'; text: string; time: number }> = []
 
       const stopTimer = () => {
         if (timer) clearTimeout(timer)
@@ -132,6 +133,7 @@ export function setupFlowMockPlugin() {
       const resetAll = () => {
         stopTimer()
         chatStartedAt = 0
+        chatLog = []
         deploy = freshDeploy()
         Object.assign(state, {
           step: 0, scope: 'cn', billing: 'five-years', region: 'cn-chengdu',
@@ -217,18 +219,22 @@ export function setupFlowMockPlugin() {
           if (pathname === '/api/relay/agent/setup-chat') {
             const sessionId = typeof state.sessionId === 'string' ? state.sessionId : ''
             if (!sessionId) return sendJson(res, { ok: true, sessionId: '', messages: [] })
+            if (!chatStartedAt) {
+              chatStartedAt = Date.now()
+              chatLog = [{ role: 'user', text: '帮我配一台自己的服务器，全程盯着这一步。', time: chatStartedAt }]
+            }
+            if (chatLog.length === 1 && Date.now() - chatStartedAt > 2500) {
+              chatLog.push({ role: 'assistant', text: '好，我在看着。你按页面步骤注册、实名、建临时子账号，有拿不准的随时回 DSH 对话里问我。', time: Date.now() })
+            }
+            return sendJson(res, { ok: true, sessionId, messages: chatLog.slice(-6) })
+          }
+
+          if (pathname === '/api/relay/agent/setup-step') {
             if (!chatStartedAt) chatStartedAt = Date.now()
-            const ago = Date.now() - chatStartedAt
-            const messages = [
-              { role: 'user', text: '帮我配一台自己的服务器，全程盯着这一步。', time: chatStartedAt },
-            ]
-            if (ago > 2500) {
-              messages.push({ role: 'assistant', text: '好，我已经在看着了。你按页面步骤注册、实名、建临时子账号；有拿不准的地方回 DSH 对话里问我，我这边也会盯着后面的部署。', time: chatStartedAt + 2500 })
-            }
-            if (ago > 9000) {
-              messages.push({ role: 'assistant', text: '这一步填完 AccessKey 之后先别关页面，凭证只写本机，验证通过再往下走。', time: chatStartedAt + 9000 })
-            }
-            return sendJson(res, { ok: true, sessionId, messages })
+            const stepNo = Number(body.step) + 1
+            const label = typeof body.label === 'string' ? body.label : ''
+            chatLog.push({ role: 'assistant', text: `第 ${stepNo} 步「${label}」：按页面说明走就行，我这边盯着，卡住了会接手。`, time: Date.now() })
+            return sendJson(res, { ok: true, delivered: true })
           }
 
           sendJson(res, { ok: false, error: { message: '演示宿主没有这条路由' } }, 404)

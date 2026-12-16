@@ -227,6 +227,8 @@ export function AISetupPage() {
   const maxStepRef = useRef(0)
   const launching = useRef(false)
   const deployingRef = useRef(false)
+  /** 已经给 AI 报过进度的步骤：同一步只报一次，回退再进不重复。 */
+  const stepNotified = useRef(-1)
 
   // 只在 dev 支持 ?step=N 直接落到第 N 步（1 起），方便前端走流程；正式构建里 DEV 恒 false，
   // 这段被摇掉，不带这个入口，也不用事后清 mock。跳步时只覆盖 step，其余字段仍读本机状态。
@@ -313,6 +315,15 @@ export function AISetupPage() {
       .catch(() => {})
     return () => { alive = false }
   }, [])
+
+  // 每进一页给盯流程的会话报一次进度，AI 回的那一两句话会出现在右侧预览里；
+  // 同一步只报一次，回退再进来不重复打扰。
+  useEffect(() => {
+    if (!state.sessionId || state.step === 0) return
+    if (stepNotified.current === state.step) return
+    stepNotified.current = state.step
+    void apiPost('/api/relay/agent/setup-step', { step: state.step, label: STEPS[state.step] }).catch(() => {})
+  }, [state.step, state.sessionId])
 
   useEffect(() => {
     // 恢复完成前不要写，否则首次渲染的初始值会先把已存的进度覆盖掉。
@@ -725,6 +736,7 @@ export function AISetupPage() {
     setDeployPollError('')
     lastDeployNotice.current = ''
     autoContinue.current = false
+    stepNotified.current = -1
     maxStepRef.current = 0
     setMaxStep(0)
     try { localStorage.setItem(MAX_KEY, '0') } catch { /* 隐私模式 */ }

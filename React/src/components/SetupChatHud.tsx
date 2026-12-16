@@ -4,23 +4,24 @@
  * 在页面上再开一套聊天。读消息走 `GET /api/relay/agent/setup-chat`（宿主按 setup-state 里
  * 那一条 sessionId 取最近几条），发消息仍旧回 DSH 的对话页，这里不提供输入框。
  *
- * 窄屏不摆：这一块是给大屏留的侧栏，屏幕不够宽时它会盖住正文，宁可不显示。
+ * 新消息进来时列表自动推到底，翻上去也能上下滑；窄屏不摆，免得盖住正文。
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { apiGet } from '../lib/api.ts'
 
 type ChatMessage = { role: 'user' | 'assistant'; text: string; time: number }
 type ChatReply = { ok: boolean; sessionId?: string; messages?: ChatMessage[]; error?: { message?: string } }
 
-/** 对话里 AI 回一句话可能要几秒，5 秒一拍够用，也不至于让页面一直打宿主。 */
-const POLL_MS = 5000
-const VISIBLE_MESSAGES = 3
+/** 对话里 AI 回一句话可能要几秒，3 秒一拍够用，也不至于让页面一直打宿主。 */
+const POLL_MS = 3000
+const VISIBLE_MESSAGES = 6
 
 export function SetupChatHud({ sessionId }: { sessionId: string }) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [failed, setFailed] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
+  const listRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (!sessionId) {
@@ -50,6 +51,12 @@ export function SetupChatHud({ sessionId }: { sessionId: string }) {
     }
   }, [sessionId])
 
+  // 新内容进来自动推到底；用户往上翻过之后，下一次新消息仍回到最新那句。
+  useEffect(() => {
+    const list = listRef.current
+    if (list) list.scrollTop = list.scrollHeight
+  }, [messages])
+
   if (!sessionId) return null
 
   const joined = messages.some((message) => message.role === 'assistant')
@@ -59,7 +66,7 @@ export function SetupChatHud({ sessionId }: { sessionId: string }) {
       <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
         <span className="flex items-center gap-2 text-sm font-medium text-foreground-strong">
           <span className={`h-2 w-2 rounded-full ${joined ? 'bg-primary' : 'animate-pulse bg-foreground-muted'}`} />
-          {joined ? 'AI 已接入' : '正在接入…'}
+          {joined ? 'AI 已接入' : '等 AI 回话'}
         </span>
         <button
           type="button"
@@ -70,26 +77,21 @@ export function SetupChatHud({ sessionId }: { sessionId: string }) {
         </button>
       </div>
       {!collapsed && (
-        <>
-          <p className="px-4 pt-3 text-xs leading-5 text-foreground-muted">
-            正在盯着这一轮配置，遇到问题会接着处理；想追问请回 DSH 的对话页里说。
-          </p>
-          <div className="flex flex-col gap-2 px-4 py-3">
-            {messages.length === 0 ? (
-              <p className="rounded-lg bg-background-muted px-3 py-2 text-xs text-foreground-muted">等 AI 回第一句话…</p>
-            ) : messages.map((message, index) => (
-              <div
-                key={`${message.time}-${index}`}
-                className={`rounded-lg px-3 py-2 text-xs leading-5 ${message.role === 'assistant' ? 'bg-background-muted text-foreground-strong' : 'border border-border text-foreground-muted'}`}
-              >
-                <span className="mb-1 block text-[10px] font-medium text-foreground-muted">{message.role === 'assistant' ? 'AI' : '你'}</span>
-                {message.text}
-              </div>
-            ))}
-          </div>
-          {failed ? <p className="border-t border-border px-4 py-2 text-xs text-error">预览断了一下，AI 那边还在对话里。</p> : null}
-        </>
+        <div ref={listRef} className="flex max-h-72 flex-col gap-2 overflow-y-auto px-4 py-3">
+          {messages.length === 0 ? (
+            <p className="shrink-0 rounded-lg bg-background-muted px-3 py-2 text-xs text-foreground-muted">等 AI 回第一句话…</p>
+          ) : messages.map((message, index) => (
+            <div
+              key={`${message.time}-${index}`}
+              className={`shrink-0 rounded-lg px-3 py-2 text-xs leading-5 ${message.role === 'assistant' ? 'bg-background-muted text-foreground-strong' : 'border border-border text-foreground-muted'}`}
+            >
+              <span className="mb-1 block text-[10px] font-medium text-foreground-muted">{message.role === 'assistant' ? 'AI' : '你'}</span>
+              {message.text}
+            </div>
+          ))}
+        </div>
       )}
+      {!collapsed && failed ? <p className="border-t border-border px-4 py-2 text-xs text-error">预览断了一下，AI 那边还在对话里。</p> : null}
     </aside>
   )
 }
