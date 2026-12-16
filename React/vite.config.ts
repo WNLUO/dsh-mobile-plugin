@@ -75,6 +75,7 @@ function createDevSetupBackend() {
   let setup: Record<string, unknown> = {
     step: 0,
     region: 'cn-chengdu',
+    scope: 'cn',
     serverIp: '203.0.113.10',
     frpPorts: [51887, 51888, 51889],
     instanceId: 'i-dev-mock',
@@ -284,7 +285,8 @@ function devSetupMockPlugin() {
             'localPort = 51887',
             `remotePort = ${port}`,
           ].join('\n'),
-          note: `端口 ${port} 还要在阿里云安全组放行；另一台设备上的 DSH 面板要监听 51887。`,
+          note: '另一台设备上的 DSH 面板要监听 51887。',
+          warning: '',
         })
       })
 

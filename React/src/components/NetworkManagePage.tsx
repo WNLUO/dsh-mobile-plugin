@@ -7,6 +7,7 @@ import { apiGet, apiPost } from '../lib/api.ts'
 type Facts = {
   serverIp: string
   region: string
+  scope: 'cn' | 'oversea'
   frpPorts: number[]
   instanceId: string
   imageId: string
@@ -14,9 +15,9 @@ type Facts = {
   done: boolean
 }
 
-type FrpcReply = { ok: boolean; port?: number; content?: string; note?: string; error?: { message?: string } }
+type FrpcReply = { ok: boolean; port?: number; content?: string; note?: string; warning?: string; error?: { message?: string } }
 
-const EMPTY: Facts = { serverIp: '', region: '', frpPorts: [], instanceId: '', imageId: '', keyFile: '', done: false }
+const EMPTY: Facts = { serverIp: '', region: '', scope: 'cn', frpPorts: [], instanceId: '', imageId: '', keyFile: '', done: false }
 
 const SETUP_TARGET = import.meta.env.DEV ? '/setup-network' : '/api/relay/panel/setup-network'
 
@@ -28,7 +29,7 @@ export function NetworkManagePage() {
   const [facts, setFacts] = useState<Facts | null>(null)
   const [error, setError] = useState('')
   const [restarting, setRestarting] = useState(false)
-  const [frpc, setFrpc] = useState<{ port: number; content: string; note: string } | null>(null)
+  const [frpc, setFrpc] = useState<{ port: number; content: string; note: string; warning: string } | null>(null)
   const [frpcLoading, setFrpcLoading] = useState(false)
   const [frpcError, setFrpcError] = useState('')
   const [copied, setCopied] = useState(false)
@@ -54,7 +55,7 @@ export function NetworkManagePage() {
     try {
       const reply = await apiPost<FrpcReply>('/api/relay/agent/setup-frpc', {})
       if (reply.ok && reply.content) {
-        setFrpc({ port: reply.port || 0, content: reply.content, note: reply.note || '' })
+        setFrpc({ port: reply.port || 0, content: reply.content, note: reply.note || '', warning: reply.warning || '' })
         setFacts((current) => (current ? { ...current, frpPorts: [...new Set([...current.frpPorts, reply.port || 0])].sort((a, b) => a - b) } : current))
       } else {
         setFrpcError(reply.error?.message || '生成失败，稍后再试')
@@ -119,12 +120,14 @@ export function NetworkManagePage() {
                   <p className="mt-1 font-medium text-foreground-strong">{facts.region || '-'}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-foreground-muted">隧道端口</p>
-                  <p className="mt-1 font-medium text-foreground-strong">{facts.frpPorts.length ? facts.frpPorts.join(' / ') : '-'}</p>
+                  <p className="text-xs text-foreground-muted">流量</p>
+                  <p className="mt-1 font-medium text-foreground-strong">{facts.scope === 'oversea' ? '每月 200G 免费' : '每月 20G 免费'}</p>
+                  <p className="mt-0.5 text-xs text-foreground-muted">超出后 0.8 元/G</p>
                 </div>
                 <div>
-                  <p className="text-xs text-foreground-muted">frps 端口</p>
-                  <p className="mt-1 font-medium text-foreground-strong">7000</p>
+                  <p className="text-xs text-foreground-muted">网络类型</p>
+                  <p className="mt-1 font-medium text-foreground-strong">{facts.scope === 'oversea' ? '普通线路' : 'BGP 多线'}</p>
+                  <p className="mt-0.5 text-xs text-foreground-muted">{facts.scope === 'oversea' ? '按运营商，线路可能随时变化' : '大厂多线 BGP'}</p>
                 </div>
               </div>
               <div className="mt-4 border-t border-border pt-3 text-xs leading-6 text-foreground-muted">
@@ -154,11 +157,12 @@ export function NetworkManagePage() {
                     <button type="button" className="rounded-lg border border-border px-3 py-1.5 text-xs" onClick={() => void copyFrpc()}>{copied ? '已复制' : '复制配置'}</button>
                   </div>
                   <textarea className="h-44 w-full rounded-lg border border-border bg-background p-3 font-mono text-xs leading-5" readOnly value={frpc.content} onFocus={(event) => event.currentTarget.select()} />
-                  {frpc.note ? <p className="text-xs leading-6 text-error">{frpc.note}</p> : null}
+                  {frpc.warning ? <p className="text-xs leading-6 text-error">{frpc.warning}</p> : null}
+                  {frpc.note ? <p className="text-xs leading-6 text-foreground-muted">{frpc.note}</p> : null}
                   <div className="rounded-lg bg-background-muted p-3 text-xs leading-6 text-foreground-muted">
                     <p className="font-medium text-foreground-strong">在另一台设备上这样用：</p>
                     <p className="mt-1">1. 装好 frp 客户端（frpc），把上面的内容保存成 frpc.toml。</p>
-                    <p>2. 先到阿里云安全组放行上面这个远程端口，再启动 frpc。</p>
+                    <p>2. 端口已经自动在安全组放行；如果上面提示放行失败，先到阿里云手动放行再启动 frpc。</p>
                     <p>3. 那台设备上的 DSH 面板保持监听 51887；然后用手机连它的公网地址和端口。</p>
                   </div>
                 </div>
