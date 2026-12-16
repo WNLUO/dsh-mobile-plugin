@@ -1,3 +1,4 @@
+// 2026-12-16：钉住同路径取过字节后，交付声明的 size/mtime 会重新量。
 'use strict';
 
 /** 历史边界、轮次起止增量、保留回看窗口、子代理和 HTTP 错误的回归。 */
@@ -12,6 +13,7 @@ const { handleMessages, buildMessagesSnapshot } = require('../lib/mobile/session
 const { thinEntryMessages } = require('../lib/mobile/history-derive.js');
 const artifacts = require('../lib/mobile/session-artifacts.js');
 const { withPresentedFileStats, PRESENTED_STAT_BUDGET_MS } = require('../lib/mobile/presented-file-stats.js');
+const { handleSessionFile } = require('../lib/mobile/session-file.js');
 
 const ROUTE = '/api/mobile/v1/session/messages';
 const okValue = (value) => ({ result: { ok: true, value } });
@@ -38,7 +40,9 @@ async function serve({ sessionsHistory, subagentsHistory, cwd, sessionId = 'root
     },
   };
   const server = http.createServer((req, res) => {
-    Promise.resolve(handleMessages(ctx, req, res)).catch((error) => {
+    const route = req.url && req.url.split('?')[0];
+    const handler = route === '/api/mobile/v1/session/file' ? handleSessionFile : handleMessages;
+    Promise.resolve(handler(ctx, req, res)).catch((error) => {
       if (res.headersSent || res.writableEnded) return;
       res.writeHead(500, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: { code: 'internal', message: String(error) } }));
@@ -49,6 +53,7 @@ async function serve({ sessionsHistory, subagentsHistory, cwd, sessionId = 'root
   return {
     calls,
     sessionId,
+    address: () => server.address(),
     url: (query = '') => `http://127.0.0.1:${port}${ROUTE}${query}`,
     close: () => new Promise((resolve) => server.close(resolve)),
   };
@@ -622,6 +627,42 @@ test('同一份投影第二次调用不再 stat（派生缓存 + 补格缓存都
       first.items.flatMap((item) => item.presentedFiles || []),
       '两次拿到的补齐结果必须一致',
     );
+  } finally {
+    artifacts.__setStatForTests(null);
+    await host.close();
+  }
+});
+
+test('同路径取过字节后，交付声明的 size/mtime 会重新量', async (t) => {
+  const sid = 'presented-overwritten';
+  const dir = await workspace(t);
+  const target = path.join(dir, 'a.md');
+  await fs.writeFile(target, 'x', 'utf8');
+  const events = [presented(1, ['a.md']), answer(101, 1)];
+  const host = await serve({ sessionId: sid, cwd: dir, sessionsHistory: async () => okValue({ events, hasMore: false }) });
+  let statCalls = 0;
+  const real = fs.stat;
+  artifacts.__setStatForTests(async (targetPath) => { statCalls += 1; return real(targetPath); });
+  try {
+    const first = await pageOf(host);
+    const firstSize = first.items.flatMap((item) => item.presentedFiles || [])[0]?.size;
+    assert.equal(firstSize, 1, '第一次量到原始大小');
+
+    await fs.writeFile(target, '1234567890', 'utf8');
+    const port = host.address().port;
+    const response = await fetch(`http://127.0.0.1:${port}/api/mobile/v1/session/file`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: sid, path: 'a.md' }),
+    });
+    assert.equal(response.status, 200, `取字节应当成功：${response.status}`);
+    await response.arrayBuffer();
+    const afterFileRead = statCalls;
+
+    const second = await pageOf(host);
+    const secondSize = second.items.flatMap((item) => item.presentedFiles || [])[0]?.size;
+    assert.ok(statCalls > afterFileRead, '同路径取过字节后，下一页必须重新 stat');
+    assert.equal(secondSize, 10, '下一页拿到覆盖后的大小，而不是旧值');
   } finally {
     artifacts.__setStatForTests(null);
     await host.close();
