@@ -5,6 +5,7 @@
 // 2026-12-17：流量三栏改为整张线路示意图，国内/海外线路与超额计费一图带过。
 // 2026-12-17：八步格子改为整张流程图，手动四步与自动四步一图分清。
 import { useEffect, useRef, useState } from 'react'
+import { Input } from '@appica/ui-react/input'
 import { Spinner } from '@appica/ui-react/spinner'
 
 import { apiGet, apiPost, errorText, replyErrorText } from '../lib/api.ts'
@@ -86,7 +87,7 @@ const SHOTS = [
   ['填写登录名', shotUsers, '登录名随便填一个，反正用完会删掉；其他地方不用填。'],
   ['访问配置', shotUserCreate, '跟着箭头勾上「使用永久 AccessKey 访问」和「我确认必须创建 AccessKey」，然后点确定。'],
   ['安全验证', shotUserFilled, '点确定后会让你做安全验证，按提示自己验证一下。'],
-  ['保存 AccessKey', shotKey, ''],
+  ['保存 AccessKey', shotKey, '照截图把两个值依次复制到下面的输入框：上面填 AccessKey ID，下面填 AccessKey Secret，两个都要填。'],
   ['保存结果', shotSaved, '填完之后点「保存结果」，他会下载一个东西，那个不用管。'],
   ['点返回', shotReturn, '下载完之后点「返回」。'],
   ['点创建的用户', shotPickUser, '点击你刚刚创建的用户。'],
@@ -155,29 +156,27 @@ function Field({ label, value, onChange, placeholder, secret = false }: { label:
   return (
     <label className="block text-sm">
       <span className="mb-2 block text-sm font-medium text-foreground-strong">{label}</span>
-      <div className="relative">
-        <input
-          className={`w-full rounded-lg border border-border bg-background px-4 py-3 text-sm ${secret ? 'pe-16' : ''}`}
-          type={secret && !revealed ? 'password' : 'text'}
-          value={value}
-          placeholder={placeholder}
-          autoComplete={secret ? 'off' : undefined}
-          autoCapitalize={secret ? 'off' : undefined}
-          autoCorrect={secret ? 'off' : undefined}
-          spellCheck={secret ? false : undefined}
-          onChange={(e) => onChange(e.target.value)}
-        />
-        {secret ? (
+      <Input
+        inputSize="lg"
+        type={secret && !revealed ? 'password' : 'text'}
+        value={value}
+        placeholder={placeholder}
+        autoComplete={secret ? 'off' : undefined}
+        autoCapitalize={secret ? 'off' : undefined}
+        autoCorrect={secret ? 'off' : undefined}
+        spellCheck={secret ? false : undefined}
+        onChange={(e) => onChange(e.target.value)}
+        endSlot={secret ? (
           <button
             type="button"
             aria-label={revealed ? '隐藏 AccessKey Secret' : '显示 AccessKey Secret'}
-            className="absolute inset-y-0 end-2 my-auto h-7 rounded-md px-2 text-xs text-foreground-muted hover:text-foreground-strong"
+            className="h-7 shrink-0 rounded-md px-2 text-xs text-foreground-muted hover:text-foreground-strong"
             onClick={() => setRevealed((value) => !value)}
           >
             {revealed ? '隐藏' : '显示'}
           </button>
-        ) : null}
-      </div>
+        ) : undefined}
+      />
     </label>
   )
 }
@@ -1025,8 +1024,8 @@ export function AISetupPage() {
                 {shotIndex === 5 && (
                   <>
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <Field label="AccessKey ID" value={accessKeyId} placeholder="" onChange={setAccessKeyId} />
-                      <Field label="AccessKey Secret" value={accessKeySecret} placeholder="" onChange={setAccessKeySecret} secret />
+                      <Field label="AccessKey ID" value={accessKeyId} placeholder="粘贴 AccessKey ID" onChange={setAccessKeyId} />
+                      <Field label="AccessKey Secret" value={accessKeySecret} placeholder="粘贴 AccessKey Secret" onChange={setAccessKeySecret} secret />
                     </div>
                     {credStatus ? <p className={`mt-2 text-sm ${credToneClass}`}>{credStatus}</p> : null}
                     {credInvalid ? <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2" onClick={backToCredential}>回去重填凭证</button> : null}
