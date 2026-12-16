@@ -140,6 +140,11 @@ const DEPLOY_STEPS = [
 
 const POSITIVE_NOTICES = ['已检测到付款', 'AI 接手完成', '全部步骤已完成', '上一次执行中断']
 
+/** 开发预览：dev 里凭证预填假值，不用真填也能把流程走完；正式构建是空串，照旧必须填真的。 */
+const DEV_CREDENTIAL = import.meta.env.DEV
+  ? { id: 'LTAI5tDevPreviewKey', secret: 'dev-preview-secret' }
+  : { id: '', secret: '' }
+
 const LAUNCH_PROMPT = [
   '用户已打开一键搭建网络页面。按 config/agent-presets/standard/skills/dsh-mobile-kb/references/aliyun-cn-1g-frp-guide.md 这份教程执行，全程盯着流程。',
   '网页是唯一交互入口：每步只回一句短提示，不在对话里提问，也不要让用户把网页操作再发一遍。用户确认由页面按钮完成。',
@@ -185,8 +190,8 @@ export function AISetupPage() {
   const [state, setState] = useState<State>(INITIAL)
   const [zoom, setZoom] = useState<string | null>(null)
   const [deviceConfig, setDeviceConfig] = useState('')
-  const [accessKeyId, setAccessKeyId] = useState('')
-  const [accessKeySecret, setAccessKeySecret] = useState('')
+  const [accessKeyId, setAccessKeyId] = useState(DEV_CREDENTIAL.id)
+  const [accessKeySecret, setAccessKeySecret] = useState(DEV_CREDENTIAL.secret)
   const [credStatus, setCredStatus] = useState('')
   const [credTone, setCredTone] = useState<'info' | 'success' | 'error'>('info')
   const [options, setOptions] = useState<Options | null>(null)
@@ -724,8 +729,8 @@ export function AISetupPage() {
     // 先结束上一轮盯流程的会话；归档口不可用（旧宿主）时也不能挡住重置。
     try { await apiPost('/api/relay/agent/setup-session-archive', {}, { timeoutMs: 5000 }) } catch { /* 尽力而为 */ }
     setShotIndex(0)
-    setAccessKeyId('')
-    setAccessKeySecret('')
+    setAccessKeyId(DEV_CREDENTIAL.id)
+    setAccessKeySecret(DEV_CREDENTIAL.secret)
     setCredStatus('')
     setCredTone('info')
     setCredInvalid(false)
