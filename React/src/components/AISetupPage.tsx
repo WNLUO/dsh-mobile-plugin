@@ -1108,8 +1108,6 @@ export function AISetupPage() {
             {state.step === 5 && (
               <>
                 <p className="text-foreground-muted">这一步就开始选套餐了，自己选好然后下一步</p>
-                {credStatus ? <p className={`text-sm ${credToneClass}`}>{credStatus}</p> : null}
-                {credInvalid ? <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={backToCredential}>回去重填凭证</button> : null}
                 <div className="flex gap-2 border-b border-border">
                   {([
                     ['cn', '国内'],
