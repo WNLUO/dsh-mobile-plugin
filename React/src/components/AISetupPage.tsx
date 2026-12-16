@@ -11,6 +11,7 @@ import { apiGet, apiPost, errorText, replyErrorText } from '../lib/api.ts'
 import networkPlans from '../assets/network-plans.jpg'
 import aliyunFlow from '../assets/aliyun-flow.jpg'
 import billingPlans from '../assets/billing-plans.jpg'
+import referralPenguin from '../assets/referral-penguin.gif'
 import serverSpec from '../assets/server-spec.jpg'
 import serverPitch from '../assets/server-pitch.jpg'
 import shotMenu from '../../../../docs/aliyun-setup-assets/19-头像与访问控制.jpg'
@@ -996,7 +997,10 @@ export function AISetupPage() {
 
             {state.step === 3 && (
               <>
-                <p className="leading-7 text-foreground-muted">如果方便的话，想麻烦你再帮我点一下下面这个链接。点不点都完全可以，由你自己决定。如果你点了，阿里云那边会把你和我算作推广关系，你之后在阿里云的消费，我能拿到一点点分成；对你这边不会有任何影响，价格、功能都一样，也不会多花钱。</p>
+                <div className="flex justify-center pt-2">
+                  <img className="h-40 w-40 object-contain" src={referralPenguin} alt="戴着礼帽和墨镜、比心感谢的企鹅" />
+                </div>
+                <p className="pt-3 leading-7 text-foreground-muted">如果方便的话，想麻烦你再帮我点一下下面这个链接。点不点都完全可以，由你自己决定。如果你点了，阿里云那边会把你和我算作推广关系，你之后在阿里云的消费，我能拿到一点点分成；对你这边不会有任何影响，价格、功能都一样，也不会多花钱。</p>
                 <div className="flex justify-center py-2">
                   <a className="inline-flex items-center justify-center rounded-lg bg-primary px-10 py-4 text-base font-medium text-primary-foreground" href={LINK} target="_blank" rel="noreferrer">点一下我然后再回来</a>
                 </div>
