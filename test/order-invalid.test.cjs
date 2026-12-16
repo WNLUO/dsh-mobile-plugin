@@ -1,6 +1,7 @@
 // 2026-12-15：订单取消/失效后重试不能复用已取消实例；正常待付款不受影响。
 // 假体写法照抄仓内用例：临时 DSH_HOME + 状态文件见 setup-deploy-heartbeat.test.cjs，
 // 真命令经 PATH 查找见 git-api.test.cjs；这里在 PATH 前放一个假 aliyun 顶掉真 CLI。
+// 2026-12-16：等付款超时也清实例/订单 ID，补超时后重试重新下单的回归守卫。
 'use strict';
 
 const test = require('node:test');
@@ -55,14 +56,14 @@ fs.chmodSync(FAKE_CLI, 0o755);
 const ORIGINAL_PATH = process.env.PATH;
 process.env.PATH = `${BIN}${path.delimiter}${ORIGINAL_PATH || ''}`;
 
-function writeDeploy() {
+function writeDeploy(updatedAt = Date.now()) {
   fs.writeFileSync(DEPLOY_FILE, JSON.stringify({
     status: 'awaiting-payment', step: 2,
     steps: STEP_IDS.map((id, index) => ({
       id, label: id,
       status: index < 2 ? 'done' : id === 'instance' ? 'pending' : 'pending',
     })),
-    error: '', notice: '', updatedAt: Date.now(),
+    error: '', notice: '', updatedAt,
   }));
 }
 
@@ -125,6 +126,62 @@ test('正常待付款订单不被误清，状态仍在等付款', async () => {
   assert.equal(kept.orderId, 'order-1');
   assert.equal(kept.imageId, 'm-1');
   assert.ok(!cliCalls().includes('RunInstances'), '没失效就不该重新下单');
+});
+
+test('等付款超时后清掉实例与订单 ID，重试重新下单', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  mod.resetState(); // 清掉前面用例留下的 paymentWatch，确保这次能挂上可点火的定时器
+  const realSetInterval = global.setInterval;
+  const realClearInterval = global.clearInterval;
+  const intervals = [];
+  global.setInterval = (fn, ms) => {
+    const handle = { fn, ms, cleared: false, unref() { return this; } };
+    intervals.push(handle);
+    return handle;
+  };
+  global.clearInterval = (handle) => { if (handle) handle.cleared = true; };
+  try {
+    writeDeploy(Date.now() - 31 * 60_000);
+    writeSetup({ instanceCreatedAt: Date.now() - 31 * 60_000 });
+    fs.rmSync(CALLS, { force: true });
+
+    // 挂路由时会按 awaiting-payment 状态拉起付款轮询；手动点火那根定时器触发超时分支。
+    mod.registerAgentDeployRoutes({
+      registerRoute() {},
+      localOnly: (_methods, fn) => fn,
+      readJson: async () => ({}),
+      sendJson() {},
+      ctx: {},
+    });
+    const watch = intervals.find((h) => h.ms === 60_000 && !h.cleared);
+    assert.ok(watch, '应挂上等付款定时器');
+    await watch.fn();
+
+    const afterTimeout = JSON.parse(fs.readFileSync(path.join(HOME, 'mobile-deploy-state.json'), 'utf8'));
+    assert.equal(afterTimeout.status, 'error');
+    assert.match(afterTimeout.error, /等待付款超时/);
+    const cleared = readSetup();
+    assert.ok(!('instanceId' in cleared), '超时后实例 ID 必须清掉');
+    assert.ok(!('orderId' in cleared), '超时后订单 ID 必须清掉');
+    assert.ok(!('instanceCreatedAt' in cleared), '超时后下单时间必须清掉');
+    assert.equal(cleared.imageId, 'm-1', '镜像导入过，保留可复用');
+    assert.equal(cleared.vSwitchId, 'vsw-1', '交换机与密钥等共享资源不误清');
+    assert.equal(cleared.keyPairName, 'kp-1');
+
+    fs.rmSync(CALLS, { force: true });
+    process.env.FAKE_PAYMENT_STATUS = 'Paid';
+    const retried = await mod.runNext();
+
+    assert.equal(retried.status, 'awaiting-payment', '重试应重新下单并回到等付款');
+    assert.ok(cliCalls().includes('RunInstances'), '重试必须真的重新建机器，不能拿死实例去空等');
+    const fresh = readSetup();
+    assert.equal(fresh.instanceId, 'i-fresh-1');
+    assert.notEqual(fresh.instanceId, 'i-dead');
+    assert.equal(fresh.imageId, 'm-1');
+  } finally {
+    global.setInterval = realSetInterval;
+    global.clearInterval = realClearInterval;
+  }
 });
 
 test.after(() => {
