@@ -710,7 +710,6 @@ export function AISetupPage() {
     if (state.step === 6 && state.billing === 'payg' && !paygBalanceOk) return
     advance()
   }
-  const back = () => patch({ step: Math.max(0, state.step - 1), done: false })
 
   const prevShot = () => setShotIndex((index) => Math.max(0, index - 1))
 
@@ -1358,9 +1357,9 @@ export function AISetupPage() {
           </div>
 
           <div className="mt-8 flex items-center justify-between border-t border-border pt-6">
-            {state.step > 0 && state.step !== 7 ? (
-              <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={state.step === STEPS.length - 1 ? () => setRestartDialog(true) : back}>
-                {state.step === STEPS.length - 1 ? '重新走一遍' : '上一步'}
+            {state.step === STEPS.length - 1 ? (
+              <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={() => setRestartDialog(true)}>
+                重新走一遍
               </button>
             ) : <span />}
             {state.step < STEPS.length - 1 && !(state.step === 4 && shotIndex < SHOTS.length) && !(state.step === 7 && deployState?.status !== 'done') ? (
