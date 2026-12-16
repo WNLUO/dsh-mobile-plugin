@@ -1,160 +1,257 @@
-// 面板使用与移动 App 一致的低版本内核目标，现代样式在构建时转换；开发代理只连显式指定的宿主。
-import { execFile } from 'node:child_process'
+// 面板使用与移动 App 一致的低版本内核目标，现代样式在构建时转换；开发服务器只连显式指定的宿主。
+// 2026-12-17：dev 的一键搭建全链路改为内存模拟——不调阿里云、不写本机状态文件；正式构建不含这段。
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import cascadeLayers from '@csstools/postcss-cascade-layers'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type ViteDevServer } from 'vite'
-import { state as deployState, runNext as runDeployStep, completeStep as completeDeployStep, resetState as resetDeployState } from '../lib/agent/setup-deploy.js'
 
 /**
  * 开发代理只连**显式指定**的宿主：`DSH_WEB_URL` 一刀切；没设就用 `dsh web` 的默认 19387。
  *
  * 刻意**不再扫本机监听端口自动挑宿主**。桌面版 DSH 用的是系统随机端口，扫端口会把它误当成
  * 「本机 DSH 网页端」连上去——于是随手在开发页面上点几下（比如把引导走一遍），就把这台机器
- * 正在用的真实配置改掉了。前端只用来预览界面时不该有这条写穿通道：要看真实数据，用
- * `DSH_WEB_URL=http://127.0.0.1:<端口> pnpm dev` 明确点名；纯演示用 `pnpm demo`（假宿主，不连任何宿主）。
+ * 正在用的真实配置改掉了。
+ *
+ * 一键搭建这一页在 dev 里已全部由下面的内存模拟接管：地域、余额、凭证校验、盯流程会话、
+ * 进度与部署都是假数据，代理只留给这一页之外的请求兜底。
  */
 function findHostUrl() {
   return process.env.DSH_WEB_URL || 'http://127.0.0.1:19387'
 }
 
+type DevRegion = {
+  id: string
+  name: string
+  scope: 'cn' | 'oversea'
+  note: string
+  prices: { terms: Record<string, number>; hourly: number }
+}
+
+const DEV_REGIONS: DevRegion[] = [
+  { id: 'cn-chengdu', name: '成都', scope: 'cn', note: '示例价 5 年 168 元，每月 20G 流量', prices: { terms: { '1m': 5.2, '1y': 56, '2y': 106, '3y': 152, '5y': 168 }, hourly: 0.0114 } },
+  { id: 'cn-hangzhou', name: '杭州', scope: 'cn', note: '华东地区常用', prices: { terms: { '1m': 5.4, '1y': 58, '2y': 110, '3y': 158, '5y': 174 }, hourly: 0.0118 } },
+  { id: 'cn-beijing', name: '北京', scope: 'cn', note: '华北地区常用', prices: { terms: { '1m': 5.6, '1y': 60, '2y': 114, '3y': 164, '5y': 180 }, hourly: 0.0122 } },
+  { id: 'cn-shanghai', name: '上海', scope: 'cn', note: '华东地区常用', prices: { terms: { '1m': 5.5, '1y': 59, '2y': 112, '3y': 161, '5y': 177 }, hourly: 0.0120 } },
+  { id: 'cn-hongkong', name: '中国香港', scope: 'oversea', note: '离大陆近，电信线路通常较好', prices: { terms: { '1m': 7.8, '1y': 82, '2y': 156, '3y': 224, '5y': 246 }, hourly: 0.0171 } },
+  { id: 'ap-southeast-1', name: '新加坡', scope: 'oversea', note: '流量便宜，移动/联通有时更稳', prices: { terms: { '1m': 7.2, '1y': 76, '2y': 144, '3y': 207, '5y': 228 }, hourly: 0.0158 } },
+  { id: 'ap-northeast-1', name: '日本东京', scope: 'oversea', note: '移动/联通有时更稳', prices: { terms: { '1m': 7.5, '1y': 79, '2y': 150, '3y': 216, '5y': 238 }, hourly: 0.0165 } },
+]
+
+const DEV_DEPLOY_STEPS = [
+  { id: 'precheck', label: '检查参数与库存' },
+  { id: 'image', label: '准备系统镜像' },
+  { id: 'instance', label: '创建云服务器' },
+  { id: 'network', label: '绑定公网 IP 与端口' },
+  { id: 'frps', label: '安装并启动 frps' },
+  { id: 'writeback', label: '写回插件配置' },
+]
+
+type DevDeployState = {
+  status: string
+  step: number
+  steps: { id: string; label: string; status: string }[]
+  error: string
+  notice: string
+  updatedAt: number
+}
+
+type DevSetupField = string
+const DEV_SETUP_FIELDS: DevSetupField[] = [
+  'step', 'scope', 'billing', 'region', 'workspace', 'model',
+  'instanceId', 'orderId', 'imageId', 'serverIp', 'frpPorts', 'bandwidth', 'term',
+  'vpcId', 'vSwitchId', 'instanceCreatedAt',
+  'sessionId', 'notice', 'noticeAt', 'done',
+]
+
 /**
- * dev 下代理到宿主常常是 502（宿主没装这份插件的后端）。第六步的地域必须实时查，
- * 所以 dev 专门拦下 setup-regions，直接用本机已配好的 cli profile 查真实库存。
- * 正式构建不含这段（configureServer 只在 dev 生效）。候选地域与后端同一份。
+ * 一键搭建页在 dev 的假后端：状态只在这一次开发服务器进程里，不落盘、不连阿里云，
+ * 也不写 `~/.dsh/mobile-setup-state.json` 或部署状态文件。正式构建不加载这段。
  */
-const DEV_REGIONS = [
-  { id: 'cn-chengdu', name: '成都', scope: 'cn', note: '示例价 5 年 168 元，每月 20G 流量' },
-  { id: 'cn-hangzhou', name: '杭州', scope: 'cn', note: '华东地区常用' },
-  { id: 'cn-beijing', name: '北京', scope: 'cn', note: '华北地区常用' },
-  { id: 'cn-shanghai', name: '上海', scope: 'cn', note: '华东地区常用' },
-  { id: 'cn-hongkong', name: '中国香港', scope: 'oversea', note: '离大陆近，电信线路通常较好' },
-  { id: 'ap-southeast-1', name: '新加坡', scope: 'oversea', note: '流量便宜，移动/联通有时更稳' },
-  { id: 'ap-northeast-1', name: '日本东京', scope: 'oversea', note: '移动/联通有时更稳' },
-]
+function createDevSetupBackend() {
+  let setup: Record<string, unknown> = {}
+  let deploy: DevDeployState = freshDeploy()
 
-function devRegionStock(id: string, chargeType: string) {
-  return new Promise((resolve) => {
-    execFile('aliyun', [
-      'ecs', 'DescribeAvailableResource',
-      '--RegionId', id,
-      '--DestinationResource', 'InstanceType',
-      '--InstanceType', 'ecs.t6-c4m1.large',
-      '--InstanceChargeType', chargeType,
-      '--profile', 'opc-test',
-    ], { encoding: 'utf8', timeout: 8000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
-      if (error) return resolve(false)
-      try {
-        const zones = JSON.parse(stdout)?.AvailableZones?.AvailableZone || []
-        resolve(zones.some((zone: any) => (zone?.AvailableResources?.AvailableResource || []).some((resource: any) =>
-          (resource?.SupportedResources?.SupportedResource || []).some((item: any) => item.StatusCategory === 'WithStock' && item.Status === 'Available'),
-        )))
-      } catch { resolve(false) }
-    })
-  })
-}
-
-function devPriceOf(id: string, unit: string, period: number) {
-  return new Promise((resolve) => {
-    execFile('aliyun', [
-      'ecs', 'DescribePrice',
-      '--RegionId', id,
-      '--InstanceType', 'ecs.t6-c4m1.large',
-      '--SystemDisk.Category', 'cloud_essd',
-      '--SystemDisk.PerformanceLevel', 'PL0',
-      '--SystemDisk.Size', '1',
-      '--PriceUnit', unit,
-      '--Period', String(period),
-      '--profile', 'opc-test',
-    ], { encoding: 'utf8', timeout: 8000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
-      if (error) return resolve(null)
-      try {
-        const price = JSON.parse(stdout)?.PriceInfo?.Price
-        resolve(price && typeof price.TradePrice === 'number' ? price.TradePrice : null)
-      } catch { resolve(null) }
-    })
-  })
-}
-
-const DEV_TERMS: Array<[string, string, number]> = [
-  ['1m', 'Month', 1], ['1y', 'Year', 1], ['2y', 'Year', 2], ['3y', 'Year', 3], ['5y', 'Year', 5],
-]
-
-async function devPricesOf(id: string) {
-  const [termVals, hourly] = await Promise.all([
-    Promise.all(DEV_TERMS.map(([, unit, period]) => devPriceOf(id, unit, period))),
-    devPriceOf(id, 'Hour', 1),
-  ])
-  const terms: Record<string, number | null> = {}
-  DEV_TERMS.forEach(([termId], i) => { const price = termVals[i]; if (typeof price === 'number') terms[termId] = price })
-  return { terms, hourly }
-}
-
-function devSetupRegionsPlugin() {
-  return {
-    name: 'dsh-dev-setup-regions',
-    configureServer(server: ViteDevServer) {
-      server.middlewares.use('/api/relay/agent/setup-regions', async (_req: IncomingMessage, res: ServerResponse) => {
-        const [prepaid, postpaid] = await Promise.all([
-          Promise.all(DEV_REGIONS.map((r) => devRegionStock(r.id, 'PrePaid'))),
-          Promise.all(DEV_REGIONS.map((r) => devRegionStock(r.id, 'PostPaid'))),
-        ])
-        const withStock = DEV_REGIONS.map((r, i) => ({ ...r, index: i })).filter((r) => prepaid[r.index] || postpaid[r.index])
-        const priced = await Promise.all(withStock.map(async (r) => ({ region: { ...r, prices: await devPricesOf(r.id) }, index: r.index })))
-        const group = (scope: string) => ({
-          PrePaid: priced.filter((e) => e.region.scope === scope && prepaid[e.index]).map((e) => e.region),
-          PostPaid: priced.filter((e) => e.region.scope === scope && postpaid[e.index]).map((e) => e.region),
-        })
-        res.statusCode = 200
-        res.setHeader('Content-Type', 'application/json')
-        res.end(JSON.stringify({ ok: true, cn: group('cn'), oversea: group('oversea'), checkedAt: Date.now() }))
-      })
-    },
+  function freshDeploy(): DevDeployState {
+    return {
+      status: 'idle',
+      step: 0,
+      steps: DEV_DEPLOY_STEPS.map((s) => ({ id: s.id, label: s.label, status: 'pending' })),
+      error: '',
+      notice: '',
+      updatedAt: Date.now(),
+    }
   }
-}
 
-function devBalancePlugin() {
-  return {
-    name: 'dsh-dev-setup-balance',
-    configureServer(server: ViteDevServer) {
-      server.middlewares.use('/api/relay/agent/setup-balance', async (_req: IncomingMessage, res: ServerResponse) => {
-        const balance = await new Promise((resolve) => {
-          execFile('aliyun', ['BssOpenApi', 'QueryAccountBalance', '--profile', 'opc-test'],
-            { encoding: 'utf8', timeout: 8000 }, (error, stdout) => {
-              if (error) return resolve(null)
-              try { resolve(Number(JSON.parse(stdout)?.Data?.AvailableAmount)) } catch { resolve(null) }
-            })
-        })
-        res.statusCode = 200
-        res.setHeader('Content-Type', 'application/json')
-        res.end(JSON.stringify(balance !== null && Number.isFinite(balance)
-          ? { ok: true, balance, currency: 'CNY' }
-          : { ok: false, error: { message: '余额查询失败' } }))
-      })
-    },
+  function snapshot(): DevDeployState {
+    return JSON.parse(JSON.stringify(deploy)) as DevDeployState
   }
-}
 
-function devDeployPlugin() {
+  /** 部署完成时补一组假的云侧字段，页面第八步的设备配置才填得出来。 */
+  function fillFakeCloudFields() {
+    setup = {
+      ...setup,
+      serverIp: '203.0.113.10',
+      frpPorts: [51887],
+      instanceId: 'i-dev-mock',
+      imageId: 'm-dev-mock',
+      bandwidth: 100,
+      done: true,
+    }
+  }
+
+  function advance() {
+    if (deploy.status === 'done') return
+    const pending = deploy.steps.find((s) => s.status !== 'done')
+    if (!pending) return
+    pending.status = 'done'
+    const allDone = deploy.steps.every((s) => s.status === 'done')
+    deploy.status = allDone ? 'done' : 'idle'
+    deploy.step = deploy.steps.filter((s) => s.status === 'done').length
+    deploy.error = ''
+    deploy.notice = allDone ? '全部步骤已完成' : ''
+    deploy.updatedAt = Date.now()
+    if (allDone) fillFakeCloudFields()
+  }
+
+  function complete(stepId: unknown) {
+    const step = deploy.steps.find((s) => s.id === String(stepId || ''))
+    if (!step) return deploy
+    step.status = 'done'
+    const allDone = deploy.steps.every((s) => s.status === 'done')
+    deploy.status = allDone ? 'done' : 'idle'
+    deploy.step = deploy.steps.filter((s) => s.status === 'done').length
+    deploy.error = ''
+    deploy.notice = allDone ? '全部步骤已完成' : ''
+    deploy.updatedAt = Date.now()
+    if (allDone) fillFakeCloudFields()
+    return deploy
+  }
+
   return {
-    name: 'dsh-dev-setup-deploy',
-    configureServer(server: ViteDevServer) {
-      server.middlewares.use('/api/relay/agent/setup-deploy', async (req: IncomingMessage, res: ServerResponse) => {
-        let body: Record<string, any> = {}
-        if (req.method === 'POST') {
-          let raw = ''
-          for await (const chunk of req) raw += chunk
-          try { body = JSON.parse(raw || '{}') } catch { body = {} }
+    regions() {
+      const group = (scope: 'cn' | 'oversea') => {
+        const regions = DEV_REGIONS.filter((r) => r.scope === scope)
+        return { PrePaid: regions, PostPaid: regions }
+      }
+      return { ok: true, cn: group('cn'), oversea: group('oversea'), checkedAt: Date.now() }
+    },
+
+    balance() {
+      return { ok: true, balance: 200, currency: 'CNY' }
+    },
+
+    setupState: {
+      get() {
+        return { ok: true, state: { ...setup } }
+      },
+      set(input: Record<string, unknown>) {
+        const next = { ...setup }
+        for (const key of DEV_SETUP_FIELDS) {
+          if (Object.prototype.hasOwnProperty.call(input, key)) next[key] = input[key]
         }
-        // 与正式宿主同一口径：GET 只读，付款检测只在页面点「我已付款」的 POST 里跑。
-        const next = req.method !== 'POST' ? deployState()
-          : body.action === 'reset' ? resetDeployState()
-            : body.action === 'complete' ? completeDeployStep(body.step, String(body.note || '').slice(0, 300))
-              : await runDeployStep()
-        res.statusCode = 200
-        res.setHeader('Content-Type', 'application/json')
-        res.end(JSON.stringify({ ok: true, state: next || deployState() }))
+        next.updatedAt = Date.now()
+        setup = next
+        return { ok: true, state: { ...setup } }
+      },
+    },
+
+    deploy: {
+      get() {
+        return { ok: true, state: snapshot(), labels: DEV_DEPLOY_STEPS.map((s) => s.label) }
+      },
+      post(input: Record<string, unknown>) {
+        if (input.action === 'reset') {
+          deploy = freshDeploy()
+          setup = {}
+        } else if (input.action === 'complete') {
+          complete(input.step)
+        } else if (input.action === 'notify') {
+          // dev 里没有盯流程的会话可投递，页面据此显示「AI 当前不在」。
+          return { ok: true, delivered: false }
+        } else {
+          advance()
+        }
+        return { ok: true, state: snapshot() }
+      },
+    },
+  }
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  let raw = ''
+  for await (const chunk of req) raw += chunk
+  try {
+    const parsed = JSON.parse(raw || '{}')
+    return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {}
+  } catch {
+    return {}
+  }
+}
+
+function sendJson(res: ServerResponse, body: unknown) {
+  res.statusCode = 200
+  res.setHeader('Content-Type', 'application/json')
+  res.end(JSON.stringify(body))
+}
+
+function devSetupMockPlugin() {
+  const backend = createDevSetupBackend()
+  return {
+    name: 'dsh-dev-setup-mock',
+    // 只在开发服务器里存在；正式构建根本不加载这段，页面照旧打真实宿主。
+    apply: 'serve' as const,
+    configureServer(server: ViteDevServer) {
+      // 状态：先进先出，页面照旧走真实的读写口，只是数据只活在内存里。
+      server.middlewares.use('/api/relay/agent/setup-state', async (req: IncomingMessage, res: ServerResponse) => {
+        if (req.method === 'GET') return sendJson(res, backend.setupState.get())
+        sendJson(res, backend.setupState.set(await readJsonBody(req)))
+      })
+
+      server.middlewares.use('/api/relay/agent/setup-regions', async (_req: IncomingMessage, res: ServerResponse) => {
+        sendJson(res, backend.regions())
+      })
+
+      server.middlewares.use('/api/relay/agent/setup-balance', async (_req: IncomingMessage, res: ServerResponse) => {
+        sendJson(res, backend.balance())
+      })
+
+      // 部署口：POST 空 body 推进一步，reset 回初始，complete 标记某步，notify 不投递。
+      server.middlewares.use('/api/relay/agent/setup-deploy', async (req: IncomingMessage, res: ServerResponse) => {
+        if (req.method !== 'POST') return sendJson(res, backend.deploy.get())
+        sendJson(res, backend.deploy.post(await readJsonBody(req)))
+      })
+
+      // 凭证只做假写入：dev 里绝不碰本机阿里云 CLI 配置。
+      server.middlewares.use('/api/relay/agent/aliyun-credential', async (_req: IncomingMessage, res: ServerResponse) => {
+        sendJson(res, { ok: true })
+      })
+
+      server.middlewares.use('/api/relay/agent/setup-session-archive', async (_req: IncomingMessage, res: ServerResponse) => {
+        sendJson(res, { ok: true })
+      })
+
+      server.middlewares.use('/api/relay/agent/setup-notify', async (_req: IncomingMessage, res: ServerResponse) => {
+        sendJson(res, { ok: true, delivered: false })
+      })
+
+      // 盯流程的会话也用假的：不建真实会话，不往真实对话里塞流程提示。
+      server.middlewares.use('/api/relay/agent/ai-options', async (_req: IncomingMessage, res: ServerResponse) => {
+        sendJson(res, {
+          ok: true,
+          defaultModel: { provider: 'deepseek', model: 'deepseek-chat' },
+          workspaces: [{ workspaceId: 'dev-workspace', title: '开发演示', path: '/tmp/dev-workspace', isDefault: true }],
+          models: [{ provider: 'deepseek', displayName: 'DeepSeek', models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }] }],
+        })
+      })
+
+      server.middlewares.use('/api/relay/agent/ai-launch', async (_req: IncomingMessage, res: ServerResponse) => {
+        sendJson(res, { ok: true, sessionId: `dev-session-${Date.now()}` })
+      })
+
+      // 面板首屏会读一次状态：给个已配置好的假宿主，别让它去问真实进程。
+      server.middlewares.use('/api/relay/status', async (_req: IncomingMessage, res: ServerResponse) => {
+        sendJson(res, { ok: true, onboarded: true, enabled: true, lan: { port: 51887 }, localPort: 51887 })
       })
     },
   }
@@ -163,7 +260,7 @@ function devDeployPlugin() {
 export async function createConfig() {
   const target = await findHostUrl()
   return {
-    plugins: [react(), tailwindcss(), devSetupRegionsPlugin(), devBalancePlugin(), devDeployPlugin()],
+    plugins: [react(), tailwindcss(), devSetupMockPlugin()],
     css: { postcss: { plugins: [cascadeLayers()] } },
     build: {
       target: ['ios15.1', 'chrome99'],
