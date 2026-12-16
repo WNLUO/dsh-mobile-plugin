@@ -15,7 +15,9 @@
 
 - `GET /api/relay/agent/setup-state`：当前阶段、地域、计费、镜像 ID、实例 ID、订单号、公网 IP、会话 ID。
 - `GET /api/relay/agent/setup-deploy`：六步进度；包年包月等待付款时只认订单 `PaymentStatus=Paid`，不会拿实例 `Pending` 当付款成功。
-- `POST /api/relay/agent/setup-deploy`（空 body）：执行下一步，失败后重试也是这个口。
+- `POST /api/relay/agent/setup-deploy`（空 body）：执行下一步，失败后重试也是这个口；页面没走到自动配置时会拒绝启动。
+- `POST /api/relay/agent/setup-deploy` body `{"action":"order"}`：第 7 步只跑到下单就停（包年包月停等待付款）。`{"action":"check-payment"}`：复核付款。`{"action":"reset"}`：重来；运行中的步骤不会中止，别在跑的时候按。
+- `GET /api/relay/agent/setup-deploy` 的 `logs` 是脱敏后的执行日志尾部；`corrupt`/`generation` 用来判断状态损坏和换代。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"complete","step":"frps","note":"..."}`：你手工补完某一步后，把它标记完成，让页面继续。只接固定步骤 id，不接命令和路径。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"notify","notice":"..."}`：网页失败时会调用；它把 notice 留在状态里，有会话 ID 时补一条消息给你。独立的 `/api/relay/agent/setup-notify-v2` 与旧口只作兼容。
 - `GET /api/relay/agent/setup-prepare`：本机环境预取状态（CLI 与系统镜像）。`POST` 同一路径是重试；这是后台准备，失败不要为此调用部署口。
@@ -31,11 +33,12 @@
 固定参数：规格 `ecs.t6-c4m1.large`，系统盘 `cloud_essd/PL0/1GiB`，端口 22、7000、51887，frp 0.72.0。地域、计费、时长从 setup 状态读。
 
 1. 查库存。
-2. 镜像：只复用状态里记录过的那个镜像；账号里别的自定义镜像不要碰。没有记录就下载 Alpine 官方 cloud qcow2（`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 在脚本里），上传 OSS 后导入。若 `oss mb` 报 403 `UserDisable`，是主账号还没开通 OSS 服务，让主账号到 OSS 控制台开通后再试，RAM 子账号权限再大也替代不了开通。导入靠服务角色 `AliyunECSImageImportDefaultRole` 读 OSS，脚本会用 RAMFullAccess 自动建并挂 `AliyunECSImageImportRolePolicy`；子账号没这个权限就让用户补上，别把权限问题当成网络问题。
-3. 建机器：按量付费直接建；包年包月用 `AutoPay=false` 创建未支付订单，状态变 `awaiting-payment`，页面给付款入口。付款后脚本自己继续。
-4. 绑 EIP：申请按流量计费 EIP，绑到实例，安全组放行三个端口。
-5. 装 frps：脚本用本机私钥 SSH 进去安装。官方镜像登录用户是 `alpine`，不是 root；提权用 `doas -n`，没有 sudo；服务管理是 OpenRC（`rc-update add`、`rc-service`），不是 systemd。若用的是用户自己配过的 systemd 镜像，才用 `systemctl`。服务起来后脚本会从公网连 7000 核验。
-6. 写回插件：生成 token，写本机 `frpc.toml`，调用本机控制面 `POST /api/relay/agent/frp` 导入配置（不再依赖发布包外的 `scripts/agent-network.mjs`），再请求 `http://<公网 IP>:51887/api/mobile/v1/health`，要拿到 `ok:true` 且 `service` 为 `dsh-mobile-plugin`。
+2. 安全组：建组时一次放行 `1/65535/tcp`（旧服务器由设备接入时补开全端口），不要再按端口逐个补。
+3. 镜像：只复用状态里记录过的那个镜像；账号里别的自定义镜像不要碰。没有记录就下载 Alpine 官方 cloud qcow2（`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 在脚本里），上传 OSS 后导入。若 `oss mb` 报 403 `UserDisable`，是主账号还没开通 OSS 服务，让主账号到 OSS 控制台开通后再试，RAM 子账号权限再大也替代不了开通。导入靠服务角色 `AliyunECSImageImportDefaultRole` 读 OSS，脚本会用 RAMFullAccess 自动建并挂 `AliyunECSImageImportRolePolicy`；子账号没这个权限就让用户补上，别把权限问题当成网络问题。
+4. 建机器：按量付费直接建；包年包月用 `AutoPay=false` 创建未支付订单，状态变 `awaiting-payment`，页面给付款入口。付款后由页面进入下一步继续；页面关着时停在 idle，重开页面或 AI 空 body POST 才会续跑。
+5. 绑 EIP：申请按流量计费 EIP，绑到实例，安全组放行三个端口。
+6. 装 frps：脚本用本机私钥 SSH 进去安装。官方镜像登录用户是 `alpine`，不是 root；提权用 `doas -n`，没有 sudo；服务管理是 OpenRC（`rc-update add`、`rc-service`），不是 systemd。若用的是用户自己配过的 systemd 镜像，才用 `systemctl`。服务起来后脚本会从公网连 7000 核验。
+7. 写回插件：生成 token，写本机 `frpc.toml`，调用本机控制面 `POST /api/relay/agent/frp` 导入配置（不再依赖发布包外的 `scripts/agent-network.mjs`），再请求 `http://<公网 IP>:51887/api/mobile/v1/health`，要拿到 `ok:true` 且 `service` 为 `dsh-mobile-plugin`。
 
 ## 给其他设备接入
 
@@ -44,6 +47,7 @@
 - 生成时会把安全组一次开到 `1/65535`，旧服务器顺带修好；全开失败才只放行单个端口，仍失败会回 `warning`，按提示手动放行。
 - 装好后检测：`GET /api/relay/agent/setup-frpc-check?port=<远程端口>`。端口能连上、健康接口还回 `ok:true` 才算真的通了。
 - 那台设备上的导入方式：DSH 控制台 → 网络配置 → FRP → 导入（接口 `POST /api/relay/frp/import`），插件会把 `localPort` 对齐到真实监听端口。
+- 删除临时子账号会作废 CLI 凭证：先给所有设备生成配置，再删；删完再想加设备或重配，需要新子账号。
 - 连不通的常见原因：frpc 没启动、`serverAddr`/token 不一致、安全组或那台设备的防火墙拦了端口、那台设备的 DSH 面板没监听 51887。
 
 ## 脚本报错时怎么办

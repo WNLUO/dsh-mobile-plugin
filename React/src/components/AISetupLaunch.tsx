@@ -49,12 +49,26 @@ export function AISetupLaunch() {
   const timer = useRef(0)
 
   // 配过网络（有服务器或已标记完成）就从「一键搭建」换成「管理我的网络」。
+  // 控制台常驻，用户可能在别的标签完成配置：重新聚焦时再读一次。
   useEffect(() => {
-    void apiGet<{ ok: boolean; state?: { done?: boolean; serverIp?: string } }>('/api/relay/agent/setup-state')
-      .then((reply) => {
-        if (reply.ok && reply.state && (reply.state.done || reply.state.serverIp)) setManaged(true)
-      })
-      .catch(() => { /* 读不到状态就按没配过处理 */ })
+    let alive = true
+    const load = () => {
+      void apiGet<{ ok: boolean; state?: { done?: boolean; serverIp?: string } }>('/api/relay/agent/setup-state')
+        .then((reply) => {
+          if (!alive) return
+          setManaged(Boolean(reply.ok && reply.state && (reply.state.done || reply.state.serverIp)))
+        })
+        .catch(() => { /* 读不到状态就按没配过处理 */ })
+    }
+    load()
+    const onVisible = () => { if (document.visibilityState !== 'hidden') load() }
+    window.addEventListener('focus', load)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      alive = false
+      window.removeEventListener('focus', load)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [])
 
   useEffect(() => () => window.clearTimeout(timer.current), [])

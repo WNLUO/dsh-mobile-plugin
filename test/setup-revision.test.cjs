@@ -42,8 +42,9 @@ test('入口两种地址都能开页：裸 /setup-network 与反代子路径同�
   const cp = read('lib', 'routes', 'control-plane.js');
   assert.match(cp, /path: '\/setup-network'/, '正式宿主也要注册短地址，用户贴短地址不能 404');
   const launch = read('React', 'src', 'components', 'AISetupLaunch.tsx');
-  assert.match(launch, /panelApiUrl\(TARGET\)/, '悬浮按钮打开的地址要走同源推算，反代子路径不丢前缀');
-  assert.match(launch, /if \(!opened\) void browserUrl\(\)\.then\(setFallbackUrl\)/, 'window.open 被拦要给复制链接兜底');
+  // 2026-12-17：入口按配置状态在「一键搭建」和「管理我的网络」之间切换，目标不再是一个常量。
+  assert.match(launch, /panelApiUrl\(target\)/, '悬浮按钮打开的地址要走同源推算，反代子路径不丢前缀');
+  assert.match(launch, /if \(!opened\) void browserUrl\(target\)\.then\(setFallbackUrl\)/, 'window.open 被拦要给复制链接兜底');
 });
 
 test('心跳过期时 running 立刻自愈，不再等 15 分钟', async () => {
@@ -121,13 +122,15 @@ test('页面序号只回退、图片能上一张、凭证必填且地域不可�
   assert.match(page, /onClick=\{prevShot\}/);
   assert.match(page, /disabled=\{shotIndex === 0\}/);
   assert.match(page, /请先填写 AccessKey ID 和 Secret/);
-  assert.match(page, /onClick=\{\(\) => setCliDialog\(false\)\}>关闭/, '配置弹窗失败时能关掉');
+  // 2026-12-17：凭证校验改用不需要业务权限的 GetCallerIdentity；旧的配置弹窗已被支付页取代。
+  assert.match(page, /setup-balance\?mode=identity/, '凭证只验身份，不再拿余额当有效性检查');
+  assert.match(page, /setAccessKeySecret\(''\)/, '验证通过后才清空 Secret');
   assert.match(page, /onClick=\{backToCredential\}/);
-  assert.match(page, /\(state\.step === 5 && \(!!catalogError \|\| regionsLoading \|\| noRegions\)\)/, '地域失败、加载中或没有可开地区时下一步禁用');
+  assert.match(page, /\(state\.step === 5 && \(!!catalogError \|\| regionsLoading \|\| noRegions/, '地域失败、加载中或没有可开地区时下一步禁用');
   assert.match(page, /event\.key === 'Escape'/);
   assert.match(page, /确定重新走一遍？/);
   assert.match(page, /已有服务器不会被删除/);
-  assert.match(page, /回手机 App 重新扫码绑定/);
+  assert.match(page, /已删除了，点我/);
   assert.match(page, /连不上本机，请确认 DSH 开着后重试/);
   assert.match(page, /const detail = deployState\.notice \|\| deployState\.error/);
   assert.doesNotMatch(page, /\$\{deployState\.error \|\| deployState\.notice\}/);
@@ -157,7 +160,7 @@ test('引导页把 FRP 算作已就绪，搭建页固定中文语种', () => {
   assert.match(launch, /if \(!opened\) setFallbackUrl\(url\)/);
   assert.doesNotMatch(launch, /!document\.hasFocus\(\)/);
   // 独立浏览器 window.open 被拦也要给复制链接兜底，按钮不能点了没反应。
-  assert.match(launch, /if \(!opened\) void browserUrl\(\)\.then\(setFallbackUrl\)/);
+  assert.match(launch, /if \(!opened\) void browserUrl\(target\)\.then\(setFallbackUrl\)/);
 });
 
 test('AI 教程要求收尾总结、失败也回反馈并提醒回 App 扫码', () => {

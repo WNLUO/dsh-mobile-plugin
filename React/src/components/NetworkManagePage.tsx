@@ -3,7 +3,7 @@
 // 配置正文放进单独的弹窗，复制为主、文字按钮查看。
 import { useEffect, useRef, useState } from 'react'
 
-import { apiGet, apiPost } from '../lib/api.ts'
+import { apiGet, apiPost, panelApiUrl } from '../lib/api.ts'
 
 type Facts = {
   serverIp: string
@@ -25,7 +25,7 @@ const SETUP_TARGET = import.meta.env.DEV ? '/setup-network' : '/api/relay/panel/
 const GEN_STEPS = ['连接服务器', '添加隧道配置']
 
 function openSetupPage() {
-  window.location.assign(SETUP_TARGET)
+  window.location.assign(panelApiUrl(SETUP_TARGET))
 }
 
 function wait(ms: number) {
@@ -319,7 +319,7 @@ export function NetworkManagePage() {
 
                   <div className="rounded-xl border border-border p-4">
                     <p className="font-medium text-foreground-strong">我只能通过 App 或 AI 操作它</p>
-                    <p className="mt-1 text-sm leading-6 text-foreground-muted">打开 App，给那台设备发一条新对话，把下面的提示词发给它，它就能帮你导入。</p>
+                    <p className="mt-1 text-sm leading-6 text-foreground-muted">打开 App，给那台设备发一条新对话，把下面的提示词发给它，它就能帮你导入。提示词里带着这条配置的 token，导入后别再外传。</p>
                     <div className="mt-3 flex justify-end">
                       <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => void copyText(installPrompt(frpc?.content || ''), 'dialog-prompt')}>
                         {copied === 'dialog-prompt' ? '已复制' : '复制 AI 提示词'}
