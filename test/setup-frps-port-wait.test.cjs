@@ -108,12 +108,17 @@ test('实例刚 Running 时 sshd 未就绪：前两次 Connection closed 后第�
     interval: 1234,
     pause: async (ms) => { pauses.push(ms); },
   });
+  // 这条只测 SSH 探活：端口探测注入假体探一次就通，别让它真去连 192.0.2.10:7000
+  // （CI 上按默认 40×2s 真等，这里只需要放行）。
+  let probeCalls = 0;
+  const probe = async () => { probeCalls += 1; return true; };
 
-  const secret = await stepFrps({ sshFn, scpFn: base.scpFn, waitSsh });
+  const secret = await stepFrps({ sshFn, scpFn: base.scpFn, waitSsh, probe });
 
   assert.match(secret, /^[0-9a-f]{48}$/);
   assert.equal(calls, 3, '前两次失败后第三次探活成功就该往下走');
   assert.deepEqual(pauses, [1234, 1234], '成功之后不再多等一轮');
+  assert.equal(probeCalls, 1, 'SSH 就绪后仍要走一次端口探测才往下发 secret');
   assert.ok(base.commands.some((command) => command.includes('install.sh')));
 });
 
