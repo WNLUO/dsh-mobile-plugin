@@ -1556,7 +1556,7 @@ export function AISetupPage() {
                   <div className="rounded-lg border border-border p-4 text-sm">
                     <p className="font-medium">最后一步：删除临时子账号</p>
                     <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，但服务器和 frp 隧道不受影响。</p>
-                    <button type="button" aria-label="点击放大截图" className="mt-3 block cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
+                    <button type="button" aria-label="点击放大截图" className="mx-auto mt-3 block cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
                       <img className="max-w-full rounded-lg border border-border" src={shotDeleteUser} alt="在 RAM 用户列表删除临时子账号" />
                     </button>
                     <div className="mt-3 flex justify-center">
