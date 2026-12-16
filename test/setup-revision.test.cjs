@@ -149,6 +149,22 @@ test('第二步复用会话只认本轮新建，状态文件残留的旧 id 必�
   assert.match(page, /sessionCreatedHere\.current = false/, '重新走一遍要清标记');
 });
 
+test('右下角 AI 状态分连接中 / 在线 / 未连接三态，文案随状态变而非写死', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  // 三态判据：请求在途=连接中；有本轮会话且没失联=在线；否则未连接。
+  assert.match(page, /const aiStatus: 'connecting' \| 'online' \| 'offline' = aiConnecting/, '要有连接中这一态');
+  assert.match(page, /aiHasSession && !aiLost \? 'online' : 'offline'/, '在线要同时看会话和失联标志');
+  // 建会话请求发出时亮连接中，结束（成功 / 失败 / 抛错）都收掉。
+  assert.match(page, /setAiConnecting\(true\)/);
+  assert.match(page, /launching\.current = false\s*\n\s*setAiConnecting\(false\)/, 'finally 里必须收连接态');
+  // 三态各有文案，不能再是「点变色、字不变」的固定文案。
+  assert.match(page, /'AI 正在连接…'/, '连接中文案');
+  assert.match(page, /'AI 未连接，开对话后可找它'/, '未连接文案');
+  assert.match(page, /'AI在线，有问题请回到DSH'/, '在线仍用原文案');
+  assert.match(page, /aiStatus === 'connecting' \?[\s\S]*aiStatus === 'offline' \?/, '文案要按 aiStatus 分支');
+  assert.doesNotMatch(page, /\{aiStatus === 'online' \? 'bg-green-500' : 'bg-orange-500'\}\s*\n\s*AI在线/, '不许退回固定文案');
+});
+
 test('正向 notice 不再假装叫了 AI', () => {
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
   for (const prefix of ['已检测到付款', 'AI 接手完成', '全部步骤已完成', '上一次执行中断']) {

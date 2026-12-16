@@ -253,7 +253,9 @@ export function AISetupPage() {
   const [prepareHint, setPrepareHint] = useState({ text: '', failed: false })
   const [permChecking, setPermChecking] = useState(false)
   const [permChecks, setPermChecks] = useState<{ id: string; label: string; ok: boolean; code?: string; detail: string }[]>([])
-  const [aiOnline, setAiOnline] = useState(false)
+  // 右下角状态三态：连接中 / 在线 / 未连接（含掉线）。连接中由建会话请求在途驱动，
+  // 不能从 sessionId 推——建会话是异步的，那段时间 sessionId 还没写回，必须单列一态。
+  const [aiConnecting, setAiConnecting] = useState(false)
   const autoAdvance = useRef('')
   const [selectedWorkspace, setSelectedWorkspace] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
@@ -381,11 +383,12 @@ export function AISetupPage() {
     return () => { alive = false }
   }, [])
 
-  // 悬浮状态：只认这条流程自己已经建好的会话；页面还没走到开会话那一步就显示橙点，
-  // 不拿状态文件里的旧 sessionId 冒充「在线」。
-  useEffect(() => {
-    setAiOnline(Boolean(state.sessionId) && state.step >= 2)
-  }, [state.sessionId, state.step])
+  // 悬浮状态三态：请求在途=连接中；会话失联（通知发不出去）或还没建好=未连接；
+  // 只有本轮建好的会话且页面已过开会话那步才算在线，不拿状态文件里的旧 id 冒充在线。
+  const aiHasSession = Boolean(state.sessionId) && state.step >= 2
+  const aiStatus: 'connecting' | 'online' | 'offline' = aiConnecting
+    ? 'connecting'
+    : (aiHasSession && !aiLost ? 'online' : 'offline')
 
   // 第 7 步做完自动进第 8 步：包年包月等付款确认，按量等余额检查通过。
   useEffect(() => {
@@ -792,6 +795,7 @@ export function AISetupPage() {
     if (launching.current) return false
     if (!force && sessionCreatedHere.current && state.sessionId) return true
     launching.current = true
+    setAiConnecting(true)
     try {
       const ids = selectedWorkspace && selectedModel
         ? { workspaceId: selectedWorkspace, modelId: selectedModel }
@@ -817,6 +821,7 @@ export function AISetupPage() {
       return false
     } finally {
       launching.current = false
+      setAiConnecting(false)
     }
   }
 
@@ -1752,8 +1757,10 @@ export function AISetupPage() {
       )}
       {state.step >= 1 ? (
         <div className="fixed bottom-5 end-5 z-40 inline-flex items-center gap-2 rounded-full border border-border bg-background px-4 py-2 text-xs text-foreground-muted shadow-lg">
-          <span className={`h-2 w-2 rounded-full ${aiOnline ? 'bg-green-500' : 'bg-orange-500'}`} />
-          AI在线，有问题请回到DSH
+          <span className={`h-2 w-2 rounded-full ${aiStatus === 'online' ? 'bg-green-500' : 'bg-orange-500'}`} />
+          {aiStatus === 'connecting' ? 'AI 正在连接…'
+            : aiStatus === 'offline' ? 'AI 未连接，开对话后可找它'
+            : 'AI在线，有问题请回到DSH'}
         </div>
       ) : null}
     </main>
