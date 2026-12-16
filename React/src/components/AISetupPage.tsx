@@ -261,6 +261,7 @@ export function AISetupPage() {
   const [paymentChecking, setPaymentChecking] = useState(false)
   const [credInvalid, setCredInvalid] = useState(false)
   const [copiedPolicy, setCopiedPolicy] = useState('')
+  const [cleanupDismissed, setCleanupDismissed] = useState(false)
   const [restartDialog, setRestartDialog] = useState(false)
   const lastDeployNotice = useRef('')
   const autoContinue = useRef(false)
@@ -876,6 +877,7 @@ export function AISetupPage() {
     setCredStatus('')
     setCredTone('info')
     setCredInvalid(false)
+    setCleanupDismissed(false)
     credVerified.current = false
     setPermChecks([])
     setLaunchError('')
@@ -1560,16 +1562,19 @@ export function AISetupPage() {
                       </button>
                     </div>
                   </div>
-                  <div className="rounded-lg border border-border p-4 text-sm">
-                    <p className="font-medium">最后一步：删除临时子账号</p>
-                    <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，但服务器和 frp 隧道不受影响。</p>
-                    <button type="button" aria-label="点击放大截图" className="mx-auto mt-3 block cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
-                      <img className="max-w-full rounded-lg border border-border" src={shotDeleteUser} alt="在 RAM 用户列表删除临时子账号" />
-                    </button>
-                    <div className="mt-3 flex justify-center">
-                      <a className="inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
+                  {!cleanupDismissed ? (
+                    <div className="rounded-lg border border-border p-4 text-sm">
+                      <p className="font-medium">最后一步：删除临时子账号</p>
+                      <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，但服务器和 frp 隧道不受影响。</p>
+                      <button type="button" aria-label="点击放大截图" className="mx-auto mt-3 block cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
+                        <img className="max-w-full rounded-lg border border-border" src={shotDeleteUser} alt="在 RAM 用户列表删除临时子账号" />
+                      </button>
+                      <div className="mt-3 flex flex-wrap justify-center gap-3">
+                        <a className="inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
+                        <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => setCleanupDismissed(true)}>已删除了，点我</button>
+                      </div>
                     </div>
-                  </div>
+                  ) : null}
                 </div>
               </>
             )}
