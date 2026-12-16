@@ -1,6 +1,6 @@
 // 2026-12-17：「我的网络」页。配好之后从这里看服务器、给其他设备生成 frpc 配置、重新走引导。
-// 设备配置按需生成：先跑「连接服务器 → 添加隧道配置」，完成后直接在弹窗里给出复制入口，
-// 配置默认收起；也可以复制一段带配置的提示词，让另一台设备的 AI 代装。
+// 设备配置生成完后按「我在旁边自己导入 / 让那台设备的 AI 代装」两条路走；
+// 配置正文放进单独的弹窗，复制为主、文字按钮查看。
 import { useEffect, useRef, useState } from 'react'
 
 import { apiGet, apiPost } from '../lib/api.ts'
@@ -53,7 +53,7 @@ export function NetworkManagePage() {
   const [restarting, setRestarting] = useState(false)
 
   const [frpc, setFrpc] = useState<{ port: number; content: string; note: string; warning: string } | null>(null)
-  const [configOpen, setConfigOpen] = useState(false)
+  const [viewOpen, setViewOpen] = useState(false)
   const [copied, setCopied] = useState('')
   const [copyFailed, setCopyFailed] = useState(false)
   const copiedTimer = useRef(0)
@@ -77,6 +77,17 @@ export function NetworkManagePage() {
 
   useEffect(() => () => window.clearTimeout(copiedTimer.current), [])
 
+  useEffect(() => {
+    if (!viewOpen && !genOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (viewOpen) { setViewOpen(false); return }
+      if (genOpen) setGenOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [viewOpen, genOpen])
+
   const configured = Boolean(facts && (facts.done || facts.serverIp))
 
   const copyText = async (text: string, which: string) => {
@@ -85,7 +96,7 @@ export function NetworkManagePage() {
       setCopied(which)
       setCopyFailed(false)
       window.clearTimeout(copiedTimer.current)
-      copiedTimer.current = window.setTimeout(() => setCopied(''), 1500)
+      copiedTimer.current = window.setTimeout(() => setCopied(''), 2000)
     } catch {
       setCopied('')
       setCopyFailed(true)
@@ -98,7 +109,6 @@ export function NetworkManagePage() {
     setGenOpen(true)
     setGenStep(1)
     setGenError('')
-    setConfigOpen(false)
     await wait(450)
     setGenStep(2)
     try {
@@ -116,11 +126,6 @@ export function NetworkManagePage() {
     } finally {
       genPending.current = false
     }
-  }
-
-  const closeGenAndShowConfig = () => {
-    setGenOpen(false)
-    setConfigOpen(true)
   }
 
   return (
@@ -188,7 +193,7 @@ export function NetworkManagePage() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <p className="font-medium text-foreground-strong">为其他设备添加网络</p>
-                  <p className="mt-1 text-foreground-muted">给另一台设备（电脑、服务器都行）也接进这条隧道：生成配置，在那台设备上导入就行。</p>
+                  <p className="mt-1 text-foreground-muted">给另一台设备（电脑、服务器都行）也接进这条隧道。</p>
                 </div>
                 <button type="button" className="rounded-lg bg-primary px-4 py-2.5 font-medium text-primary-foreground" onClick={() => void generateFrpc()}>
                   {frpc ? '再给一台设备' : '生成设备配置'}
@@ -196,32 +201,15 @@ export function NetworkManagePage() {
               </div>
 
               {frpc ? (
-                <div className="mt-4">
-                  <button type="button" className="flex w-full items-center justify-between rounded-lg bg-background-muted px-3 py-2.5 text-sm" onClick={() => setConfigOpen((open) => !open)}>
-                    <span className="font-medium text-foreground-strong">设备配置已生成</span>
-                    <span className="text-xs text-foreground-muted">{configOpen ? '收起' : '展开'}</span>
-                  </button>
-
-                  {configOpen ? (
-                    <div className="mt-3 space-y-3">
-                      <div className="flex flex-wrap justify-end gap-2">
-                        <button type="button" className="rounded-lg border border-border px-3 py-1.5 text-xs" onClick={() => void copyText(frpc.content, 'card-config')}>{copied === 'card-config' ? '已复制' : '复制配置'}</button>
-                        <button type="button" className="rounded-lg border border-border px-3 py-1.5 text-xs" onClick={() => void copyText(installPrompt(frpc.content), 'card-prompt')}>{copied === 'card-prompt' ? '已复制' : '复制 AI 安装提示词'}</button>
-                      </div>
-                      <textarea className="h-44 w-full rounded-lg border border-border bg-background p-3 font-mono text-xs leading-5" readOnly value={frpc.content} onFocus={(event) => event.currentTarget.select()} />
-                      {copyFailed ? <p className="text-xs leading-6 text-error">浏览器没给剪贴板权限，手动选中上面的配置复制。</p> : null}
-                      {frpc.warning ? <p className="text-xs leading-6 text-error">{frpc.warning}</p> : null}
-                      <div className="rounded-lg bg-background-muted p-3 text-xs leading-6 text-foreground-muted">
-                        <p className="font-medium text-foreground-strong">在那台设备上这样接入：</p>
-                        <p className="mt-1">1. 打开那台设备的 DSH 控制台，找到「导入 frpc 配置」，把上面的内容整段贴进去并保存；插件会自动启动 frpc。</p>
-                        <p>2. 手机 App 添加设备时，填这台中转服务器的公网 IP 和端口（直连栏填「IP:端口」；iOS 上优先用它，别用 http 明文地址）。</p>
-                        <p>3. 那台设备的 DSH 面板保持监听 51887，配对后就能从手机上连过去。</p>
-                        <p className="mt-1">不方便去那台设备操作？点「复制 AI 安装提示词」，把提示词发给那台设备上的 AI，让它代你导入。</p>
-                      </div>
-                    </div>
-                  ) : null}
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-background-muted px-3 py-2.5">
+                  <p className="text-sm font-medium text-foreground-strong">设备配置已生成</p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button type="button" className="text-xs text-foreground-muted underline underline-offset-4 hover:text-foreground-strong" onClick={() => setViewOpen(true)}>查看配置</button>
+                    <button type="button" className="rounded-lg border border-border px-3 py-1.5 text-xs" onClick={() => void copyText(frpc.content, 'card-config')}>{copied === 'card-config' ? '已复制' : '复制配置'}</button>
+                  </div>
                 </div>
               ) : null}
+              {copyFailed ? <p className="mt-2 text-xs text-error">浏览器没给剪贴板权限，点「查看配置」手动选中复制。</p> : null}
             </div>
           </>
         ) : null}
@@ -230,12 +218,14 @@ export function NetworkManagePage() {
       {genOpen ? (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 sm:items-center">
           <div className="relative w-full max-w-lg rounded-2xl border border-border bg-background p-6 shadow-2xl">
-            <button type="button" aria-label="关闭" className="absolute end-4 top-4 rounded-md px-2 py-1 text-foreground-muted hover:text-foreground-strong" onClick={() => (frpc ? closeGenAndShowConfig() : setGenOpen(false))}>✕</button>
+            {genStep >= 3 ? (
+              <button type="button" aria-label="关闭" className="absolute end-4 top-4 rounded-md px-2 py-1 text-foreground-muted hover:text-foreground-strong" onClick={() => setGenOpen(false)}>✕</button>
+            ) : null}
 
             {genStep < 3 ? (
               <>
                 <h2 className="text-lg font-semibold text-foreground-strong">正在为设备生成配置</h2>
-                <p className="mt-1 text-sm text-foreground-muted">给这条网络加一条到另一台设备的隧道。</p>
+                <p className="mt-1 text-sm text-foreground-muted">给这条网络加一条到另一台设备的隧道，通常几秒钟。失败会告诉你原因，可以重试。</p>
                 <div className="mt-5 space-y-3">
                   {GEN_STEPS.map((label, index) => {
                     const done = genStep > index + 1
@@ -263,33 +253,63 @@ export function NetworkManagePage() {
             ) : (
               <>
                 <h2 className="text-lg font-semibold text-foreground-strong">配置已生成</h2>
-                <p className="mt-1 text-sm leading-6 text-foreground-muted">把配置复制到另一台设备上导入就能接入；导入入口在那台设备的 DSH 控制台「导入 frpc 配置」里。不方便过去操作的话，也可以把提示词发给那台设备的 AI。</p>
+                <p className="mt-1 text-sm text-foreground-muted">选择一种方式，把这台设备接进网络。</p>
 
-                <div className="mt-4 flex flex-wrap gap-3">
-                  <button type="button" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => void copyText(frpc?.content || '', 'dialog-config')}>
-                    {copied === 'dialog-config' ? '已复制' : '复制配置'}
-                  </button>
-                  <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => void copyText(installPrompt(frpc?.content || ''), 'dialog-prompt')}>
-                    {copied === 'dialog-prompt' ? '已复制' : '复制 AI 安装提示词'}
-                  </button>
+                <div className="mt-4 space-y-3">
+                  <div className="rounded-xl border border-border p-4">
+                    <p className="font-medium text-foreground-strong">我在那台设备旁边</p>
+                    <p className="mt-1 text-sm leading-6 text-foreground-muted">在那台设备上打开 DSH 控制台，找到「导入 frpc 配置」，粘贴保存即可。</p>
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                      <button type="button" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => void copyText(frpc?.content || '', 'dialog-config')}>
+                        {copied === 'dialog-config' ? '已复制' : '复制配置'}
+                      </button>
+                      <button type="button" className="text-sm text-foreground-muted underline underline-offset-4 hover:text-foreground-strong" onClick={() => setViewOpen(true)}>查看配置</button>
+                    </div>
+                    {copied === 'dialog-config' ? <p className="mt-2 text-xs text-foreground-muted">已复制。去那台设备的 DSH 控制台「导入 frpc 配置」粘贴保存。</p> : null}
+                  </div>
+
+                  <div className="rounded-xl border border-border p-4">
+                    <p className="font-medium text-foreground-strong">我不方便操作那台设备</p>
+                    <p className="mt-1 text-sm leading-6 text-foreground-muted">复制下面这段提示词，发给那台设备上的 AI，让它帮你导入并检查结果。</p>
+                    <button type="button" className="mt-3 rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => void copyText(installPrompt(frpc?.content || ''), 'dialog-prompt')}>
+                      {copied === 'dialog-prompt' ? '已复制' : '复制 AI 安装提示词'}
+                    </button>
+                    {copied === 'dialog-prompt' ? <p className="mt-2 text-xs text-foreground-muted">已复制。发给那台设备上的 AI，让它导入后告诉你结果。</p> : null}
+                  </div>
                 </div>
 
-                {copyFailed ? <p className="mt-3 text-xs leading-6 text-error">浏览器没给剪贴板权限，展开下面的配置手动选中复制。</p> : null}
-                {frpc?.warning ? <p className="mt-3 text-xs leading-6 text-error">{frpc.warning}</p> : null}
-
-                <button type="button" className="mt-4 flex w-full items-center justify-between rounded-lg bg-background-muted px-3 py-2.5 text-sm" onClick={() => setConfigOpen((open) => !open)}>
-                  <span className="text-foreground-strong">查看配置</span>
-                  <span className="text-xs text-foreground-muted">{configOpen ? '收起' : '展开'}</span>
-                </button>
-                {configOpen ? (
-                  <textarea className="mt-2 h-40 w-full rounded-lg border border-border bg-background p-3 font-mono text-xs leading-5" readOnly value={frpc?.content || ''} onFocus={(event) => event.currentTarget.select()} />
+                {copyFailed ? <p className="mt-3 text-xs text-error">浏览器没给剪贴板权限，点「查看配置」手动选中复制。</p> : null}
+                {frpc?.warning ? (
+                  <div className="mt-3 rounded-lg border border-error p-3 text-xs leading-6 text-error">
+                    <p>{frpc.warning}</p>
+                    <button type="button" className="mt-1 underline underline-offset-4" onClick={() => void generateFrpc()}>重新生成一次会自动重试放行</button>
+                  </div>
                 ) : null}
 
                 <div className="mt-5 flex justify-end">
-                  <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={closeGenAndShowConfig}>完成</button>
+                  <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => setGenOpen(false)}>完成</button>
                 </div>
               </>
             )}
+          </div>
+        </div>
+      ) : null}
+
+      {viewOpen && frpc ? (
+        <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/85 p-4 sm:items-center" onClick={() => setViewOpen(false)}>
+          <div className="w-full max-w-lg rounded-2xl border border-border bg-background p-6 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-lg font-semibold text-foreground-strong">设备配置</h2>
+              <button type="button" aria-label="关闭" className="rounded-md px-2 py-1 text-foreground-muted hover:text-foreground-strong" onClick={() => setViewOpen(false)}>✕</button>
+            </div>
+            <p className="mt-1 text-sm text-foreground-muted">复制这段配置，到那台设备的 DSH 控制台「导入 frpc 配置」里粘贴保存。</p>
+            <textarea className="mt-3 h-56 w-full rounded-lg border border-border bg-background-muted p-3 font-mono text-xs leading-5" readOnly value={frpc.content} onFocus={(event) => event.currentTarget.select()} />
+            {copyFailed ? <p className="mt-2 text-xs text-error">浏览器没给剪贴板权限，请手动选中上面的内容复制。</p> : null}
+            <div className="mt-4 flex justify-end">
+              <button type="button" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => void copyText(frpc.content, 'view-config')}>
+                {copied === 'view-config' ? '已复制' : '复制配置'}
+              </button>
+            </div>
           </div>
         </div>
       ) : null}
