@@ -4,10 +4,12 @@
 // 2026-12-15：全流程审计修订：建会话去重并复用、地域选中与写回对齐、无效凭证与按量余额拦截、回写只带页面字段、付款文案与返回控制台入口。
 // 2026-12-17：流量三栏改为整张线路示意图，国内/海外线路与超额计费一图带过。
 // 2026-12-17：八步格子改为整张流程图，手动四步与自动四步一图分清。
+// 2026-12-17：第二步开启对话后右侧挂只读预览窗，让人在页面上看得见 AI 已经在盯。
 import { useEffect, useRef, useState } from 'react'
 
 import { apiGet, apiPost, errorText, replyErrorText } from '../lib/api.ts'
 
+import { SetupChatHud } from './SetupChatHud.tsx'
 import networkPlans from '../assets/network-plans.jpg'
 import aliyunFlow from '../assets/aliyun-flow.jpg'
 import billingPlans from '../assets/billing-plans.jpg'
@@ -848,7 +850,7 @@ export function AISetupPage() {
   }
 
   return (
-    <main className="min-h-screen bg-background px-4 py-10 text-sm">
+    <main className="min-h-screen bg-background px-4 py-10 text-sm 2xl:pr-72">
       <div className="mx-auto w-full max-w-6xl">
         {aiLost ? (
           <div className="mb-6 rounded-xl border border-error bg-background p-4 text-sm">
@@ -1362,6 +1364,8 @@ export function AISetupPage() {
           </div>
         </section>
       </div>
+
+      <SetupChatHud sessionId={state.sessionId} />
 
       {zoom && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-8" onClick={() => setZoom(null)}>

@@ -88,6 +88,8 @@ export function setupFlowMockPlugin() {
       }
       let deploy = freshDeploy()
       let timer: ReturnType<typeof setTimeout> | null = null
+      /** 假对话的第一拍：让悬浮窗先显示「正在接入」，几秒后再出 AI 回复。 */
+      let chatStartedAt = 0
 
       const stopTimer = () => {
         if (timer) clearTimeout(timer)
@@ -129,6 +131,7 @@ export function setupFlowMockPlugin() {
 
       const resetAll = () => {
         stopTimer()
+        chatStartedAt = 0
         deploy = freshDeploy()
         Object.assign(state, {
           step: 0, scope: 'cn', billing: 'five-years', region: 'cn-chengdu',
@@ -209,6 +212,23 @@ export function setupFlowMockPlugin() {
 
           if (pathname === '/api/relay/agent/setup-session-archive') {
             return sendJson(res, { ok: true })
+          }
+
+          if (pathname === '/api/relay/agent/setup-chat') {
+            const sessionId = typeof state.sessionId === 'string' ? state.sessionId : ''
+            if (!sessionId) return sendJson(res, { ok: true, sessionId: '', messages: [] })
+            if (!chatStartedAt) chatStartedAt = Date.now()
+            const ago = Date.now() - chatStartedAt
+            const messages = [
+              { role: 'user', text: '帮我配一台自己的服务器，全程盯着这一步。', time: chatStartedAt },
+            ]
+            if (ago > 2500) {
+              messages.push({ role: 'assistant', text: '好，我已经在看着了。你按页面步骤注册、实名、建临时子账号；有拿不准的地方回 DSH 对话里问我，我这边也会盯着后面的部署。', time: chatStartedAt + 2500 })
+            }
+            if (ago > 9000) {
+              messages.push({ role: 'assistant', text: '这一步填完 AccessKey 之后先别关页面，凭证只写本机，验证通过再往下走。', time: chatStartedAt + 9000 })
+            }
+            return sendJson(res, { ok: true, sessionId, messages })
           }
 
           sendJson(res, { ok: false, error: { message: '演示宿主没有这条路由' } }, 404)
