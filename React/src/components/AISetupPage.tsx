@@ -142,11 +142,34 @@ const LAUNCH_PROMPT = [
   '凭证由网页写入本机 CLI 配置，不要索要、回显或记录 Secret；地域与带宽以页面确认为准。',
 ].join('\n')
 
-function Field({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (value: string) => void; placeholder: string }) {
+function Field({ label, value, onChange, placeholder, secret = false }: { label: string; value: string; onChange: (value: string) => void; placeholder: string; secret?: boolean }) {
+  const [revealed, setRevealed] = useState(false)
   return (
     <label className="block text-sm">
       <span className="mb-2 block text-sm font-medium text-foreground-strong">{label}</span>
-      <input className="w-full rounded-lg border border-border bg-background px-4 py-3 text-sm" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+      <div className="relative">
+        <input
+          className={`w-full rounded-lg border border-border bg-background px-4 py-3 text-sm ${secret ? 'pe-16' : ''}`}
+          type={secret && !revealed ? 'password' : 'text'}
+          value={value}
+          placeholder={placeholder}
+          autoComplete={secret ? 'off' : undefined}
+          autoCapitalize={secret ? 'off' : undefined}
+          autoCorrect={secret ? 'off' : undefined}
+          spellCheck={secret ? false : undefined}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        {secret ? (
+          <button
+            type="button"
+            aria-label={revealed ? '隐藏 AccessKey Secret' : '显示 AccessKey Secret'}
+            className="absolute inset-y-0 end-2 my-auto h-7 rounded-md px-2 text-xs text-foreground-muted hover:text-foreground-strong"
+            onClick={() => setRevealed((value) => !value)}
+          >
+            {revealed ? '隐藏' : '显示'}
+          </button>
+        ) : null}
+      </div>
     </label>
   )
 }
@@ -158,6 +181,7 @@ export function AISetupPage() {
   const [accessKeyId, setAccessKeyId] = useState('')
   const [accessKeySecret, setAccessKeySecret] = useState('')
   const [credStatus, setCredStatus] = useState('')
+  const [credTone, setCredTone] = useState<'info' | 'success' | 'error'>('info')
   const [options, setOptions] = useState<Options | null>(null)
   const [optionsLoading, setOptionsLoading] = useState(true)
   const [launchError, setLaunchError] = useState('')
@@ -175,8 +199,12 @@ export function AISetupPage() {
   const [balance, setBalance] = useState<number | null>(null)
   const [balanceChecked, setBalanceChecked] = useState(false)
   const [flowStep, setFlowStep] = useState(0)
+  const [lanPort, setLanPort] = useState<number | null>(null)
   const [deployState, setDeployState] = useState<{ status: string; steps: { id: string; label: string; status: string }[]; error: string; notice: string } | null>(null)
+  const [deploying, setDeploying] = useState(false)
   const [notifyStatus, setNotifyStatus] = useState('')
+  const [aiLost, setAiLost] = useState(false)
+  const [relaunching, setRelaunching] = useState(false)
   const [maxStep, setMaxStep] = useState(0)
   const [deployPollError, setDeployPollError] = useState('')
   const [credInvalid, setCredInvalid] = useState(false)
@@ -189,6 +217,7 @@ export function AISetupPage() {
   const devSkipWrite = useRef(false)
   const maxStepRef = useRef(0)
   const launching = useRef(false)
+  const deployingRef = useRef(false)
 
   // 只在 dev 支持 ?step=N 直接落到第 N 步（1 起），方便前端走流程；正式构建里 DEV 恒 false，
   // 这段被摇掉，不带这个入口，也不用事后清 mock。跳步时只覆盖 step，其余字段仍读本机状态。
@@ -263,6 +292,19 @@ export function AISetupPage() {
     return () => { alive = false }
   }, [])
 
+  // 隧道固定连 51887；本机面板实际监听的端口要是变了，部署完手机也连不上，先在这里说清楚。
+  useEffect(() => {
+    let alive = true
+    void apiGet<{ lan?: { port?: number } }>('/api/relay/status', { timeoutMs: 5000 })
+      .then((status) => {
+        if (!alive) return
+        const port = status?.lan?.port
+        if (typeof port === 'number' && Number.isInteger(port) && port > 0) setLanPort(port)
+      })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [])
+
   useEffect(() => {
     // 恢复完成前不要写，否则首次渲染的初始值会先把已存的进度覆盖掉。
     if (!restored.current) return
@@ -322,6 +364,10 @@ export function AISetupPage() {
   const termPrice = selectedPrices?.terms?.[state.term]
   const hourlyPrice = selectedPrices?.hourly
   const paygBalanceOk = balanceChecked && balance !== null && balance >= 100
+  const noRegions = !regionsLoading && catalog !== null && (!currentRegions || currentRegions.length === 0)
+  const priceMissing = !!selectedRegion && (state.billing === 'payg' ? hourlyPrice == null : termPrice == null)
+  const planBlocked = !selectedRegion || regionsLoading || priceMissing
+  const credToneClass = credTone === 'success' ? 'text-success' : credTone === 'error' ? 'text-error' : 'text-foreground-muted'
 
   useEffect(() => {
     // 目录到达或切换线路 / 计费方式后，当前地域若不在可选列表里，高亮会落到第一项，
@@ -412,18 +458,39 @@ export function AISetupPage() {
   useEffect(() => {
     if (state.step !== 7) return
     let alive = true
-    const fetchState = () => {
-      void apiGet<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy')
-        .then((reply) => {
-          if (!alive) return
-          if (reply.ok && reply.state) { setDeployState(reply.state); setDeployPollError('') }
-          else setDeployPollError('连不上本机，请确认 DSH 开着后重试')
-        })
-        .catch(() => { if (alive) setDeployPollError('连不上本机，请确认 DSH 开着后重试') })
+    let timer = 0
+    let inFlight = false
+    const fetchState = async () => {
+      if (!alive || inFlight) return ''
+      inFlight = true
+      let status = ''
+      try {
+        const reply = await apiGet<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy', { timeoutMs: 8000 })
+        if (!alive) return ''
+        if (reply.ok && reply.state) {
+          setDeployState(reply.state)
+          setDeployPollError('')
+          status = reply.state.status
+        } else {
+          setDeployPollError('连不上本机，请确认 DSH 开着后重试')
+        }
+      } catch {
+        if (alive) setDeployPollError('连不上本机，请确认 DSH 开着后重试')
+      } finally {
+        inFlight = false
+      }
+      return status
     }
-    fetchState()
-    const timer = window.setInterval(fetchState, 3000)
-    return () => { alive = false; window.clearInterval(timer) }
+    const tick = async () => {
+      if (!alive) return
+      await fetchState()
+      if (!alive) return
+      // 状态口只读；等付款的阿里云查询交给后台每分钟一次和「我已付款」的 POST。后台标签页仍降频。
+      const delay = document.hidden ? 30_000 : 3_000
+      timer = window.setTimeout(() => { void tick() }, delay)
+    }
+    void tick()
+    return () => { alive = false; window.clearTimeout(timer) }
   }, [state.step])
 
   useEffect(() => {
@@ -465,6 +532,7 @@ export function AISetupPage() {
     if (state.step !== 7 || !deployState || deployState.status !== 'idle') return
     if (!deployState.steps?.some((s) => s.status === 'done')) return
     if (!deployState.steps?.some((s) => s.status === 'pending')) return
+    if (deployingRef.current) return
     if (autoContinue.current) return
     autoContinue.current = true
     void apiPost<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy', {})
@@ -474,6 +542,9 @@ export function AISetupPage() {
   }, [state.step, deployState?.status, deployState?.steps?.map((s) => s.status).join(',')])
 
   const deployNext = async () => {
+    if (deployingRef.current) return
+    deployingRef.current = true
+    setDeploying(true)
     try {
       const reply = await apiPost<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy', {})
       if (reply.ok && reply.state) {
@@ -481,12 +552,15 @@ export function AISetupPage() {
       }
     } catch (error) {
       notifyFailure(`触发自动化部署失败：${errorText(error)}`)
+    } finally {
+      deployingRef.current = false
+      setDeploying(false)
     }
   }
 
   const retryDeployPoll = async () => {
     try {
-      const reply = await apiGet<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy')
+      const reply = await apiGet<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy', { timeoutMs: 8000 })
       if (reply.ok && reply.state) { setDeployState(reply.state); setDeployPollError('') }
       else setDeployPollError('连不上本机，请确认 DSH 开着后重试')
     } catch {
@@ -499,25 +573,28 @@ export function AISetupPage() {
     // 只看 delivered，不看 ok——没有盯流程会话时后端也会回 ok:true。
     try {
       const reply = await apiPost<{ ok: boolean; delivered?: boolean }>('/api/relay/agent/setup-deploy', { action: 'notify', notice: message })
-      if (reply.ok && reply.delivered) { setNotifyStatus('已通知 AI 接手'); return }
+      if (reply.ok && reply.delivered) { setNotifyStatus('已通知 AI 接手'); setAiLost(false); return }
       const fallback = await apiPost<{ ok: boolean; delivered?: boolean }>('/api/relay/agent/setup-notify', { notice: message })
-      setNotifyStatus(fallback.ok && fallback.delivered ? '已通知 AI 接手' : 'AI 当前不在，情况已记录，请回对话确认')
+      if (fallback.ok && fallback.delivered) { setNotifyStatus('已通知 AI 接手'); setAiLost(false); return }
+      setNotifyStatus('AI 当前不在，情况已记录；可以重新开启对话')
+      setAiLost(true)
     } catch {
-      setNotifyStatus('AI 当前不在，情况已记录，请回对话确认')
+      setNotifyStatus('AI 当前不在，情况已记录；可以重新开启对话')
+      setAiLost(true)
     }
   }
 
-  const launchConversation = async () => {
+  const launchConversation = async (force = false) => {
     // 双击第一步或从后面回退再点时，已有会话就复用；并发中的那一发也不再另建会话。
     if (launching.current) return false
-    if (state.sessionId) return true
+    if (!force && state.sessionId) return true
     launching.current = true
-    const ids = selectedWorkspace && selectedModel
-      ? { workspaceId: selectedWorkspace, modelId: selectedModel }
-      : await loadOptions()
-    if (!ids) return false
-    const [provider, ...rest] = ids.modelId.split('/')
     try {
+      const ids = selectedWorkspace && selectedModel
+        ? { workspaceId: selectedWorkspace, modelId: selectedModel }
+        : await loadOptions()
+      if (!ids) return false
+      const [provider, ...rest] = ids.modelId.split('/')
       const reply = await apiPost<{ ok: boolean; sessionId?: string; error?: { message?: string } }>('/api/relay/agent/ai-launch', {
         workspaceId: ids.workspaceId,
         provider,
@@ -543,6 +620,23 @@ export function AISetupPage() {
     }
   }
 
+  const relaunchSession = async () => {
+    if (relaunching) return
+    setRelaunching(true)
+    setNotifyStatus('正在重新开启对话…')
+    try {
+      const ok = await launchConversation(true)
+      if (!ok) {
+        setNotifyStatus('重新开启对话失败，请回 DSH 手动开一条')
+        return
+      }
+      setAiLost(false)
+      setNotifyStatus('已重新开启对话，再点一次「叫 AI 看看」')
+    } finally {
+      setRelaunching(false)
+    }
+  }
+
   const advance = (regionOverride?: string) => {
     if (state.step >= STEPS.length - 1) return
     if (state.step === 5 && catalogError) return
@@ -564,6 +658,7 @@ export function AISetupPage() {
     if (state.step === 4 && shotIndex < SHOTS.length) {
       if (shotIndex === 5 && (!accessKeyId.trim() || !accessKeySecret.trim())) {
         setCredStatus('请先填写 AccessKey ID 和 Secret')
+        setCredTone('error')
         return
       }
       if (shotIndex === SHOTS.length - 1) {
@@ -579,7 +674,7 @@ export function AISetupPage() {
       return
     }
     if (state.step === 5) {
-      if (catalogError) return
+      if (catalogError || regionsLoading || noRegions) return
       setPlanDialog(true)
       return
     }
@@ -603,8 +698,22 @@ export function AISetupPage() {
     patch({ step: 4, done: false })
   }
 
-  const restart = () => {
+  const restart = async () => {
+    // 先结束上一轮盯流程的会话；归档口不可用（旧宿主）时也不能挡住重置。
+    try { await apiPost('/api/relay/agent/setup-session-archive', {}, { timeoutMs: 5000 }) } catch { /* 尽力而为 */ }
     setShotIndex(0)
+    setAccessKeyId('')
+    setAccessKeySecret('')
+    setCredStatus('')
+    setCredTone('info')
+    setCredInvalid(false)
+    setCliFailed(false)
+    setLaunchError('')
+    setAiLost(false)
+    setNotifyStatus('')
+    setDeployPollError('')
+    lastDeployNotice.current = ''
+    autoContinue.current = false
     maxStepRef.current = 0
     setMaxStep(0)
     try { localStorage.setItem(MAX_KEY, '0') } catch { /* 隐私模式 */ }
@@ -618,6 +727,7 @@ export function AISetupPage() {
 
   const addDevice = () => {
     const port = Math.max(...state.frpPorts, 51887) + 1
+    const localPort = lanPort || 51887
     patch({ frpPorts: [...state.frpPorts, port] })
     setDeviceConfig([
       `serverAddr = "${state.serverIp || '<公网 IP>'}"`,
@@ -629,7 +739,7 @@ export function AISetupPage() {
       `name = "dsh-mobile-${port}"`,
       'type = "tcp"',
       'localIP = "127.0.0.1"',
-      'localPort = 51887',
+      `localPort = ${localPort}`,
       `remotePort = ${port}`,
     ].join('\n'))
   }
@@ -637,24 +747,28 @@ export function AISetupPage() {
   const writeCredential = async (): Promise<boolean> => {
     if (!accessKeyId.trim() || !accessKeySecret.trim()) {
       setCredStatus('请先填写 AccessKey ID 和 Secret')
+      setCredTone('error')
       return false
     }
     setCredInvalid(false)
     setCredStatus('写入中…')
+    setCredTone('info')
     try {
       const reply = await apiPost<{ ok: boolean; error?: { message?: string } }>('/api/relay/agent/aliyun-credential', {
         accessKeyId: accessKeyId.trim(),
         accessKeySecret: accessKeySecret.trim(),
         regionId: state.region || 'cn-chengdu',
         profileName: 'opc-test',
-      })
+      }, { timeoutMs: 30_000 })
       if (!reply.ok) throw new Error(reply.error?.message || '写入失败')
       setAccessKeySecret('')
       setCredStatus('已写入本机 CLI 配置')
+      setCredTone('success')
       return true
     } catch (error) {
       const message = `写入阿里云 CLI 凭证失败：${errorText(error)}`
       setCredStatus(message)
+      setCredTone('error')
       notifyFailure(message)
       return false
     }
@@ -662,24 +776,29 @@ export function AISetupPage() {
 
   const verifyCredential = async (): Promise<boolean> => {
     setCredStatus('正在验证凭证…')
+    setCredTone('info')
     setCredInvalid(false)
     const classify = (detail: string): boolean => {
       if (/权限|授权|Forbidden|Unauthorized|NoPermission/i.test(detail)) {
         setCredStatus(`凭证已写入，但权限不够：${detail}。请按图补授权后再继续。`)
+        setCredTone('error')
         return true
       } else if (/AccessKey|InvalidAccessKeyId|无效|不存在|密钥|\bAK\b/i.test(detail)) {
         setCredStatus(`凭证无效：${detail}。请回到填凭证那张图重新保存。`)
+        setCredTone('error')
         setCredInvalid(true)
         return false
       } else {
         setCredStatus(`暂时没验证成功（${detail}），可以先继续，不影响流程。`)
+        setCredTone('info')
         return true
       }
     }
     try {
-      const reply = await apiGet<{ ok: boolean; balance?: number; error?: unknown }>('/api/relay/agent/setup-balance')
+      const reply = await apiGet<{ ok: boolean; balance?: number; error?: unknown }>('/api/relay/agent/setup-balance', { timeoutMs: 30_000 })
       if (reply.ok && typeof reply.balance === 'number') {
         setCredStatus('凭证可用')
+        setCredTone('success')
         return true
       }
       return classify(replyErrorText(reply, '凭证暂时没能验证'))
@@ -687,6 +806,7 @@ export function AISetupPage() {
       const detail = errorText(error)
       if (/权限|授权|Forbidden|Unauthorized|NoPermission|AccessKey|InvalidAccessKeyId|无效|不存在|密钥|\bAK\b/i.test(detail)) return classify(detail)
       setCredStatus(`暂时连不上验证口（${detail}），可以先继续，不影响流程。`)
+      setCredTone('info')
       return true
     }
   }
@@ -696,8 +816,10 @@ export function AISetupPage() {
     setCredInvalid(false)
     setCliSteps([])
     setCredStatus('')
+    setCredTone('info')
     if (!accessKeyId.trim() || !accessKeySecret.trim()) {
       setCredStatus('请先填写 AccessKey ID 和 Secret')
+      setCredTone('error')
       setCliFailed(true)
       return
     }
@@ -723,6 +845,20 @@ export function AISetupPage() {
           <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground-strong">{STEPS[state.step]}</h1>
           <a className="mt-2 inline-block text-sm text-foreground-muted hover:text-foreground-strong" href={panelApiUrl('/api/relay/panel/console')}>返回控制台</a>
         </div>
+
+        {aiLost ? (
+          <div className="mb-6 rounded-xl border border-error bg-background p-4 text-sm">
+            <p className="text-error">故障通知没送到 AI（对话可能被删了，或 DSH 暂时没响应）。</p>
+            <button
+              type="button"
+              disabled={relaunching}
+              onClick={() => { void relaunchSession() }}
+              className="mt-3 rounded-lg border border-border px-4 py-2 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {relaunching ? '正在开启…' : '重新开启对话'}
+            </button>
+          </div>
+        ) : null}
 
         <div className="mb-6 overflow-hidden rounded-xl border border-border bg-background px-4 py-3">
           <div className="flex items-center justify-between gap-2">
@@ -1006,9 +1142,9 @@ export function AISetupPage() {
                   <>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <Field label="AccessKey ID" value={accessKeyId} placeholder="" onChange={setAccessKeyId} />
-                      <Field label="AccessKey Secret" value={accessKeySecret} placeholder="" onChange={setAccessKeySecret} />
+                      <Field label="AccessKey Secret" value={accessKeySecret} placeholder="" onChange={setAccessKeySecret} secret />
                     </div>
-                    {credStatus ? <p className="mt-2 text-sm text-error">{credStatus}</p> : null}
+                    {credStatus ? <p className={`mt-2 text-sm ${credToneClass}`}>{credStatus}</p> : null}
                     {credInvalid ? <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2" onClick={backToCredential}>回去重填凭证</button> : null}
                   </>
                 )}
@@ -1020,7 +1156,11 @@ export function AISetupPage() {
                           key={policy}
                           type="button"
                           className="flex w-full cursor-pointer items-center rounded border border-border px-3 py-2 text-left text-sm hover:border-primary"
-                          onClick={() => { void navigator.clipboard?.writeText(policy); setCopiedPolicy(policy) }}
+                          onClick={() => {
+                            const copied = navigator.clipboard?.writeText(policy)
+                            if (!copied) return
+                            void copied.then(() => setCopiedPolicy(policy), () => setCopiedPolicy(''))
+                          }}
                         >
                           <span className="font-mono text-xs">{policy}</span>{' '}
                           <span className="text-xs text-foreground-muted">{copiedPolicy === policy ? '已复制' : '点击复制'}</span>
@@ -1043,7 +1183,7 @@ export function AISetupPage() {
             {state.step === 5 && (
               <>
                 <p className="text-foreground-muted">这一步就开始选套餐了，自己选好然后下一步</p>
-                {credStatus ? <p className="text-sm text-foreground-muted">{credStatus}</p> : null}
+                {credStatus ? <p className={`text-sm ${credToneClass}`}>{credStatus}</p> : null}
                 {credInvalid ? <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={backToCredential}>回去重填凭证</button> : null}
                 <div className="flex gap-2 border-b border-border">
                   {([
@@ -1095,6 +1235,12 @@ export function AISetupPage() {
                         <div className="mb-3 rounded-lg border border-border p-3 text-sm">
                           <p className="text-error">{catalogError}</p>
                           <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2" onClick={() => void loadRegions()}>重试查询</button>
+                        </div>
+                      ) : null}
+                      {!catalogError && noRegions ? (
+                        <div className="mb-3 rounded-lg border border-border p-3 text-sm">
+                          <p className="text-error">当前没有可开的地区（可能库存不足，或这个账号还没开通）。换个计费方式，或稍后重试。</p>
+                          <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2" onClick={() => void loadRegions()}>重新查询</button>
                         </div>
                       ) : null}
                       {regionsLoading ? (
@@ -1233,6 +1379,11 @@ export function AISetupPage() {
             {state.step === 7 && (
               <>
                 <p className="text-foreground-muted">接下来是自动化流程：脚本会把服务器、公网 IP、frps 和插件配置一次做完；出问题会通知 AI 处理。这一步会真实创建云资源、产生费用。</p>
+                {lanPort && lanPort !== 51887 ? (
+                  <div className="rounded-lg border border-error p-4 text-sm">
+                    <p className="text-error">本机面板现在监听 {lanPort}，一键搭建的隧道固定连 51887；先把控制台里的局域网端口改回 51887，再点开始部署，否则装完手机也连不上。</p>
+                  </div>
+                ) : null}
                 <div className="space-y-3">
                   {(deployState?.steps || DEPLOY_STEPS.map((label) => ({ label, status: 'pending' }))).map((step, index) => (
                     <div key={step.label} className="flex items-center gap-3 text-sm">
@@ -1245,6 +1396,9 @@ export function AISetupPage() {
                 </div>
                 {deployState?.error ? (
                   <p className="text-sm font-semibold text-error">{deployState.error}</p>
+                ) : null}
+                {deployState?.notice ? (
+                  <p className="rounded-lg bg-background-muted p-3 text-sm leading-6 text-foreground-muted">{deployState.notice}</p>
                 ) : null}
                 {deployPollError ? (
                   <div className="rounded-lg border border-border p-3 text-sm">
@@ -1262,7 +1416,7 @@ export function AISetupPage() {
                     <p className="mt-1 text-foreground-muted">未支付订单已创建，去阿里云账单页付款；页面会自动检测，没检测到时可以点下面的按钮重新检查。</p>
                     <div className="mt-3 flex flex-wrap gap-3">
                       <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={BILL_LINK} target="_blank" rel="noreferrer">去账单页付款</a>
-                      <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={deployNext}>我已付款，重新检查</button>
+                      <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50" onClick={deployNext} disabled={deploying}>{deploying ? '正在检查…' : '我已付款，重新检查'}</button>
                     </div>
                   </div>
                 ) : null}
@@ -1271,8 +1425,8 @@ export function AISetupPage() {
                 ) : (
                   <div className="flex flex-wrap justify-end gap-3">
                     <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={() => void notifyFailure(`请 AI 看一下第八步：当前状态 ${deployState?.status || '未知'}，${deployState?.steps?.filter((s) => s.status === 'done').length || 0}/${deployState?.steps?.length || 6} 步完成。${deployState?.error || deployState?.notice || ''}`)}>叫 AI 看看</button>
-                    <button type="button" className="rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground" onClick={deployNext} disabled={deployState?.status === 'running'}>
-                      {deployState?.status === 'running' ? '正在执行…' : deployState?.status === 'error' ? '重试这一步' : deployState?.steps?.some((s) => s.status === 'done') ? '执行下一步' : '开始部署'}
+                    <button type="button" className="rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50" onClick={deployNext} disabled={deploying || deployState?.status === 'running'}>
+                      {deploying || deployState?.status === 'running' ? '正在执行…' : deployState?.status === 'error' ? '重试这一步' : deployState?.steps?.some((s) => s.status === 'done') ? '执行下一步' : '开始部署'}
                     </button>
                   </div>
                 )}
@@ -1306,7 +1460,10 @@ export function AISetupPage() {
                   </div>
                 </div>
                 {deviceConfig ? (
-                  <textarea className="h-40 w-full rounded-md border border-border p-2 font-mono text-xs" readOnly value={deviceConfig} onFocus={(e) => e.currentTarget.select()} />
+                  <>
+                    <p className="text-xs leading-6 text-error">新端口 {state.frpPorts[state.frpPorts.length - 1]} 要先在阿里云安全组放行；token 用部署时生成的那一个，不要外传。</p>
+                    <textarea className="h-40 w-full rounded-md border border-border p-2 font-mono text-xs" readOnly value={deviceConfig} onFocus={(e) => e.currentTarget.select()} />
+                  </>
                 ) : null}
               </>
             )}
@@ -1319,7 +1476,7 @@ export function AISetupPage() {
               </button>
             ) : <span />}
             {state.step < STEPS.length - 1 && !(state.step === 4 && shotIndex < SHOTS.length) && !(state.step === 7 && deployState?.status !== 'done') ? (
-              <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg" onClick={next} disabled={(state.step === 1 && optionsLoading) || (state.step === 5 && !!catalogError) || (state.step === 6 && state.billing === 'payg' && !paygBalanceOk)}>{NEXT_LABELS[state.step]}</button>
+              <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg disabled:cursor-not-allowed disabled:opacity-50" onClick={next} disabled={(state.step === 1 && optionsLoading) || (state.step === 5 && (!!catalogError || regionsLoading || noRegions)) || (state.step === 6 && state.billing === 'payg' && !paygBalanceOk)}>{NEXT_LABELS[state.step]}</button>
             ) : (
               state.step === STEPS.length - 1 ? <span className="text-sm text-foreground-muted">全部完成</span> : null
             )}
@@ -1366,7 +1523,7 @@ export function AISetupPage() {
                 </div>
               ))}
             </div>
-            {credStatus ? <p className="mt-4 text-xs text-foreground-muted">{credStatus}</p> : null}
+            {credStatus ? <p className={`mt-4 text-xs ${credToneClass}`}>{credStatus}</p> : null}
             {credInvalid ? <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2 text-sm" onClick={backToCredential}>回去重填凭证</button> : null}
             {cliFailed ? (
               <div className="mt-5 flex justify-end gap-3">
@@ -1390,6 +1547,15 @@ export function AISetupPage() {
               <p>带宽：{state.bandwidth} Mbps</p>
               <p>价格：{state.billing === 'payg' ? (hourlyPrice ? `${hourlyPrice.toFixed(4)} 元/小时` : '按量计费') : (termPrice ? `${termPrice} 元` : '价格查询中')}</p>
             </div>
+            {!selectedRegion ? (
+              <p className="mt-4 text-sm text-error">地区还没选好，先回去选一个再继续。</p>
+            ) : null}
+            {selectedRegion && priceMissing ? (
+              <div className="mt-4 rounded-lg border border-border p-3 text-sm">
+                <p className="text-error">价格还没查到，先确认价格再继续。</p>
+                <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2" onClick={() => void loadRegions()}>重新查询</button>
+              </div>
+            ) : null}
             {state.scope === 'cn' ? (
               <p className="mt-4 text-sm leading-6 text-foreground-muted">请确认该地区和你的地理位置相近，这样可以保证更低的延迟。</p>
             ) : (
@@ -1397,7 +1563,7 @@ export function AISetupPage() {
             )}
             <div className="mt-6 flex justify-end gap-3">
               <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={() => setPlanDialog(false)}>我再想想</button>
-              <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => { setPlanDialog(false); advance(selectedRegion?.id) }}>确认下一步</button>
+              <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50" onClick={() => { if (planBlocked) return; setPlanDialog(false); advance(selectedRegion?.id) }} disabled={planBlocked}>确认下一步</button>
             </div>
           </div>
         </div>

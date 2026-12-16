@@ -1,0 +1,94 @@
+// 2026-12-17：重走前只归档 setup-state 里那一条盯流程会话，取消/归档失败都不挡重置。
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const SESSION_ID = 'sess-one-click';
+
+async function mount(t, { state = { sessionId: SESSION_ID }, cancel, archive } = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-session-'));
+  const previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  fs.writeFileSync(path.join(home, 'mobile-setup-state.json'), JSON.stringify(state));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  const calls = [];
+  let handler = null;
+  let route = null;
+  const { registerAgentSetupSessionRoutes } = await import('../lib/agent/setup-session.js');
+  registerAgentSetupSessionRoutes({
+    registerRoute: (entry) => { route = entry; handler = entry.handler; },
+    localOnly: (_method, fn) => fn,
+    sendJson: (res, status, body) => { res.status = status; res.body = body; },
+    ctx: {
+      apiProxy: {
+        sessions: {
+          cancel: async (request) => {
+            calls.push(['cancel', request]);
+            return cancel ? cancel(request) : { result: { ok: true, value: {} } };
+          },
+        },
+        workspace: {
+          archiveSession: async (request) => {
+            calls.push(['archive', request]);
+            return archive ? archive(request) : { result: { ok: true, value: {} } };
+          },
+        },
+      },
+    },
+  });
+
+  const res = {};
+  await handler({}, res);
+  return { route, calls, res };
+}
+
+test('没有盯流程会话时直接回 no-session，不碰宿主 RPC', async (t) => {
+  const { route, calls, res } = await mount(t, { state: {} });
+  assert.equal(route.path, '/api/relay/agent/setup-session-archive');
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { ok: true, archived: false, reason: 'no-session' });
+  assert.equal(calls.length, 0);
+});
+
+test('先 cancel 再 archive，会话 id 只取 setup-state', async (t) => {
+  const { calls, res } = await mount(t);
+  assert.deepEqual(res.body, { ok: true, archived: true, cancelError: null });
+  assert.deepEqual(calls.map(([kind]) => kind), ['cancel', 'archive']);
+  assert.equal(calls[0][1].payload.sessionId, SESSION_ID);
+  assert.equal(calls[1][1].payload.sessionId, SESSION_ID);
+  assert.equal(calls[0][1].method, 'session.cancel');
+  assert.equal(calls[1][1].method, 'workspace.archiveSession');
+});
+
+test('归档失败如实回 ok:false，cancel 仍然先试过', async (t) => {
+  const { calls, res } = await mount(t, {
+    archive: async () => ({ result: { ok: false, error: { code: 'host-unavailable', message: '宿主没答上' } } }),
+  });
+  assert.equal(res.body.ok, false);
+  assert.equal(res.body.archived, false);
+  assert.equal(res.body.error.message, '宿主没答上');
+  assert.equal(calls[0][0], 'cancel');
+  assert.equal(calls[1][0], 'archive');
+});
+
+test('cancel 抛错也继续归档，错误随回包带回', async (t) => {
+  const { res } = await mount(t, { cancel: async () => { throw new Error('取消失败'); } });
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.archived, true);
+  assert.equal(res.body.cancelError.message, '取消失败');
+});
+
+test('部署状态 GET 只读，不再在轮询里查阿里云订单', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js'), 'utf8');
+  assert.doesNotMatch(source, /state: await resumeAfterPayment\(\)/);
+  assert.match(source, /state: recoverStuck\(\)/);
+});

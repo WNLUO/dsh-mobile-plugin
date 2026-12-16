@@ -115,7 +115,7 @@ test('地域查询失败不再伪装成没库存', () => {
   assert.match(source, /AUTH_FAILURE\.test/, '按 stderr 判定鉴权失败');
 });
 
-test('页面序号只回退、图片能上一张、凭证必填且地域失败拦截', () => {
+test('页面序号只回退、图片能上一张、凭证必填且地域不可用拦截', () => {
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
   assert.match(page, /const clickable = i < state\.step && i <= maxStep/, '不许点序号往前跳');
   assert.match(page, /onClick=\{prevShot\}/);
@@ -123,7 +123,7 @@ test('页面序号只回退、图片能上一张、凭证必填且地域失败�
   assert.match(page, /请先填写 AccessKey ID 和 Secret/);
   assert.match(page, /onClick=\{\(\) => setCliDialog\(false\)\}>关闭/, '配置弹窗失败时能关掉');
   assert.match(page, /onClick=\{backToCredential\}/);
-  assert.match(page, /\(state\.step === 5 && !!catalogError\)/, '地域查询失败时下一步禁用');
+  assert.match(page, /\(state\.step === 5 && \(!!catalogError \|\| regionsLoading \|\| noRegions\)\)/, '地域失败、加载中或没有可开地区时下一步禁用');
   assert.match(page, /event\.key === 'Escape'/);
   assert.match(page, /确定重新走一遍？/);
   assert.match(page, /已有服务器不会被删除/);

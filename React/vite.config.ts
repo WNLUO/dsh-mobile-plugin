@@ -5,7 +5,7 @@ import cascadeLayers from '@csstools/postcss-cascade-layers'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type ViteDevServer } from 'vite'
-import { state as deployState, runNext as runDeployStep, resumeAfterPayment as resumeDeployPayment, completeStep as completeDeployStep, resetState as resetDeployState } from '../lib/agent/setup-deploy.js'
+import { state as deployState, runNext as runDeployStep, completeStep as completeDeployStep, resetState as resetDeployState } from '../lib/agent/setup-deploy.js'
 
 /**
  * 开发代理只连**显式指定**的宿主：`DSH_WEB_URL` 一刀切；没设就用 `dsh web` 的默认 19387。
@@ -147,7 +147,8 @@ function devDeployPlugin() {
           for await (const chunk of req) raw += chunk
           try { body = JSON.parse(raw || '{}') } catch { body = {} }
         }
-        const next = req.method !== 'POST' ? await resumeDeployPayment()
+        // 与正式宿主同一口径：GET 只读，付款检测只在页面点「我已付款」的 POST 里跑。
+        const next = req.method !== 'POST' ? deployState()
           : body.action === 'reset' ? resetDeployState()
             : body.action === 'complete' ? completeDeployStep(body.step, String(body.note || '').slice(0, 300))
               : await runDeployStep()
