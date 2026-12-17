@@ -32,6 +32,7 @@ import {
 import { useRef, useState } from 'react'
 
 import appLogo from '../assets/ai-hub-logo.png'
+import appLogoDark from '../assets/ai-hub-logo-dark.png'
 import { downloadChannels, type DownloadChannel, type DownloadPlatform } from '../lib/links.ts'
 import { t } from '../lib/i18n/index.ts'
 import { usePanelLanguage } from '../lib/i18n/use-language.ts'
@@ -160,7 +161,9 @@ export function DownloadAppButton({ size = 'md', variant = 'outline', className 
               日语也只剩 1px。`pr-8` 是给那颗按钮留的落脚点。
             */}
             <DialogTitle className="flex flex-wrap items-center gap-2.5 pr-8">
-              <img src={appLogo} alt="" className="size-8 rounded-lg bg-white p-0.5" />
+              {/* 两张图只在字形颜色上不同（黑字 / 白字），底色跟着面板主题走：白底那张进暗色就是一块白方块。 */}
+              <img src={appLogo} alt="" className="size-8 rounded-lg bg-white p-0.5 dark:hidden" />
+              <img src={appLogoDark} alt="" className="hidden size-8 rounded-lg bg-[#20262e] p-0.5 dark:block" />
               <span className="min-w-0 break-words">{t('panel.download.title')}</span>
             </DialogTitle>
           </DialogHeader>
