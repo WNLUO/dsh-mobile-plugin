@@ -63,14 +63,14 @@ const waitFor = async (predicate, timeoutMs = 5_000) => {
 };
 
 /** 与宿主 sessions.list 同形的摘要：标题在 projections.values.title 里。 */
-function mkItem({ sessionId = SID, running = true, updatedAt = Date.now() } = {}) {
+function mkItem({ sessionId = SID, running = true, updatedAt = Date.now(), title = '跑着的会话' } = {}) {
   return {
     sessionId,
     cwd: '/ws/a',
     updatedAt,
     running,
     blank: false,
-    projections: { values: { title: '跑着的会话' } },
+    projections: { values: { title } },
   };
 }
 
@@ -420,7 +420,8 @@ async function assertLateBodyActivity(create = createMirrorPusher, archive = fal
     const pushing = pusher.pushSessionImmediately(SID);
     assert.ok(await waitFor(() => held), '正文推送必须真的停在ACK之前');
     assert.equal(sharedSessionSignal.peek(SID), 7, '正文ACK之前不应提前宣布水位');
-    state.items = archive ? [] : [mkItem({ updatedAt: state.items[0].updatedAt + 1000 })];
+    // 清单指纹只算稳定字段：更新时间动了不算「清单变了」，这里得同时换标题才算新清单。
+    state.items = archive ? [] : [mkItem({ title: '跑着的会话（已更新）', updatedAt: state.items[0].updatedAt + 1000 })];
     ctl.push({ type: 'host/workspace' });
     await flush();
     h.tick(500);

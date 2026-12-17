@@ -504,7 +504,12 @@ test('清单等待ACK时不提前广播，迟到旧ACK不使信号倒退', async
 
 test('到期定向重试正文未结束时，后续清单tick仍推进', async () => {
   await withPusher(async ({ h, state, pushed, sidecar, pusher }) => {
-    const next = { ...state.items[0], updatedAt: state.items[0].updatedAt + 1 };
+    // 指纹只算稳定字段：光动更新时间不算新清单，标题一起换才推进 revision。
+    const next = {
+      ...state.items[0],
+      updatedAt: state.items[0].updatedAt + 1,
+      projections: { values: { ...state.items[0].projections.values, title: '会话运行中（已更新）' } },
+    };
     state.items[0] = next;
     // 清单行由摘要帧更新投影，事件正文推送才拿得到新的版本号去尝试发送。
     state.emit({ payload: { type: 'session/summary', summary: next } });
