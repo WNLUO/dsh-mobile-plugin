@@ -140,6 +140,14 @@ test('默认那条路必须走打包 + 改依赖声明 + 运行时 pnpm 安装',
   assert.match(source, /reload-implementation/, '两条路都要触发就地重载');
 });
 
+test('缺重载接口时的提示要说准：一次性启用门槛，不是这次改了外壳', () => {
+  // 401/404 是「当前进程启动时还没有这条路由」，属一次性启用，重启一次后一劳永逸。
+  // 旧措辞只说「必须重启」，让人误以为每次改插件都要重启，反复扯皮。
+  assert.match(source, /一次性启用门槛/, '要说清这是一次性门槛');
+  assert.match(source, /这不是因为这次改了外壳/, '不能让人误以为是改动碰了外壳');
+  assert.match(source, /以后改非外壳代码只跑这个脚本就生效，不用再重启/, '要说准重启后的效果');
+});
+
 test('前端源码比面板产物新时必须先重建，再打包安装（别把旧页面装进 profile）', () => {
   // 判据是修改时间而不是「调用方有没有提醒」：React/src 比 lib/panel/index.html 新就重建。
   assert.match(source, /function panelIsStale\(\)/, '没有「产物是否比源码旧」的判据');
