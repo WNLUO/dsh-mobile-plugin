@@ -742,6 +742,25 @@ export function AISetupPage() {
     orderRequested.current = true
     setOrderRunning(true)
     try {
+      // 页面可能重走到付款这步，而部署状态还留着上一次的「全部完成」；那种旧 done 会让下单口
+      // 直接返回旧状态、orderId 一直是空，按钮看着没反应。下单前自己判：部署说完成、但这次
+      // 一个机器/IP/订单产物都没有，就是旧账，先 reset 清掉再下单（reset 是老接口，一直都有）。
+      let stale = false
+      try {
+        const [deployReply, setupReply] = await Promise.all([
+          apiGet<{ ok: boolean; state?: { status?: string } }>('/api/relay/agent/setup-deploy', { timeoutMs: 5000 }),
+          apiGet<{ ok: boolean; state?: { instanceId?: string; serverIp?: string; orderId?: string } }>('/api/relay/agent/setup-state', { timeoutMs: 5000 }),
+        ])
+        const s = setupReply.state || {}
+        stale = deployReply.state?.status === 'done'
+          && !s.instanceId && !s.serverIp && !s.orderId
+      } catch { /* 读不到就不猜，照常下单 */ }
+      if (stale) {
+        const reset = await apiPost<{ ok: boolean; state?: typeof deployState }>(
+          '/api/relay/agent/setup-deploy', { action: 'reset' }, { timeoutMs: 10000 },
+        )
+        if (reset.ok && reset.state) setDeployState(reset.state)
+      }
       const reply = await apiPost<{ ok: boolean; state?: typeof deployState }>(
         '/api/relay/agent/setup-deploy', { action: 'order' }, { timeoutMs: 20 * 60_000 },
       )

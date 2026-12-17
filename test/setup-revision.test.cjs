@@ -385,6 +385,24 @@ test('陈旧的 done（本轮无任何云侧产物）要清掉，付款页生成
   assert.match(driveBody, /if \(isStaleDone\(start\)\) start = resetStaleDeploy\(\)/, '续跑入口要清陈旧 done');
 });
 
+test('前端下单前先清陈旧 done：部署说完成但本轮无产物就 reset 再下单', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  const idx = page.indexOf('const startOrder');
+  const body = page.slice(idx, idx + 1400);
+  // 下单前读部署状态 + 真实 setup 状态（云侧字段页面自己不写，必须读后端）。
+  assert.ok(body.includes("apiGet<{ ok: boolean; state?: { status?: string } }>('/api/relay/agent/setup-deploy'"), '读部署状态');
+  assert.ok(body.includes("instanceId?: string"), '读真实 setup 状态（云侧字段）');
+  // 判据：done 且 instanceId/serverIp/orderId 全空。
+  assert.match(body, /status === 'done'/, '看 done');
+  assert.match(body, /!s\.instanceId && !s\.serverIp && !s\.orderId/, '三样本轮产物都没有');
+  // 命中就先 reset，再走原来的 order。
+  assert.match(body, /if \(stale\) \{/, '命中陈旧');
+  assert.match(body, /action: 'reset'/, '先 reset');
+  const orderAt = body.indexOf("action: 'order'");
+  const resetAt = body.indexOf("action: 'reset'");
+  assert.ok(resetAt >= 0 && resetAt < orderAt, 'reset 必须在 order 之前');
+});
+
 test.after(() => {
   fs.rmSync(HOME, { recursive: true, force: true });
 });
