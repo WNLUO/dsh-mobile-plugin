@@ -133,21 +133,21 @@ test('正常待付款订单不被误清，状态仍在等付款', async () => {
 test('等付款超时后清掉实例与订单 ID，重试重新下单', async () => {
   const mod = await import('../lib/agent/setup-deploy.js');
   mod.resetState(); // 清掉前面用例留下的 paymentWatch，确保这次能挂上可点火的定时器
-  const realSetInterval = global.setInterval;
-  const realClearInterval = global.clearInterval;
-  const intervals = [];
-  global.setInterval = (fn, ms) => {
+  const realSetTimeout = global.setTimeout;
+  const realClearTimeout = global.clearTimeout;
+  const timers = [];
+  global.setTimeout = (fn, ms) => {
     const handle = { fn, ms, cleared: false, unref() { return this; } };
-    intervals.push(handle);
+    timers.push(handle);
     return handle;
   };
-  global.clearInterval = (handle) => { if (handle) handle.cleared = true; };
+  global.clearTimeout = (handle) => { if (handle) handle.cleared = true; };
   try {
     writeDeploy(Date.now() - 31 * 60_000);
     writeSetup({ instanceCreatedAt: Date.now() - 31 * 60_000 });
     fs.rmSync(CALLS, { force: true });
 
-    // 挂路由时会按 awaiting-payment 状态拉起付款轮询；手动点火那根定时器触发超时分支。
+    // 挂路由时会按 awaiting-payment 状态拉起付款轮询；手动点火第一根 5 秒定时器触发超时分支。
     mod.registerAgentDeployRoutes({
       registerRoute() {},
       localOnly: (_methods, fn) => fn,
@@ -155,8 +155,8 @@ test('等付款超时后清掉实例与订单 ID，重试重新下单', async ()
       sendJson() {},
       ctx: {},
     });
-    const watch = intervals.find((h) => h.ms === 60_000 && !h.cleared);
-    assert.ok(watch, '应挂上等付款定时器');
+    const watch = timers.find((h) => h.ms === 5_000 && !h.cleared);
+    assert.ok(watch, '应挂上等付款的快速定时器');
     await watch.fn();
 
     const afterTimeout = JSON.parse(fs.readFileSync(path.join(HOME, 'mobile-deploy-state.json'), 'utf8'));
@@ -184,8 +184,8 @@ test('等付款超时后清掉实例与订单 ID，重试重新下单', async ()
     assert.equal(fresh.orderId, 'order-1');
     assert.equal(fresh.imageId, 'm-1');
   } finally {
-    global.setInterval = realSetInterval;
-    global.clearInterval = realClearInterval;
+    global.setTimeout = realSetTimeout;
+    global.clearTimeout = realClearTimeout;
   }
 });
 

@@ -122,12 +122,19 @@ test('地域查询失败不再伪装成没库存', () => {
 test('页面序号只回退、授权进度可轮询且地域不可用拦截', () => {
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
   assert.match(page, /const clickable = i < state\.step && i <= maxStep/, '不许点序号往前跳');
-  // 2026-12-17 需求变更：第 4 步改用主账号浏览器授权，不再有 RAM 截图翻页与 AccessKey 输入。
+  // 2026-12-17 需求变更：登录/注册先分叉，主账号授权与权限检查拆成两页；不再有 RAM 截图与 AccessKey 输入。
   // 旧断言（prevShot、AccessKey 必填、清空 Secret、删子账号按钮）随流程删除而删除，不是放宽实现。
   assert.match(page, /'主账号授权'/, '步骤条标题随流程改成主账号授权，不再显示子账号 AccessKey');
-  assert.match(page, /\/api\/relay\/agent\/aliyun-oauth/, '第 4 步调授权口');
+  assert.match(page, /'权限检查'/, '授权后要有独立权限检查页');
+  assert.match(page, /'登录或注册'/, '第三步先问有没有阿里云账号');
+  assert.doesNotMatch(page, /'实名与关联'/, '实名分支并进登录/注册页，不再单独占一步');
+  assert.match(page, /accountMode/, '已注册/未注册要有分支选择');
+  assert.match(page, /\/api\/relay\/agent\/aliyun-oauth/, '主账号授权页调授权口');
   assert.match(page, /awaiting-auth/, '页面认等待授权态并据此轮询');
-  assert.match(page, /state\.step === 4 && oauth\?\.status !== 'done'/, '授权未完成时底部「下一步」隐藏，不放行也不误导');
+  assert.match(page, /state\.step === 3 && oauth\?\.status !== 'done'/, '授权未完成时底部「下一步」隐藏，不放行也不误导');
+  assert.match(page, /runPermissionCheck/, '进权限检查页自动跑六项');
+  assert.match(page, /permissionsOk/, '六项全绿才允许进下一步');
+  assert.match(page, /goBackTo\(3\)/, '权限失效时回主账号授权页');
   assert.match(page, /oauthStarted/, '恢复 GET 与「开始授权」竞态有标记防护');
   assert.match(page, /setup-balance/, '余额仍在付款步检查');
   assert.doesNotMatch(page, /AccessKey ID/, '不再让填 AccessKey');
@@ -257,6 +264,7 @@ test('权限自检失败按项给控制台入口，处理完能原地重查', ()
   assert.match(guide, /第三方应用/, '教程同步官方 OAuth 应用路径');
   assert.match(guide, /CreateDefaultVpc/, '教程说明没有 VPC 时自动创建');
   assert.match(guide, /可原地重新检查/, '教程说明权限失败可原地重查');
+  assert.match(guide, /2=登录\/注册.*3=主账号授权、4=权限检查/, '教程 step 映射同步新步骤');
 });
 
 test('盯流程首句要求 AI 接手即主动读状态报进度，不再空等结束', () => {
