@@ -1,5 +1,6 @@
 // 2026-12-17：主账号浏览器授权替换建子账号 + 抄 AccessKey 的回归守卫。
 // 钉住：授权链接只从 CLI 输出抓、状态机推进、错误脱敏、版本门槛、取消清状态、白名单放行。
+// 2026-12-18：错误串超长时保尾、脱敏不松，末尾真正报错不被开头日志截掉。
 'use strict';
 
 const test = require('node:test');
@@ -49,6 +50,22 @@ test('错误串脱敏：链接、AccessKey、令牌、私钥都不落地', async
   assert.ok(!clean.includes('LTAI5tABCDEFGH'));
   assert.ok(!clean.includes('a'.repeat(40)));
   assert.ok(!clean.includes('PRIVATE KEY'));
+});
+
+test('错误串超长时保留尾部真正报错，长度不超 300，脱敏仍生效', async () => {
+  const m = await load();
+  // 前面垫普通日志噪声：用非十六进制字符，避免被令牌规则整段吃掉而缩短输入。
+  const dirty = '日志'.repeat(350)
+    + ` ${SIGNIN} LTAI5tABCDEFGH ${'a'.repeat(40)} `
+    + '-----BEGIN RSA PRIVATE KEY-----\nxx\n-----END RSA PRIVATE KEY-----'
+    + ' The profile could not be saved: Access is denied.';
+  const clean = m.sanitize(dirty);
+  assert.ok(clean.includes('Access is denied'), '真正报错在末尾，不能被开头的日志挤掉');
+  assert.ok(clean.length <= 300, '回给页面的 detail 仍不超 300 字');
+  assert.ok(!clean.includes(SIGNIN), '授权链接不能落地');
+  assert.ok(!clean.includes('LTAI5tABCDEFGH'), 'AccessKey 不能落地');
+  assert.ok(!clean.includes('a'.repeat(40)), '令牌不能落地');
+  assert.ok(!clean.includes('PRIVATE KEY'), '私钥不能落地');
 });
 
 test('版本门槛 3.3.0，低于就拒、高于就过', async () => {
