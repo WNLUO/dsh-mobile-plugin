@@ -1,3 +1,4 @@
+// 2026-12-17：出码失败按 FRP 是否拿到公网地址给区分文案，钉住中间态提示与拿到地址后的原文案。
 // 2026-12-16：钉住 /api/relay/tailcat 状态口声明 auth:anonymous 且本机可读，变异会转红。
 // 2026-12-15：把 Cloudflare 启停/命名隧道与 Tailcat 开关纳入面板管理口匿名守卫（反馈 3994），变异会转红。
 // 2026-12-13：钉住开发机热重载脚本依赖的三条本机路由声明 auth:anonymous，免得宿主登录网关又把脚本挡回去。
@@ -634,6 +635,42 @@ test('行为：只配一家服务商线路时能出码，一条都没有时如�
   const bare = {};
   await none.get('/api/relay/pairing')({ method: 'GET', url: '/api/relay/pairing' }, bare);
   assert.equal(bare.status, 409, '空配置不再靠内置兜底出码');
+});
+
+test('行为：只等 FRP 地址时出码失败给出专门提示，地址已回来则保留原文案', async () => {
+  // 全新用户配了 FRP、frpc 首次还在下载 / 连接：配置在、启用标记在，但 frpUrl 还没写回。
+  // 这时一句笼统的「没地址」会让人以为配错了，要说清是还在等 FRP 的公网地址。
+  const state = {
+    enabled: true, instanceId: 'i1', pairingCode: '123456', pairingTicket: 't'.repeat(43),
+    relayUrl: '', relayUrls: [], lanEnabled: false, lanPort: 0,
+  };
+  const frpConfigPresent = {
+    status: () => ({ configPresent: true, enabled: true, remoteAddress: '' }),
+  };
+  const table = controlRoutes({ state, frp: frpConfigPresent });
+  const res = {};
+  await table.get('/api/relay/pairing')({ method: 'GET', url: '/api/relay/pairing' }, res);
+  assert.equal(res.status, 409, '还没拿到地址时不出码');
+  assert.match(res.body.error, /FRP/, '要指向 FRP，别让人以为是别的线路配错');
+  assert.match(res.body.error, /公网地址|下载|连接/, '要说清是在等地址，给出下一步动作');
+
+  // 地址写回后 FRP 就是码里的一条线路，该正常出码 —— 这正是「等地址就绪」的意义。
+  const gotAddress = {
+    status: () => ({ configPresent: true, enabled: true, remoteAddress: '1.2.3.4:51887' }),
+  };
+  const withAddress = controlRoutes({ state: { ...state, frpUrl: '1.2.3.4:51887' }, frp: gotAddress });
+  const addr = {};
+  await withAddress.get('/api/relay/pairing')({ method: 'GET', url: '/api/relay/pairing' }, addr);
+  assert.equal(addr.status, 200, 'frpUrl 写回后就是一条线路，能正常出码', JSON.stringify(addr.body));
+  assert.match(addr.body.svg, /<svg/, '拿到地址后要给真正的二维码');
+
+  // FRP 没导入配置（空机器）时，不因为装了 runner 就硬塞 FRP 提示。
+  const noConfig = { status: () => ({ configPresent: false, enabled: false, remoteAddress: '' }) };
+  const empty = controlRoutes({ state, frp: noConfig });
+  const bare = {};
+  await empty.get('/api/relay/pairing')({ method: 'GET', url: '/api/relay/pairing' }, bare);
+  assert.equal(bare.status, 409);
+  assert.doesNotMatch(bare.body.error, /FRP/, '没配 FRP 就别提 FRP');
 });
 
 /** 使用真实来源守卫，验证局域网网页访问而不是绕过校验的路由假体。 */
