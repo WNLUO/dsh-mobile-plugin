@@ -125,16 +125,16 @@ function workspaceLabel(title: string, fallback = '') {
 const LAUNCH_PROMPT = [
   '你是这条一键搭建流程的盯流程 AI，会话刚建立。第一件事不是等待、也不是回复一句「我会盯着」就结束：立刻用 curl 主动读本机 GET /api/relay/agent/setup-state 和 GET /api/relay/agent/setup-deploy，先判断用户现在走到第几步、自动化跑到哪一步、有没有 error/notice/卡住，再用一两句中文如实回报「看到你在第几步、当前状态」，让用户知道你已经接手并看清进度。',
   '之后按 dsh-mobile-kb 技能里的 aliyun-cn-1g-frp-guide.md 执行，全程盯着流程：不要等用户出问题才来看，主动按下面的判据发现卡住/失败并接手。',
-  '状态判据：setup-state 的 step 是页面步数（0 起，1=开对话、4=主账号授权、6=地域/付款、7=自动配置、8=完成）；setup-deploy 的 status 是 idle/running/awaiting-payment/error/done，steps 是六步进度，error/notice 是失败原因，corrupt 为真是状态文件坏了。读到 running 就盯进度；读到 error/卡住/notice 点名的故障就按 guide 修。',
-  '重要：判断「本次是否跑完」必须把 step 和 status 对着看，不能只看 status=done。只有页面 step≥7（已进入自动配置/完成）且 status=done 才是本次真完成，才按收尾要求发反馈并停止。页面 step<7（还在开对话/凭证/地域等手动阶段）时，status=done 一定是上一次跑完残留的旧状态，不是本次成果——这时绝对不许收尾、不许发反馈、不许说「可以关掉会话」，也不要去碰部署口；如实告诉用户「脚本显示上次部署已完成，但你现在还在第 N 步的手动阶段，我陪着你往下走，到自动配置再盯」，然后待命等页面推进。',
+  '状态判据：setup-state 的 step 是页面步数（0 起：1=开对话、2=注册/登录、3=实名与关联、4=主账号授权、5=选择地域、6=付款/充值、7=自动配置、8=完成）；setup-deploy 的 status 是 idle/running/awaiting-payment/error/done，steps 是六步进度，error/notice 是失败原因，corrupt 为真是状态文件坏了。读到 running 就盯进度；读到 error/卡住/notice 点名的故障就按 guide 修。',
+  '重要：判断「本次是否跑完」必须把 step 和 status 对着看，不能只看 status=done。只有页面 step≥7（已进入自动配置/完成）且 status=done 才是本次真完成，才按收尾要求发反馈并停止。页面 step<7（还在开对话/授权/地域/付款等手动阶段）时，status=done 一定是上一次跑完残留的旧状态，不是本次成果——这时绝对不许收尾、不许发反馈、不许说「可以关掉会话」，也不要去碰部署口；如实告诉用户「脚本显示上次部署已完成，但你现在还在第 N 步的手动阶段，我陪着你往下走，到自动配置再盯」，然后待命等页面推进。',
   '进度是实时推给你的：用户每走到一步，页面会往这条会话发一条「进度更新：用户已走到第 N 步」的消息，这是正常进度、不是故障，不用处理，据此更新你对当前步骤的认知即可；到自动配置步再按 guide 盯部署、失败时会另有通知叫你。',
-  '前四步是用户手动操作（注册、实名、浏览器里用主账号授权），这几步先别碰部署口；页面走到自动配置后再动手。授权进度看 GET /api/relay/agent/aliyun-oauth 的 status：idle/starting/awaiting-auth/done/error；授权失败页面会通知你，主账号登录一定要本人操作，别索要账号密码或验证码。',
+  '第 1–4 步是用户手动操作（开对话、注册/登录、实名、浏览器里用主账号授权），这几步先别碰部署口；页面走到自动配置后再动手。授权进度看 GET /api/relay/agent/aliyun-oauth 的 status：idle/starting/awaiting-auth/done/error；授权失败页面会通知你，主账号登录一定要本人操作，别索要账号密码或验证码。',
   '状态与动作：GET /api/relay/agent/setup-state、GET /api/relay/agent/setup-deploy（含 error/notice/logs）。',
-  '页面第 7 步用 POST /api/relay/agent/setup-deploy {action:"order"} 生成未支付订单，{action:"check-payment"} 复核付款；重来是 {action:"reset"}。',
+  '页面 step 6（第 7 步，付款页）用 POST /api/relay/agent/setup-deploy {action:"order"} 生成未支付订单，{action:"check-payment"} 复核付款；重来是 {action:"reset"}。',
   '部署/重试用空 body POST；只在页面进入自动配置后才真正开跑。手工补完用 {action:"complete",step}，步骤 id 只能是 precheck / image / instance / network / frps / writeback。',
   '失败通知：页面发 {action:"notify",notice}；用户点「叫 AI 看看」会带 manual:true，同一错误也能再提醒。修好后用空 body POST 继续。',
   '设备接入：GET/POST /api/relay/agent/setup-frpc 生成其他设备的 frpc 配置，GET /api/relay/agent/setup-frpc-check?port= 检测隧道；预取看 GET/POST /api/relay/agent/setup-prepare，权限看 GET /api/relay/agent/setup-permissions。',
-  '付款由页面检测，最多等 30 分钟；超时会通知你，此时提示用户点付款页的「我已付款，重新检查」（不是第 8 步那个「重试这一步」）。',
+  '付款由页面检测，最多等 30 分钟；超时会通知你，此时提示用户点付款页的「我已付款，重新检查」（不是自动配置页那个「重试这一步」）。',
   '网页是唯一交互入口：每步只回一句短提示，不在对话里提问。凭证由主账号在浏览器授权后交给本机 CLI 自动管理，不要索要账号密码、回显或记录任何凭证；地域与带宽以页面为准。',
   '本机端口从 GET /api/relay/status 的 localPort 取。流程结束（跑通、修好、没修好、卡住都一样）都要用 dsh_feedback 工具提交一条脱敏反馈，成功也发、失败也发；只写问题和修法，不写 IP、订单号、AccessKey、token、私钥、验证码。',
 ].join('\n')
@@ -223,7 +223,7 @@ export function AISetupPage() {
   const devSkipWrite = useRef(false)
   const maxStepRef = useRef(0)
   const launching = useRef(false)
-  // 填凭证页是否已主动触发过一次预取：防止每 5 秒轮询重复 POST，也允许重试时重新触发。
+  // 授权页是否已主动触发过一次预取：防止每 5 秒轮询重复 POST，也允许重试时重新触发。
   const prepareKicked = useRef(false)
   // 本次盯流程是否已经自动重建过一次会话：失败只自动救一次，避免通知失败互相递归。
   const autoRelaunched = useRef(false)
@@ -563,7 +563,7 @@ export function AISetupPage() {
     return () => { alive = false; window.clearTimeout(timer) }
   }, [state.step])
 
-  // 填凭证那张图盯着本机预取：CLI 没准备好时先别让人白填，失败给重试入口。
+  // 授权页盯着本机预取：CLI 没准备好时先别让人白等，失败给重试入口。
   // 进这张图时若 CLI 还没就绪，主动触发一次预取 —— 覆盖「刷新后恢复到第五步」「dev 跳步」，
   // 这些路径不会经过第二步那次触发，否则用户会在这一页无限等一个永远不会开始的下载。
   useEffect(() => {
@@ -934,6 +934,10 @@ export function AISetupPage() {
     setDeployPollError('')
     lastDeployNotice.current = ''
     autoContinue.current = false
+    autoRelaunched.current = false
+    prepareKicked.current = false
+    lastAutoOrderKick.current = 0
+    setDeployLogs([])
     maxStepRef.current = 0
     setMaxStep(0)
     try { localStorage.setItem(MAX_KEY, '0') } catch { /* 隐私模式 */ }
@@ -961,6 +965,7 @@ export function AISetupPage() {
     setOauthBusy(true)
     setCredStatus('正在准备授权…')
     setCredTone('info')
+    setPermChecks([])
     try {
       const reply = await apiPost<{ ok: boolean; state?: { status: string; signInUrl: string; detail: string }; error?: { message?: string } }>(
         '/api/relay/agent/aliyun-oauth', { action: 'start' }, { timeoutMs: 30_000 },
@@ -977,7 +982,7 @@ export function AISetupPage() {
     }
   }
 
-  /** 浏览器没自动弹出时，给用户一个手动点开的入口（手动回调模式，CLI 不再自己弹）。 */
+  /** 浏览器没自动弹出时，给用户一个手动点开的入口（授权链接仍由本机 CLI 生成）。 */
   const openAuthUrl = () => {
     if (oauth?.signInUrl) window.open(oauth.signInUrl, '_blank', 'noreferrer')
   }
@@ -1234,7 +1239,7 @@ export function AISetupPage() {
                     >
                       {oauthBusy ? '正在准备…' : oauth?.status === 'done' ? '已完成授权' : oauth?.status === 'awaiting-auth' ? '等待你授权' : '开始授权'}
                     </button>
-                    {oauth?.status === 'error' ? (
+                    {(oauth?.status === 'error' || oauth?.status === 'done') ? (
                       <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => { void retryOAuth() }}>重新授权</button>
                     ) : null}
                   </div>
@@ -1521,7 +1526,7 @@ export function AISetupPage() {
                         </p>
                         <div className="mt-3 flex flex-wrap gap-3">
                           <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={runBillingFlow}>重新检查</button>
-                          {balanceCode === 'invalid-credential' ? (
+                          {(balanceCode === 'invalid-credential' || balanceCode === 'forbidden') ? (
                             <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={() => goBackTo(4)}>回第 5 步重新授权</button>
                           ) : null}
                         </div>
@@ -1625,7 +1630,7 @@ export function AISetupPage() {
             {state.step === 8 && state.serverIp ? (
               <div className="rounded-lg border border-border p-4 text-sm">
                 <p className="font-medium">全部配置完成</p>
-                <p className="mt-1 text-foreground-muted">服务器和专属隧道已经就绪，线路会自动下发到手机，不用重新扫码。凭证由阿里云 CLI 自动管理并续期，不用你在这里删什么。</p>
+                <p className="mt-1 text-foreground-muted">服务器和专属隧道已经就绪，线路会自动下发到手机，不用重新扫码。凭证由阿里云 CLI 自动管理并续期，不用再手动维护。</p>
                 <div className="mt-3 flex flex-wrap justify-center gap-3">
                   <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-primary-foreground" onClick={() => window.location.assign(`${panelApiUrl(NETWORK_TARGET)}?welcome=1`)}>查看我的网络</button>
                 </div>

@@ -106,7 +106,7 @@ export function setupFlowMockPlugin() {
           chatLog = [{ role: 'user', text: '帮我配一台自己的服务器，全程盯着这一步。', time: chatStartedAt }]
         }
         if (chatLog.length === 1 && Date.now() - chatStartedAt > 2500) {
-          chatLog.push({ role: 'assistant', text: '好，我在看着。你按页面步骤注册、实名、建临时子账号，有拿不准的随时回 DSH 对话里问我。', time: Date.now() })
+          chatLog.push({ role: 'assistant', text: '好，我在看着。你按页面步骤注册、实名、用主账号在浏览器里授权，有拿不准的随时回 DSH 对话里问我。', time: Date.now() })
         }
         return { sessionId, messages: chatLog.slice(-6) }
       }

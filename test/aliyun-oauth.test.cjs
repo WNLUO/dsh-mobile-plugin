@@ -225,8 +225,10 @@ test('需求变更：前端不再建子账号/抄 AK，改用浏览器授权；�
   assert.match(page, /awaiting-auth/, '页面认等待授权态');
   assert.doesNotMatch(page, /AccessKey ID/, '不再让填 AccessKey');
   assert.doesNotMatch(page, /删除临时子账号/, '完成页不再引导删子账号');
+  assert.match(page, /\(oauth\?\.status === 'error' \|\| oauth\?\.status === 'done'\)/, '授权完成后仍保留重新授权入口，凭证失效不会卡死');
   const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
   assert.match(guide, /主账号浏览器授权/);
+  assert.match(guide, /权限范围比原来的临时子账号大/, '主账号授权的权限取舍要留痕');
   assert.doesNotMatch(guide, /临时 RAM 子账号在网页完成页引导用户自己删除/);
   const copy = readRepo('docs', 'aliyun-cn-1g-frp-guide.md');
   // 两份 guide 正文必须一致（docs 版只多一行读者说明）。
