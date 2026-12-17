@@ -1141,9 +1141,9 @@ export function AISetupPage() {
                 <div className="rounded-xl border border-border p-4 text-left">
                   <p className="text-base font-medium text-foreground-strong">接下来要做的</p>
                   <div className="mt-4 overflow-hidden rounded-lg border border-border">
-                    <img src={aliyunFlow} alt="1 注册账号、2 实名认证、3 主账号浏览器授权、4 付款由用户手动完成；5 选地域、6 建机器、7 装服务、8 专属线路由网页与 AI 自动完成" className="block w-full" />
+                    <img src={aliyunFlow} alt="1 注册账号、2 实名认证、3 主账号授权、4 选择地域、5 付款/充值由用户手动完成；6 建机器、7 装服务、8 专属线路由网页与 AI 自动完成" className="block w-full" />
                   </div>
-                  <p className="mt-3 text-xs leading-6 text-foreground-muted">前四步由你点一下，后四步由网页和 AI 完成；授权后凭证自动续期，不用建子账号、不用抄密钥。先看清楚，再决定要不要往下走。</p>
+                  <p className="mt-3 text-xs leading-6 text-foreground-muted">注册、实名、授权、选地域和付款由你操作，建机器、装服务和专属线路由网页与 AI 完成；授权后凭证自动续期，不用建子账号、不用抄密钥。先看清楚，再决定要不要往下走。</p>
                 </div>
               </>
             )}
