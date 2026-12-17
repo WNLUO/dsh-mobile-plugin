@@ -24,7 +24,7 @@ const controller = engine.createRemoteController({
 });
 ```
 
-`transport` 传入实现了 `pairComputer` / `openRemoteStream` / `probeRemote` 的对象；直接传本包即可用内置实现。配对成功后返回的绑定里可能带 `directory`（`baseUrl`、`token`、`historyKey`），供本机零安装的启动器查线路；字段不齐时不会带出。
+`transport` 传入实现了 `pairComputer` / `openRemoteStream` / `probeRemote` 的对象；直接传本包即可用内置实现。配对成功后返回的绑定不再带 `directory`（`baseUrl`、`token`、`historyKey`）；旧回包里即使留着这些字段也不会解析。
 
 ## 边界
 

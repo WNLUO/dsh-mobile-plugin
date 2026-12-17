@@ -1,4 +1,5 @@
-// 用途：配对请求/回包端到端加解密与 sealed 回包里 directory 凭据的解析。
+// 用途：配对请求/回包端到端加解密，以及旧回包里 directory 字段不再带出。
+// 2026-12-17：写入侧已停止回传总控订阅凭据，旧回包字段即使出现也必须忽略。
 'use strict';
 
 const test = require('node:test');
@@ -77,22 +78,18 @@ test('配对请求按上行密钥加密，回包按下行密钥解密', async ()
   });
 });
 
-test('sealed 回包解析 directory.baseUrl / token / historyKey 并忽略多余字段', async () => {
-  await withPairHost({
-    baseUrl: 'https://directory.example.com', token: 'dir-token', historyKey: 'history-key', extra: 'ignored',
-  }, async (invite) => {
-    const binding = await pairComputer(invite);
-    assert.deepEqual(binding.directory, {
-      baseUrl: 'https://directory.example.com', token: 'dir-token', historyKey: 'history-key',
+test('sealed 回包里的旧 directory 字段一律不带出', async () => {
+  const cases = [
+    { baseUrl: 'https://directory.example.com', token: 'dir-token', historyKey: 'history-key', extra: 'ignored' },
+    { baseUrl: 'https://directory.example.com', token: 'dir-token' },
+    { baseUrl: 123, token: 'dir-token', historyKey: 'history-key' },
+  ];
+  for (const directory of cases) {
+    await withPairHost(directory, async (invite) => {
+      const binding = await pairComputer(invite);
+      assert.equal(binding.directory, undefined);
+      assert.equal(Object.hasOwn(binding, 'directory'), false);
+      assert.equal(typeof binding.credential, 'string');
     });
-  });
-});
-
-test('directory 缺字段或类型不对时不带出', async () => {
-  await withPairHost({ baseUrl: 'https://directory.example.com', token: 'dir-token' }, async (invite) => {
-    assert.equal((await pairComputer(invite)).directory, undefined);
-  });
-  await withPairHost({ baseUrl: 123, token: 'dir-token', historyKey: 'history-key' }, async (invite) => {
-    assert.equal((await pairComputer(invite)).directory, undefined);
-  });
+  }
 });

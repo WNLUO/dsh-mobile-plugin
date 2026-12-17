@@ -1,5 +1,6 @@
 'use strict';
 // 异常 500 的日志保留方法、无查询串路径和堆栈，并验证响应、鉴权与信封行为不变。
+// 写操作的 content-type 守卫也在这里钉住：text/plain 的 JSON 盲发要被拒。
 
 /** HTTP 路由守卫约定：本机与局域网直连分开识别，转发仍受限；来源（跨站）不再限制。 */
 
@@ -179,16 +180,36 @@ test('控制面：方法不匹配回 405，且文案列出全部允许方法', a
 test('控制面：方法数组里任一命中都放行', async () => {
   let reached = 0;
   for (const method of ['GET', 'POST']) {
-    await routing.localOnly(['GET', 'POST'], async () => { reached += 1; })(fakeReq({}, method), fakeRes());
+    const headers = method === 'GET' ? {} : { 'content-type': 'application/json' };
+    await routing.localOnly(['GET', 'POST'], async () => { reached += 1; })(fakeReq(headers, method), fakeRes());
   }
   assert.equal(reached, 2);
 });
 
 test('控制面：实际动词大小写不敏感，缺省当 GET', async () => {
   let reached = 0;
-  await routing.localOnly('POST', async () => { reached += 1; })({ headers: {}, method: 'post' }, fakeRes());
+  await routing.localOnly('POST', async () => { reached += 1; })({ headers: { 'content-type': 'application/json' }, method: 'post' }, fakeRes());
   await routing.localOnly('GET', async () => { reached += 1; })({ headers: {} }, fakeRes());
   assert.equal(reached, 2);
+});
+
+test('控制面：写操作强制 application/json，text/plain 的 JSON 盲发被 415 挡下', async () => {
+  let reached = 0;
+  const handler = async () => { reached += 1; };
+
+  const plain = fakeRes();
+  await routing.localOnly('POST', handler)(fakeReq({ 'content-type': 'text/plain' }, 'POST'), plain);
+  assert.equal(plain.status, 415);
+  assert.equal(plain.body.error.code, 'content-type-not-json');
+
+  const none = fakeRes();
+  await routing.localOnly('POST', handler)(fakeReq({}, 'POST'), none);
+  assert.equal(none.status, 415, '不带 content-type 的 POST 同样挡下：no-cors 盲发带不上 application/json');
+
+  const charset = fakeRes();
+  await routing.localOnly('POST', handler)(fakeReq({ 'content-type': 'application/json; charset=utf-8' }, 'POST'), charset);
+  assert.equal(charset.status, 0, '带 charset 的 JSON 头照常放行');
+  assert.equal(reached, 1, '只有合规的那次到 handler');
 });
 
 test('移动端：无 token 回 401 且 handler 不被调用', async () => {

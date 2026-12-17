@@ -16,6 +16,8 @@
  * 期间所有移动 API 请求排队。所以 `sendJson` / `encodeJsonBody` 都返回 Promise，这里的
  * 用例一律 await；「最小那条路同步写完」不在这里断（它是实现细节，形状不变就够了）。
  *
+ * 顺带钉住 `sendHtml` 给面板页带的 X-Frame-Options：200 与 304 两个分支都要有。
+ *
  * 运行：node --test test/json-gzip.test.cjs
  */
 
@@ -24,7 +26,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { sendJson, encodeJsonBody, JSON_GZIP_MIN_BYTES } = require('../lib/shared/http-util.js');
+const { sendJson, sendHtml, encodeJsonBody, JSON_GZIP_MIN_BYTES } = require('../lib/shared/http-util.js');
 
 function response(acceptEncoding) {
   return {
@@ -84,4 +86,20 @@ test('两条快照捷径都走同一份 JSON 压缩实现', () => {
 test('隧道不再声明从没协商成功的 permessage-deflate', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'relay', 'tunnel.js'), 'utf8');
   assert.doesNotMatch(source, /perMessageDeflate/, '中转是 tungstenite 手写的 101，从不回压缩扩展；留着只会让人以为隧道压过');
+});
+
+test('面板 HTML 的 200 与 304 两个分支都带 X-Frame-Options', () => {
+  const known = 'fixed-etag';
+  const html = '<html>panel</html>';
+
+  const fresh = response();
+  sendHtml(fresh, 200, html, fresh.req, known);
+  assert.equal(fresh.status, 200);
+  assert.equal(fresh.headers['x-frame-options'], 'SAMEORIGIN');
+
+  const cached = response();
+  cached.req.headers['if-none-match'] = known;
+  sendHtml(cached, 200, html, cached.req, known);
+  assert.equal(cached.status, 304);
+  assert.equal(cached.headers['x-frame-options'], 'SAMEORIGIN', '304 也要带，别让缓存命中那次漏掉防护');
 });

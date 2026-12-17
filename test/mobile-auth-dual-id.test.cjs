@@ -1,3 +1,5 @@
+// 2026-12-17：旧凭据兼容通道收口——认旧号仍保留（与 sync-identity/envelope 共用，且有 3476 活案例），
+// 本文件断言不变；Bearer 兜底删除的断言移到 credential-upgrade.test.cjs。
 // 2026-12-08：补未知凭据 401 与 HMAC 回退删除的断言。
 'use strict';
 
