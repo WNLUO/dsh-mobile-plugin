@@ -392,8 +392,12 @@ test('权限自检加 CDT 公网流量开通，CDT 与 OSS 的开通示意图随
   assert.match(page, /cdt: \{ href: 'https:\/\/cdt\.console\.aliyun\.com\/overview'/, 'CDT 给控制台入口');
   assert.match(page, /shotCdt/, 'CDT 引导图要接进页面');
   assert.match(page, /shotOss/, 'OSS 引导图要接进页面');
-  assert.ok(fs.existsSync(path.join(ROOT, '..', 'docs', 'aliyun-setup-assets', '31-CDT升级状态.png')), 'CDT 示意图文件要随包');
-  assert.ok(fs.existsSync(path.join(ROOT, '..', 'docs', 'aliyun-setup-assets', '32-OSS立即开通.jpg')), 'OSS 示意图文件要随包');
+  // 根仓 docs 里的示意图只有私有仓检出才有；公开仓独立检出时跳过这条跨仓对账。
+  const assets = path.join(ROOT, '..', 'docs', 'aliyun-setup-assets');
+  if (fs.existsSync(assets)) {
+    assert.ok(fs.existsSync(path.join(assets, '31-CDT升级状态.png')), 'CDT 示意图文件要随包');
+    assert.ok(fs.existsSync(path.join(assets, '32-OSS立即开通.jpg')), 'OSS 示意图文件要随包');
+  }
   const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
   assert.match(guide, /七个产品的只读权限自检/, '教程同步七项权限');
   assert.match(guide, /CDT 控制台.*一键升级/, '教程写清 CDT 升级入口');

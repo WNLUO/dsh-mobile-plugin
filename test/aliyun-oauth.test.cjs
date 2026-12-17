@@ -237,7 +237,11 @@ test('需求变更：前端不再建子账号/抄 AK，改用浏览器授权；�
   assert.match(guide, /主账号浏览器授权/);
   assert.match(guide, /权限范围比原来的临时子账号大/, '主账号授权的权限取舍要留痕');
   assert.doesNotMatch(guide, /临时 RAM 子账号在网页完成页引导用户自己删除/);
-  const copy = readRepo('docs', 'aliyun-cn-1g-frp-guide.md');
-  // 两份 guide 正文必须一致（docs 版只多一行读者说明）。
-  assert.ok(copy.includes(guide.trim()), 'docs 副本正文要与随包版逐字一致');
+  // 根仓 docs 副本只有私有仓检出才有；公开仓独立检出时跳过这条跨仓对账。
+  const copyPath = path.join(ROOT, '..', 'docs', 'aliyun-cn-1g-frp-guide.md');
+  if (fs.existsSync(copyPath)) {
+    const copy = readRepo('docs', 'aliyun-cn-1g-frp-guide.md');
+    // 两份 guide 正文必须一致（docs 版只多一行读者说明）。
+    assert.ok(copy.includes(guide.trim()), 'docs 副本正文要与随包版逐字一致');
+  }
 });
