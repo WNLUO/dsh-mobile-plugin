@@ -10,9 +10,12 @@
  * 自带的 pnpm 装一遍 → 就地重载，装完盘上那份就是声明的那一份。profile 是 hoisted 布局、
  * `realpath` 不变，所以装完不用重启。
  *
- * 换得掉 `lib/impl.js` 及它 require 进来的一切；换不掉**外壳自己**（`lib/index.js` +
- * `lib/shell/*`），它们在进程启动时被 Node 缓存。`--only` 只拷指定文件、不落安装声明，
- * 重启会退回声明里那一份。端口默认扫本机监听端口，挑答得出 `/api/relay/status` 的宿主。
+ * 换得掉 `lib/impl.js` 及它 require 进来的 **CJS** 子模块；换不掉**外壳自己**（`lib/index.js`
+ * + `lib/shell/*`）和 `lib/agent/*.js` 这类被 createRequire 加载的 **ESM 子模块** —— Node
+ * 26 下 require(esm) 进的是 ESM 映射，清 require.cache 清不到，同 realpath 覆盖后仍跑旧代。
+ * 所以改了 agent 口必须重启一次 DSH（正式 OTA 换新目录 realpath 不受影响，只坑开发态）。
+ * `--only` 只拷指定文件、不落安装声明，重启会退回声明里那一份。端口默认扫本机监听端口，
+ * 挑答得出 `/api/relay/status` 的宿主。
  *
  * 用法：`--dry-run` 只看会做什么、`--only <文件…>` 只推几个文件、`--port <端口>` 指定宿主、
  * `--allow-stale-native` 明确承认本机助手产物是旧的（默认会拦住）。
@@ -622,10 +625,20 @@ async function main() {
     warn('\n⚠ `--only` 只把这几个文件推过去了，**没有落进 profile 的安装声明**。')
     warn('  重启 DSH 会退回声明里那一份。要让重启也保留，跑一次不带 --only 的。')
   }
-  if (run.shellTouched.length) {
-    warn('\n⚠ 这次还改了外壳（lib/index.js、lib/shell/*，或启动时被外壳加载的其它模块，如 lib/relay/control.js、lib/sidecar-lifecycle.cjs 等）。')
-    warn('  外壳在进程启动时就被 Node 缓存了，换不掉 —— 上面那些实现改动已经生效，')
-    warn('  但外壳那部分要重启一次 DSH 才会用上。改外壳属于少数情况，日常改代码不会碰到。')
+  // lib/agent/*.js 被 createRequire 以 ESM 加载：Node 26 下进 ESM 映射，清 require.cache 清不到，
+  // 同 realpath 覆盖后进程里仍是旧代。重载脚本的 ✔ 只证明「盘上=仓库、版本一致」，证明不了这类口生效。
+  const agentEsmTouched = run.changed.filter(rel => rel.startsWith('lib/agent/') && rel.endsWith('.js'));
+  if (run.shellTouched.length || agentEsmTouched.length) {
+    if (run.shellTouched.length) {
+      warn('\n⚠ 这次还改了外壳（lib/index.js、lib/shell/*，或启动时被外壳加载的其它模块，如 lib/relay/control.js、lib/sidecar-lifecycle.cjs 等）。')
+      warn('  外壳在进程启动时就被 Node 缓存了，换不掉 —— 上面那些实现改动已经生效，')
+      warn('  但外壳那部分要重启一次 DSH 才会用上。改外壳属于少数情况，日常改代码不会碰到。')
+    }
+    if (agentEsmTouched.length) {
+      warn('\n⚠ 这次改了同机 agent 的 ESM 模块（' + agentEsmTouched.join('、') + '）。')
+      warn('  这些口被 createRequire 以 ESM 加载，进程内换不掉：一次就地重载后它们仍跑旧代，')
+      warn('  上面的 ✔ 只说明盘上文件和版本对了，不代表这些口生效。请重启一次 DSH，让它们真正换上。')
+    }
   } else {
     say('\n不用重启 DSH，手机那边刷新一下就能看到。')
   }

@@ -430,7 +430,12 @@ test('主账号授权的版本门槛与 RAM 应用前置：准备口与授权口
   const oauth = read('lib', 'agent', 'aliyun-oauth.js');
   assert.match(oauth, /staleIfNeeded/, 'GET 口认领陈旧态，避免前端恢复 awaiting 后卡死');
   assert.match(oauth, /generation/, '状态带代次，旧进程回调不覆盖新一轮');
+  assert.match(oauth, /--no-browser/, '手动回调模式，不监听会被本机代理/虚拟网卡拦掉的本地回调端口');
+  assert.match(oauth, /action === 'callback'/, '有提交回调 URL 的本机口');
+  assert.match(oauth, /state-mismatch/, '回调 URL 要校验 state，防串号');
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.match(page, /submitCallbackUrl/, '页面有提交回调链接的动作');
+  assert.match(page, /回调链接/, '页面引导用户把地址栏的回调链接贴回来');
   assert.match(page, /未被授权/, '页面给 RAM OAuth 应用未安装的前置提示');
   const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
   assert.doesNotMatch(guide, /第 11 张图/, 'RAM 截图流程已删，教程不能再说第 11 张图');

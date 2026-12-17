@@ -181,6 +181,8 @@ export function AISetupPage() {
   const [zoom, setZoom] = useState<string | null>(null)
   const [oauth, setOauth] = useState<{ status: string; signInUrl: string; detail: string } | null>(null)
   const [oauthBusy, setOauthBusy] = useState(false)
+  const [callbackUrl, setCallbackUrl] = useState('')
+  const [callbackBusy, setCallbackBusy] = useState(false)
   const oauthStarted = useRef(false)
   const [credStatus, setCredStatus] = useState('')
   const [credTone, setCredTone] = useState<'info' | 'success' | 'error'>('info')
@@ -919,6 +921,7 @@ export function AISetupPage() {
     try { await apiPost('/api/relay/agent/setup-session-archive', {}, { timeoutMs: 5000 }) } catch { /* 尽力而为 */ }
     try { await apiPost('/api/relay/agent/aliyun-oauth', { action: 'reset' }, { timeoutMs: 5000 }) } catch { /* 尽力而为 */ }
     setOauth(null)
+    setCallbackUrl('')
     oauthStarted.current = false
     setCredStatus('')
     setCredTone('info')
@@ -977,9 +980,31 @@ export function AISetupPage() {
     }
   }
 
-  /** 浏览器没自动弹出、或被拦时，给用户一个手动点开的入口。 */
+  /** 浏览器没自动弹出时，给用户一个手动点开的入口（手动回调模式，CLI 不再自己弹）。 */
   const openAuthUrl = () => {
     if (oauth?.signInUrl) window.open(oauth.signInUrl, '_blank', 'noreferrer')
+  }
+
+  /** 用户在阿里云授权成功后，把地址栏的完整回调链接贴回来交给本机 CLI 完成授权。 */
+  const submitCallbackUrl = async () => {
+    if (callbackBusy || !callbackUrl.trim()) return
+    setCallbackBusy(true)
+    setCredStatus('正在提交授权结果…')
+    setCredTone('info')
+    try {
+      const reply = await apiPost<{ ok: boolean; state?: { status: string; signInUrl: string; detail: string }; error?: { message?: string } }>(
+        '/api/relay/agent/aliyun-oauth', { action: 'callback', callbackUrl: callbackUrl.trim() }, { timeoutMs: 15_000 },
+      )
+      if (!reply.ok) throw new Error(reply.error?.message || '提交失败')
+      setCallbackUrl('')
+      if (reply.state) applyOAuthState(reply.state)
+    } catch (error) {
+      const message = `提交授权结果失败：${errorText(error)}`
+      setCredStatus(message)
+      setCredTone('error')
+    } finally {
+      setCallbackBusy(false)
+    }
   }
 
   const retryOAuth = async () => {
@@ -1232,11 +1257,8 @@ export function AISetupPage() {
                       onClick={() => { void startOAuth() }}
                       disabled={oauthBusy || oauth?.status === 'done' || oauth?.status === 'awaiting-auth' || oauth?.status === 'starting'}
                     >
-                      {oauthBusy ? '正在准备…' : oauth?.status === 'done' ? '已完成授权' : oauth?.status === 'awaiting-auth' ? '等待授权中…' : '开始授权'}
+                      {oauthBusy ? '正在准备…' : oauth?.status === 'done' ? '已完成授权' : oauth?.status === 'awaiting-auth' ? '等待你授权' : '开始授权'}
                     </button>
-                    {oauth?.signInUrl && oauth.status === 'awaiting-auth' ? (
-                      <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={openAuthUrl}>重新打开授权页</button>
-                    ) : null}
                     {oauth?.status === 'error' ? (
                       <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => { void retryOAuth() }}>重新授权</button>
                     ) : null}
@@ -1246,9 +1268,21 @@ export function AISetupPage() {
                     <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2 text-sm" onClick={() => void notifyFailure('主账号浏览器授权失败，请 AI 看看。', true)}>叫 AI 看看</button>
                   ) : null}
                   {oauth?.status === 'awaiting-auth' ? (
-                    <div className="mt-3 text-xs text-foreground-muted">
-                      <p>授权页没自动弹出？点上面的「重新打开授权页」。在阿里云页面登录并同意后，回到这里等它自动变成「授权完成」，这一步不用你再操作。</p>
-                      <button type="button" className="mt-2 rounded-lg border border-border px-3 py-1.5 text-xs" onClick={() => { void retryOAuth() }}>等太久、没反应？重新授权</button>
+                    <div className="mt-3 space-y-2 text-xs text-foreground-muted">
+                      <p>点下面按钮打开阿里云授权页，用主账号登录并同意。授权成功后浏览器地址栏会是一条以 <code className="font-mono">http://127.0.0.1:12345/cli/callback</code> 开头的链接（页面可能显示打不开，属正常）。把那条完整链接复制回来，贴到下面提交。</p>
+                      {oauth.signInUrl ? (
+                        <button type="button" className="rounded-lg bg-primary px-4 py-2 text-xs text-primary-foreground" onClick={openAuthUrl}>打开阿里云授权页</button>
+                      ) : null}
+                      <textarea
+                        className="mt-1 h-20 w-full rounded-lg border border-border bg-background p-2 font-mono text-xs"
+                        placeholder="把浏览器地址栏里那条 http://127.0.0.1:12345/cli/callback?... 的完整链接粘贴到这里"
+                        value={callbackUrl}
+                        onChange={(event) => setCallbackUrl(event.target.value)}
+                      />
+                      <div className="flex gap-3">
+                        <button type="button" className="rounded-lg bg-primary px-4 py-2 text-xs text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50" onClick={() => { void submitCallbackUrl() }} disabled={callbackBusy || !callbackUrl.trim()}>{callbackBusy ? '提交中…' : '提交授权结果'}</button>
+                        <button type="button" className="rounded-lg border border-border px-3 py-2 text-xs" onClick={() => { void retryOAuth() }}>重新授权</button>
+                      </div>
                     </div>
                   ) : null}
                 </div>

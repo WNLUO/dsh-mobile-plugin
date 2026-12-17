@@ -51,13 +51,13 @@ test('错误串脱敏：链接、AccessKey、令牌、私钥都不落地', async
   assert.ok(!clean.includes('PRIVATE KEY'));
 });
 
-test('版本门槛 3.3.0，低于就拒、高于就过', async () => {
+test('版本门槛 3.5.2（手动回调模式所需），低于就拒、高于就过', async () => {
   const m = await load();
-  assert.equal(m.versionAtLeast('3.2.9'), false);
-  assert.equal(m.versionAtLeast('3.3.0'), true);
+  assert.equal(m.versionAtLeast('3.5.1'), false);
   assert.equal(m.versionAtLeast('3.5.2'), true);
+  assert.equal(m.versionAtLeast('3.6.4'), true);
   assert.equal(m.versionAtLeast('garbage'), false);
-  assert.deepEqual(m.MIN_VERSION, [3, 3, 0]);
+  assert.deepEqual(m.MIN_VERSION, [3, 5, 2]);
 });
 
 test('start 抓到链接后进入 awaiting-auth，CLI 成功退出转 done', async () => {
@@ -92,6 +92,52 @@ test('awaiting 时重复 start 不重启（幂等），不重复弹浏览器', a
   assert.equal(spawns, 1, '等待授权中再点开始，不该新起一个进程');
   m.cancel();
   assert.equal(m.oauthState().status, 'idle');
+});
+
+test('手动回调模式：spawn 带 --no-browser，只先喂站点不预喂地域语言', async () => {
+  const m = await load();
+  m.cancel();
+  let spawnArgs = null;
+  let written = '';
+  const child = fakeChild();
+  child.stdin = { write(text) { written += text; } };
+  const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
+  await m.start({
+    spawnFn: (bin, args) => { spawnArgs = args; return child; },
+    execFn: exec, openFn: () => {},
+  });
+  assert.ok(spawnArgs.includes('--no-browser'), '必须走手动回调，不能监听会被代理拦的本地端口');
+  assert.equal(written, '0\n', '只先喂中国站，地域/语言等回调后再喂');
+  m.cancel();
+});
+
+test('提交回调 URL：校验格式与 state，正确时喂完整回调+地域+语言', async () => {
+  const m = await load();
+  m.cancel();
+  let written = '';
+  const child = fakeChild();
+  child.stdin = { write(text) { written += text; } };
+  const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
+  await m.start({ spawnFn: () => child, execFn: exec, openFn: () => {} });
+  const signIn = 'https://signin.aliyun.com/oauth2/v1/auth?state=abc123&code_challenge=x';
+  child.stdout.emit('data', `Please open: ${signIn}\n`);
+  await new Promise((r) => setImmediate(r));
+
+  // 乱填的 URL 被拒。
+  let bad = m.submitCallback('https://evil.example/callback?state=abc123');
+  assert.equal(bad.ok, false);
+  // state 不匹配的回调被拒。
+  bad = m.submitCallback('http://127.0.0.1:12345/cli/callback?state=wrong&code=xx');
+  assert.equal(bad.ok, false);
+  assert.equal(bad.error.code, 'state-mismatch');
+
+  // 正确的回调被接受并喂给 CLI（回调 URL + 地域 + 语言）。
+  const good = 'http://127.0.0.1:12345/cli/callback?state=abc123&code=ok';
+  const result = m.submitCallback(good);
+  assert.equal(result.ok, true);
+  assert.ok(written.includes(good), '完整回调 URL 要喂给 CLI');
+  assert.ok(written.endsWith('cn-chengdu\nzh\n'), '回调后补地域与语言');
+  m.cancel();
 });
 
 test('陈旧 awaiting 状态（进程已没、心跳过期）能重启，不死锁在等待授权', async () => {

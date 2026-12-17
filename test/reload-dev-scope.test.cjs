@@ -140,6 +140,16 @@ test('默认那条路必须走打包 + 改依赖声明 + 运行时 pnpm 安装',
   assert.match(source, /reload-implementation/, '两条路都要触发就地重载');
 });
 
+test('改了 agent ESM 口必须提示重启，不能因 ✔ 就地重载就骗「不用重启」', () => {
+  assert.match(source, /agentEsmTouched/, '要识别这次改动是否命中 lib/agent/*.js');
+  assert.match(source, /lib\/agent\//, '按 agent 目录判定，不是全量都当外壳');
+  assert.match(source, /请重启一次 DSH，让它们真正换上/, '要明确告诉用户这些口要重启才生效');
+  // 命中外壳或 agent 口时都不再走「不用重启」那条 else。
+  const warnBlock = source.slice(source.indexOf('const agentEsmTouched'), source.indexOf('main().catch'));
+  assert.match(warnBlock, /if \(run\.shellTouched\.length \|\| agentEsmTouched\.length\)/);
+  assert.match(warnBlock, /\} else \{[\s\S]*不用重启 DSH/);
+});
+
 test('缺重载接口时的提示要说准：一次性启用门槛，不是这次改了外壳', () => {
   // 401/404 是「当前进程启动时还没有这条路由」，属一次性启用，重启一次后一劳永逸。
   // 旧措辞只说「必须重启」，让人误以为每次改插件都要重启，反复扯皮。
