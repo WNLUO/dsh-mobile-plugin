@@ -625,9 +625,17 @@ async function main() {
     warn('\n⚠ `--only` 只把这几个文件推过去了，**没有落进 profile 的安装声明**。')
     warn('  重启 DSH 会退回声明里那一份。要让重启也保留，跑一次不带 --only 的。')
   }
-  // lib/agent/*.js 被 createRequire 以 ESM 加载：Node 26 下进 ESM 映射，清 require.cache 清不到，
-  // 同 realpath 覆盖后进程里仍是旧代。重载脚本的 ✔ 只证明「盘上=仓库、版本一致」，证明不了这类口生效。
-  const agentEsmTouched = run.changed.filter(rel => rel.startsWith('lib/agent/') && rel.endsWith('.js'));
+  // agent 目录自带 type:commonjs 的 package.json，这些 .js 是 CJS，换代清 require.cache 能换掉，
+  // 所以正常不再警告。只有那份 package.json 丢失（有人把它改成 ESM）时，同路径重载才会吃旧映射，
+  // 那时才提示重启。重载脚本的 ✔ 只证明「盘上=仓库、版本一致」，证明不了 ESM 口生效。
+  let agentIsEsm = false;
+  try {
+    const agentPkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'lib', 'agent', 'package.json'), 'utf8'));
+    agentIsEsm = agentPkg.type !== 'commonjs';
+  } catch { agentIsEsm = true; } // 没有就近声明 → 包根的 type:module 生效 → 是 ESM
+  const agentEsmTouched = agentIsEsm
+    ? run.changed.filter(rel => rel.startsWith('lib/agent/') && rel.endsWith('.js'))
+    : [];
   if (run.shellTouched.length || agentEsmTouched.length) {
     if (run.shellTouched.length) {
       warn('\n⚠ 这次还改了外壳（lib/index.js、lib/shell/*，或启动时被外壳加载的其它模块，如 lib/relay/control.js、lib/sidecar-lifecycle.cjs 等）。')

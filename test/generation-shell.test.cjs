@@ -630,6 +630,26 @@ export function apply() {
   assert.equal(third.apply(), 'v3', '同一路径换掉子模块之后必须读到新值，不能吃 CJS 旧缓存');
 });
 
+test('同机 agent 模块是 CJS，换代能清缓存读到新代码（根治 ESM 换代不生效）', () => {
+  const pkgRoot = path.join(__dirname, '..');
+  const pkg = fs.readFileSync(path.join(pkgRoot, 'package.json'), 'utf8');
+  // 目录自带 type:commonjs：包本身是 type:module，没有这份子 package.json 时 agent/*.js 会被当 ESM，
+  // createRequire 加载后进 ESM 映射、evictCommonJsTree 清 require.cache 清不到，同路径换代就跑旧代。
+  const agentPkg = JSON.parse(fs.readFileSync(path.join(pkgRoot, 'lib', 'agent', 'package.json'), 'utf8'));
+  assert.equal(agentPkg.type, 'commonjs', 'agent 目录必须声明 commonjs，否则 ESM 换代不生效');
+  assert.match(pkg, /"lib\/\*\*\/package\.json"/, '这份子 package.json 必须随包发出');
+
+  const agentDir = path.join(pkgRoot, 'lib', 'agent');
+  const files = fs.readdirSync(agentDir).filter(f => f.endsWith('.js'));
+  assert.ok(files.length >= 10, 'agent 模块都在');
+  for (const f of files) {
+    const src = fs.readFileSync(path.join(agentDir, f), 'utf8');
+    assert.doesNotMatch(src, /^import /m, `${f} 不该留 ESM import`);
+    assert.doesNotMatch(src, /^export /m, `${f} 不该留 ESM export`);
+    assert.match(src, /require\(/, `${f} 应该用 require`);
+  }
+});
+
 /**
  * 开发机回路：**版本号没变、只改了盘上那几个文件**，也要能就地重新装载。
  *

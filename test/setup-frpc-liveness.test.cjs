@@ -86,7 +86,7 @@ test('变异：把 SSH 判据改回裸 TCP，守卫必须红', async () => {
   assert.notEqual(mutant, source, '变异点必须存在，否则这条守卫是摆设');
 
   // 变异副本必须和源码同目录，相对 import 才解析得到；跑完立刻删掉，只清这一轮生成的文件。
-  const copy = path.join(path.dirname(SOURCE), `__setup-frpc-mutant-${process.pid}.mjs`);
+  const copy = path.join(path.dirname(SOURCE), `__setup-frpc-mutant-${process.pid}.cjs`);
   fs.writeFileSync(copy, mutant);
   try {
     const { registerAgentFrpcRoutes } = await import(`${copy}?t=${Date.now()}`);

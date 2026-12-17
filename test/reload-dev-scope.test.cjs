@@ -140,12 +140,14 @@ test('默认那条路必须走打包 + 改依赖声明 + 运行时 pnpm 安装',
   assert.match(source, /reload-implementation/, '两条路都要触发就地重载');
 });
 
-test('改了 agent ESM 口必须提示重启，不能因 ✔ 就地重载就骗「不用重启」', () => {
-  assert.match(source, /agentEsmTouched/, '要识别这次改动是否命中 lib/agent/*.js');
-  assert.match(source, /lib\/agent\//, '按 agent 目录判定，不是全量都当外壳');
-  assert.match(source, /请重启一次 DSH，让它们真正换上/, '要明确告诉用户这些口要重启才生效');
-  // 命中外壳或 agent 口时都不再走「不用重启」那条 else。
-  const warnBlock = source.slice(source.indexOf('const agentEsmTouched'), source.indexOf('main().catch'));
+test('agent 目录是 CJS 时不再误报重启；只有它退回 ESM 才提示', () => {
+  // agent 目录自带 type:commonjs 后，改这些口就地重载就能生效，脚本不该再骗用户重启。
+  // 只有那份 package.json 丢失、agent 退回 ESM 时，才提示重启。
+  assert.match(source, /agentIsEsm/, '按 agent/package.json 的 type 判断是否 ESM');
+  assert.match(source, /agentPkg\.type !== 'commonjs'/, 'commonjs 不算 ESM');
+  assert.match(source, /agentIsEsm\s*\n\s*\?/, '只有 ESM 时才把改动的 agent 文件列入警告');
+  assert.match(source, /请重启一次 DSH，让它们真正换上/, 'ESM 口仍要有重启提示');
+  const warnBlock = source.slice(source.indexOf('let agentIsEsm'), source.indexOf('main().catch'));
   assert.match(warnBlock, /if \(run\.shellTouched\.length \|\| agentEsmTouched\.length\)/);
   assert.match(warnBlock, /\} else \{[\s\S]*不用重启 DSH/);
 });
