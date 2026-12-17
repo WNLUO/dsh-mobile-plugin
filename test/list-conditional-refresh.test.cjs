@@ -12,6 +12,9 @@
  *   - `?archived=1`（含归档分页）：归档子集与默认视图不是同一份内容；
  *   - `rev` 缺失或为空。
  * 另外 unchanged 响应不许写进 `/sessions` 那层 10 秒缓存。
+ *
+ * 清单指纹只算稳定字段：流式预览 / 已读 / 更新时间变了不算清单变化，否则一轮对话会把
+ * 整份清单反复重传。
  */
 
 const { Readable } = require('node:stream');
@@ -179,4 +182,26 @@ test('workspaces：rev 命中时回 unchanged 且不带 items；fresh=1 不走',
   const other = await get(handleWorkspaces, ctx, `${WORKSPACES}?rev=nope`);
   assert.equal(other.unchanged, undefined);
   assert.equal(other.items.length, 1);
+});
+
+test('sessions：预览 / 已读 / 更新时间变化不改 revision，旧 rev 照旧命中', async () => {
+  const ctx = makeCtx();
+  const full = await get(handleSessions, ctx, SESSIONS);
+  const before = full.revision;
+
+  // 同一批会话：只动 lastMessage / completed / updatedAt 这类行内状态。
+  const { sessionListProjectionOf } = require('../lib/mobile/session-cache.js');
+  const state = sessionListProjectionOf(ctx);
+  assert.ok(state.rows, '先取一份清单，投影里才有行');
+  for (const row of state.rows) {
+    row.base.lastMessage = { role: 'assistant', text: '流式预览更新了', at: Date.now() };
+    row.base.completed = true;
+    row.base.updatedAt += 1000;
+  }
+
+  const after = await get(handleSessions, ctx, SESSIONS);
+  assert.equal(after.revision, before, '行内状态不该进清单指纹');
+  const trimmed = await get(handleSessions, ctx, `${SESSIONS}?rev=${encodeURIComponent(before)}`);
+  assert.equal(trimmed.unchanged, true);
+  assert.equal(Object.hasOwn(trimmed, 'items'), false);
 });
