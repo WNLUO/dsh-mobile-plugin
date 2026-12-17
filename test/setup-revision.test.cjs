@@ -403,6 +403,20 @@ test('前端下单前先清陈旧 done：部署说完成但本轮无产物就 re
   assert.ok(resetAt >= 0 && resetAt < orderAt, 'reset 必须在 order 之前');
 });
 
+test('付款页部署停在 idle 但实例没建时自动续推下单，不让日志停住订单空着', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.ok(page.includes('lastAutoOrderKick'), '要有自愈防抖标记');
+  // 轮询拿到状态后的自愈判据：包年包月 + idle + instance 未 done + 无 error/notice + 不在下单中。
+  const idx = page.indexOf('// 自愈：付款页包年包月');
+  const seg = page.slice(idx, idx + 600);
+  assert.match(seg, /state\.step === 6 && state\.billing === 'five-years' && status === 'idle'/, '付款页包年包月且 idle');
+  assert.match(seg, /s\.id === 'instance' && s\.status === 'done'/, '实例还没建才续推');
+  assert.match(seg, /!reply\.state\.error && !reply\.state\.notice/, '无报错才续推');
+  assert.match(seg, /!orderRequested\.current/, '不在下单进行中');
+  assert.match(seg, /Date\.now\(\) - lastAutoOrderKick\.current > 10_000/, '10 秒防抖');
+  assert.match(seg, /void startOrder\(\)/, '续推下单');
+});
+
 test.after(() => {
   fs.rmSync(HOME, { recursive: true, force: true });
 });

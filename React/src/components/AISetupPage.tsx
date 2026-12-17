@@ -296,6 +296,8 @@ export function AISetupPage() {
   const autoRelaunched = useRef(false)
   // 已经向盯流程会话报过进度的步数：同一 step 只报一次，避免轮询/回退重复打扰会话。
   const reportedStep = useRef(-1)
+  // 上一次自动续推下单的时间：付款页 idle 未完成时自愈，10 秒内不重复触发。
+  const lastAutoOrderKick = useRef(0)
   // 只认本轮页面自己建起来的会话。从 setup-state 恢复的旧 sessionId 不能算——否则流程停在
   // 第二步又带着上次残留的会话时，点「开启对话并下一步」会直接复用旧会话、根本不建新的，
   // 用户推进到第三步后工作区里看不到任何新对话。
@@ -605,6 +607,16 @@ export function AISetupPage() {
           setDeployLogs(Array.isArray(reply.logs) ? reply.logs : [])
           setDeployPollError('')
           status = reply.state.status
+          // 自愈：付款页包年包月，部署停在 idle 但 instance 还没建（如自动下单只跑了一半），
+          // 没有报错时就再推一次下单，别让流程卡在「日志停住、订单没生成」。10 秒防抖，
+          // 且不在下单进行中（orderRequested）时才推。
+          if (state.step === 6 && state.billing === 'five-years' && status === 'idle'
+            && !reply.state.error && !reply.state.notice
+            && !reply.state.steps?.find((s: { id: string; status: string }) => s.id === 'instance' && s.status === 'done')
+            && !orderRequested.current && Date.now() - lastAutoOrderKick.current > 10_000) {
+            lastAutoOrderKick.current = Date.now()
+            void startOrder()
+          }
         } else {
           setDeployPollError('连不上本机，请确认 DSH 开着后重试')
         }
