@@ -638,8 +638,13 @@ test('行为：只配一家服务商线路时能出码，一条都没有时如�
 
 /** 使用真实来源守卫，验证局域网网页访问而不是绕过校验的路由假体。 */
 function networkRequest(url, remoteAddress, host, { method = 'GET', headers = {}, body } = {}) {
+  // 需求变更（2026-12-17）：控制面写操作要求 content-type 以 application/json 开头，
+  // 挡住任意网页 no-cors 盲发 JSON。这里给走 localOnly 的写请求补上合规头，
+  // 测来源判据的用例不必再各自声明；method 守卫在 content-type 之前判，405 用例不受影响。
+  const write = !['GET', 'HEAD'].includes(String(method).toUpperCase());
   return { url, method, socket: { remoteAddress }, body,
-    headers: { host, origin: `http://${host}`, 'sec-fetch-site': 'same-origin', ...headers } };
+    headers: { host, origin: `http://${host}`, 'sec-fetch-site': 'same-origin',
+      ...(write ? { 'content-type': 'application/json' } : {}), ...headers } };
 }
 function networkResponse() {
   return { status: 0, body: null,
