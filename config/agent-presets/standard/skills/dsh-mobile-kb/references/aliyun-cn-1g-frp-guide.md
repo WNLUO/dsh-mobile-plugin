@@ -56,7 +56,7 @@
 ## 给其他设备接入
 
 - 页面「我的网络」里生成设备配置：`POST /api/relay/agent/setup-frpc`。读本机 `serverIp` 与 frp token，端口在已有端口后顺延。
-- 生成前会先探测服务器 7000 端口；连不上时接口回 `code: "server-unreachable"`，先修 frps 或安全组，别急着去另一台设备上折腾。
+- 生成前会用部署私钥 SSH 登一下服务器确认它还在（裸 TCP 探测不可信：本机代理会把任意地址的 connect 都接住，服务器释放后照样"连得上"）；登不上时接口回 `code: "server-unreachable"`，多半是服务器已释放或 SSH/安全组出了问题，先查服务器，别急着去另一台设备上折腾。
 - 生成时会把安全组一次开到 `1/65535`，旧服务器顺带修好；全开失败才只放行单个端口，仍失败会回 `warning`，按提示手动放行。
 - 装好后检测：`GET /api/relay/agent/setup-frpc-check?port=<远程端口>`。端口能连上、健康接口还回 `ok:true` 才算真的通了。
 - 那台设备上的导入方式：DSH 控制台 → 网络配置 → FRP → 导入（接口 `POST /api/relay/frp/import`），插件会把 `localPort` 对齐到真实监听端口。
