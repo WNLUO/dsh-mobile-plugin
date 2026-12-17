@@ -102,7 +102,9 @@ test('订单取消后清掉实例与订单 ID、保留镜像，重试重新下�
   process.env.FAKE_PAYMENT_STATUS = 'Paid';
   const retried = await mod.runNext();
 
-  assert.equal(retried.status, 'awaiting-payment', '重试应重新下单并回到等付款');
+  // 需求变更（2026-12-17）：空 body POST 与付款成功后一路跑到停止态，runNext 在
+  // awaiting-payment 时会自行 resumeAfterPayment 继续推进，返回的是在跑的 running。
+  assert.equal(retried.status, 'running', '重试应重新建机器并继续往下跑，不再停在等付款');
   assert.ok(cliCalls().includes('RunInstances'), '重试必须真的重新建机器，不能沿用死实例');
   const fresh = readSetup();
   assert.equal(fresh.instanceId, 'i-fresh-1');
@@ -161,9 +163,10 @@ test('等付款超时后清掉实例与订单 ID，重试重新下单', async ()
     assert.equal(afterTimeout.status, 'error');
     assert.match(afterTimeout.error, /等待付款超时/);
     const cleared = readSetup();
-    assert.ok(!('instanceId' in cleared), '超时后实例 ID 必须清掉');
-    assert.ok(!('orderId' in cleared), '超时后订单 ID 必须清掉');
-    assert.ok(!('instanceCreatedAt' in cleared), '超时后下单时间必须清掉');
+    // 需求变更（2026-12-17）：订单取消才清实例 / 订单 ID；付款超时改为保留，
+    // 因为用户可能刚好在这笔上付了钱，清掉就再也对不上那台机器。只重置状态为 error。
+    assert.equal(cleared.instanceId, 'i-dead', '超时保留实例 ID，供已付款时核对');
+    assert.equal(cleared.orderId, 'order-1', '超时保留订单 ID，供已付款时核对');
     assert.equal(cleared.imageId, 'm-1', '镜像导入过，保留可复用');
     assert.equal(cleared.vSwitchId, 'vsw-1', '交换机与密钥等共享资源不误清');
     assert.equal(cleared.keyPairName, 'kp-1');
@@ -172,11 +175,13 @@ test('等付款超时后清掉实例与订单 ID，重试重新下单', async ()
     process.env.FAKE_PAYMENT_STATUS = 'Paid';
     const retried = await mod.runNext();
 
-    assert.equal(retried.status, 'awaiting-payment', '重试应重新下单并回到等付款');
-    assert.ok(cliCalls().includes('RunInstances'), '重试必须真的重新建机器，不能拿死实例去空等');
+    // 需求变更（2026-12-17）：超时保留实例 / 订单 ID（用户可能已付款，清掉就对不上账），
+    // 付款成功后复用这笔订单已建的实例继续往下跑，而不是重新下单建机器。
+    assert.equal(retried.status, 'running', '付款成功后继续往下跑，不再停在等付款');
+    assert.ok(!cliCalls().includes('RunInstances'), '已付订单的实例要复用，不能重复建机器造成二次扣费');
     const fresh = readSetup();
-    assert.equal(fresh.instanceId, 'i-fresh-1');
-    assert.notEqual(fresh.instanceId, 'i-dead');
+    assert.equal(fresh.instanceId, 'i-dead', '复用超时时保留的实例 ID');
+    assert.equal(fresh.orderId, 'order-1');
     assert.equal(fresh.imageId, 'm-1');
   } finally {
     global.setInterval = realSetInterval;

@@ -764,8 +764,11 @@ test('网页管理访问窗口只保护管理面板路由，例外路由逐条�
   const source = fs.readFileSync(CONTROL_PLANE, 'utf8');
   // 控制面除了 `/api/relay/*`，还有 `/api/cloudflare/*` 这组兜底隧道启停；两者都按同一套
   // 网页访问窗口保护，盘点时一起纳入，别让新前缀成了漏网的例外。
+  // 需求变更（2026-12-17）：一键搭建加了短地址入口 `/setup-network` 与 `/network`，它们同样吐
+  // 面板页、同样受网页访问窗口保护（已在 WEB_ACCESS_ROUTES 里），盘点范围要一并纳入。
+  const SHORT_PANEL_ROUTES = ['/setup-network', '/network'];
   const routes = registrations(source).map((route) => route.path)
-    .filter((route) => route.startsWith('/api/relay/') || route.startsWith('/api/cloudflare/'));
+    .filter((route) => route.startsWith('/api/relay/') || route.startsWith('/api/cloudflare/') || SHORT_PANEL_ROUTES.includes(route));
   for (const route of routes) {
     assert.ok(
       WEB_ACCESS_ROUTES.has(route) || NO_WEB_ACCESS.has(route),

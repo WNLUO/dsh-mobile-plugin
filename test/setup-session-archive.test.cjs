@@ -89,6 +89,11 @@ test('cancel 抛错也继续归档，错误随回包带回', async (t) => {
 
 test('部署状态 GET 只读，不再在轮询里查阿里云订单', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js'), 'utf8');
-  assert.doesNotMatch(source, /state: await resumeAfterPayment\(\)/);
-  assert.match(source, /state: recoverStuck\(\)/);
+  // 需求变更（2026-12-17）：页面新增「我已付款，重新检查」按钮，走 check-payment 的 POST
+  // 会调 resumeAfterPayment 即时核单；那只是一次显式点击，不是每轮 GET 轮询。断言收窄到
+  // GET 分支本身——它必须只读，用 recoverStuck 取值，不在轮询里问阿里云。
+  const getBranch = source.slice(source.indexOf("if (req.method === 'GET')"), source.indexOf("const body = await readJson(req)"));
+  assert.ok(getBranch.length > 0, '找不到 GET 分支');
+  assert.doesNotMatch(getBranch, /resumeAfterPayment\(\)/);
+  assert.match(getBranch, /state: recoverStuck\(\)/);
 });

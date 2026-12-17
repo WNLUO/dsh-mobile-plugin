@@ -278,8 +278,9 @@ test('端到端：真 WS 服务 + App 侧封装，一条加密流跑通 ready / 
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const { port } = server.address();
 
+    // 设备凭据只认 `X-Dsh-Device-Credential`（Authorization 留给宿主 token）。
     ws = new WebSocket(`ws://127.0.0.1:${port}/api/mobile/v1/voice/stream`, {
-      headers: { authorization: `Bearer ${issued.credential}` },
+      headers: { 'x-dsh-device-credential': issued.credential },
     });
     await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
 

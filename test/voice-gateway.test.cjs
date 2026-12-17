@@ -736,8 +736,10 @@ test('语音流用显式传入的 ctx，而不是最近 HTTP 记下的那个', {
     server.on('upgrade', (req, socket, head) => service.handleUpgrade(req, socket, head, upgradeCtx));
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const { port } = server.address();
+    // 需求变更（2026-12-17）：设备凭据只认 `X-Dsh-Device-Credential`，Authorization 留给宿主
+    // token（Bearer 兜底随旧凭据通道收口删除）。真实 App 的语音流也用这个头，测试对齐。
     ws = new WebSocket(`ws://127.0.0.1:${port}/api/mobile/v1/voice/stream`, {
-      headers: { authorization: `Bearer ${token}` },
+      headers: { 'x-dsh-device-credential': token },
     });
     await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
 
