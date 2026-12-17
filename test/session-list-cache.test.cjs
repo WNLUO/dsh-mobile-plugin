@@ -405,7 +405,9 @@ async function conditionalPreviewContract(handler = handleSessions) {
 test('实时条件读先显示新会话，异步预览补齐后能再次读到', () => conditionalPreviewContract());
 
 test('变异：条件读等待预览，会被同一新对话断言拒绝', async () => {
-  const broken = mutatedSessions('const buildOptions = revEligible && rev ? {', 'const buildOptions = false ? {');
+  // 2026-12-18：条件刷新的判据并进了 buildOptions 的展开式（清单是否带子会话另走一条），
+  // 变异点跟着挪到那里：关掉「先回列表、预览后补」，这条契约就该被同一断言拒绝。
+  const broken = mutatedSessions('...(revEligible && rev ? {', '...(false ? {');
   await assert.rejects(conditionalPreviewContract(broken.handleSessions), { code: 'ERR_ASSERTION' });
 });
 

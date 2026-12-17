@@ -442,10 +442,12 @@ test('sessions.js 只剩会话列表，每个子模块各守一个领域', () =>
     'handleSessionSearch', 'handleAgentPresets', 'handleNew', 'handleGoalAction', 'handleQueueUpdate',
     // 正文水位探针（App 进对话前问「正文到哪了」）：现读一小段宿主日志尾巴算消息水位。
     'handleSessionHead',
+    // 子会话行（清单不再下发子会话后，团队看板按父会话取）。
+    'handleSessionChildren',
   ];
   const table = sessions.slice(sessions.indexOf('module.exports = {'));
   const exported = [...table.matchAll(/^  ([A-Za-z_]\w*),$/gm)].map((m) => m[1]);
-  assert.deepEqual(exported.sort(), [...FACADE].sort(), 'sessions.js 的导出面变了（拆分前 37 个，加单图重取与正文水位探针后 39 个）');
+  assert.deepEqual(exported.sort(), [...FACADE].sort(), 'sessions.js 的导出面变了（拆分前 37 个，加单图重取、正文水位探针与子会话行后 40 个）');
   // 实现必须来自子模块：导出表里出现一个本文件没 require 过的名字，就有人手抄了一份。
   const prelude = sessions.slice(0, sessions.indexOf('module.exports = {'));
   for (const name of exported) {

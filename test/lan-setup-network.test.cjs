@@ -91,13 +91,15 @@ test('白名单页面与 agent 口无凭据也放行，且裸转发（无 via、
   }
 })
 
-test('客户端伪造的 via 头被剥离，不能借白名单冒充别的通道', async () => {
+// 2026-12-18：白名单口只认直连（trustedLocalNetworkUi）。`x-dsh-via` 就是「这条请求是转发来的」
+// 这个事实本身，客户端伪造它不再被剥掉后当直连放行，而是和反代转发来的请求一样落回凭据校验。
+test('客户端伪造的 via 头不会被当成直连，白名单口也回 404', async () => {
   const upstream = await startUpstream()
   const proxy = await startProxy(upstream.port)
   try {
     const status = await requestThrough(proxy.port, '/api/relay/agent/setup-state', { 'x-dsh-via': 'lan' })
-    assert.equal(status, 200)
-    assert.equal(upstream.seen.at(-1).headers['x-dsh-via'], undefined, '自带的 via 必须删掉')
+    assert.equal(status, 404)
+    assert.equal(upstream.seen.length, 0, '带转发标记的请求不该到达上游')
   } finally {
     proxy.close()
     await upstream.close()
