@@ -1,3 +1,4 @@
+// 2026-12-18：补换代蓝绿回归——旧代卸载不得摘掉新代的 FRP 地址监听，否则一键搭建写的 `frpUrl` 会丢。
 // 2026-12-09 修正：下载调用换行后，1ms 变异改掐声明处的 idleMs，别再匹配已不存在的参数片段。
 // 2026-11-26 需求变更：公用中转面板与内置清单已退役，相关 mock 和探测守卫撤掉，自建中转检测保留。
 // T14：用真实监听端口驱动配置与组件回调，覆盖取消、探测、地址状态及对应变异。
@@ -304,6 +305,58 @@ test('变异：不撤掉退出的 FRP 地址会被断链契约拒绝', async () 
 
 test('变异：重启不主动发现会被动态TCP同步契约拒绝', async () => {
   await assert.rejects(recoveryAddressContract((source) => source.replace("if (addressListener) void discoverRemoteAddress().catch(() => '');", '')), assert.AssertionError);
+});
+
+/**
+ * 换代是蓝绿顺序（`shell/runtime.js`）：新代先 apply、旧代后 dispose；frpc runner 归外壳、
+ * 跨代沿用。旧代卸载时若无条件 `setAddressListener(null)`，摘掉的是**新代**刚挂的监听，
+ * 之后一键搭建拉起 frpc、地址回来就没人写 `frpUrl`，手机网络页永远没有 FRP 线路。
+ * 这里按真实顺序跑两代，只在新代卸载后才允许监听消失。
+ */
+async function reloadListenerContract(mutate = (source) => source, mutateBinding = (source) => source) {
+  const { createFrpcRunner } = runnerModule(mutate);
+  const timers = new Map(), pending = [], children = [];
+  let id = 0;
+  const runner = createFrpcRunner({ portOf: () => 18787, root: fs.mkdtempSync(path.join(os.tmpdir(), 'frpc-reload-t14-')),
+    setTimeoutImpl: (fn) => { timers.set(++id, fn); return id; }, clearTimeoutImpl: (key) => timers.delete(key),
+    ensure: async () => ({ ok: true, path: '/fake/frpc' }),
+    spawnImpl: () => { const child = { pid: children.length + 1, kill() {}, on() {} }; children.push(child); return child; },
+    fetchImpl: async () => new Promise((resolve) => pending.push((address) => resolve({ ok: true, json: async () => ({ tcp: [{ remote_addr: address }] }) }))),
+  });
+  const impl = fs.readFileSync(path.join(ROOT, 'lib/impl.js'), 'utf8');
+  const binding = mutateBinding(impl.slice(impl.indexOf("  mount('frpc 公网地址'"), impl.indexOf('  if (!(frpHost && frpHost.runner))')));
+  const loadGeneration = () => {
+    const state = { frpUrl: '', manualTcpUrl: 'example.com:6000' };
+    const cleanups = [];
+    const mount = (_label, fn) => { cleanups.push(fn()); };
+    vm.runInNewContext(binding, { frpRunner: runner, state, name: 'test', mount,
+      ctx: { effect: (fn) => fn() }, settings: { async update(patch) { Object.assign(state, patch); } } });
+    return { state, cleanup: cleanups[0] };
+  };
+  const previous = loadGeneration();
+  const current = loadGeneration();
+  // 蓝绿换代：新代挂完监听之后，旧代才卸载。
+  previous.cleanup();
+  runner.saveConfig('webServer.port = 9000\nserverAddr = "example.com"\n[[proxies]]\nlocalPort = 22');
+  try {
+    await runner.start();
+    assert.equal(pending.length, 1, '每代启动必须主动发现');
+    pending.shift()('example.com:6000'); await settle();
+    assert.equal(current.state.frpUrl, 'example.com:6000', '新代监听必须活过旧代卸载');
+    const frp = require('../lib/relay/provider-lines.cjs').providerLinesOf(current.state).find((line) => line.name === 'FRP');
+    assert.equal(frp && frp.url, 'example.com:6000', '手机网络页必须能从新代状态里拿到 FRP 线路');
+    assert.equal(previous.state.frpUrl, '', '旧代状态不该被新代的事件改写');
+  } finally { await runner.clear(); }
+}
+test('B5 换代蓝绿：旧代卸载不摘新代的 FRP 地址监听', () => reloadListenerContract());
+test('变异：旧代卸载无条件置空监听会被换代契约拒绝', async () => {
+  await assert.rejects(
+    reloadListenerContract((source) => source, (binding) => binding.replace(
+      'detach(detachAddress, () => frpRunner.setAddressListener(null))',
+      'frpRunner.setAddressListener(null)',
+    )),
+    assert.AssertionError,
+  );
 });
 
 async function managementPortContract(mutate = (source) => source) {
