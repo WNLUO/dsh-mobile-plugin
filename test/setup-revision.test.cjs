@@ -371,6 +371,20 @@ test('同机 agent 模块用 require 加载，dev reload 能真正换掉而不�
   assert.doesNotMatch(mountAll, /^import \{ registerAgentBillingRoutes \}/m, '不再静态 import 子模块');
 });
 
+test('陈旧的 done（本轮无任何云侧产物）要清掉，付款页生成订单才不会看似没反应', () => {
+  const source = read('lib', 'agent', 'setup-deploy.js');
+  assert.match(source, /function isStaleDone/, '要有陈旧 done 判据');
+  assert.match(source, /!setup\.instanceId && !setup\.serverIp && !setup\.orderId/, '三样本轮产物都没有才算陈旧');
+  assert.match(source, /function resetStaleDeploy/, '要有清陈旧状态的函数');
+  // 下单和自动续跑两个入口都要在开头处理陈旧 done。
+  const orderIdx = source.indexOf('async function driveToOrder');
+  const orderBody = source.slice(orderIdx, orderIdx + 300);
+  assert.match(orderBody, /if \(isStaleDone\(start\)\) start = resetStaleDeploy\(\)/, '下单入口要清陈旧 done');
+  const driveIdx = source.indexOf('async function driveToCompletion');
+  const driveBody = source.slice(driveIdx, driveIdx + 300);
+  assert.match(driveBody, /if \(isStaleDone\(start\)\) start = resetStaleDeploy\(\)/, '续跑入口要清陈旧 done');
+});
+
 test.after(() => {
   fs.rmSync(HOME, { recursive: true, force: true });
 });
