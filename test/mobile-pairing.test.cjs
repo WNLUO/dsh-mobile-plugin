@@ -307,17 +307,39 @@ test('回包写出后才记配对完成并换码', async () => {
   assert.ok(state.lastPairingAt >= started, '回包写出后才记完成时间')
 })
 
-test('配对回包不再带总控地址与令牌', async () => {
+// 需求变更（2026-12-17）：离线推送恢复，配对回包要重新下发总控 `control` 三格。
+test('配对回包带总控 control 三格', async () => {
   resetPairLocks()
   const state = { instanceId: INSTANCE, pairingCode: CODE, pairingTicket: TICKET, lanSecret: SECRET, pairingPolicy: 'code', lanEnabled: false }
   const credentials = { issue: () => ({ deviceId: 'dev-1', credential: 'cred', expiresAt: 1 }) }
   const handler = createPairHandler({
     state, core, credentials, pairingApproval,
     lanCandidates: () => [], ipv6Candidates: () => [], lanPort: () => 18787,
+    getControl: () => ({ url: 'https://control.test/findme', token: 'write-1', readToken: 'read-1' }),
     log: () => {},
   })
   const res = fakeRes()
   await handler(fakeReq(sealedBody({ deviceId: 'dev-1', name: 'iPhone', platform: 'ios' })), res)
   assert.equal(res.status, 200)
-  assert.equal(openedBody(res).control, undefined, '总控已下线，配对回包不该再带令牌')
+  assert.deepEqual(openedBody(res).control, {
+    url: 'https://control.test/findme',
+    token: 'write-1',
+    readToken: 'read-1',
+  }, '配对成功后顺手把总控入口与令牌带过去')
+})
+
+test('还没拿到总控令牌时配对回包不带 control', async () => {
+  resetPairLocks()
+  const state = { instanceId: INSTANCE, pairingCode: CODE, pairingTicket: TICKET, lanSecret: SECRET, pairingPolicy: 'code', lanEnabled: false }
+  const credentials = { issue: () => ({ deviceId: 'dev-1', credential: 'cred', expiresAt: 1 }) }
+  const handler = createPairHandler({
+    state, core, credentials, pairingApproval,
+    lanCandidates: () => [], ipv6Candidates: () => [], lanPort: () => 18787,
+    getControl: () => null,
+    log: () => {},
+  })
+  const res = fakeRes()
+  await handler(fakeReq(sealedBody({ deviceId: 'dev-1', name: 'iPhone', platform: 'ios' })), res)
+  assert.equal(res.status, 200)
+  assert.equal(openedBody(res).control, undefined, '还没拿到令牌就整格不写')
 })

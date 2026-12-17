@@ -109,7 +109,10 @@ test('装配层回到一个可读的行数区间（兜底判据）', () => {
   // frpc/provision.cjs 与 frpc/runner.cjs，装配层没有搬回实现，上限随接线声明抬到 561。
   // 2026-12-15 +2：接进上游六项（真实操作日志与译文显示的 require / 挂接），鉴权记录复用后少两行；
   // 实现分别在 mobile/real-activity.cjs 与 mobile/agy-translation.cjs，装配层只多了挂接线，上限抬到 563。
-  assert.ok(lines <= 563, `lib/impl.js 回到 ${lines} 代码行了；超过 563 说明实现又被搬回装配层`);
+  // 2026-12-17 +27：恢复离线推送的最小接线（两个 require、总控令牌客户端的 adopt / setProviders /
+  // 本地兜底挂载、推送出口实例化与晚绑定壳、给镜像调度器一格、心跳 getControl 一格）。令牌协议与
+  // 退避在 relay/control-token.js、推送帧与去重在 mobile/push-notify.js，装配层没有搬回实现。
+  assert.ok(lines <= 586, `lib/impl.js 回到 ${lines} 代码行了；超过 586 说明实现又被搬回装配层`);
 });
 
 test('sidecar 生命周期与镜像推送的实现没有回到装配层', () => {
