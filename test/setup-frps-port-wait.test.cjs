@@ -152,3 +152,28 @@ test('frps 那步首次 SSH 接的是有界探活，不再单次直连', () => {
   assert.doesNotMatch(source, /const who = await sshFn\(ip, 'id -un'\)/, '不能退回单次 SSH');
   assert.match(source, /检查安全组\/密钥/, '失败报错保留安全组/密钥语义');
 });
+
+test('frps 下载整包校验：对得上放行、对不上抛错并删掉坏包', async () => {
+  const { verifyArchive } = await serverPromise;
+  const crypto = require('node:crypto');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-frps-sha-'));
+  const file = path.join(dir, 'frp.tar.gz');
+  const bytes = Buffer.from('REAL-FRPS-ARCHIVE');
+  const good = crypto.createHash('sha256').update(bytes).digest('hex');
+  fs.writeFileSync(file, bytes);
+  assert.doesNotThrow(() => verifyArchive(file, good));
+  fs.writeFileSync(file, Buffer.from('TAMPERED'));
+  assert.throws(() => verifyArchive(file, good), /校验失败/);
+  assert.equal(fs.existsSync(file), false, '坏包必须当场删掉，不能留给下一轮 tar');
+  assert.throws(() => verifyArchive(file, good), /读取 frps 下载包失败/, '文件不在也要明确报错');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('frps 那步下载完先校验再解压，且校验值取自 provision 那张表', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy-server.js'), 'utf8');
+  const dl = source.indexOf("await exec('curl'");
+  const verify = source.indexOf('verifyArchive(archive, FRP_LINUX_ASSET.sha256)');
+  const untar = source.indexOf("await exec('tar'");
+  assert.ok(dl >= 0 && verify > dl && untar > verify, '顺序必须是 curl → 校验 → tar，坏包不能进解压');
+  assert.match(source, /require\('\.\.\/frpc\/provision\.cjs'\)/, '校验值来自 provision，不在两处各写一份');
+});

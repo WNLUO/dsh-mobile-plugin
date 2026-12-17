@@ -74,7 +74,7 @@ test('三个实现指纹：改任一被 hash 的文件都必须变（漏算文�
   const p2pFp = Object.entries(p2p).find(([name]) => /Fingerprint$/.test(name))[1];
   assert.equal(typeof p2pFp, 'function', 'p2p 应导出实现指纹函数');
   const cases = [
-    { label: 'frpc', fn: frpc.frpcFingerprint, dir: 'lib/frpc', files: ['runner.cjs', 'provision.cjs'] },
+    { label: 'frpc', fn: frpc.frpcFingerprint, dir: 'lib/frpc', files: ['runner.cjs', 'provision.cjs', '../shared/binary-download.cjs'] },
     { label: 'tailcat', fn: tailcat.tailcatFingerprint, dir: 'lib/tailcat', files: ['wiring.cjs', 'ingress.cjs', 'session.cjs', '../tailcat/host-process.cjs', '../relay/tunnel-forwarder.cjs'] },
     { label: 'p2p', fn: p2pFp, dir: 'lib/p2p', files: ['wiring.cjs', 'session.cjs', '../tailcat/host-process.cjs', '../relay/tunnel-forwarder.cjs'] },
   ];
