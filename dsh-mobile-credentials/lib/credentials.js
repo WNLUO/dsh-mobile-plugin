@@ -206,6 +206,9 @@ function deviceMeta(device) {
   // 镜像信封能力位（2026-12-08）：布尔，只升不降；时间戳由 touch 首次写入时补，
   // 避免每次请求都因为 Date.now() 不同而触发一次落盘。
   if (device?.mirrorEnv === true) meta.mirrorEnv = true;
+  // 子会话能力位（2026-12-18）：手机声明「整份清单不必带子会话」。与镜像信封同一套口径 ——
+  // 布尔、只升不降、老 App 不发就不会被写成 true。
+  if (device?.childRows === true) meta.childRows = true;
   return meta;
 }
 
@@ -682,6 +685,7 @@ function activeRow(deviceId, createdAt) {
     bindings: 0,
     suffix: '',
     legacy: false,
+    childRows: false,
     encrypted: false,
     expiresAt: 0,
     permissions: null,
@@ -724,6 +728,7 @@ function accumulateDevice(row, record, createdAt) {
   if (record.channel && createdAt >= (row.channelAt || 0)) { row.channel = record.channel; row.channelAt = createdAt; }
   // 能力位只看「有没有任何一条记录声明过」：只升不降，不被后配的老记录冲掉。
   if (record.mirrorEnv === true) { row.mirrorEnv = true; row.mirrorEnvAt = Math.max(row.mirrorEnvAt || 0, createdAt); }
+  if (record.childRows === true) row.childRows = true;
   const seenAt = Number(record.lastSeenAt) || 0;
   if (seenAt >= row.lastSeenFrom) {
     row.lastSeenFrom = seenAt;
