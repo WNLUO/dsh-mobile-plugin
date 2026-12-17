@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// 端口发现必须认完整控制面：半壳只答 status，选错会把重载的 404 误判成「要重启 DSH」。
 // 开发安装包携带本机已编译的桌面隧道助手，重载与重启使用同一份产物。
 /**
  * 开发机：把仓库里的插件改动**装进 profile**，再让它**就地重新装载**（不重启 DSH）。
@@ -15,7 +16,7 @@
  * 26 下 require(esm) 进的是 ESM 映射，清 require.cache 清不到，同 realpath 覆盖后仍跑旧代。
  * 所以改了 agent 口必须重启一次 DSH（正式 OTA 换新目录 realpath 不受影响，只坑开发态）。
  * `--only` 只拷指定文件、不落安装声明，重启会退回声明里那一份。端口默认扫本机监听端口，
- * 挑答得出 `/api/relay/status` 的宿主。
+ * 挑同时答得出 `/api/relay/status` 与 `/api/relay/update/status` 的完整控制面（半壳只答前者）。
  *
  * 用法：`--dry-run` 只看会做什么、`--only <文件…>` 只推几个文件、`--port <端口>` 指定宿主、
  * `--allow-stale-native` 明确承认本机助手产物是旧的（默认会拦住）。
@@ -222,7 +223,31 @@ const SHELL_FILES = new Set(shellFiles(PLUGIN_ROOT))
 
 const isShellFile = rel => SHELL_FILES.has(rel)
 
-/** 找出宿主控制面监听的端口：挑答得出 `/api/relay/status` 的那个。 */
+/**
+ * 从答得出 status 的端口里挑完整控制面。
+ *
+ * `localPort` 是插件自己记下的控制面端口，先拿它校正顺序（局域网半壳会把它指向真正的
+ * 控制面）；但它只是线索，真正算数的是 `update/status` —— 半壳没有这条路由，会被挡在这里。
+ * 纯函数：守卫直接喂数据就能验选择，不必起真实宿主。
+ */
+async function pickControlPort(answers, isFullControlPlane) {
+  const answering = new Set(answers.map(answer => answer.port))
+  const ordered = []
+  const seen = new Set()
+  const add = port => {
+    if (!Number.isInteger(port) || port <= 0 || port >= 65536 || !answering.has(port) || seen.has(port)) return
+    seen.add(port)
+    ordered.push(port)
+  }
+  for (const answer of answers) add(answer.localPort)
+  for (const answer of answers) add(answer.port)
+  for (const port of ordered) {
+    if (await isFullControlPlane(port)) return port
+  }
+  return null
+}
+
+/** 找出宿主控制面监听的端口：先扫答 status 的，再用 update/status 认出完整控制面。 */
 async function findHostPort() {
   const explicit = Number(flagValue('port'))
   if (Number.isInteger(explicit) && explicit > 0) return explicit
@@ -242,18 +267,29 @@ async function findHostPort() {
   }
   for (const port of [3080, 52772]) candidates.add(port)
 
+  const answers = []
   for (const port of candidates) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/api/relay/status`, { signal: AbortSignal.timeout(1200) })
       if (!res.ok) continue
       const body = await res.json()
       // 只认本插件自己答的那一份：别的本地服务也可能在 200 回一段 JSON。
-      if (body && body.localPort) return port
+      if (!body || !body.localPort) continue
+      answers.push({ port, localPort: Number(body.localPort) })
     } catch {
       // 连不上就换下一个
     }
   }
-  return null
+  return pickControlPort(answers, async port => {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/relay/update/status`, { signal: AbortSignal.timeout(1200) })
+      if (!res.ok) return false
+      const body = await res.json()
+      return body?.ok === true && Boolean(body?.data)
+    } catch {
+      return false
+    }
+  })
 }
 
 /** 读宿主的状态视图（拿不到就 null）：用它判断「盘上外壳与跑着的一不一致」。 */
@@ -565,7 +601,7 @@ async function main() {
   }
 
   const port = await findHostPort()
-  if (!port) fail('找不到宿主的控制面端口（没有哪个本机端口答得出 /api/relay/status）。用 --port <端口> 指定。')
+  if (!port) fail('找不到完整的宿主控制面端口（本机端口要么答不出 /api/relay/status，要么没有 /api/relay/update/status）。用 --port <端口> 指定。')
   say(`\n宿主控制面：http://127.0.0.1:${port}`)
 
   let res
