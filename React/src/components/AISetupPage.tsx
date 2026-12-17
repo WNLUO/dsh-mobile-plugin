@@ -51,7 +51,7 @@ const STEPS = [
   '开启对话',
   '注册或登录',
   '实名与关联',
-  '子账号与 AccessKey',
+  '主账号授权',
   '选择地域',
   '付款或充值',
   '自动配置',
@@ -181,6 +181,7 @@ export function AISetupPage() {
   const [zoom, setZoom] = useState<string | null>(null)
   const [oauth, setOauth] = useState<{ status: string; signInUrl: string; detail: string } | null>(null)
   const [oauthBusy, setOauthBusy] = useState(false)
+  const oauthStarted = useRef(false)
   const [credStatus, setCredStatus] = useState('')
   const [credTone, setCredTone] = useState<'info' | 'success' | 'error'>('info')
   const [options, setOptions] = useState<Options | null>(null)
@@ -918,6 +919,7 @@ export function AISetupPage() {
     try { await apiPost('/api/relay/agent/setup-session-archive', {}, { timeoutMs: 5000 }) } catch { /* 尽力而为 */ }
     try { await apiPost('/api/relay/agent/aliyun-oauth', { action: 'reset' }, { timeoutMs: 5000 }) } catch { /* 尽力而为 */ }
     setOauth(null)
+    oauthStarted.current = false
     setCredStatus('')
     setCredTone('info')
     setPermChecks([])
@@ -955,6 +957,7 @@ export function AISetupPage() {
   /** 点「开始授权」：本机拉起 CLI 的浏览器授权，返回状态后立即转轮询。 */
   const startOAuth = async () => {
     if (oauthBusy) return
+    oauthStarted.current = true
     setOauthBusy(true)
     setCredStatus('正在准备授权…')
     setCredTone('info')
@@ -984,6 +987,19 @@ export function AISetupPage() {
     setOauth(null)
     await startOAuth()
   }
+
+  /** 刷新页面或从后面步骤回退到第 4 步时，oauth 内存态丢了，先从后端读回来，
+   *  否则明明已授权完成却显示「开始授权」、下一步又被 next() 拦住，用户卡死。 */
+  useEffect(() => {
+    if (state.step !== 4 || oauth !== null) return
+    let alive = true
+    void apiGet<{ ok: boolean; state?: { status: string; signInUrl: string; detail: string } }>('/api/relay/agent/aliyun-oauth', { timeoutMs: 5000 })
+      // 恢复 GET 在途时用户可能已点「开始授权」；那以后到的旧响应不能覆盖新一轮状态。
+      .then((reply) => { if (alive && !oauthStarted.current && reply.ok && reply.state) applyOAuthState(reply.state) })
+      .catch(() => { /* 读不到就留空，用户可点开始授权 */ })
+    return () => { alive = false }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.step, oauth])
 
   /** 授权页开着时每 3 秒读一次本机状态：完成 / 失败都要停，别让轮询一直转。 */
   useEffect(() => {
@@ -1199,6 +1215,7 @@ export function AISetupPage() {
             {state.step === 4 && (
               <>
                 <p className="leading-7 text-foreground-muted">这一步用你自己的阿里云主账号在浏览器里登录授权，不用再建子账号、也不用抄密钥。授权后凭证交给本机命令行自动管理、会自动续期，后面加设备、重配都不用再授权。</p>
+                <p className="text-xs leading-6 text-foreground-muted">如果授权时报「未被授权」，先用主账号到阿里云 RAM 控制台 → 集成管理 → OAuth 应用里安装官方 CLI 应用，再回来点开始授权。这一步每个阿里云账号只需做一次。</p>
                 {prepareHint.text ? (
                   <div className="rounded-lg border border-border p-3 text-sm">
                     <p className={prepareHint.failed ? 'text-error' : 'text-foreground-muted'}>{prepareHint.text}</p>
@@ -1229,7 +1246,10 @@ export function AISetupPage() {
                     <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2 text-sm" onClick={() => void notifyFailure('主账号浏览器授权失败，请 AI 看看。', true)}>叫 AI 看看</button>
                   ) : null}
                   {oauth?.status === 'awaiting-auth' ? (
-                    <p className="mt-3 text-xs text-foreground-muted">授权页没自动弹出？点上面的「重新打开授权页」。在阿里云页面登录并同意后，回到这里等它自动变成「授权完成」，这一步不用你再操作。</p>
+                    <div className="mt-3 text-xs text-foreground-muted">
+                      <p>授权页没自动弹出？点上面的「重新打开授权页」。在阿里云页面登录并同意后，回到这里等它自动变成「授权完成」，这一步不用你再操作。</p>
+                      <button type="button" className="mt-2 rounded-lg border border-border px-3 py-1.5 text-xs" onClick={() => { void retryOAuth() }}>等太久、没反应？重新授权</button>
+                    </div>
                   ) : null}
                 </div>
                 {permChecks.length > 0 ? (
@@ -1619,7 +1639,7 @@ export function AISetupPage() {
                 重新走一遍
               </button>
             ) : <span />}
-            {state.step < STEPS.length - 1 && !(state.step === 7 && deployState?.status !== 'done') ? (
+            {state.step < STEPS.length - 1 && !(state.step === 7 && deployState?.status !== 'done') && !(state.step === 4 && oauth?.status !== 'done') ? (
               <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg disabled:cursor-not-allowed disabled:opacity-50" onClick={next} disabled={(state.step === 1 && optionsLoading) || (state.step === 5 && (!!catalogError || regionsLoading || noRegions || (state.billing !== 'payg' ? !termPrice : !hourlyPrice))) || (state.step === 6 && state.billing === 'payg' && !paygBalanceOk) || (state.step === 6 && state.billing === 'five-years' && !state.orderId)}>{NEXT_LABELS[state.step]}</button>
             ) : (
               state.step === STEPS.length - 1 ? <span className="text-sm text-foreground-muted">全部完成</span> : null

@@ -124,8 +124,11 @@ test('页面序号只回退、授权进度可轮询且地域不可用拦截', ()
   assert.match(page, /const clickable = i < state\.step && i <= maxStep/, '不许点序号往前跳');
   // 2026-12-17 需求变更：第 4 步改用主账号浏览器授权，不再有 RAM 截图翻页与 AccessKey 输入。
   // 旧断言（prevShot、AccessKey 必填、清空 Secret、删子账号按钮）随流程删除而删除，不是放宽实现。
+  assert.match(page, /'主账号授权'/, '步骤条标题随流程改成主账号授权，不再显示子账号 AccessKey');
   assert.match(page, /\/api\/relay\/agent\/aliyun-oauth/, '第 4 步调授权口');
   assert.match(page, /awaiting-auth/, '页面认等待授权态并据此轮询');
+  assert.match(page, /state\.step === 4 && oauth\?\.status !== 'done'/, '授权未完成时底部「下一步」隐藏，不放行也不误导');
+  assert.match(page, /oauthStarted/, '恢复 GET 与「开始授权」竞态有标记防护');
   assert.match(page, /setup-balance/, '余额仍在付款步检查');
   assert.doesNotMatch(page, /AccessKey ID/, '不再让填 AccessKey');
   assert.match(page, /\(state\.step === 5 && \(!!catalogError \|\| regionsLoading \|\| noRegions/, '地域失败、加载中或没有可开地区时下一步禁用');
@@ -415,6 +418,23 @@ test('付款页部署停在 idle 但实例没建时自动续推下单，不让�
   assert.match(seg, /!orderRequested\.current/, '不在下单进行中');
   assert.match(seg, /Date\.now\(\) - lastAutoOrderKick\.current > 10_000/, '10 秒防抖');
   assert.match(seg, /void startOrder\(\)/, '续推下单');
+});
+
+test('主账号授权的版本门槛与 RAM 应用前置：准备口与授权口同一门槛，文档无旧截图残留', () => {
+  const prepare = read('lib', 'agent', 'setup-prepare.js');
+  const cliWorksIdx = prepare.indexOf('function cliWorks');
+  const cliWorksBody = prepare.slice(cliWorksIdx, prepare.indexOf('\n}', cliWorksIdx));
+  assert.match(cliWorksBody, /versionAtLeast\(String\(stdout \|\| stderr \|\| ''\), MIN_VERSION\)/, 'cliWorks 要用同一版本门槛判定，低版本继续下载升级');
+  assert.doesNotMatch(cliWorksBody, /resolve\(true\)/, '不能退化成「能跑就 ready」');
+  assert.match(prepare, /MIN_VERSION/, '门槛从授权口导入，不另写一份');
+  const oauth = read('lib', 'agent', 'aliyun-oauth.js');
+  assert.match(oauth, /staleIfNeeded/, 'GET 口认领陈旧态，避免前端恢复 awaiting 后卡死');
+  assert.match(oauth, /generation/, '状态带代次，旧进程回调不覆盖新一轮');
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.match(page, /未被授权/, '页面给 RAM OAuth 应用未安装的前置提示');
+  const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
+  assert.doesNotMatch(guide, /第 11 张图/, 'RAM 截图流程已删，教程不能再说第 11 张图');
+  assert.match(guide, /未被授权/, '教程也要给 RAM 应用前置指引');
 });
 
 test.after(() => {

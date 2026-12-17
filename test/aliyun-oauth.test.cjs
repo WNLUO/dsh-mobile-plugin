@@ -23,7 +23,9 @@ function fakeChild() {
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
   child.stdin = { write() {} };
-  child.kill = () => { child.killed = true; child.emit('close', 1); };
+  child.exitCode = null;
+  child.signalCode = null;
+  child.kill = () => { child.killed = true; child.exitCode = 1; child.emit('close', 1); };
   return child;
 }
 
@@ -90,6 +92,61 @@ test('awaiting 时重复 start 不重启（幂等），不重复弹浏览器', a
   assert.equal(spawns, 1, '等待授权中再点开始，不该新起一个进程');
   m.cancel();
   assert.equal(m.oauthState().status, 'idle');
+});
+
+test('陈旧 awaiting 状态（进程已没、心跳过期）能重启，不死锁在等待授权', async () => {
+  const m = await load();
+  // 造一份「上次停在 awaiting-auth、但没有活进程」的残留状态，心跳写旧。
+  const statePath = path.join(HOME, 'mobile-oauth-state.json');
+  fs.writeFileSync(statePath, JSON.stringify({ status: 'awaiting-auth', signInUrl: 'https://signin.aliyun.com/oauth2/v1/auth?x=1', detail: '', generation: 3, updatedAt: Date.now() }));
+  fs.writeFileSync(path.join(HOME, 'mobile-oauth-heartbeat'), String(Date.now() - 5 * 60_000));
+  const child = fakeChild();
+  let spawns = 0;
+  const exec = (bin, args, opts, cb) => cb(null, '3.5.2', '');
+  const started = await m.start({ spawnFn: () => { spawns += 1; return child; }, execFn: exec, openFn: () => {} });
+  assert.equal(spawns, 1, '陈旧 awaiting 必须重新拉起进程');
+  assert.equal(started.status, 'starting');
+  assert.equal(started.generation, 4, '代次要递增');
+  m.cancel();
+});
+
+test('GET 认领陈旧态：进程已没、心跳过期的 awaiting 转 error，页面才有重新授权入口', async () => {
+  const m = await load();
+  fs.writeFileSync(path.join(HOME, 'mobile-oauth-state.json'), JSON.stringify({ status: 'awaiting-auth', signInUrl: 'https://signin.aliyun.com/oauth2/v1/auth?x=1', detail: '', generation: 9, updatedAt: Date.now() }));
+  fs.writeFileSync(path.join(HOME, 'mobile-oauth-heartbeat'), String(Date.now() - 5 * 60_000));
+  const after = m.staleIfNeeded();
+  assert.equal(after.status, 'error', '陈旧 awaiting 必须转 error，否则前端恢复后无限轮询卡死');
+  assert.match(after.detail, /重新授权/);
+  assert.equal(after.signInUrl, '');
+  m.cancel();
+});
+
+test('GET 不误伤仍活着的授权：心跳新鲜时 awaiting 保持', async () => {
+  const m = await load();
+  fs.writeFileSync(path.join(HOME, 'mobile-oauth-state.json'), JSON.stringify({ status: 'awaiting-auth', signInUrl: 'https://signin.aliyun.com/oauth2/v1/auth?x=1', detail: '', generation: 10, updatedAt: Date.now() }));
+  fs.writeFileSync(path.join(HOME, 'mobile-oauth-heartbeat'), String(Date.now()));
+  const after = m.staleIfNeeded();
+  assert.equal(after.status, 'awaiting-auth', '心跳新鲜不能误转 error');
+  m.cancel();
+});
+
+test('旧代迟到的 close 回调不覆盖新一代授权状态（代次保护）', async () => {
+  const m = await load();
+  m.cancel();
+  const old = fakeChild();
+  const exec = (bin, args, opts, cb) => cb(null, '3.5.2', '');
+  await m.start({ spawnFn: () => old, execFn: exec, openFn: () => {} });
+  const gen1 = m.oauthState().generation;
+  // 重新授权：reset 起新一代
+  m.cancel();
+  const freshChild = fakeChild();
+  await m.start({ spawnFn: () => freshChild, execFn: exec, openFn: () => {} });
+  const gen2 = m.oauthState().generation;
+  assert.ok(gen2 > gen1);
+  // 旧进程此刻才吐出成功退出——它已经过期，不能把新状态写成 done。
+  old.emit('close', 0);
+  assert.notEqual(m.oauthState().status, 'done', '旧代 close 不得污染新代');
+  m.cancel();
 });
 
 test('CLI 版本太低回错误态、不拉起进程', async () => {
