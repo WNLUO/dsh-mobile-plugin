@@ -4,7 +4,7 @@
 
 ## 谁做什么
 
-- 用户本人做：注册、实名、下单付款、在浏览器里用主账号登录授权并把授权成功的回调链接贴回网页。身份和钱的事不代办，主账号授权也必须本人点，别索要账号密码或验证码。
+- 用户本人做：注册、实名、下单付款、在浏览器里用主账号登录授权。身份和钱的事不代办，主账号授权也必须本人点，别索要账号密码或验证码。
 - 网页做：入口、拉起本机浏览器授权、进度展示；凭证由阿里云 CLI 授权后自己管理、自动续期，不再建 RAM 子账号、不再抄 AccessKey。
 - 本机脚本做：查库存、导镜像、建实例、绑 EIP、装 frps、写回插件、外网健康复核。付款由后台每分钟检测，检测到已付就自动继续部署，不用用户回来点按钮；真卡住会通知你。
 - 你做：接手先主动读状态盘点（见下一节），之后盯 `state.notice` 与部署状态；脚本失败时读错误、修好、让脚本继续；脚本实在修不通才手工收尾；最后提交反馈。
@@ -34,7 +34,7 @@
 - `GET /api/relay/agent/setup-deploy` 的 `logs` 是脱敏后的执行日志尾部；`corrupt`/`generation` 用来判断状态损坏和换代。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"complete","step":"frps","note":"..."}`：你手工补完某一步后，把它标记完成，让页面继续。只接固定步骤 id，不接命令和路径。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"notify","notice":"..."}`：网页失败时会调用；它把 notice 留在状态里，有会话 ID 时补一条消息给你。独立的 `/api/relay/agent/setup-notify-v2` 与旧口只作兼容。
-- `GET /api/relay/agent/aliyun-oauth`：主账号浏览器授权的进度，status 为 idle/starting/awaiting-auth/done/error，signInUrl 是授权链接（只读，别转述给用户之外的任何人），detail 是脱敏后的原因。`POST` body `{action:"start"}` 启动、`{action:"reset"}` 重置、`{action:"callback", callbackUrl}` 提交用户在浏览器复制回来的回调链接。授权走 CLI 的 `--no-browser` 手动回调模式：本机不弹浏览器、不监听本地回调端口（那些会被本机代理/虚拟网卡拦掉），页面展示授权链接让用户本人打开登录，登录后把地址栏那条以 `http://127.0.0.1:1234x/cli/callback` 开头的完整链接贴回页面提交；CLI 校验 state 一致后写入凭证。主账号登录必须本人操作，别索要账号密码、验证码或凭证，也别自己去贴回调 URL。若报「未被授权 / You are not allowed」，是这个阿里云账号还没装官方 CLI OAuth 应用：让主账号到 RAM 控制台 → 集成管理 → OAuth 应用安装官方 CLI 再重试，每账号只需一次。GET 若发现进程已死、心跳过期，会把陈旧的 starting/awaiting 转成 error，页面据此给「重新授权」。
+- `GET /api/relay/agent/aliyun-oauth`：主账号浏览器授权的进度，status 为 idle/starting/awaiting-auth/done/error，signInUrl 是授权链接（只读，别转述给用户之外的任何人），detail 是脱敏后的原因。`POST` body `{action:"start"}` 启动、`{action:"reset"}` 重置。授权走 CLI 默认浏览器模式：本机拉起 `aliyun configure --mode OAuth`，按 CLI 的提示逐阶段喂 stdin（站点、地域、语言），CLI 自己弹浏览器、自己完成令牌交换并写凭证；用户只需在浏览器登录点同意，不用复制任何链接。主账号登录必须本人操作，别索要账号密码、验证码或凭证。若报「未被授权 / You are not allowed」，是这个阿里云账号还没装官方 CLI OAuth 应用：让主账号到 RAM 控制台 → 集成管理 → OAuth 应用安装官方 CLI 再重试，每账号只需一次。GET 若发现进程已死、心跳过期，会把陈旧的 starting/awaiting 转成 error，页面据此给「重新授权」。
 - `GET /api/relay/agent/setup-prepare`：本机环境预取状态（CLI 与系统镜像）。`POST` 同一路径是重试；这是后台准备，失败不要为此调用部署口。
 - `GET /api/relay/agent/setup-permissions?region=<region>`：六个产品的只读权限自检，页面在主账号授权完成后点「下一步」时调用。
 - `dsh_feedback` 工具：流程结束后用它向反馈系统提交问题，见最后一节。

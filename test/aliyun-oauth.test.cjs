@@ -51,13 +51,13 @@ test('错误串脱敏：链接、AccessKey、令牌、私钥都不落地', async
   assert.ok(!clean.includes('PRIVATE KEY'));
 });
 
-test('版本门槛 3.5.2（手动回调模式所需），低于就拒、高于就过', async () => {
+test('版本门槛 3.3.0，低于就拒、高于就过', async () => {
   const m = await load();
-  assert.equal(m.versionAtLeast('3.5.1'), false);
-  assert.equal(m.versionAtLeast('3.5.2'), true);
+  assert.equal(m.versionAtLeast('3.2.9'), false);
+  assert.equal(m.versionAtLeast('3.3.0'), true);
   assert.equal(m.versionAtLeast('3.6.4'), true);
   assert.equal(m.versionAtLeast('garbage'), false);
-  assert.deepEqual(m.MIN_VERSION, [3, 5, 2]);
+  assert.deepEqual(m.MIN_VERSION, [3, 3, 0]);
 });
 
 test('start 抓到链接后进入 awaiting-auth，CLI 成功退出转 done', async () => {
@@ -94,7 +94,7 @@ test('awaiting 时重复 start 不重启（幂等），不重复弹浏览器', a
   assert.equal(m.oauthState().status, 'idle');
 });
 
-test('手动回调模式：spawn 带 --no-browser，只先喂站点不预喂地域语言', async () => {
+test('默认浏览器模式 + 按提示分阶段喂 stdin（不一次性塞三行）', async () => {
   const m = await load();
   m.cancel();
   let spawnArgs = null;
@@ -106,37 +106,39 @@ test('手动回调模式：spawn 带 --no-browser，只先喂站点不预喂地�
     spawnFn: (bin, args) => { spawnArgs = args; return child; },
     execFn: exec, openFn: () => {},
   });
-  assert.ok(spawnArgs.includes('--no-browser'), '必须走手动回调，不能监听会被代理拦的本地端口');
-  assert.equal(written, '0\n', '只先喂中国站，地域/语言等回调后再喂');
+  assert.ok(!spawnArgs.includes('--no-browser'), '默认浏览器模式，用户只登录点同意、不复制链接');
+  assert.equal(written, '', '授权链接还没出、站点还没问时什么都不喂');
+
+  // 按 CLI 输出顺序逐阶段喂：站点 → 授权链接 → 地域 → 语言。
+  child.stdout.emit('data', 'OAuth Site Type (CN: 0 or INTL: 1, default: CN): ');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(written, '0\n', '站点提示出现才喂中国站');
+
+  child.stdout.emit('data', `Please open: ${SIGNIN}\n`);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(written, '0\n', '授权链接出现时不该提前喂地域/语言');
+
+  child.stdout.emit('data', 'Default Region Id [cn-chengdu]: ');
+  await new Promise((r) => setImmediate(r));
+  child.stdout.emit('data', 'Default Language [zh|en] en: ');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(written, '0\ncn-chengdu\nzh\n', '地域/语言按各自提示逐行喂，不能一次性塞');
+
   m.cancel();
 });
 
-test('提交回调 URL：校验格式与 state，正确时喂完整回调+地域+语言', async () => {
+test('已无 callback action：默认模式用户不贴回调链接', async () => {
   const m = await load();
   m.cancel();
-  let written = '';
   const child = fakeChild();
+  let written = '';
   child.stdin = { write(text) { written += text; } };
   const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
   await m.start({ spawnFn: () => child, execFn: exec, openFn: () => {} });
-  const signIn = 'https://signin.aliyun.com/oauth2/v1/auth?state=abc123&code_challenge=x';
-  child.stdout.emit('data', `Please open: ${signIn}\n`);
+  child.stdout.emit('data', `Please open: ${SIGNIN}\n`);
   await new Promise((r) => setImmediate(r));
-
-  // 乱填的 URL 被拒。
-  let bad = m.submitCallback('https://evil.example/callback?state=abc123');
-  assert.equal(bad.ok, false);
-  // state 不匹配的回调被拒。
-  bad = m.submitCallback('http://127.0.0.1:12345/cli/callback?state=wrong&code=xx');
-  assert.equal(bad.ok, false);
-  assert.equal(bad.error.code, 'state-mismatch');
-
-  // 正确的回调被接受并喂给 CLI（回调 URL + 地域 + 语言）。
-  const good = 'http://127.0.0.1:12345/cli/callback?state=abc123&code=ok';
-  const result = m.submitCallback(good);
-  assert.equal(result.ok, true);
-  assert.ok(written.includes(good), '完整回调 URL 要喂给 CLI');
-  assert.ok(written.endsWith('cn-chengdu\nzh\n'), '回调后补地域与语言');
+  assert.ok(!('submitCallback' in m), '不该再导出贴回调链接的接口');
+  assert.equal(written, '', '不需要把回调链接喂给 CLI');
   m.cancel();
 });
 
