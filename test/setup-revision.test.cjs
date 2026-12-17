@@ -245,6 +245,20 @@ test('喂给 AI 的措辞：反馈成功失败都发、付款超时指的是付�
   assert.doesNotMatch(page, /勾选六个策略/);
 });
 
+test('权限自检失败按项给控制台入口，处理完能原地重查', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.match(page, /我已开通，重新检查/, '权限失败要有原地重查按钮');
+  assert.match(page, /去 OSS 控制台开通/, 'OSS 未开通要给开通入口');
+  assert.match(page, /oss\.console\.aliyun\.com/, 'OSS 入口要指向控制台');
+  assert.match(page, /vpc\.console\.aliyun\.com\/eip/, 'EIP 未就绪要给控制台入口');
+  assert.match(page, /CONSOLE_ACTIONS/, '按检查项映射控制台入口');
+  assert.match(page, /第三方应用/, 'CLI OAuth 应用按官方叫法给路径');
+  const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
+  assert.match(guide, /第三方应用/, '教程同步官方 OAuth 应用路径');
+  assert.match(guide, /CreateDefaultVpc/, '教程说明没有 VPC 时自动创建');
+  assert.match(guide, /可原地重新检查/, '教程说明权限失败可原地重查');
+});
+
 test('盯流程首句要求 AI 接手即主动读状态报进度，不再空等结束', () => {
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
   const idx = page.indexOf('const LAUNCH_PROMPT');

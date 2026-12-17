@@ -101,6 +101,15 @@ const LINK = 'https://www.aliyun.com/?source=5176.29345612&userCode=ze2wkbeo'
 const LOGIN_LINK = 'https://account.aliyun.com/login/login.htm'
 const BILL_LINK = 'https://billing-cost.console.aliyun.com/order/list'
 const RECHARGE_LINK = 'https://billing-cost.console.aliyun.com/recharge'
+/** 权限自检失败时按产品给一个控制台入口；只跳转，不在页面里代用户点开通。 */
+const CONSOLE_ACTIONS: Record<string, { href: string; label: string }> = {
+  ecs: { href: 'https://ecs.console.aliyun.com/', label: '去 ECS 控制台' },
+  vpc: { href: 'https://vpc.console.aliyun.com/', label: '去 VPC 控制台' },
+  eip: { href: 'https://vpc.console.aliyun.com/eip', label: '去 EIP 控制台' },
+  oss: { href: 'https://oss.console.aliyun.com/overview', label: '去 OSS 控制台开通' },
+  ram: { href: 'https://ram.console.aliyun.com/', label: '去 RAM 控制台' },
+  bss: { href: 'https://billing-cost.console.aliyun.com/', label: '去费用中心' },
+}
 
 const DEPLOY_STEPS = [
   '检查参数与库存',
@@ -120,6 +129,21 @@ const NETWORK_TARGET = import.meta.env.DEV ? '/network' : '/api/relay/panel/netw
 function workspaceLabel(title: string, fallback = '') {
   const text = title || fallback
   return text === 'default-workspace' ? '默认工作区' : text
+}
+
+/** 部署报错里能认出的一次性开通/授权，给页面一个可点的控制台入口；认不出就交给 AI。 */
+function deployAction(text: string, stepLabel = '') {
+  const value = String(text || '')
+  if (/OSS|对象存储/i.test(value) && /开通|UserDisable/i.test(value)) return CONSOLE_ACTIONS.oss
+  if (/云资源访问授权|AliyunECSImageImportDefaultRole|NoSetRoletoECSServiceAccount|CloudBoxImageImportRoleRequired/i.test(value)) {
+    return { href: 'https://ram.console.aliyun.com/', label: '去 RAM 控制台授权' }
+  }
+  if (/EIP|弹性公网/i.test(value) || /公网 IP|端口/i.test(stepLabel)) return CONSOLE_ACTIONS.eip
+  if (/VPC|专有网络|交换机/i.test(value)) return CONSOLE_ACTIONS.vpc
+  if (/Forbidden\.RAM/i.test(value)) {
+    return /创建云服务器|准备系统镜像/i.test(stepLabel) ? CONSOLE_ACTIONS.ecs : { href: 'https://ram.console.aliyun.com/', label: '去 RAM 控制台' }
+  }
+  return null
 }
 
 const LAUNCH_PROMPT = [
@@ -428,6 +452,7 @@ export function AISetupPage() {
   const doneCount = deployState?.steps?.filter((step) => step.status === 'done').length || 0
   const stepCount = deployState?.steps?.length || DEPLOY_STEPS.length
   const failedStepLabel = deployState?.steps?.find((step) => step.status === 'error')?.label || ''
+  const failedAction = deployAction(`${deployState?.error || ''} ${deployState?.notice || ''}`, failedStepLabel)
   const priceMissing = !!selectedRegion && (state.billing === 'payg' ? hourlyPrice == null : termPrice == null)
   const planBlocked = !selectedRegion || regionsLoading || priceMissing
   const credToneClass = credTone === 'success' ? 'text-success' : credTone === 'error' ? 'text-error' : 'text-foreground-muted'
@@ -1027,7 +1052,6 @@ export function AISetupPage() {
   const checkPermissionsAndAdvance = async () => {
     if (permChecking) return
     setPermChecking(true)
-    setPermChecks([])
     try {
       const reply = await apiGet<{ ok: boolean; checks?: { id: string; label: string; ok: boolean; code?: string; detail: string }[] }>(
         `/api/relay/agent/setup-permissions?region=${encodeURIComponent(state.region || 'cn-chengdu')}`,
@@ -1041,7 +1065,7 @@ export function AISetupPage() {
       const oss = missing.filter((check) => check.code === 'oss-disabled')
       const cliMissing = missing.filter((check) => check.code === 'cli-missing')
       const reason = oss.length
-        ? 'OSS 服务还没开通：用主账号到 OSS 控制台开通后再点下一步'
+        ? 'OSS 服务还没开通：用主账号到 OSS 控制台开通，回来点「我已开通，重新检查」'
         : cliMissing.length
           ? '本机 CLI 还没装好，正在后台准备，稍等再点下一步'
           : denied.length
@@ -1220,7 +1244,7 @@ export function AISetupPage() {
             {state.step === 4 && (
               <>
                 <p className="leading-7 text-foreground-muted">这一步用你自己的阿里云主账号在浏览器里登录授权，不用再建子账号、也不用抄密钥。授权后凭证交给本机命令行自动管理、会自动续期，后面加设备、重配都不用再授权。</p>
-                <p className="text-xs leading-6 text-foreground-muted">如果授权时报「未被授权」，先用主账号到阿里云 RAM 控制台 → 集成管理 → OAuth 应用里安装官方 CLI 应用，再回来点开始授权。这一步每个阿里云账号只需做一次。</p>
+                <p className="text-xs leading-6 text-foreground-muted">如果授权时报「未被授权」，先用主账号到阿里云 RAM 控制台 → 集成管理 → 第三方应用 → 安装官方应用 → official-cli，再回来点重新授权。这一步每个阿里云账号只需做一次。</p>
                 {prepareHint.text ? (
                   <div className="rounded-lg border border-border p-3 text-sm">
                     <p className={prepareHint.failed ? 'text-error' : 'text-foreground-muted'}>{prepareHint.text}</p>
@@ -1245,7 +1269,12 @@ export function AISetupPage() {
                   </div>
                   {credStatus ? <p className={`mt-3 text-sm ${credToneClass}`}>{credStatus}</p> : null}
                   {oauth?.status === 'error' ? (
-                    <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2 text-sm" onClick={() => void notifyFailure('主账号浏览器授权失败，请 AI 看看。', true)}>叫 AI 看看</button>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button type="button" className="rounded-lg border border-border px-4 py-2 text-sm" onClick={() => void notifyFailure('主账号浏览器授权失败，请 AI 看看。', true)}>叫 AI 看看</button>
+                      {/未被授权|not allowed/i.test(oauth.detail || '') ? (
+                        <a className="inline-flex items-center justify-center rounded-lg border border-border px-4 py-2 text-sm" href="https://ram.console.aliyun.com/" target="_blank" rel="noreferrer">去 RAM 控制台安装官方 CLI 应用</a>
+                      ) : null}
+                    </div>
                   ) : null}
                   {oauth?.status === 'awaiting-auth' ? (
                     <div className="mt-3 space-y-2 text-xs text-foreground-muted">
@@ -1259,15 +1288,36 @@ export function AISetupPage() {
                 </div>
                 {permChecks.length > 0 ? (
                   <div className="rounded-lg border border-border p-4">
-                    <div className="space-y-1 text-sm">
-                      {permChecks.map((check) => (
-                        <p key={check.id} className={check.ok ? 'text-foreground-muted' : 'text-error'}>
-                          {check.ok ? '✓' : '✗'} {check.label}{check.ok ? '' : `：${check.detail || '没有权限'}`}
-                        </p>
-                      ))}
+                    <div className="space-y-2 text-sm">
+                      {permChecks.map((check) => {
+                        const action = !check.ok ? CONSOLE_ACTIONS[check.id] : undefined
+                        return (
+                          <div key={check.id} className="flex flex-wrap items-center gap-2">
+                            <span className={check.ok ? 'text-foreground-muted' : 'text-error'}>
+                              {check.ok ? '✓' : '✗'} {check.label}{check.ok ? '' : `：${check.detail || '没有权限'}`}
+                            </span>
+                            {!check.ok && action ? (
+                              <a className="inline-flex items-center justify-center rounded-lg border border-border px-3 py-1.5 text-xs text-foreground-strong" href={action.href} target="_blank" rel="noreferrer">{action.label}</a>
+                            ) : null}
+                            {!check.ok && check.code === 'cli-missing' ? (
+                              <button type="button" className="rounded-lg border border-border px-3 py-1.5 text-xs" onClick={retryPrepare}>重试准备</button>
+                            ) : null}
+                          </div>
+                        )
+                      })}
                     </div>
                     {permChecks.some((check) => !check.ok) ? (
-                      <p className="pt-2 text-xs text-foreground-muted">这些是账号侧或本机的前提，处理好后回到这里再点下一步；不确定就让 AI 看看。</p>
+                      <div className="flex flex-wrap items-center gap-2 pt-3">
+                        <p className="text-xs text-foreground-muted">开通或授权后回到这里重新检查；不确定就让 AI 看看。</p>
+                        <button
+                          type="button"
+                          className="rounded-lg border border-border px-4 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+                          onClick={() => void checkPermissionsAndAdvance()}
+                          disabled={permChecking}
+                        >
+                          {permChecking ? '正在检查…' : '我已开通，重新检查'}
+                        </button>
+                      </div>
                     ) : null}
                   </div>
                 ) : null}
@@ -1475,6 +1525,9 @@ export function AISetupPage() {
                             </button>
                           ) : null}
                           <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={() => void notifyFailure(`第七步订单流程失败：${deployState?.error || deployState?.notice || '未知原因'}`, true)}>叫 AI 看看</button>
+                          {failedAction ? (
+                            <a className="inline-flex items-center justify-center rounded-lg border border-border px-5 py-2.5 text-sm" href={failedAction.href} target="_blank" rel="noreferrer">{failedAction.label}</a>
+                          ) : null}
                         </div>
                       </>
                     ) : awaitingPayment ? (
@@ -1578,8 +1631,11 @@ export function AISetupPage() {
                   <div className="rounded-lg border border-error p-4 text-sm">
                     <p className="text-error">流程卡在「{failedStepLabel || '某一步'}」：{deployState.error || deployState.notice || '未知原因'}</p>
                     <p className="mt-1 text-foreground-muted">已经通知 AI。回 DSH 工作区里那条一键搭建对话看原因和处理进度，这里会自动刷新。也可以点下面「重试这一步」，或让 AI 修好后再继续。</p>
-                    <div className="mt-3">
+                    <div className="mt-3 flex flex-wrap gap-2">
                       <button type="button" className="rounded-lg border border-border px-4 py-2 text-sm" onClick={() => void notifyFailure(`请 AI 看一下第八步：卡在「${failedStepLabel || '未知步骤'}」，${deployState.error || deployState.notice || ''}`, true)}>再叫一次 AI</button>
+                      {failedAction ? (
+                        <a className="inline-flex items-center justify-center rounded-lg border border-border px-4 py-2 text-sm" href={failedAction.href} target="_blank" rel="noreferrer">{failedAction.label}</a>
+                      ) : null}
                     </div>
                   </div>
                 ) : null}
@@ -1645,7 +1701,7 @@ export function AISetupPage() {
               </button>
             ) : <span />}
             {state.step < STEPS.length - 1 && !(state.step === 7 && deployState?.status !== 'done') && !(state.step === 4 && oauth?.status !== 'done') ? (
-              <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg disabled:cursor-not-allowed disabled:opacity-50" onClick={next} disabled={(state.step === 1 && optionsLoading) || (state.step === 5 && (!!catalogError || regionsLoading || noRegions || (state.billing !== 'payg' ? !termPrice : !hourlyPrice))) || (state.step === 6 && state.billing === 'payg' && !paygBalanceOk) || (state.step === 6 && state.billing === 'five-years' && !state.orderId)}>{NEXT_LABELS[state.step]}</button>
+              <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg disabled:cursor-not-allowed disabled:opacity-50" onClick={next} disabled={(state.step === 1 && optionsLoading) || (state.step === 4 && permChecking) || (state.step === 5 && (!!catalogError || regionsLoading || noRegions || (state.billing !== 'payg' ? !termPrice : !hourlyPrice))) || (state.step === 6 && state.billing === 'payg' && !paygBalanceOk) || (state.step === 6 && state.billing === 'five-years' && !state.orderId)}>{NEXT_LABELS[state.step]}</button>
             ) : (
               state.step === STEPS.length - 1 ? <span className="text-sm text-foreground-muted">全部完成</span> : null
             )}

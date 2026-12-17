@@ -5,7 +5,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+
+process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ensure-vswitch-'));
 
 const SOURCE = path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js');
 
@@ -119,4 +122,48 @@ test('新交换机网段从 VPC 网段派生、跳过已用，绝不算出非法
   assert.equal(chooseSubnetCidr('not-a-cidr', []), '');
   const all = Array.from({ length: 254 }, (_, i) => `10.1.${i + 1}.0/24`);
   assert.equal(chooseSubnetCidr('10.1.0.0/16', all), '', '网段占满回空，不硬造');
+});
+
+test('默认 VPC 常见 /12 网段也能派生 /24，不再只认 /16', async () => {
+  const { chooseSubnetCidr } = await import('../lib/agent/setup-deploy.js');
+  assert.equal(chooseSubnetCidr('172.16.0.0/12', []), '172.16.1.0/24');
+  assert.equal(chooseSubnetCidr('172.16.0.0/12', ['172.16.1.0/24']), '172.16.2.0/24');
+  assert.equal(chooseSubnetCidr('10.0.0.0/24', []), '10.0.0.0/24');
+  assert.equal(chooseSubnetCidr('10.0.0.0/25', []), '', '比 /24 小的网段放不下 /24');
+});
+
+test('账号没有 VPC 时自动创建默认 VPC，已有 VPC 时不重复创建', async () => {
+  const { ensureDefaultVpc } = await import('../lib/agent/setup-deploy.js');
+  const calls = [];
+  const runFn = async (args) => {
+    calls.push(args);
+    if (args[0] === 'vpc' && args[1] === 'DescribeVpcs') return { Vpcs: { Vpc: [] } };
+    if (args[0] === 'vpc' && args[1] === 'CreateDefaultVpc') return { VpcId: 'vpc-new' };
+    if (args[0] === 'vpc' && args[1] === 'DescribeVpcAttribute') {
+      return { Status: 'Available', CidrBlock: '172.16.0.0/12', VpcId: 'vpc-new' };
+    }
+    throw new Error(`unexpected ${args.join(' ')}`);
+  };
+  const vpcs = await ensureDefaultVpc({ runFn, sleepFn: async () => {}, regionId: 'cn-chengdu' });
+  assert.equal(vpcs.Vpcs.Vpc[0].VpcId, 'vpc-new');
+  assert.equal(vpcs.Vpcs.Vpc[0].CidrBlock, '172.16.0.0/12');
+  assert.ok(calls.some((args) => args[1] === 'CreateDefaultVpc'), '没有 VPC 必须创建默认 VPC');
+
+  const existing = [];
+  const existingRun = async (args) => {
+    existing.push(args);
+    if (args[1] === 'DescribeVpcs') return { Vpcs: { Vpc: [{ VpcId: 'vpc-old', CidrBlock: '10.0.0.0/16' }] } };
+    throw new Error(`unexpected ${args.join(' ')}`);
+  };
+  const kept = await ensureDefaultVpc({ runFn: existingRun, sleepFn: async () => {}, regionId: 'cn-chengdu' });
+  assert.equal(kept.Vpcs.Vpc[0].VpcId, 'vpc-old');
+  assert.ok(!existing.some((args) => args[1] === 'CreateDefaultVpc'), '已有 VPC 不重复创建');
+});
+
+test('执行器在没 VPC 时走自动创建，不再直接报死', () => {
+  const source = fs.readFileSync(SOURCE, 'utf8');
+  assert.match(source, /'vpc', 'CreateDefaultVpc'/);
+  assert.match(source, /DescribeVpcAttribute/);
+  assert.match(source, /ensureDefaultVpc\(\)/);
+  assert.doesNotMatch(source, /if \(!vpcIds\.length\) throw new Error\('没有可用的 VPC'\)/);
 });

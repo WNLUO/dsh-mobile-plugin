@@ -35,9 +35,9 @@
 - `GET /api/relay/agent/setup-deploy` 的 `logs` 是脱敏后的执行日志尾部；`corrupt`/`generation` 用来判断状态损坏和换代。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"complete","step":"frps","note":"..."}`：你手工补完某一步后，把它标记完成，让页面继续。只接固定步骤 id，不接命令和路径。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"notify","notice":"..."}`：网页失败时会调用；它把 notice 留在状态里，有会话 ID 时补一条消息给你。独立的 `/api/relay/agent/setup-notify-v2` 与旧口只作兼容。
-- `GET /api/relay/agent/aliyun-oauth`：主账号浏览器授权的进度，status 为 idle/starting/awaiting-auth/done/error，signInUrl 是授权链接（只读，别转述给用户之外的任何人），detail 是脱敏后的原因。`POST` body `{action:"start"}` 启动、`{action:"reset"}` 重置。授权走 CLI 默认浏览器模式：本机拉起 `aliyun configure --mode OAuth`，按 CLI 的提示逐阶段喂 stdin（站点、地域、语言），本机打开授权链接、CLI 自己完成令牌交换并写凭证；用户只需在浏览器登录点同意，不用复制任何链接。浏览器没弹出时，页面上的「重新打开授权页」可以再打开一次。主账号登录必须本人操作，别索要账号密码、验证码或凭证。若报「未被授权 / You are not allowed」，是这个阿里云账号还没装官方 CLI OAuth 应用：让主账号到 RAM 控制台 → 集成管理 → OAuth 应用安装官方 CLI 再重试，每账号只需一次。GET 若发现进程已死、心跳过期，会把陈旧的 starting/awaiting 转成 error，页面据此给「重新授权」。
+- `GET /api/relay/agent/aliyun-oauth`：主账号浏览器授权的进度，status 为 idle/starting/awaiting-auth/done/error，signInUrl 是授权链接（只读，别转述给用户之外的任何人），detail 是脱敏后的原因。`POST` body `{action:"start"}` 启动、`{action:"reset"}` 重置。授权走 CLI 默认浏览器模式：本机拉起 `aliyun configure --mode OAuth`，按 CLI 的提示逐阶段喂 stdin（站点、地域、语言），本机打开授权链接、CLI 自己完成令牌交换并写凭证；用户只需在浏览器登录点同意，不用复制任何链接。浏览器没弹出时，页面上的「重新打开授权页」可以再打开一次。主账号登录必须本人操作，别索要账号密码、验证码或凭证。若报「未被授权 / You are not allowed」，是这个阿里云账号还没装官方 CLI OAuth 应用：让主账号到 RAM 控制台 → 集成管理 → 第三方应用 → 安装官方应用 → official-cli，再回来点重新授权；每账号只需一次。GET 若发现进程已死、心跳过期，会把陈旧的 starting/awaiting 转成 error，页面据此给「重新授权」。
 - `GET /api/relay/agent/setup-prepare`：本机环境预取状态（CLI 与系统镜像）。`POST` 同一路径是重试；这是后台准备，失败不要为此调用部署口。
-- `GET /api/relay/agent/setup-permissions?region=<region>`：六个产品的只读权限自检，页面在主账号授权完成后点「下一步」时调用。
+- `GET /api/relay/agent/setup-permissions?region=<region>`：六个产品的只读权限自检，页面在主账号授权完成后点「下一步」时调用；失败时页面按产品给控制台入口，用户处理完可原地重新检查，不用退流程。
 - `dsh_feedback` 工具：流程结束后用它向反馈系统提交问题，见最后一节。
 
 本机端口从 `GET /api/relay/status` 的 `localPort` 取；本机基址就是 `http://127.0.0.1:<localPort>`。例如 `curl -s http://127.0.0.1:<localPort>/api/relay/agent/setup-deploy`。只读状态也可以直接读文件，写状态、继续步骤必须走上面的 HTTP 口。`action:complete` 的 step 只能是 `precheck`、`image`、`instance`、`network`、`frps`、`writeback`，按状态里的步骤 id 填。
@@ -50,7 +50,7 @@
 
 1. precheck：查库存、准备密钥、建安全组并一次放行 `1/65535/tcp`（旧服务器由设备接入时补开全端口），不按端口逐个补。
 2. image：只复用状态里记录过的那个镜像；账号里别的自定义镜像不要碰。没有记录就下载 Alpine 官方 cloud qcow2（`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 在脚本里），上传 OSS 后导入。若 `oss mb` 报 403 `UserDisable`，是账号还没开通 OSS 服务，让主账号到 OSS 控制台开通后再试，这是账号级服务开通，授权给的权限再大也替代不了。导入靠服务角色 `AliyunECSImageImportDefaultRole` 读 OSS，脚本会自动建并挂 `AliyunECSImageImportRolePolicy`；建角色失败就把错误码说清楚，别把权限问题当成网络问题。
-3. instance：建机器时若现有交换机都不在支持该规格与 cloud_essd 的可用区，脚本会在有货可用区新建一个，不用你去控制台。按量付费直接建；包年包月用 `AutoPay=false` 创建未支付订单，状态变 `awaiting-payment`。检测到付款后脚本自动继续往下跑，不用回来点按钮。
+3. instance：账号在该地域还没有 VPC 时，脚本会先创建默认 VPC（自动带路由器和路由表）；默认 VPC 的 /12 网段也能派生 /24 交换机。现有交换机都不在支持该规格与 cloud_essd 的可用区时，脚本会在有货可用区新建一个，不用你去控制台。按量付费直接建；包年包月用 `AutoPay=false` 创建未支付订单，状态变 `awaiting-payment`。检测到付款后脚本自动继续往下跑，不用回来点按钮。
 4. network：申请按流量计费 EIP，绑到实例。
 5. frps：脚本用本机私钥 SSH 进去安装。官方镜像登录用户是 `alpine`，不是 root；提权用 `doas -n`，没有 sudo；服务管理是 OpenRC（`rc-update add`、`rc-service`），不是 systemd。若用的是用户自己配过的 systemd 镜像，才用 `systemctl`。服务起来后脚本会从公网连 7000 核验。
 6. writeback：生成 token，写本机 `frpc.toml`，调用本机控制面 `POST /api/relay/agent/frp` 导入配置（不再依赖发布包外的 `scripts/agent-network.mjs`），再请求 `http://<公网 IP>:51887/api/mobile/v1/health`，要拿到 `ok:true` 且 `service` 为 `dsh-mobile-plugin`。
@@ -75,6 +75,7 @@
    - 镜像预取失败（`GET /api/relay/agent/setup-prepare` 的 `image.status=failed`）→ 不影响前面的步骤，部署到镜像那一步会重试；也可以 `POST` 一次同一个口重试。不要为了预取失败去调部署口。
    - 建安全组失败、`Forbidden.RAM` → 当前授权账号缺 `AliyunECSFullAccess`、`AliyunVPCFullAccess`；主账号授权一般都有，若确实缺，说清楚缺哪条、让用户换有权限的账号重新授权。修好前不要当成网络不通去查连通性。
    - 建机器报「安全组和交换机不在同一 VPC」或 `OperationDenied.InconsistentNetwork` → 本机脚本已修成先定 VPC/交换机、再建组时显式指定交换机所在 VPC：`aliyun ecs CreateSecurityGroup --RegionId <region> --Description "dsh-mobile frp" --VpcId <vpcId> --profile opc-test`，`<vpcId>` 取的就是同一个 setup 状态里的 `vpcId`；旧状态没有 `vpcId` 时退回不带 `--VpcId` 的旧写法。仍遇到就从 setup 状态读 `vpcId`、`vSwitchId`、`securityGroupId`，用脚本里这条固定命令查组实际所在的 VPC：`aliyun ecs DescribeSecurityGroupAttribute --SecurityGroupId <sgId> --RegionId <region> --profile opc-test`；返回值里的 `VpcId` 和状态的 `vpcId` 不一致，就按脚本风格重建专用组（同一条建组命令加三条放行命令，见下一条），别用脚本里没有的子命令。
+   - 报「没有可用的 VPC」或默认 VPC 一直 Pending → 先确认脚本已走 `CreateDefaultVpc`；新账号会自动建默认 VPC（/12 也能派生 /24 交换机）。仍失败就按错误里的 RegionId 去 VPC 控制台看默认 VPC 状态，别让用户先去手动建网络。
    - 报「frps 已启动，但公网 7000 端口连不通」→ 不要只说「检查安全组」：确认 22、7000、51887 三个端口都在本轮建的专用安全组入站规则里（脚本只动专用组，不动用户原有的组）。缺哪条就按脚本写法补一条 `aliyun ecs AuthorizeSecurityGroup --RegionId <region> --SecurityGroupId <sgId> --IpProtocol tcp --PortRange <port>/<port> --SourceCidrIp 0.0.0.0/0 --profile opc-test`，port 依次是 22、7000、51887，重复报 Duplicate 当成功，再重试部署口。
    - `Forbidden.RAM` + EIP → 当前账号缺 `AliyunEIPFullAccess`；`NoSetRoletoECSServiceAccount` → 缺建服务角色的权限或角色没建；`OperationDenied.NoStock` → 换地域或可用区；`InvalidSystemDiskSize.ValueNotSupported` → 漏 `SystemDisk.PerformanceLevel=PL0`；SSH 登录失败 → 用户不是 `alpine` 或公钥没注入；`rc-service` 不存在 → 镜像是 systemd，不是 OpenRC。
 3. 下面这些**你自己修，不要让用户动手**：重装/补装 CLI、重新下载镜像并导入、重装 frps、放行/全开安全组、重建安全组、写回 frpc 配置、调 `POST /api/relay/frp/import`。照 `lib/agent/setup-deploy.js` 和 `setup-deploy-server.js` 里已有的 aliyun / ssh 命令做，CLI profile 固定 `opc-test`，不要发明命令；写回插件调本机控制面 `POST /api/relay/agent/frp`，不再用发布包外的独立脚本（旧教程里的 agent-network.mjs frp-import 已废弃）。修完调用空 body 的 `POST /api/relay/agent/setup-deploy` 继续同一脚本。需要用户去控制台处理的，只说要他做什么，不索要密码或验证码。
