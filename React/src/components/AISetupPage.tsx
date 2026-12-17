@@ -1456,21 +1456,23 @@ export function AISetupPage() {
                     </div>
                   )}
                   <div className="flex flex-wrap items-center gap-2 pt-3">
-                    {permChecks.length > 0 ? (
-                      permissionsOk ? (
-                        <p className="text-sm text-success">全部通过，可以进下一步。</p>
-                      ) : (
-                        <p className="text-xs text-foreground-muted">没通过的按上面的按钮去开通或授权；处理完点重新检查。</p>
-                      )
-                    ) : null}
-                    <button
-                      type="button"
-                      className="rounded-lg border border-border px-4 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
-                      onClick={() => void runPermissionCheck()}
-                      disabled={permChecking}
-                    >
-                      {permChecking ? '正在检查…' : '我已开通，重新检查'}
-                    </button>
+                    {permissionsOk ? (
+                      <p className="text-sm text-success">全部通过，可以进下一步。</p>
+                    ) : (
+                      <>
+                        {permChecks.length > 0 ? (
+                          <p className="text-xs text-foreground-muted">没通过的按上面的按钮去开通或授权；处理完点重新检查。</p>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="rounded-lg border border-border px-4 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+                          onClick={() => void runPermissionCheck()}
+                          disabled={permChecking}
+                        >
+                          {permChecking ? '正在检查…' : '我已开通，重新检查'}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </>

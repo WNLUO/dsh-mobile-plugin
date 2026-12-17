@@ -127,6 +127,13 @@ test('默认浏览器模式 + 按提示分阶段喂 stdin（不一次性塞三�
   m.cancel();
 });
 
+test('授权链接只由 CLI 默认浏览器模式打开，后端不再代开第二个页', async () => {
+  const source = read('lib', 'agent', 'aliyun-oauth.js');
+  assert.doesNotMatch(source, /openInBrowser|openFn/, '后端不再调系统命令打开授权页');
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.match(page, /重新打开授权页/, '浏览器没弹出来时页面仍有手动入口');
+});
+
 test('已无 callback action：默认模式用户不贴回调链接', async () => {
   const m = await load();
   m.cancel();
