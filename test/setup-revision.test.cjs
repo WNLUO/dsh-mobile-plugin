@@ -127,18 +127,18 @@ test('页面序号只回退、授权进度可轮询且地域不可用拦截', ()
   assert.match(page, /'主账号授权'/, '步骤条标题随流程改成主账号授权，不再显示子账号 AccessKey');
   assert.match(page, /'权限检查'/, '授权后要有独立权限检查页');
   assert.match(page, /'登录或注册'/, '第三步先问有没有阿里云账号');
-  assert.doesNotMatch(page, /'实名与关联'/, '实名分支并进登录/注册页，不再单独占一步');
+  assert.match(page, /'实名与关联'/, '推广步骤恢复为第四步');
   assert.match(page, /accountMode/, '已注册/未注册要有分支选择');
   assert.match(page, /\/api\/relay\/agent\/aliyun-oauth/, '主账号授权页调授权口');
   assert.match(page, /awaiting-auth/, '页面认等待授权态并据此轮询');
-  assert.match(page, /state\.step === 3 && oauth\?\.status !== 'done'/, '授权未完成时底部「下一步」隐藏，不放行也不误导');
-  assert.match(page, /runPermissionCheck/, '进权限检查页自动跑六项');
-  assert.match(page, /permissionsOk/, '六项全绿才允许进下一步');
-  assert.match(page, /goBackTo\(3\)/, '权限失效时回主账号授权页');
+  assert.match(page, /state\.step === 4 && oauth\?\.status !== 'done'/, '授权未完成时底部「下一步」隐藏，不放行也不误导');
+  assert.match(page, /runPermissionCheck/, '进权限检查页自动跑七项');
+  assert.match(page, /permissionsOk/, '七项全绿才允许进下一步');
+  assert.match(page, /goBackTo\(4\)/, '权限失效时回主账号授权页');
   assert.match(page, /oauthStarted/, '恢复 GET 与「开始授权」竞态有标记防护');
   assert.match(page, /setup-balance/, '余额仍在付款步检查');
   assert.doesNotMatch(page, /AccessKey ID/, '不再让填 AccessKey');
-  assert.match(page, /\(state\.step === 5 && \(!!catalogError \|\| regionsLoading \|\| noRegions/, '地域失败、加载中或没有可开地区时下一步禁用');
+  assert.match(page, /\(state\.step === 6 && \(!!catalogError \|\| regionsLoading \|\| noRegions/, '地域失败、加载中或没有可开地区时下一步禁用');
   assert.match(page, /event\.key === 'Escape'/);
   assert.match(page, /确定重新走一遍？/);
   assert.match(page, /已有服务器不会被删除/);
@@ -264,7 +264,7 @@ test('权限自检失败按项给控制台入口，处理完能原地重查', ()
   assert.match(guide, /第三方应用/, '教程同步官方 OAuth 应用路径');
   assert.match(guide, /CreateDefaultVpc/, '教程说明没有 VPC 时自动创建');
   assert.match(guide, /可原地重新检查/, '教程说明权限失败可原地重查');
-  assert.match(guide, /2=登录\/注册.*3=主账号授权、4=权限检查/, '教程 step 映射同步新步骤');
+  assert.match(guide, /2=登录\/注册.*3=实名与关联.*4=主账号授权.*5=权限检查/, '教程 step 映射同步新步骤');
 });
 
 test('盯流程首句要求 AI 接手即主动读状态报进度，不再空等结束', () => {
@@ -296,18 +296,18 @@ test('部署 done 必须与页面 step 交叉校验，手动阶段的 done 是�
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
   const idx = page.indexOf('const LAUNCH_PROMPT');
   const prompt = page.slice(idx, page.indexOf("].join('\\n')", idx));
-  // 首句必须要求把 step 和 status 对着看，且明确 step>=7 才算本次完成。
+  // 首句必须要求把 step 和 status 对着看，且明确 step>=8 才算本次完成。
   assert.match(prompt, /必须把 step 和 status 对着看/, '不许只看 status=done');
-  assert.match(prompt, /step≥7.*status=done.*本次真完成/, '要有本次完成的联合判据');
-  // step<7 的 done 必须判定为旧残留，并禁止收尾/发反馈/建议关会话。
-  assert.match(prompt, /step<7.*旧状态/, '手动阶段的 done 要认成旧残留');
+  assert.match(prompt, /step≥8.*status=done.*本次真完成/, '要有本次完成的联合判据');
+  // step<8 的 done 必须判定为旧残留，并禁止收尾/发反馈/建议关会话。
+  assert.match(prompt, /step<8.*旧状态/, '手动阶段的 done 要认成旧残留');
   assert.match(prompt, /不许收尾、不许发反馈、不许说「可以关掉会话」/, '明确禁止这些收尾动作');
   // 不能再有「读到 done 就收尾」这种不看 step 的裸指令。
   assert.doesNotMatch(prompt, /读到 done 就按收尾要求发反馈并停止/);
 
   const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
   assert.match(guide, /`done` 要和 `step` 对着看/);
-  assert.match(guide, /`step≥7`.*`status=done`/, 'guide 也要有联合判据');
+  assert.match(guide, /`step≥8`.*`status=done`/, 'guide 也要有联合判据');
   assert.match(guide, /上一次跑完残留的旧状态/);
   assert.match(guide, /不许收尾、不许发反馈、不许说「可以关掉会话」/);
 });
@@ -350,6 +350,53 @@ test('CLI 与镜像并行预取、状态写入串行不互相覆盖', () => {
   assert.match(prepare, /Promise\.all\(\[ensureCli\(\), ensureImage\(\)\]\)/, '并行预取');
   assert.match(prepare, /function patchSerial/, '状态写入串行');
   assert.match(prepare, /await writeChain/, '返回前等写入落盘');
+});
+
+test('授权页终端保留预取与授权记录，付款确认和完成页回读不被跳过', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  const prepare = read('lib', 'agent', 'setup-prepare.js');
+  const oauth = read('lib', 'agent', 'aliyun-oauth.js');
+  // 预取日志：从下载到安装、镜像校验都要留痕，授权页才有「之前跑过什么」可看。
+  assert.match(prepare, /logs: Array\.isArray\(saved\.logs\)/, '预取状态要带日志数组');
+  assert.match(prepare, /开始下载系统镜像/, '要记开始下载');
+  assert.match(prepare, /下载完毕，正在解压/, '要记下载完毕');
+  assert.match(prepare, /阿里云 CLI 安装完毕/, '要记安装完毕');
+  assert.match(prepare, /系统镜像校验通过/, '要记镜像校验通过');
+  // 授权日志：拿到链接、等待、完成都要进同一份记录。
+  assert.match(oauth, /logs: \[\]/, '授权状态要带日志数组');
+  assert.match(oauth, /已获取授权链接，正在打开浏览器/, '要记拿到链接并打开');
+  assert.match(oauth, /授权完成，凭证已交给阿里云 CLI 自动管理/, '要记授权完成');
+  // 页面用终端框把两边日志按时间并起来显示。
+  assert.match(page, /const authLogs = \[\.\.\.prepareLogs, \.\.\.\(oauth\?\.logs \|\| \[\]\)\]/, '合并预取与授权日志');
+  assert.match(page, /title="准备与授权日志"/, '授权页有终端框');
+  // 下单完成后订单号回写以付款页为准；旧编号 6 会让 orderId 永远空着。
+  assert.match(page, /if \(orderId && stepRef\.current === 7\) patch\(\{ orderId \}\)/, '订单号回写认第 7 步');
+  // 部署完成进完成页前先读回本机状态，避免完成页拿旧值闪「还没同步」。
+  const doneAt = page.indexOf('第 8 步配置完成自动进第 9 步');
+  const doneSeg = page.slice(doneAt, doneAt + 900);
+  assert.match(doneSeg, /\/api\/relay\/agent\/setup-state/, '完成页前回读 setup 状态');
+  assert.match(doneSeg, /serverIp: saved\.serverIp/, '把服务器地址一起带进完成页');
+  // 权限没通过时给一句进去以后做什么，不只是一个控制台链接。
+  assert.match(page, /const PERMISSION_GUIDES/, '权限失败要有操作说明');
+  assert.match(page, /立即开通/, 'OSS 要写清立即开通');
+});
+
+test('权限自检加 CDT 公网流量开通，CDT 与 OSS 的开通示意图随包', () => {
+  const perms = read('lib', 'agent', 'setup-permissions.js');
+  // CDT 没进 CLI 产品表，走固定 endpoint + --force 的只读状态查询；返回 Enabled 才算开通。
+  assert.match(perms, /id: 'cdt'/, '权限检查要有 CDT');
+  assert.match(perms, /GetCdtInternetServiceStatus/, '查 CDT 公网流量开通状态');
+  assert.match(perms, /cdt-disabled/, '没开通要回可识别的失败');
+  assert.match(perms, /validate: \(stdout\)/, 'CDT 不能只看退出码，返回 Enabled=false 也要判失败');
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.match(page, /cdt: \{ href: 'https:\/\/cdt\.console\.aliyun\.com\/overview'/, 'CDT 给控制台入口');
+  assert.match(page, /shotCdt/, 'CDT 引导图要接进页面');
+  assert.match(page, /shotOss/, 'OSS 引导图要接进页面');
+  assert.ok(fs.existsSync(path.join(ROOT, '..', 'docs', 'aliyun-setup-assets', '31-CDT升级状态.png')), 'CDT 示意图文件要随包');
+  assert.ok(fs.existsSync(path.join(ROOT, '..', 'docs', 'aliyun-setup-assets', '32-OSS立即开通.jpg')), 'OSS 示意图文件要随包');
+  const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
+  assert.match(guide, /七个产品的只读权限自检/, '教程同步七项权限');
+  assert.match(guide, /CDT 控制台.*一键升级/, '教程写清 CDT 升级入口');
 });
 
 test('盯流程通知发不出去时自动重建一次会话再补发', () => {
@@ -434,7 +481,7 @@ test('付款页部署停在 idle 但实例没建时自动续推下单，不让�
   // 轮询拿到状态后的自愈判据：包年包月 + idle + instance 未 done + 无 error/notice + 不在下单中。
   const idx = page.indexOf('// 自愈：付款页包年包月');
   const seg = page.slice(idx, idx + 600);
-  assert.match(seg, /state\.step === 6 && state\.billing === 'five-years' && status === 'idle'/, '付款页包年包月且 idle');
+  assert.match(seg, /state\.step === 7 && state\.billing === 'five-years' && status === 'idle'/, '付款页包年包月且 idle');
   assert.match(seg, /s\.id === 'instance' && s\.status === 'done'/, '实例还没建才续推');
   assert.match(seg, /!reply\.state\.error && !reply\.state\.notice/, '无报错才续推');
   assert.match(seg, /!orderRequested\.current/, '不在下单进行中');

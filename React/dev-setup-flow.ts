@@ -1,5 +1,5 @@
-// 2026-12-17：一键搭建流程的本地演示宿主：把九步要打的 agent 接口全在这里答掉，点「下一步」就能推进，
-// 第 8 步的自动化按秒跑完，不碰阿里云、不花钱、不落任何真实凭证。
+// 2026-12-17：一键搭建流程的本地演示宿主：把十步要打的 agent 接口全在这里答掉，点「下一步」就能推进，
+// 第 9 步的自动化按秒跑完，不碰阿里云、不花钱、不落任何真实凭证。
 /**
  * 为什么单独一份配置：`vite.config.ts` 的 `/api` 代理指向真实宿主，走完流程就是真下单。
  * 演示配置（`vite.flow.config.ts`）拆掉代理、换成本文件的假宿主，漏了哪条路由也只会 404，
@@ -88,6 +88,16 @@ export function setupFlowMockPlugin() {
       }
       let deploy = freshDeploy()
       let timer: ReturnType<typeof setTimeout> | null = null
+      let prepare = {
+        cli: { status: 'idle', detail: '' },
+        image: { status: 'idle', detail: '' },
+      }
+      let prepareLogs: string[] = []
+      let prepareStarted = false
+      let prepareTimers: Array<ReturnType<typeof setTimeout>> = []
+      let oauth = { status: 'idle', signInUrl: '', detail: '', logs: [] as string[] }
+      let oauthTimers: Array<ReturnType<typeof setTimeout>> = []
+      let permAttempts = 0
       /** 假对话：第一次打开时先只有用户那句，几秒后补 AI 的回话；每报一步进度再补一句。 */
       let chatStartedAt = 0
       let chatLog: Array<{ role: 'user' | 'assistant'; text: string; time: number }> = []
@@ -95,6 +105,72 @@ export function setupFlowMockPlugin() {
       const stopTimer = () => {
         if (timer) clearTimeout(timer)
         timer = null
+      }
+
+      const stopPrepare = () => {
+        for (const item of prepareTimers) clearTimeout(item)
+        prepareTimers = []
+      }
+
+      const stopOauth = () => {
+        for (const item of oauthTimers) clearTimeout(item)
+        oauthTimers = []
+      }
+
+      const prepareLine = (text: string) => {
+        prepareLogs.push(`${new Date().toISOString()} ${text}`)
+        if (prepareLogs.length > 200) prepareLogs.splice(0, prepareLogs.length - 200)
+      }
+
+      const oauthLine = (text: string) => {
+        oauth.logs.push(`${new Date().toISOString()} ${text}`)
+        if (oauth.logs.length > 100) oauth.logs.splice(0, oauth.logs.length - 100)
+      }
+
+      /** 演示预取：故意放慢到几秒，走到授权页时能看到下载、安装、镜像校验的记录。 */
+      const beginPrepare = () => {
+        if (prepareStarted) return
+        prepareStarted = true
+        prepareLogs = []
+        prepare = {
+          cli: { status: 'downloading', detail: '' },
+          image: { status: 'downloading', detail: '' },
+        }
+        prepareLine('检查本机阿里云 CLI')
+        prepareLine('未找到可用的阿里云 CLI，开始下载')
+        prepareLine('检查本机系统镜像')
+        prepareLine('开始下载系统镜像')
+        prepareTimers.push(setTimeout(() => {
+          prepareLine('阿里云 CLI 下载完毕，正在解压')
+        }, 900))
+        prepareTimers.push(setTimeout(() => {
+          prepare.cli = { status: 'ready', detail: '' }
+          prepareLine('阿里云 CLI 安装完毕')
+        }, 1600))
+        prepareTimers.push(setTimeout(() => {
+          prepareLine('系统镜像下载完毕，正在校验')
+        }, 1200))
+        prepareTimers.push(setTimeout(() => {
+          prepare.image = { status: 'ready', detail: '' }
+          prepareLine('系统镜像校验通过，准备完毕')
+        }, 2400))
+      }
+
+      /** 演示授权：先进入等待，再自动完成；不真正打开外部授权页。 */
+      const beginOauth = () => {
+        stopOauth()
+        oauth = { status: 'starting', signInUrl: '', detail: '', logs: [] }
+        oauthLine('$ aliyun configure --mode OAuth --profile opc-test')
+        oauthLine('正在启动本机阿里云 CLI')
+        oauthTimers.push(setTimeout(() => {
+          oauth.status = 'awaiting-auth'
+          oauthLine('已获取授权链接，正在打开浏览器（演示环境不真正打开）')
+        }, 800))
+        oauthTimers.push(setTimeout(() => {
+          oauth.status = 'done'
+          oauth.detail = '演示环境：主账号授权已完成'
+          oauthLine('授权完成，凭证已交给阿里云 CLI 自动管理')
+        }, 4500))
       }
 
       /** 假对话的快照：第一次要时只有用户那句，几秒后补 AI 的回话；每报一步进度再补一句。 */
@@ -106,7 +182,7 @@ export function setupFlowMockPlugin() {
           chatLog = [{ role: 'user', text: '帮我配一台自己的服务器，全程盯着这一步。', time: chatStartedAt }]
         }
         if (chatLog.length === 1 && Date.now() - chatStartedAt > 2500) {
-          chatLog.push({ role: 'assistant', text: '好，我在看着。你按页面步骤注册、实名、用主账号在浏览器里授权，有拿不准的随时回 DSH 对话里问我。', time: Date.now() })
+          chatLog.push({ role: 'assistant', text: '好，我在看着。你按页面步骤登录/注册、实名、用主账号在浏览器里授权，有拿不准的随时回 DSH 对话里问我。', time: Date.now() })
         }
         return { sessionId, messages: chatLog.slice(-6) }
       }
@@ -146,9 +222,19 @@ export function setupFlowMockPlugin() {
 
       const resetAll = () => {
         stopTimer()
+        stopPrepare()
+        stopOauth()
         chatStartedAt = 0
         chatLog = []
         deploy = freshDeploy()
+        prepare = {
+          cli: { status: 'idle', detail: '' },
+          image: { status: 'idle', detail: '' },
+        }
+        prepareLogs = []
+        prepareStarted = false
+        oauth = { status: 'idle', signInUrl: '', detail: '', logs: [] }
+        permAttempts = 0
         Object.assign(state, {
           step: 0, scope: 'cn', billing: 'five-years', region: 'cn-chengdu',
           workspace: '', model: '', instanceId: '', orderId: '', imageId: '',
@@ -215,19 +301,40 @@ export function setupFlowMockPlugin() {
               : sendJson(res, { ok: true, balance: 126.5, currency: 'CNY' })
           }
 
-          // 权限自检、本机预取、设备接入：演示宿主一律给通过，让九步能走到头。
+          if (pathname === '/api/relay/agent/aliyun-oauth') {
+            if (method === 'GET') return sendJson(res, { ok: true, state: oauth })
+            if (body.action === 'reset' || body.action === 'cancel') {
+              stopOauth()
+              oauth = { status: 'idle', signInUrl: '', detail: '', logs: [] }
+              return sendJson(res, { ok: true, state: oauth })
+            }
+            beginOauth()
+            return sendJson(res, { ok: true, state: oauth })
+          }
+
+          // 权限自检：第一次故意演示 EIP/OSS 未开通，点重新检查后全绿；演示宿主不碰真云账号。
           if (pathname === '/api/relay/agent/setup-permissions') {
             const checks = [
               { id: 'ecs', label: '云服务器 ECS' }, { id: 'vpc', label: '专有网络 VPC' },
-              { id: 'eip', label: '弹性公网 IP' }, { id: 'oss', label: '对象存储 OSS' },
+              { id: 'eip', label: '弹性公网 IP' }, { id: 'cdt', label: '云数据传输 CDT' },
+              { id: 'oss', label: '对象存储 OSS' },
               { id: 'ram', label: 'RAM 访问控制' }, { id: 'bss', label: '费用与成本' },
-            ].map((item) => ({ ...item, ok: true, detail: '' }))
-            return sendJson(res, { ok: true, checks })
+            ]
+            const first = permAttempts === 0
+            permAttempts += 1
+            const result = checks.map((item) => {
+              if (!first) return { ...item, ok: true, detail: '' }
+              if (item.id === 'eip') return { ...item, ok: false, code: 'denied', detail: '演示：弹性公网 IP 权限未就绪' }
+              if (item.id === 'cdt') return { ...item, ok: false, code: 'cdt-disabled', detail: '演示：CDT 公网流量服务还没升级' }
+              if (item.id === 'oss') return { ...item, ok: false, code: 'oss-disabled', detail: '演示：OSS 服务未开通（UserDisable）' }
+              return { ...item, ok: true, detail: '' }
+            })
+            const ok = result.every((item) => item.ok)
+            return sendJson(res, { ok, checks: result })
           }
           if (pathname === '/api/relay/agent/setup-prepare') {
-            return sendJson(res, { ok: true, state: {
-              cli: { status: 'ready', detail: '' }, image: { status: 'ready', detail: '' },
-            } })
+            if (method === 'POST') beginPrepare()
+            return sendJson(res, { ok: true, state: { ...prepare, logs: prepareLogs } })
           }
           if (pathname === '/api/relay/agent/setup-frpc') {
             return sendJson(res, {
@@ -251,9 +358,26 @@ export function setupFlowMockPlugin() {
               return sendJson(res, { ok: true, state: deploy })
             }
             if (body.action === 'notify') return sendJson(res, { ok: true, delivered: true })
-            // 下单 / 复核付款也当作推进一步，别让默认包年包月流程在订单号上卡死。
-            if (body.action === 'order') return sendJson(res, { ok: true, state: runNext() })
-            if (body.action === 'check-payment') return sendJson(res, { ok: true, state: deploy })
+            // 下单直接造好未付款订单和实例，复核付款直接放行，方便前端一路点下去。
+            if (body.action === 'order') {
+              stopTimer()
+              deploy = freshDeploy()
+              deploy.steps[0].status = 'done'
+              deploy.steps[1].status = 'done'
+              deploy.steps[2].status = 'done'
+              deploy.status = 'awaiting-payment'
+              deploy.updatedAt = Date.now()
+              state.orderId = '202612170000000123456'
+              state.instanceId = 'i-2ze8demo0mock123'
+              return sendJson(res, { ok: true, state: deploy })
+            }
+            if (body.action === 'check-payment') {
+              if (deploy.status === 'awaiting-payment') {
+                deploy.status = 'idle'
+                deploy.updatedAt = Date.now()
+              }
+              return sendJson(res, { ok: true, state: deploy })
+            }
             return sendJson(res, { ok: true, state: runNext() })
           }
 
@@ -277,7 +401,11 @@ export function setupFlowMockPlugin() {
         })
       })
 
-      server.httpServer?.once('close', stopTimer)
+      server.httpServer?.once('close', () => {
+        stopTimer()
+        stopPrepare()
+        stopOauth()
+      })
     },
   }
 }

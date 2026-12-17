@@ -122,6 +122,7 @@ test('授权完成后点下一步做权限自检，不再拿凭证空值把人�
   assert.match(page, /oauth\?\.status !== 'done'/, '授权未完成不放行下一步');
   assert.doesNotMatch(page, /credVerified/, '不再有旧凭证标记');
   assert.match(perms, /'oss', 'ls'/, 'OSS 权限要真发一条只读请求');
+  assert.match(perms, /GetCdtInternetServiceStatus/, 'CDT 公网流量开通状态要真查一次');
   assert.match(perms, /'ram', 'ListUsers'/, 'RAM 权限要真发一条只读请求');
   assert.match(perms, /ok: checks\.every/, '全部通过才算通过');
 });
@@ -143,6 +144,9 @@ test('地域查询缺 CLI 与 OSS 未开通都给可读提示，付款入口等�
   assert.doesNotMatch(guide, /scripts\/agent-network\.mjs frp-import/, '指南不能再叫 AI 用发布包外脚本');
   assert.match(page, /catalogError/, '地域价格失败要有错误态');
   assert.match(page, /重试查询/, '地域价格失败要能步内重试');
-  // 2026-12-17：下单挪到第 7 步，页面改用订单号做门禁。
-  assert.match(page, /state\.billing === 'five-years' && !state\.orderId/, '没订单不能进下一步');
+  // 2026-12-17 需求变更：下单挪到第 7 步后，只凭订单号不够——未付款的 awaiting-payment
+  // 也必须拦住，用户付款并由后台确认后才能进下一步。断言随之改严，不是放宽实现。
+  assert.match(page, /const paymentReady = state\.billing === 'payg'/, '付款页要有统一的付款就绪判据');
+  assert.match(page, /!\['awaiting-payment', 'error'\]\.includes/, '未付款或订单异常不能放行');
+  assert.match(page, /state\.step === 7 && !paymentReady/, '下一步用付款就绪判据门禁');
 });

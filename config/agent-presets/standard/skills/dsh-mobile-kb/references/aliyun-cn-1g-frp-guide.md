@@ -17,9 +17,9 @@
 会话刚建立、或你被重新叫醒时，第一件事不是回一句「我会盯着」就结束，而是自己动手查清楚现状：
 
 1. 用 curl 读本机 `GET /api/relay/agent/setup-state` 和 `GET /api/relay/agent/setup-deploy`（本机基址见下方「本机入口」，端口从 `GET /api/relay/status` 的 localPort 取）。读文件也行，但写状态、继续步骤必须走 HTTP 口。
-2. 判断在哪里：`setup-state.step` 是页面步数（0 起：1=开对话、2=登录/注册（含实名分支）、3=主账号授权、4=权限检查、5=选择地域、6=付款/充值、7=自动配置、8=完成）；`setup-deploy.status` 是 `idle/running/awaiting-payment/error/done`，`steps` 是六步进度，`error`/`notice` 是失败原因，`corrupt` 为真说明状态文件损坏。
+2. 判断在哪里：`setup-state.step` 是页面步数（0 起：1=开对话、2=登录/注册（含实名分支）、3=实名与关联（推广支持）、4=主账号授权、5=权限检查、6=选择地域、7=付款/充值、8=自动配置、9=完成）；`setup-deploy.status` 是 `idle/running/awaiting-payment/error/done`，`steps` 是六步进度，`error`/`notice` 是失败原因，`corrupt` 为真说明状态文件损坏。
 3. 判断要不要动手：`running` 就盯着进度别插手；`error` / notice 点名的故障 / 长步骤卡住（见「脚本报错时怎么办」）就按对应办法修；`awaiting-payment` 等用户付款，别催；前面几步是用户手动阶段，别碰部署口。
-4. **`done` 要和 `step` 对着看，不能只看部署状态**：只有 `step≥7`（页面已进自动配置/完成）且 `status=done` 才是本次真的跑完，才走收尾、发反馈、让用户关会话。`step<7`（开对话/授权/权限/地域/付款等手动阶段）时部署口那个 `done` 是上一次跑完残留的旧状态，绝不是本次成果——这时不许收尾、不许发反馈、不许说「可以关掉会话」，也不要碰部署口；如实告诉用户「脚本显示上次部署已完成，但你现在还在第 N 步的手动阶段，我陪着你往下走，到自动配置再盯」，然后待命。
+4. **`done` 要和 `step` 对着看，不能只看部署状态**：只有 `step≥8`（页面已进自动配置/完成）且 `status=done` 才是本次真的跑完，才走收尾、发反馈、让用户关会话。`step<8`（开对话/实名与关联/授权/权限/地域/付款等手动阶段）时部署口那个 `done` 是上一次跑完残留的旧状态，绝不是本次成果——这时不许收尾、不许发反馈、不许说「可以关掉会话」，也不要碰部署口；如实告诉用户「脚本显示上次部署已完成，但你现在还在第 N 步的手动阶段，我陪着你往下走，到自动配置再盯」，然后待命。
 5. 盘完点用一两句中文如实回报用户：「看到你在第几步、当前什么状态、我在盯/在修」，让用户确认你已接手且看清了进度。不要问网页已经问过的事，也不要复述 IP、订单号、AccessKey。
 
 之后不用一直空转刷屏：部署口的状态变化与页面失败通知会把新的情况推进这条会话，你每次被唤醒都重复「读状态→判断→动手或回报」这套。真正的失败与卡住还会主动通知你，不要等用户来问才去看。
@@ -31,13 +31,13 @@
 - `GET /api/relay/agent/setup-state`：当前阶段、地域、计费、镜像 ID、实例 ID、订单号、公网 IP、会话 ID。
 - `GET /api/relay/agent/setup-deploy`：六步进度；包年包月等待付款时只认订单 `PaymentStatus=Paid`，不会拿实例 `Pending` 当付款成功。
 - `POST /api/relay/agent/setup-deploy`（空 body）：执行下一步，失败后重试也是这个口；页面没走到自动配置时会拒绝启动。
-- `POST /api/relay/agent/setup-deploy` body `{"action":"order"}`：页面 step 6（第 7 步，付款页）只跑到下单就停（包年包月停等待付款）。`{"action":"check-payment"}`：复核付款。`{"action":"reset"}`：重来；运行中的步骤不会中止，别在跑的时候按。
+- `POST /api/relay/agent/setup-deploy` body `{"action":"order"}`：页面 step 7（第 8 步，付款页）只跑到下单就停（包年包月停等待付款）。`{"action":"check-payment"}`：复核付款。`{"action":"reset"}`：重来；运行中的步骤不会中止，别在跑的时候按。
 - `GET /api/relay/agent/setup-deploy` 的 `logs` 是脱敏后的执行日志尾部；`corrupt`/`generation` 用来判断状态损坏和换代。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"complete","step":"frps","note":"..."}`：你手工补完某一步后，把它标记完成，让页面继续。只接固定步骤 id，不接命令和路径。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"notify","notice":"..."}`：网页失败时会调用；它把 notice 留在状态里，有会话 ID 时补一条消息给你。独立的 `/api/relay/agent/setup-notify-v2` 与旧口只作兼容。
 - `GET /api/relay/agent/aliyun-oauth`：主账号浏览器授权的进度，status 为 idle/starting/awaiting-auth/done/error，signInUrl 是授权链接（只读，别转述给用户之外的任何人），detail 是脱敏后的原因。`POST` body `{action:"start"}` 启动、`{action:"reset"}` 重置。授权走 CLI 默认浏览器模式：本机拉起 `aliyun configure --mode OAuth`，按 CLI 的提示逐阶段喂 stdin（站点、地域、语言），本机打开授权链接、CLI 自己完成令牌交换并写凭证；用户只需在浏览器登录点同意，不用复制任何链接。浏览器没弹出时，页面上的「重新打开授权页」可以再打开一次。主账号登录必须本人操作，别索要账号密码、验证码或凭证。若报「未被授权 / You are not allowed」，是这个阿里云账号还没装官方 CLI OAuth 应用：让主账号到 RAM 控制台 → 集成管理 → 第三方应用 → 安装官方应用 → official-cli，再回来点重新授权；每账号只需一次。GET 若发现进程已死、心跳过期，会把陈旧的 starting/awaiting 转成 error，页面据此给「重新授权」。
 - `GET /api/relay/agent/setup-prepare`：本机环境预取状态（CLI 与系统镜像）。`POST` 同一路径是重试；这是后台准备，失败不要为此调用部署口。
-- `GET /api/relay/agent/setup-permissions?region=<region>`：六个产品的只读权限自检，授权完成后进入权限检查页时自动调用；失败时页面按产品给控制台入口，用户处理完可原地重新检查，不用退流程。
+- `GET /api/relay/agent/setup-permissions?region=<region>`：七个产品的只读权限自检（含 CDT 公网流量是否开通），授权完成后进入权限检查页时自动调用；失败时页面按产品给控制台入口，用户处理完可原地重新检查，不用退流程。CDT 没开通时，让用户到 CDT 控制台把「升级状态」里未升级的子项勾选后点「一键升级」，EIP 的 CDT 免费流量才会生效。
 - `dsh_feedback` 工具：流程结束后用它向反馈系统提交问题，见最后一节。
 
 本机端口从 `GET /api/relay/status` 的 `localPort` 取；本机基址就是 `http://127.0.0.1:<localPort>`。例如 `curl -s http://127.0.0.1:<localPort>/api/relay/agent/setup-deploy`。只读状态也可以直接读文件，写状态、继续步骤必须走上面的 HTTP 口。`action:complete` 的 step 只能是 `precheck`、`image`、`instance`、`network`、`frps`、`writeback`，按状态里的步骤 id 填。
