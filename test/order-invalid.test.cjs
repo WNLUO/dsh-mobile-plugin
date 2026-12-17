@@ -2,6 +2,7 @@
 // 假体写法照抄仓内用例：临时 DSH_HOME + 状态文件见 setup-deploy-heartbeat.test.cjs，
 // 真命令经 PATH 查找见 git-api.test.cjs；这里在 PATH 前放一个假 aliyun 顶掉真 CLI。
 // 2026-12-16：等付款超时也清实例/订单 ID，补超时后重试重新下单的回归守卫。
+// 2026-12-18：补时间窗回归——老订单超出默认 1 小时窗口也要能判成已付，缺实例创建时间时保持旧行为。
 'use strict';
 
 const test = require('node:test');
@@ -24,7 +25,28 @@ const fakeCli = [
   `printf '%s\\n' "$*" >> "${CALLS}"`,
   'case "$1 $2" in',
   '  "bssopenapi QueryOrders")',
-  `    printf '{"Data":{"OrderList":{"Order":[{"ProductCode":"ecs","OrderId":"order-1","PaymentStatus":"%s","CreateTime":"2026-12-15T10:00:00Z"}]}}}' "\${FAKE_PAYMENT_STATUS:-Unpaid}"`,
+  '    start=""; end=""; prev=""',
+  '    for arg in "$@"; do',
+  '      case "$prev" in',
+  '        --CreateTimeStart) start="$arg" ;;',
+  '        --CreateTimeEnd) end="$arg" ;;',
+  '      esac',
+  '      prev="$arg"',
+  '    done',
+  '    ct="${FAKE_ORDER_CREATE_TIME:-2026-12-15T10:00:00Z}"',
+  '    ok=1',
+  '    if [ "${FAKE_ENFORCE_WINDOW:-0}" = "1" ]; then',
+  '      if [ -n "$start" ] && [ -n "$end" ]; then',
+  '        ok=$(awk -v s="$start" -v e="$end" -v t="$ct" \'BEGIN { print (s <= t && t <= e) ? 1 : 0 }\')',
+  '      else',
+  '        ok=$(awk -v ago="${FAKE_ONE_HOUR_AGO}" -v t="$ct" \'BEGIN { print (ago <= t) ? 1 : 0 }\')',
+  '      fi',
+  '    fi',
+  '    if [ "$ok" = "1" ]; then',
+  '      printf \'{"Data":{"OrderList":{"Order":[{"ProductCode":"ecs","OrderId":"order-1","PaymentStatus":"%s","CreateTime":"%s"}]}}}\' "${FAKE_PAYMENT_STATUS:-Unpaid}" "$ct"',
+  '    else',
+  '      printf \'{"Data":{"OrderList":{"Order":[]}}}\'',
+  '    fi',
   '    ;;',
   '  "ecs DescribeImages")',
   "    printf '{\"Images\":{\"Image\":[{\"Status\":\"Available\"}]}}'",
@@ -189,8 +211,75 @@ test('等付款超时后清掉实例与订单 ID，重试重新下单', async ()
   }
 });
 
+function isoNoMs(ms) { return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z'); }
+function orderQueryLine() {
+  return cliCalls().split('\n').find((line) => line.includes('bssopenapi QueryOrders')) || '';
+}
+function timeArg(line, flag) {
+  const m = line.match(new RegExp(`${flag} (\\S+)`));
+  return m ? m[1] : null;
+}
+
+test('有实例创建时间时 QueryOrders 带以该时间为锚点的时间窗', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  mod.resetState();
+  const createdAt = Date.now() - 3 * 60 * 60_000;
+  writeDeploy();
+  writeSetup({ instanceCreatedAt: createdAt, orderChargeType: 'PrePaid', orderRegion: 'cn-chengdu' });
+  fs.rmSync(CALLS, { force: true });
+  process.env.FAKE_PAYMENT_STATUS = 'Unpaid';
+  delete process.env.FAKE_ENFORCE_WINDOW;
+
+  await mod.resumeAfterPayment();
+
+  const line = orderQueryLine();
+  assert.ok(line, '应发出 QueryOrders 调用');
+  const start = timeArg(line, '--CreateTimeStart');
+  const end = timeArg(line, '--CreateTimeEnd');
+  assert.ok(start && end, 'QueryOrders 应带 --CreateTimeStart/--CreateTimeEnd');
+  const startMs = Date.parse(start);
+  assert.ok(Number.isFinite(startMs), '起点应是 ISO 时间戳');
+  assert.ok(startMs <= createdAt && startMs >= createdAt - 2 * 60 * 60_000,
+    `起点 ${start} 应锚定在实例创建时间 ${isoNoMs(createdAt)} 之前两小时内，而不是跟着当前时间漂移`);
+  assert.ok(Date.parse(end) >= createdAt, '终点应覆盖实例创建时间');
+});
+
+test('缺实例创建时间时 QueryOrders 不带时间窗，保持旧行为', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  mod.resetState();
+  writeDeploy();
+  writeSetup(); // 不带 instanceCreatedAt
+  fs.rmSync(CALLS, { force: true });
+  process.env.FAKE_PAYMENT_STATUS = 'Unpaid';
+  delete process.env.FAKE_ENFORCE_WINDOW;
+
+  await mod.resumeAfterPayment();
+
+  const line = orderQueryLine();
+  assert.ok(line, '应发出 QueryOrders 调用');
+  assert.doesNotMatch(line, /--CreateTimeStart|--CreateTimeEnd/, '旧状态不应带时间窗');
+});
+
+test('超过默认 1 小时窗口的已付订单仍能判成已付并继续部署', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  mod.resetState();
+  const createdAt = Date.now() - 3 * 60 * 60_000;
+  writeDeploy();
+  writeSetup({ instanceCreatedAt: createdAt, orderChargeType: 'PrePaid', orderRegion: 'cn-chengdu' });
+  fs.rmSync(CALLS, { force: true });
+  process.env.FAKE_ENFORCE_WINDOW = '1';
+  process.env.FAKE_ORDER_CREATE_TIME = isoNoMs(createdAt);
+  process.env.FAKE_ONE_HOUR_AGO = isoNoMs(Date.now() - 60 * 60_000);
+  process.env.FAKE_PAYMENT_STATUS = 'Paid';
+
+  const after = await mod.resumeAfterPayment();
+
+  assert.notEqual(after.status, 'awaiting-payment', '老订单已付应被识别，不再卡在等付款');
+});
+
 test.after(() => {
   process.env.PATH = ORIGINAL_PATH;
+  for (const key of ['FAKE_ENFORCE_WINDOW', 'FAKE_ORDER_CREATE_TIME', 'FAKE_ONE_HOUR_AGO', 'FAKE_PAYMENT_STATUS']) delete process.env[key];
   fs.rmSync(HOME, { recursive: true, force: true });
   fs.rmSync(BIN, { recursive: true, force: true });
 });
