@@ -4,8 +4,8 @@
 
 ## 谁做什么
 
-- 用户本人做：注册、实名、下单付款、创建 RAM 子账号、在网页填 AccessKey。身份和钱的事不代办。
-- 网页做：入口、凭证写入本机 CLI 配置、进度展示。
+- 用户本人做：注册、实名、下单付款、在浏览器里用主账号登录授权。身份和钱的事不代办，主账号授权也必须本人点，别索要账号密码或验证码。
+- 网页做：入口、拉起本机浏览器授权、进度展示；凭证由阿里云 CLI 授权后自己管理、自动续期，不再建 RAM 子账号、不再抄 AccessKey。
 - 本机脚本做：查库存、导镜像、建实例、绑 EIP、装 frps、写回插件、外网健康复核。付款由后台每分钟检测，检测到已付就自动继续部署，不用用户回来点按钮；真卡住会通知你。
 - 你做：接手先主动读状态盘点（见下一节），之后盯 `state.notice` 与部署状态；脚本失败时读错误、修好、让脚本继续；脚本实在修不通才手工收尾；最后提交反馈。
 
@@ -16,7 +16,7 @@
 会话刚建立、或你被重新叫醒时，第一件事不是回一句「我会盯着」就结束，而是自己动手查清楚现状：
 
 1. 用 curl 读本机 `GET /api/relay/agent/setup-state` 和 `GET /api/relay/agent/setup-deploy`（本机基址见下方「本机入口」，端口从 `GET /api/relay/status` 的 localPort 取）。读文件也行，但写状态、继续步骤必须走 HTTP 口。
-2. 判断在哪里：`setup-state.step` 是页面步数，1=开对话、4=填凭证、6=地域/付款、7=自动配置、8=完成；`setup-deploy.status` 是 `idle/running/awaiting-payment/error/done`，`steps` 是六步进度，`error`/`notice` 是失败原因，`corrupt` 为真说明状态文件损坏。
+2. 判断在哪里：`setup-state.step` 是页面步数，1=开对话、4=主账号授权、6=地域/付款、7=自动配置、8=完成；`setup-deploy.status` 是 `idle/running/awaiting-payment/error/done`，`steps` 是六步进度，`error`/`notice` 是失败原因，`corrupt` 为真说明状态文件损坏。
 3. 判断要不要动手：`running` 就盯着进度别插手；`error` / notice 点名的故障 / 长步骤卡住（见「脚本报错时怎么办」）就按对应办法修；`awaiting-payment` 等用户付款，别催；前面几步是用户手动阶段，别碰部署口。
 4. **`done` 要和 `step` 对着看，不能只看部署状态**：只有 `step≥7`（页面已进自动配置/完成）且 `status=done` 才是本次真的跑完，才走收尾、发反馈、让用户关会话。`step<7`（开对话/凭证/地域等手动阶段）时部署口那个 `done` 是上一次跑完残留的旧状态，绝不是本次成果——这时不许收尾、不许发反馈、不许说「可以关掉会话」，也不要碰部署口；如实告诉用户「脚本显示上次部署已完成，但你现在还在第 N 步的手动阶段，我陪着你往下走，到自动配置再盯」，然后待命。
 5. 盘完点用一两句中文如实回报用户：「看到你在第几步、当前什么状态、我在盯/在修」，让用户确认你已接手且看清了进度。不要问网页已经问过的事，也不要复述 IP、订单号、AccessKey。
@@ -34,6 +34,7 @@
 - `GET /api/relay/agent/setup-deploy` 的 `logs` 是脱敏后的执行日志尾部；`corrupt`/`generation` 用来判断状态损坏和换代。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"complete","step":"frps","note":"..."}`：你手工补完某一步后，把它标记完成，让页面继续。只接固定步骤 id，不接命令和路径。
 - `POST /api/relay/agent/setup-deploy` body `{"action":"notify","notice":"..."}`：网页失败时会调用；它把 notice 留在状态里，有会话 ID 时补一条消息给你。独立的 `/api/relay/agent/setup-notify-v2` 与旧口只作兼容。
+- `GET /api/relay/agent/aliyun-oauth`：主账号浏览器授权的进度，status 为 idle/starting/awaiting-auth/done/error，signInUrl 是授权链接（只读，别转述给用户之外的任何人），detail 是脱敏后的原因。`POST` body `{action:"start"}` 启动、`{action:"reset"}` 重置。授权失败会通知你；主账号登录必须本人操作，别索要账号密码、验证码或凭证。
 - `GET /api/relay/agent/setup-prepare`：本机环境预取状态（CLI 与系统镜像）。`POST` 同一路径是重试；这是后台准备，失败不要为此调用部署口。
 - `GET /api/relay/agent/setup-permissions?region=<region>`：六个产品的只读权限自检，页面在第 11 张图点「下一步」时调用。
 - `dsh_feedback` 工具：流程结束后用它向反馈系统提交问题，见最后一节。
@@ -47,7 +48,7 @@
 固定参数：规格 `ecs.t6-c4m1.large`，系统盘 `cloud_essd/PL0/1GiB`，端口 22、7000、51887，frp 0.72.0。地域、计费、时长从 setup 状态读。下面六条和 `action:complete` 的 step id 一一对应，别把安全组单列成一步。
 
 1. precheck：查库存、准备密钥、建安全组并一次放行 `1/65535/tcp`（旧服务器由设备接入时补开全端口），不按端口逐个补。
-2. image：只复用状态里记录过的那个镜像；账号里别的自定义镜像不要碰。没有记录就下载 Alpine 官方 cloud qcow2（`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 在脚本里），上传 OSS 后导入。若 `oss mb` 报 403 `UserDisable`，是主账号还没开通 OSS 服务，让主账号到 OSS 控制台开通后再试，RAM 子账号权限再大也替代不了开通。导入靠服务角色 `AliyunECSImageImportDefaultRole` 读 OSS，脚本会用 RAMFullAccess 自动建并挂 `AliyunECSImageImportRolePolicy`；子账号没这个权限就让用户补上，别把权限问题当成网络问题。
+2. image：只复用状态里记录过的那个镜像；账号里别的自定义镜像不要碰。没有记录就下载 Alpine 官方 cloud qcow2（`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 在脚本里），上传 OSS 后导入。若 `oss mb` 报 403 `UserDisable`，是账号还没开通 OSS 服务，让主账号到 OSS 控制台开通后再试，这是账号级服务开通，授权给的权限再大也替代不了。导入靠服务角色 `AliyunECSImageImportDefaultRole` 读 OSS，脚本会自动建并挂 `AliyunECSImageImportRolePolicy`；建角色失败就把错误码说清楚，别把权限问题当成网络问题。
 3. instance：建机器时若现有交换机都不在支持该规格与 cloud_essd 的可用区，脚本会在有货可用区新建一个，不用你去控制台。按量付费直接建；包年包月用 `AutoPay=false` 创建未支付订单，状态变 `awaiting-payment`。检测到付款后脚本自动继续往下跑，不用回来点按钮。
 4. network：申请按流量计费 EIP，绑到实例。
 5. frps：脚本用本机私钥 SSH 进去安装。官方镜像登录用户是 `alpine`，不是 root；提权用 `doas -n`，没有 sudo；服务管理是 OpenRC（`rc-update add`、`rc-service`），不是 systemd。若用的是用户自己配过的 systemd 镜像，才用 `systemctl`。服务起来后脚本会从公网连 7000 核验。
@@ -60,21 +61,21 @@
 - 生成时会把安全组一次开到 `1/65535`，旧服务器顺带修好；全开失败才只放行单个端口，仍失败会回 `warning`，按提示手动放行。
 - 装好后检测：`GET /api/relay/agent/setup-frpc-check?port=<远程端口>`。端口能连上、健康接口还回 `ok:true` 才算真的通了。
 - 那台设备上的导入方式：DSH 控制台 → 网络配置 → FRP → 导入（接口 `POST /api/relay/frp/import`），插件会把 `localPort` 对齐到真实监听端口。
-- 删除临时子账号会作废 CLI 凭证：先给所有设备生成配置，再删；删完再想加设备或重配，需要新子账号。
+- 主账号授权的凭证由阿里云 CLI 自动续期，不用手动维护、也没有临时子账号要删；先给所有设备生成配置，后面要加设备或重配直接用同一份授权。
 - 连不通的常见原因：frpc 没启动、`serverAddr`/token 不一致、安全组或那台设备的防火墙拦了端口、那台设备的 DSH 面板没监听 51887。
 
 ## 脚本报错时怎么办
 
-**原则：能自己动手的直接做，不要让用户去装、去开、去抄。** 只有实名认证、RAM 授权、付款、退订、OSS 开通这类必须本人操作的，才提示用户；其余（CLI、镜像、frps、安全组、frpc、写回）都自己在本机执行命令或调接口，做完再回报。
+**原则：能自己动手的直接做，不要让用户去装、去开、去抄。** 只有实名认证、主账号浏览器授权、付款、退订、OSS 开通这类必须本人操作的，才提示用户；其余（CLI、镜像、frps、安全组、frpc、写回）都自己在本机执行命令或调接口，做完再回报。主账号密码、验证码、凭证一律不索要、不回显、不记录。
 
 1. 先看 `GET /api/relay/agent/setup-deploy` 的 `status` 和 `notice`：失败、执行中断、付款超时、长步骤没进展都会给你补消息，看到就接手看一眼；`idle`、`running`、`awaiting-payment`、`done` 不一定都是故障，但通知里点名的卡住要查。读失败步骤和 error，从 `GET /api/relay/agent/setup-state` 读 notice；不要拿网页截图当证据。
 2. 常见错误（命令都按脚本的固定写法，profile 固定 `opc-test`，不要发明 aliyun 子命令）：
    - 报「本机未安装阿里云 CLI」或 `spawn aliyun ENOENT` → 页面进第二步时已经自动下过一份到 `~/.dsh/tools/aliyun/`，先看 `GET /api/relay/agent/setup-prepare` 的 `cli.status`：`downloading` 就等，`failed` 就**你自己执行安装**：macOS `brew install aliyun-cli` 或 `/bin/bash -c "$(curl -fsSL https://aliyuncli.alicdn.com/install.sh)"`；Linux 用官方脚本；Windows 下载 zip 解压到 PATH。装完用 `aliyun version` 验证，再空 body 调部署口续跑。不要让用户去下载或手动装；刚改过 PATH 才需要用户重启 DSH。安装来源：https://help.aliyun.com/zh/cli/install-update-alibaba-cloud-cli
    - 镜像预取失败（`GET /api/relay/agent/setup-prepare` 的 `image.status=failed`）→ 不影响前面的步骤，部署到镜像那一步会重试；也可以 `POST` 一次同一个口重试。不要为了预取失败去调部署口。
-   - 建安全组失败、`Forbidden.RAM` → 页面策略里已列 `AliyunECSFullAccess`、`AliyunVPCFullAccess`；缺授权只能主账号去 RAM 控制台补，这是少数必须用户做的事，说清楚缺哪条就行。修好前不要当成网络不通去查连通性。
+   - 建安全组失败、`Forbidden.RAM` → 当前授权账号缺 `AliyunECSFullAccess`、`AliyunVPCFullAccess`；主账号授权一般都有，若确实缺，说清楚缺哪条、让用户换有权限的账号重新授权。修好前不要当成网络不通去查连通性。
    - 建机器报「安全组和交换机不在同一 VPC」或 `OperationDenied.InconsistentNetwork` → 本机脚本已修成先定 VPC/交换机、再建组时显式指定交换机所在 VPC：`aliyun ecs CreateSecurityGroup --RegionId <region> --Description "dsh-mobile frp" --VpcId <vpcId> --profile opc-test`，`<vpcId>` 取的就是同一个 setup 状态里的 `vpcId`；旧状态没有 `vpcId` 时退回不带 `--VpcId` 的旧写法。仍遇到就从 setup 状态读 `vpcId`、`vSwitchId`、`securityGroupId`，用脚本里这条固定命令查组实际所在的 VPC：`aliyun ecs DescribeSecurityGroupAttribute --SecurityGroupId <sgId> --RegionId <region> --profile opc-test`；返回值里的 `VpcId` 和状态的 `vpcId` 不一致，就按脚本风格重建专用组（同一条建组命令加三条放行命令，见下一条），别用脚本里没有的子命令。
    - 报「frps 已启动，但公网 7000 端口连不通」→ 不要只说「检查安全组」：确认 22、7000、51887 三个端口都在本轮建的专用安全组入站规则里（脚本只动专用组，不动用户原有的组）。缺哪条就按脚本写法补一条 `aliyun ecs AuthorizeSecurityGroup --RegionId <region> --SecurityGroupId <sgId> --IpProtocol tcp --PortRange <port>/<port> --SourceCidrIp 0.0.0.0/0 --profile opc-test`，port 依次是 22、7000、51887，重复报 Duplicate 当成功，再重试部署口。
-   - `Forbidden.RAM` + EIP → 漏 `AliyunEIPFullAccess`；`NoSetRoletoECSServiceAccount` → 漏 `AliyunRAMFullAccess` 或服务角色没建；`OperationDenied.NoStock` → 换地域或可用区；`InvalidSystemDiskSize.ValueNotSupported` → 漏 `SystemDisk.PerformanceLevel=PL0`；SSH 登录失败 → 用户不是 `alpine` 或公钥没注入；`rc-service` 不存在 → 镜像是 systemd，不是 OpenRC。
+   - `Forbidden.RAM` + EIP → 当前账号缺 `AliyunEIPFullAccess`；`NoSetRoletoECSServiceAccount` → 缺建服务角色的权限或角色没建；`OperationDenied.NoStock` → 换地域或可用区；`InvalidSystemDiskSize.ValueNotSupported` → 漏 `SystemDisk.PerformanceLevel=PL0`；SSH 登录失败 → 用户不是 `alpine` 或公钥没注入；`rc-service` 不存在 → 镜像是 systemd，不是 OpenRC。
 3. 下面这些**你自己修，不要让用户动手**：重装/补装 CLI、重新下载镜像并导入、重装 frps、放行/全开安全组、重建安全组、写回 frpc 配置、调 `POST /api/relay/frp/import`。照 `lib/agent/setup-deploy.js` 和 `setup-deploy-server.js` 里已有的 aliyun / ssh 命令做，CLI profile 固定 `opc-test`，不要发明命令；写回插件调本机控制面 `POST /api/relay/agent/frp`，不再用发布包外的独立脚本（旧教程里的 agent-network.mjs frp-import 已废弃）。修完调用空 body 的 `POST /api/relay/agent/setup-deploy` 继续同一脚本。需要用户去控制台处理的，只说要他做什么，不索要密码或验证码。
 4. 只能你手工补完时，先把那一步自己验过（frps 用 `rc-service frps status` 和公网 7000 端口，写回用健康接口），再调用 `action:complete` 标记，然后继续把后面的步骤跑到健康接口通过。不要只说「已经好了」就把页面丢在那儿；也不要拿 `action:complete` 跳过没验证的步骤。
 5. 修的过程中不要把 AccessKey、Secret、token、私钥、服务器公网 IP、订单号写进对话、反馈或状态说明。错误码和现象可以说。
@@ -93,4 +94,4 @@
 
 ## 测试资源收尾
 
-正式机器和它的 EIP、镜像归用户所有，不删。测试实例、EIP、临时 OSS 桶、导入镜像、SSH 密钥和临时安全组规则，按本轮创建的 ID 精确清理，用户原有资源不动。临时 RAM 子账号在网页完成页引导用户自己删除；删除后 frps 和隧道继续运行，不依赖那把 AccessKey。
+正式机器和它的 EIP、镜像归用户所有，不删。测试实例、EIP、临时 OSS 桶、导入镜像、SSH 密钥和临时安全组规则，按本轮创建的 ID 精确清理，用户原有资源不动。主账号授权的凭证由 CLI 自动管理，没有临时子账号要删；要收掉本机的云访问授权，让用户在阿里云 CLI 里删除对应 profile 即可，服务器和隧道不受影响。

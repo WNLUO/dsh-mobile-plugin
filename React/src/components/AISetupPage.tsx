@@ -4,9 +4,8 @@
 // 2026-12-15：全流程审计修订：建会话去重并复用、地域选中与写回对齐、无效凭证与按量余额拦截、回写只带页面字段、付款文案与返回控制台入口。
 // 2026-12-17：流量三栏改为整张线路示意图，国内/海外线路与超额计费一图带过。
 // 2026-12-17：八步格子改为整张流程图，手动四步与自动四步一图分清。
+// 2026-12-17：第 4 步改用主账号浏览器授权，不再建 RAM 子账号、不再抄 AccessKey。
 import { useEffect, useRef, useState } from 'react'
-import { Input } from '@appica/ui-react/input'
-import { Spinner } from '@appica/ui-react/spinner'
 
 import { apiGet, apiPost, errorText, panelApiUrl, replyErrorText } from '../lib/api.ts'
 
@@ -16,19 +15,7 @@ import billingPlans from '../assets/billing-plans.jpg'
 import referralPenguin from '../assets/referral-penguin.gif'
 import serverSpec from '../assets/server-spec.jpg'
 import serverPitch from '../assets/server-pitch.jpg'
-import shotMenu from '../../../../docs/aliyun-setup-assets/19-头像与访问控制.jpg'
-import shotRam from '../../../../docs/aliyun-setup-assets/20-RAM用户-创建用户.jpg'
-import shotUsers from '../../../../docs/aliyun-setup-assets/21-填写登录名.jpg'
-import shotUserCreate from '../../../../docs/aliyun-setup-assets/22-访问配置-AccessKey.jpg'
-import shotUserFilled from '../../../../docs/aliyun-setup-assets/23-安全验证.jpg'
-import shotKey from '../../../../docs/aliyun-setup-assets/24-AccessKey保存结果.jpg'
-import shotSaved from '../../../../docs/aliyun-setup-assets/25-保存结果.jpg'
-import shotReturn from '../../../../docs/aliyun-setup-assets/26-点返回.jpg'
-import shotPickUser from '../../../../docs/aliyun-setup-assets/27-点创建的用户.jpg'
-import shotAddPolicy from '../../../../docs/aliyun-setup-assets/28-权限管理新增授权.jpg'
-import shotSixPolicies from '../../../../docs/aliyun-setup-assets/29-勾选六个策略.jpg'
 import shotRealName from '../../../../docs/aliyun-setup-assets/18-实名认证概览.jpg'
-import shotDeleteUser from '../../../../docs/aliyun-setup-assets/30-删除RAM用户.jpg'
 
 type State = {
   step: number
@@ -76,35 +63,20 @@ const NEXT_LABELS = [
   '开启对话并下一步',
   '我已注册实名，点我下一步',
   '下一步',
-  '凭证已写入，下一步',
+  '授权完成，下一步',
   '下一步',
   '下一步',
   '下一步',
   '',
 ]
 
-const SHOTS = [
-  ['找到访问控制', shotMenu, '在网页右上角找到头像，点进去找「访问控制」。'],
-  ['创建用户', shotRam, '找到「用户」，然后点「创建用户」。'],
-  ['填写登录名', shotUsers, '登录名随便填一个，反正用完会删掉；其他地方不用填。'],
-  ['访问配置', shotUserCreate, '跟着箭头勾上「使用永久 AccessKey 访问」和「我确认必须创建 AccessKey」，然后点确定。'],
-  ['安全验证', shotUserFilled, '点确定后会让你做安全验证，按提示自己验证一下。'],
-  ['保存 AccessKey', shotKey, '照截图把两个值依次复制到下面的输入框：上面填 AccessKey ID，下面填 AccessKey Secret，两个都要填。'],
-  ['保存结果', shotSaved, '填完之后点「保存结果」，它会下载一个东西，那个不用管。'],
-  ['点返回', shotReturn, '下载完之后点「返回」。'],
-  ['点创建的用户', shotPickUser, '点击你刚刚创建的用户。'],
-  ['新增授权', shotAddPolicy, '点「权限管理」，再点「新增授权」。'],
-  ['勾选六个策略', shotSixPolicies, '在左侧权限管理里把下面六个策略都勾上；名字可以点一下复制，去 RAM 控制台逐个搜到勾好，再回来点「下一张」。'],
-] as const
-
-const POLICIES = [
-  'AliyunECSFullAccess',
-  'AliyunOSSFullAccess',
-  'AliyunVPCFullAccess',
-  'AliyunBSSReadOnlyAccess',
-  'AliyunEIPFullAccess',
-  'AliyunRAMFullAccess',
-]
+const OAUTH_STATUS_LABEL: Record<string, string> = {
+  idle: '还没开始授权',
+  starting: '正在准备授权…',
+  'awaiting-auth': '已打开阿里云授权页，等你登录并同意授权…',
+  done: '授权完成，凭证已交给阿里云 CLI 自动管理',
+  error: '授权遇到问题',
+}
 
 type RegionPrices = { terms: Record<string, number>; hourly: number | null }
 type Region = { id: string; name: string; scope: 'cn' | 'oversea'; note: string; prices?: RegionPrices }
@@ -125,7 +97,6 @@ const INITIAL: State = {
 }
 const KEY = 'dsh-ai-setup-state'
 const MAX_KEY = 'dsh-ai-setup-max-step'
-const SHOT_KEY = 'dsh-ai-setup-shot-index'
 const LINK = 'https://www.aliyun.com/?source=5176.29345612&userCode=ze2wkbeo'
 const LOGIN_LINK = 'https://account.aliyun.com/login/login.htm'
 const BILL_LINK = 'https://billing-cost.console.aliyun.com/order/list'
@@ -142,7 +113,7 @@ const DEPLOY_STEPS = [
 
 const POSITIVE_NOTICES = ['已检测到付款', 'AI 接手完成', '全部步骤已完成', '上一次执行中断']
 
-/** 配好之后按「已删除了，点我」进的那一页；反代子路径下用 panelApiUrl 保留前缀。 */
+/** 配好之后按「查看我的网络」进的那一页；反代子路径下用 panelApiUrl 保留前缀。 */
 const NETWORK_TARGET = import.meta.env.DEV ? '/network' : '/api/relay/panel/network'
 
 /** 宿主默认工作区的标题是英文 default-workspace，界面里显示的是「默认工作区」。 */
@@ -151,25 +122,20 @@ function workspaceLabel(title: string, fallback = '') {
   return text === 'default-workspace' ? '默认工作区' : text
 }
 
-/** 开发预览：dev 里凭证预填假值，不用真填也能把流程走完；正式构建是空串，照旧必须填真的。 */
-const DEV_CREDENTIAL = import.meta.env.DEV
-  ? { id: 'LTAI5tDevPreviewKey', secret: 'dev-preview-secret' }
-  : { id: '', secret: '' }
-
 const LAUNCH_PROMPT = [
   '你是这条一键搭建流程的盯流程 AI，会话刚建立。第一件事不是等待、也不是回复一句「我会盯着」就结束：立刻用 curl 主动读本机 GET /api/relay/agent/setup-state 和 GET /api/relay/agent/setup-deploy，先判断用户现在走到第几步、自动化跑到哪一步、有没有 error/notice/卡住，再用一两句中文如实回报「看到你在第几步、当前状态」，让用户知道你已经接手并看清进度。',
   '之后按 dsh-mobile-kb 技能里的 aliyun-cn-1g-frp-guide.md 执行，全程盯着流程：不要等用户出问题才来看，主动按下面的判据发现卡住/失败并接手。',
-  '状态判据：setup-state 的 step 是页面步数（0 起，1=开对话、4=填凭证、6=地域/付款、7=自动配置、8=完成）；setup-deploy 的 status 是 idle/running/awaiting-payment/error/done，steps 是六步进度，error/notice 是失败原因，corrupt 为真是状态文件坏了。读到 running 就盯进度；读到 error/卡住/notice 点名的故障就按 guide 修。',
+  '状态判据：setup-state 的 step 是页面步数（0 起，1=开对话、4=主账号授权、6=地域/付款、7=自动配置、8=完成）；setup-deploy 的 status 是 idle/running/awaiting-payment/error/done，steps 是六步进度，error/notice 是失败原因，corrupt 为真是状态文件坏了。读到 running 就盯进度；读到 error/卡住/notice 点名的故障就按 guide 修。',
   '重要：判断「本次是否跑完」必须把 step 和 status 对着看，不能只看 status=done。只有页面 step≥7（已进入自动配置/完成）且 status=done 才是本次真完成，才按收尾要求发反馈并停止。页面 step<7（还在开对话/凭证/地域等手动阶段）时，status=done 一定是上一次跑完残留的旧状态，不是本次成果——这时绝对不许收尾、不许发反馈、不许说「可以关掉会话」，也不要去碰部署口；如实告诉用户「脚本显示上次部署已完成，但你现在还在第 N 步的手动阶段，我陪着你往下走，到自动配置再盯」，然后待命等页面推进。',
   '进度是实时推给你的：用户每走到一步，页面会往这条会话发一条「进度更新：用户已走到第 N 步」的消息，这是正常进度、不是故障，不用处理，据此更新你对当前步骤的认知即可；到自动配置步再按 guide 盯部署、失败时会另有通知叫你。',
-  '前四步是用户手动操作（注册、实名、RAM 子账号），这几步先别碰部署口；页面走到自动配置后再动手。',
+  '前四步是用户手动操作（注册、实名、浏览器里用主账号授权），这几步先别碰部署口；页面走到自动配置后再动手。授权进度看 GET /api/relay/agent/aliyun-oauth 的 status：idle/starting/awaiting-auth/done/error；授权失败页面会通知你，主账号登录一定要本人操作，别索要账号密码或验证码。',
   '状态与动作：GET /api/relay/agent/setup-state、GET /api/relay/agent/setup-deploy（含 error/notice/logs）。',
   '页面第 7 步用 POST /api/relay/agent/setup-deploy {action:"order"} 生成未支付订单，{action:"check-payment"} 复核付款；重来是 {action:"reset"}。',
   '部署/重试用空 body POST；只在页面进入自动配置后才真正开跑。手工补完用 {action:"complete",step}，步骤 id 只能是 precheck / image / instance / network / frps / writeback。',
   '失败通知：页面发 {action:"notify",notice}；用户点「叫 AI 看看」会带 manual:true，同一错误也能再提醒。修好后用空 body POST 继续。',
   '设备接入：GET/POST /api/relay/agent/setup-frpc 生成其他设备的 frpc 配置，GET /api/relay/agent/setup-frpc-check?port= 检测隧道；预取看 GET/POST /api/relay/agent/setup-prepare，权限看 GET /api/relay/agent/setup-permissions。',
   '付款由页面检测，最多等 30 分钟；超时会通知你，此时提示用户点付款页的「我已付款，重新检查」（不是第 8 步那个「重试这一步」）。',
-  '网页是唯一交互入口：每步只回一句短提示，不在对话里提问。凭证由页面写入本机 CLI，不要索要、回显或记录 Secret；地域与带宽以页面为准。',
+  '网页是唯一交互入口：每步只回一句短提示，不在对话里提问。凭证由主账号在浏览器授权后交给本机 CLI 自动管理，不要索要账号密码、回显或记录任何凭证；地域与带宽以页面为准。',
   '本机端口从 GET /api/relay/status 的 localPort 取。流程结束（跑通、修好、没修好、卡住都一样）都要用 dsh_feedback 工具提交一条脱敏反馈，成功也发、失败也发；只写问题和修法，不写 IP、订单号、AccessKey、token、私钥、验证码。',
 ].join('\n')
 
@@ -210,41 +176,11 @@ function DeployLog({ lines }: { lines: string[] }) {
   )
 }
 
-function Field({ label, value, onChange, placeholder, secret = false }: { label: string; value: string; onChange: (value: string) => void; placeholder: string; secret?: boolean }) {
-  const [revealed, setRevealed] = useState(false)
-  return (
-    <label className="block text-sm">
-      <span className="mb-2 block text-sm font-medium text-foreground-strong">{label}</span>
-      <Input
-        inputSize="lg"
-        type={secret && !revealed ? 'password' : 'text'}
-        value={value}
-        placeholder={placeholder}
-        autoComplete={secret ? 'off' : undefined}
-        autoCapitalize={secret ? 'off' : undefined}
-        autoCorrect={secret ? 'off' : undefined}
-        spellCheck={secret ? false : undefined}
-        onChange={(e) => onChange(e.target.value)}
-        endSlot={secret ? (
-          <button
-            type="button"
-            aria-label={revealed ? '隐藏 AccessKey Secret' : '显示 AccessKey Secret'}
-            className="h-7 shrink-0 rounded-md px-2 text-xs text-foreground-muted hover:text-foreground-strong"
-            onClick={() => setRevealed((value) => !value)}
-          >
-            {revealed ? '隐藏' : '显示'}
-          </button>
-        ) : undefined}
-      />
-    </label>
-  )
-}
-
 export function AISetupPage() {
   const [state, setState] = useState<State>(INITIAL)
   const [zoom, setZoom] = useState<string | null>(null)
-  const [accessKeyId, setAccessKeyId] = useState(DEV_CREDENTIAL.id)
-  const [accessKeySecret, setAccessKeySecret] = useState(DEV_CREDENTIAL.secret)
+  const [oauth, setOauth] = useState<{ status: string; signInUrl: string; detail: string } | null>(null)
+  const [oauthBusy, setOauthBusy] = useState(false)
   const [credStatus, setCredStatus] = useState('')
   const [credTone, setCredTone] = useState<'info' | 'success' | 'error'>('info')
   const [options, setOptions] = useState<Options | null>(null)
@@ -252,8 +188,6 @@ export function AISetupPage() {
   const [launchError, setLaunchError] = useState('')
   const [introExpanded, setIntroExpanded] = useState(false)
   const [realNameDialog, setRealNameDialog] = useState(false)
-  const [shotIndex, setShotIndex] = useState(0)
-  const [credChecking, setCredChecking] = useState(false)
   const [prepareHint, setPrepareHint] = useState({ text: '', failed: false })
   const [permChecking, setPermChecking] = useState(false)
   const [permChecks, setPermChecks] = useState<{ id: string; label: string; ok: boolean; code?: string; detail: string }[]>([])
@@ -281,8 +215,6 @@ export function AISetupPage() {
   const [deployLogs, setDeployLogs] = useState<string[]>([])
   const [orderRunning, setOrderRunning] = useState(false)
   const [paymentChecking, setPaymentChecking] = useState(false)
-  const [credInvalid, setCredInvalid] = useState(false)
-  const [copiedPolicy, setCopiedPolicy] = useState('')
   const [restartDialog, setRestartDialog] = useState(false)
   const lastDeployNotice = useRef('')
   const autoContinue = useRef(false)
@@ -303,7 +235,6 @@ export function AISetupPage() {
   // 用户推进到第三步后工作区里看不到任何新对话。
   const sessionCreatedHere = useRef(false)
   const deployingRef = useRef(false)
-  const credVerified = useRef(false)
   const orderStarted = useRef(false)
   const orderRequested = useRef(false)
   const stepRef = useRef(state.step)
@@ -374,9 +305,6 @@ export function AISetupPage() {
         ? Math.max(storedMax, current.step) : current.step
       maxStepRef.current = initialMax
       setMaxStep(initialMax)
-      const rawShot = localStorage.getItem(SHOT_KEY)
-      const storedShot = rawShot === null ? NaN : Number(rawShot)
-      if (Number.isInteger(storedShot) && storedShot >= 0 && storedShot < SHOTS.length) setShotIndex(storedShot)
       restored.current = true
     })()
     return () => { alive = false }
@@ -473,11 +401,6 @@ export function AISetupPage() {
     setMaxStep(state.step)
     try { localStorage.setItem(MAX_KEY, String(state.step)) } catch { /* 隐私模式 */ }
   }, [state.step])
-
-  useEffect(() => {
-    if (!restored.current || devSkipWrite.current) return
-    try { localStorage.setItem(SHOT_KEY, String(shotIndex)) } catch { /* 隐私模式 */ }
-  }, [shotIndex])
 
   useEffect(() => {
     if (!zoom) return
@@ -643,14 +566,14 @@ export function AISetupPage() {
   // 进这张图时若 CLI 还没就绪，主动触发一次预取 —— 覆盖「刷新后恢复到第五步」「dev 跳步」，
   // 这些路径不会经过第二步那次触发，否则用户会在这一页无限等一个永远不会开始的下载。
   useEffect(() => {
-    if (state.step !== 4 || shotIndex !== 5) { setPrepareHint({ text: '', failed: false }); return }
+    if (state.step !== 4) { setPrepareHint({ text: '', failed: false }); return }
     let alive = true
     const load = async () => {
       try {
         const reply = await apiGet<{ ok: boolean; state?: { cli?: { status?: string; detail?: string } } }>('/api/relay/agent/setup-prepare', { timeoutMs: 5000 })
         if (!alive || !reply.state?.cli) return
         const cli = reply.state.cli
-        if (cli.status === 'downloading') setPrepareHint({ text: '本机 CLI 正在后台准备，稍等几秒再点「下一张」。', failed: false })
+        if (cli.status === 'downloading') setPrepareHint({ text: '本机 CLI 正在后台准备，稍等几秒再开始授权。', failed: false })
         else if (cli.status === 'failed') setPrepareHint({ text: `本机 CLI 准备失败：${cli.detail || '未知原因'}`, failed: true })
         else if (cli.status === 'idle') {
           // 从没开始过：这一页主动启动，别等第二步那次（刷新恢复时不会重放）。
@@ -666,7 +589,7 @@ export function AISetupPage() {
     void load()
     const timer = window.setInterval(() => { void load() }, 5000)
     return () => { alive = false; window.clearInterval(timer) }
-  }, [state.step, shotIndex])
+  }, [state.step])
 
   const retryPrepare = () => {
     prepareKicked.current = false
@@ -962,28 +885,14 @@ export function AISetupPage() {
     })
   }
   const next = () => {
-    if (state.step === 4 && shotIndex < SHOTS.length) {
-      if (shotIndex === 5) {
-        if (!accessKeyId.trim() || !accessKeySecret.trim()) {
-          setCredStatus('请先填写 AccessKey ID 和 Secret')
-          setCredTone('error')
-          return
-        }
-        void checkCredentialAndAdvance()
+    if (state.step === 4) {
+      // 授权这一步的「下一步」只走权限自检：授权本身由本页的按钮驱动，没授权成功不放行。
+      if (oauth?.status !== 'done') {
+        setCredStatus('请先在浏览器里完成主账号授权，再点下一步。')
+        setCredTone('error')
         return
       }
-      if (shotIndex === SHOTS.length - 1) {
-        // 凭证在第 6 张已经验过；这里验的是刚勾完的六个策略，不是再验一遍凭证。
-        if (!credVerified.current) {
-          setShotIndex(5)
-          setCredStatus('请先把这一页的 AccessKey 填好并完成检测，再回来继续')
-          setCredTone('error')
-          return
-        }
-        void checkPermissionsAndAdvance()
-        return
-      }
-      setShotIndex((index) => index + 1)
+      void checkPermissionsAndAdvance()
       return
     }
     if (state.step === 2) {
@@ -999,31 +908,18 @@ export function AISetupPage() {
     advance()
   }
 
-  const prevShot = () => setShotIndex((index) => Math.max(0, index - 1))
-
   const goBackTo = (index: number) => {
     if (index >= state.step || index > maxStep) return
     patch({ step: index, done: false })
-    if (index === 4) setShotIndex(5)
-  }
-
-  const backToCredential = () => {
-    setShotIndex(5)
-    patch({ step: 4, done: false })
-    setCredStatus('把新的 AccessKey ID 和 Secret 重新贴进来，再点「下一张」。')
-    setCredTone('info')
   }
 
   const restart = async () => {
     // 先结束上一轮盯流程的会话；归档口不可用（旧宿主）时也不能挡住重置。
     try { await apiPost('/api/relay/agent/setup-session-archive', {}, { timeoutMs: 5000 }) } catch { /* 尽力而为 */ }
-    setShotIndex(0)
-    setAccessKeyId(DEV_CREDENTIAL.id)
-    setAccessKeySecret(DEV_CREDENTIAL.secret)
+    try { await apiPost('/api/relay/agent/aliyun-oauth', { action: 'reset' }, { timeoutMs: 5000 }) } catch { /* 尽力而为 */ }
+    setOauth(null)
     setCredStatus('')
     setCredTone('info')
-    setCredInvalid(false)
-    credVerified.current = false
     setPermChecks([])
     orderStarted.current = false
     orderRequested.current = false
@@ -1050,95 +946,61 @@ export function AISetupPage() {
       .catch(() => { setNotifyStatus('重置没成功：连不上本机，请确认 DSH 开着后重试。') })
   }
 
-  const writeCredential = async (): Promise<boolean> => {
-    if (!accessKeyId.trim() || !accessKeySecret.trim()) {
-      setCredStatus('请先填写 AccessKey ID 和 Secret')
-      setCredTone('error')
-      return false
-    }
-    setCredInvalid(false)
-    setCredStatus('写入中…')
+  const applyOAuthState = (next: { status: string; signInUrl: string; detail: string }) => {
+    setOauth(next)
+    setCredStatus(next.detail || OAUTH_STATUS_LABEL[next.status] || '')
+    setCredTone(next.status === 'error' ? 'error' : next.status === 'done' ? 'success' : 'info')
+  }
+
+  /** 点「开始授权」：本机拉起 CLI 的浏览器授权，返回状态后立即转轮询。 */
+  const startOAuth = async () => {
+    if (oauthBusy) return
+    setOauthBusy(true)
+    setCredStatus('正在准备授权…')
     setCredTone('info')
     try {
-      const reply = await apiPost<{ ok: boolean; error?: { message?: string } }>('/api/relay/agent/aliyun-credential', {
-        accessKeyId: accessKeyId.trim(),
-        accessKeySecret: accessKeySecret.trim(),
-        regionId: state.region || 'cn-chengdu',
-        profileName: 'opc-test',
-      }, { timeoutMs: 30_000 })
-      if (!reply.ok) throw new Error(reply.error?.message || '写入失败')
-      setCredStatus('已写入本机 CLI 配置')
-      setCredTone('success')
-      return true
+      const reply = await apiPost<{ ok: boolean; state?: { status: string; signInUrl: string; detail: string }; error?: { message?: string } }>(
+        '/api/relay/agent/aliyun-oauth', { action: 'start' }, { timeoutMs: 30_000 },
+      )
+      if (!reply.ok || !reply.state) throw new Error(reply.error?.message || '授权没能启动')
+      applyOAuthState(reply.state)
     } catch (error) {
-      const message = `写入阿里云 CLI 凭证失败：${errorText(error)}`
+      const message = `没能启动授权：${errorText(error)}`
       setCredStatus(message)
       setCredTone('error')
-      notifyFailure(message)
-      return false
-    }
-  }
-
-  const verifyCredential = async (): Promise<boolean> => {
-    setCredStatus('正在验证凭证…')
-    setCredTone('info')
-    setCredInvalid(false)
-    try {
-      // 只验凭证本身：GetCallerIdentity 不需要业务权限，新建子账号也能过；余额留给后面。
-      const reply = await apiGet<{ ok: boolean; identity?: boolean; code?: string; error?: { message?: string } }>('/api/relay/agent/setup-balance?mode=identity', { timeoutMs: 30_000 })
-      if (reply.ok && reply.identity) {
-        setCredStatus('凭证可用')
-        setCredTone('success')
-        return true
-      }
-      const detail = reply.error?.message || '凭证暂时没能验证'
-      if (reply.code === 'cli-missing') {
-        // 真的是 CLI 跑不起来：当场重新触发后台准备，让它自己下载，不让人干等或退回第二步。
-        prepareKicked.current = false
-        void apiPost('/api/relay/agent/setup-prepare', {}, { timeoutMs: 5000 }).catch(() => {})
-        setPrepareHint({ text: '本机 CLI 没就绪，已重新开始准备；等它就绪后再点「下一张」。', failed: false })
-        setCredStatus(`本机 CLI 还没准备好：${detail}`)
-        setCredTone('error')
-        return false
-      }
-      if (reply.code === 'invalid-credential') {
-        setCredStatus(`凭证无效：${detail}`)
-        setCredTone('error')
-        setCredInvalid(true)
-        return false
-      }
-      if (reply.code === 'forbidden') {
-        setCredStatus(`凭证已写入，但缺少查询余额的权限：${detail}。按图把 BSS 只读权限补上再继续。`)
-        setCredTone('error')
-        return true
-      }
-      setCredStatus(`暂时没验证成功（${detail}），可以先继续，不影响流程。`)
-      setCredTone('info')
-      return true
-    } catch (error) {
-      setCredStatus(`暂时连不上验证口（${errorText(error)}），可以先继续，不影响流程。`)
-      setCredTone('info')
-      return true
-    }
-  }
-
-  /** 填完凭证点「下一张」：当场写进本机 CLI 并做只读验证，过了才往下翻。 */
-  const checkCredentialAndAdvance = async () => {
-    if (credChecking) return
-    setCredChecking(true)
-    setCredInvalid(false)
-    setCredStatus('正在检测凭证…')
-    setCredTone('info')
-    try {
-      if (!(await writeCredential())) return
-      if (!(await verifyCredential())) return
-      setAccessKeySecret('')
-      credVerified.current = true
-      setShotIndex((index) => index + 1)
+      void notifyFailure(message, true)
     } finally {
-      setCredChecking(false)
+      setOauthBusy(false)
     }
   }
+
+  /** 浏览器没自动弹出、或被拦时，给用户一个手动点开的入口。 */
+  const openAuthUrl = () => {
+    if (oauth?.signInUrl) window.open(oauth.signInUrl, '_blank', 'noreferrer')
+  }
+
+  const retryOAuth = async () => {
+    try { await apiPost('/api/relay/agent/aliyun-oauth', { action: 'reset' }, { timeoutMs: 5000 }) } catch { /* 尽力而为 */ }
+    setOauth(null)
+    await startOAuth()
+  }
+
+  /** 授权页开着时每 3 秒读一次本机状态：完成 / 失败都要停，别让轮询一直转。 */
+  useEffect(() => {
+    if (state.step !== 4 || !oauth || !['starting', 'awaiting-auth'].includes(oauth.status)) return
+    let alive = true
+    const poll = async () => {
+      try {
+        const reply = await apiGet<{ ok: boolean; state?: { status: string; signInUrl: string; detail: string } }>('/api/relay/agent/aliyun-oauth', { timeoutMs: 5000 })
+        if (!alive || !reply.ok || !reply.state) return
+        applyOAuthState(reply.state)
+        if (reply.state.status === 'error') void notifyFailure(`主账号授权失败：${reply.state.detail || '未知原因'}`, true)
+      } catch { /* 轮询失败下一次再来，不打断用户授权 */ }
+    }
+    const timer = window.setInterval(() => { void poll() }, 3000)
+    return () => { alive = false; window.clearInterval(timer) }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.step, oauth?.status])
 
   /** 勾完策略点「下一步」：用只读请求把六个产品权限验一遍，缺了停在这页列出来。 */
   const checkPermissionsAndAdvance = async () => {
@@ -1157,12 +1019,12 @@ export function AISetupPage() {
       const denied = missing.filter((check) => check.code === 'denied')
       const oss = missing.filter((check) => check.code === 'oss-disabled')
       const cliMissing = missing.filter((check) => check.code === 'cli-missing')
-      const reason = denied.length
-        ? `缺权限：${denied.map((check) => check.label).join('、')}`
-        : oss.length
-          ? 'OSS 服务还没开通'
-          : cliMissing.length
-            ? '本机 CLI 还没装好，正在后台准备，稍等再点下一步'
+      const reason = oss.length
+        ? 'OSS 服务还没开通：用主账号到 OSS 控制台开通后再点下一步'
+        : cliMissing.length
+          ? '本机 CLI 还没装好，正在后台准备，稍等再点下一步'
+          : denied.length
+            ? `当前授权账号缺权限：${denied.map((check) => check.label).join('、')}，换有权限的主账号重新授权`
             : '网络不通，先重试一次'
       void notifyFailure(`第 4 步权限自检没通过（${reason}）。`, true)
     } catch {
@@ -1258,9 +1120,9 @@ export function AISetupPage() {
                 <div className="rounded-xl border border-border p-4 text-left">
                   <p className="text-base font-medium text-foreground-strong">接下来要做的</p>
                   <div className="mt-4 overflow-hidden rounded-lg border border-border">
-                    <img src={aliyunFlow} alt="1 注册账号、2 实名认证、3 建临时子账号、4 付款由用户手动完成；5 选地域、6 建机器、7 装服务、8 专属线路由网页与 AI 自动完成" className="block w-full" />
+                    <img src={aliyunFlow} alt="1 注册账号、2 实名认证、3 主账号浏览器授权、4 付款由用户手动完成；5 选地域、6 建机器、7 装服务、8 专属线路由网页与 AI 自动完成" className="block w-full" />
                   </div>
-                  <p className="mt-3 text-xs leading-6 text-foreground-muted">前四步由你点一下，后四步由网页和 AI 完成；临时子账号用完就删。先看清楚，再决定要不要往下走。</p>
+                  <p className="mt-3 text-xs leading-6 text-foreground-muted">前四步由你点一下，后四步由网页和 AI 完成；授权后凭证自动续期，不用建子账号、不用抄密钥。先看清楚，再决定要不要往下走。</p>
                 </div>
               </>
             )}
@@ -1336,85 +1198,54 @@ export function AISetupPage() {
 
             {state.step === 4 && (
               <>
-                {shotIndex < SHOTS.length && (
-                  <>
-                    <div className="flex items-center justify-between gap-3">
-                      <p className="text-base font-medium text-foreground-strong">{SHOTS[shotIndex][0]}</p>
-                      <span className="text-xs text-foreground-muted">{shotIndex + 1} / {SHOTS.length}</span>
-                    </div>
-                    <button type="button" aria-label="点击放大截图" className="block w-full cursor-zoom-in" onClick={() => setZoom(SHOTS[shotIndex][1])}>
-                      <img className="mx-auto block max-w-full rounded-lg border border-border object-contain" src={SHOTS[shotIndex][1]} alt={SHOTS[shotIndex][0]} />
-                    </button>
-                    {SHOTS[shotIndex][2] ? <p className="leading-7 text-foreground-muted">{SHOTS[shotIndex][2]}</p> : null}
-                  </>
-                )}
-                {shotIndex === 5 && (
-                  <>
-                    {prepareHint.text ? (
-                      <div className="rounded-lg border border-border p-3 text-sm">
-                        <p className={prepareHint.failed ? 'text-error' : 'text-foreground-muted'}>{prepareHint.text}</p>
-                        {prepareHint.failed ? (
-                          <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2 text-sm" onClick={retryPrepare}>重试准备</button>
-                        ) : null}
-                      </div>
+                <p className="leading-7 text-foreground-muted">这一步用你自己的阿里云主账号在浏览器里登录授权，不用再建子账号、也不用抄密钥。授权后凭证交给本机命令行自动管理、会自动续期，后面加设备、重配都不用再授权。</p>
+                {prepareHint.text ? (
+                  <div className="rounded-lg border border-border p-3 text-sm">
+                    <p className={prepareHint.failed ? 'text-error' : 'text-foreground-muted'}>{prepareHint.text}</p>
+                    {prepareHint.failed ? (
+                      <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2 text-sm" onClick={retryPrepare}>重试准备</button>
                     ) : null}
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <Field label="AccessKey ID" value={accessKeyId} placeholder="粘贴 AccessKey ID" onChange={setAccessKeyId} />
-                      <Field label="AccessKey Secret" value={accessKeySecret} placeholder="粘贴 AccessKey Secret" onChange={setAccessKeySecret} secret />
-                    </div>
-                    {credStatus ? <p className={`mt-2 text-sm ${credToneClass}`}>{credStatus}</p> : null}
-                    {credInvalid ? <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2" onClick={backToCredential}>回去重填凭证</button> : null}
-                  </>
-                )}
-                {shotIndex === SHOTS.length - 1 && (
+                  </div>
+                ) : null}
+                <div className="rounded-lg border border-border p-4 text-sm">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      className="rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={() => { void startOAuth() }}
+                      disabled={oauthBusy || oauth?.status === 'done' || oauth?.status === 'awaiting-auth' || oauth?.status === 'starting'}
+                    >
+                      {oauthBusy ? '正在准备…' : oauth?.status === 'done' ? '已完成授权' : oauth?.status === 'awaiting-auth' ? '等待授权中…' : '开始授权'}
+                    </button>
+                    {oauth?.signInUrl && oauth.status === 'awaiting-auth' ? (
+                      <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={openAuthUrl}>重新打开授权页</button>
+                    ) : null}
+                    {oauth?.status === 'error' ? (
+                      <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => { void retryOAuth() }}>重新授权</button>
+                    ) : null}
+                  </div>
+                  {credStatus ? <p className={`mt-3 text-sm ${credToneClass}`}>{credStatus}</p> : null}
+                  {oauth?.status === 'error' ? (
+                    <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2 text-sm" onClick={() => void notifyFailure('主账号浏览器授权失败，请 AI 看看。', true)}>叫 AI 看看</button>
+                  ) : null}
+                  {oauth?.status === 'awaiting-auth' ? (
+                    <p className="mt-3 text-xs text-foreground-muted">授权页没自动弹出？点上面的「重新打开授权页」。在阿里云页面登录并同意后，回到这里等它自动变成「授权完成」，这一步不用你再操作。</p>
+                  ) : null}
+                </div>
+                {permChecks.length > 0 ? (
                   <div className="rounded-lg border border-border p-4">
-                    <div className="space-y-2">
-                      {POLICIES.map((policy) => (
-                        <button
-                          key={policy}
-                          type="button"
-                          className="flex w-full cursor-pointer items-center rounded border border-border px-3 py-2 text-left text-sm hover:border-primary"
-                          onClick={() => {
-                            const copied = navigator.clipboard?.writeText(policy)
-                            if (!copied) return
-                            void copied.then(() => setCopiedPolicy(policy), () => setCopiedPolicy(''))
-                          }}
-                        >
-                          <span className="font-mono text-xs">{policy}</span>{' '}
-                          <span className="text-xs text-foreground-muted">{copiedPolicy === policy ? '已复制' : '点击复制'}</span>
-                        </button>
+                    <div className="space-y-1 text-sm">
+                      {permChecks.map((check) => (
+                        <p key={check.id} className={check.ok ? 'text-foreground-muted' : 'text-error'}>
+                          {check.ok ? '✓' : '✗'} {check.label}{check.ok ? '' : `：${check.detail || '没有权限'}`}
+                        </p>
                       ))}
                     </div>
-                    {permChecks.length > 0 ? (
-                      <div className="space-y-1 border-t border-border pt-3 text-sm">
-                        {permChecks.map((check) => (
-                          <p key={check.id} className={check.ok ? 'text-foreground-muted' : 'text-error'}>
-                            {check.ok ? '✓' : '✗'} {check.label}{check.ok ? '' : `：${check.detail || '没有权限'}`}
-                          </p>
-                        ))}
-                        {permChecks.some((check) => !check.ok) ? (
-                          <p className="pt-1 text-xs text-foreground-muted">
-                            {permChecks.some((check) => !check.ok && check.code === 'oss-disabled')
-                              ? 'OSS 服务还没开通：让主账号到 OSS 控制台开通后再点下一步。'
-                              : permChecks.some((check) => !check.ok && check.code === 'cli-missing')
-                                ? '本机 CLI 还没装好，正在后台准备，稍等它就绪再点下一步；一直不行就回 DSH 让 AI 看看。'
-                              : permChecks.some((check) => !check.ok && check.code === 'denied')
-                                ? '回 RAM 控制台把缺的策略挂给这个子账号，再点下一步。'
-                                : '这次是网络没通，稍等一会儿再点下一步；也可以回 DSH 让 AI 看看。'}
-                          </p>
-                        ) : null}
-                      </div>
+                    {permChecks.some((check) => !check.ok) ? (
+                      <p className="pt-2 text-xs text-foreground-muted">这些是账号侧或本机的前提，处理好后回到这里再点下一步；不确定就让 AI 看看。</p>
                     ) : null}
                   </div>
-                )}
-                {shotIndex < SHOTS.length && (
-                  <div className="flex justify-end gap-3 pt-2">
-                    <button type="button" className="rounded-lg border border-border px-6 py-2.5 text-sm" onClick={prevShot} disabled={shotIndex === 0}>上一张</button>
-                    <button type="button" className="flex items-center gap-2 rounded-lg bg-primary px-6 py-2.5 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50" onClick={next} disabled={credChecking || permChecking}>
-                      {permChecking ? (<><Spinner />正在检查权限…</>) : credChecking ? (<><Spinner />正在检测…</>) : (shotIndex < SHOTS.length - 1 ? '下一张' : '下一步')}
-                    </button>
-                  </div>
-                )}
+                ) : null}
               </>
             )}
 
@@ -1661,9 +1492,9 @@ export function AISetupPage() {
                       <>
                         <p className="font-semibold text-error">
                           {balanceCode === 'invalid-credential'
-                            ? '阿里云凭证无效或已删除，回第 5 步重新填一份。'
+                            ? '阿里云授权已失效，回第 5 步重新用主账号授权一次。'
                             : balanceCode === 'forbidden'
-                              ? '凭证能登录，但没有查询余额的权限（缺 AliyunBSSReadOnlyAccess）。'
+                              ? '这个账号没有查询余额的权限，换个有权限的主账号重新授权。'
                               : balanceCode === 'cli-missing'
                                 ? '本机 CLI 还没准备好，稍等几秒再试。'
                                 : '余额暂时查不到（网络或阿里云异常），可以先继续，开机器时再确认。'}
@@ -1671,7 +1502,7 @@ export function AISetupPage() {
                         <div className="mt-3 flex flex-wrap gap-3">
                           <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={runBillingFlow}>重新检查</button>
                           {balanceCode === 'invalid-credential' ? (
-                            <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={backToCredential}>回第 5 步重填凭证</button>
+                            <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={() => goBackTo(4)}>回第 5 步重新授权</button>
                           ) : null}
                         </div>
                       </>
@@ -1763,7 +1594,7 @@ export function AISetupPage() {
             {state.step === 8 && !state.serverIp ? (
               <div className="rounded-lg border border-border p-6 text-center text-sm">
                 <p className="font-medium text-foreground-strong">配置状态还没同步过来</p>
-                <p className="mt-2 text-foreground-muted">先别急着删子账号：本机还没读到服务器信息，可能是部署刚结束或状态文件异常。</p>
+                <p className="mt-2 text-foreground-muted">本机还没读到服务器信息，可能是部署刚结束或状态文件异常，稍等再读取一次。</p>
                 <div className="mt-4 flex flex-wrap justify-center gap-3">
                   <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => window.location.reload()}>重新读取</button>
                   <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => void notifyFailure('第 9 步读不到服务器信息，请检查 setup 状态和部署结果。', true)}>叫 AI 看看</button>
@@ -1773,14 +1604,10 @@ export function AISetupPage() {
 
             {state.step === 8 && state.serverIp ? (
               <div className="rounded-lg border border-border p-4 text-sm">
-                <p className="font-medium">最后一步：删除临时子账号</p>
-                <p className="mt-1 text-foreground-muted">配置已经跑完，这个子账号不再需要。删掉后 CLI 里的凭证会失效，服务器和 frp 隧道不受影响；但之后再给其他设备加网络、重新配置都需要新子账号，所以先加完设备再删。</p>
-                <button type="button" aria-label="点击放大截图" className="mx-auto mt-3 block cursor-zoom-in" onClick={() => setZoom(shotDeleteUser)}>
-                  <img className="max-w-full rounded-lg border border-border" src={shotDeleteUser} alt="在 RAM 用户列表删除临时子账号" />
-                </button>
+                <p className="font-medium">全部配置完成</p>
+                <p className="mt-1 text-foreground-muted">服务器和专属隧道已经就绪，线路会自动下发到手机，不用重新扫码。凭证由阿里云 CLI 自动管理并续期，不用你在这里删什么。</p>
                 <div className="mt-3 flex flex-wrap justify-center gap-3">
-                  <a className="inline-block rounded-lg border border-border px-4 py-2" href="https://ram.console.aliyun.com/users" target="_blank" rel="noreferrer">去控制台删除</a>
-                  <button type="button" className="rounded-lg border border-border px-4 py-2" onClick={() => window.location.assign(`${panelApiUrl(NETWORK_TARGET)}?welcome=1`)}>已删除了，点我</button>
+                  <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-primary-foreground" onClick={() => window.location.assign(`${panelApiUrl(NETWORK_TARGET)}?welcome=1`)}>查看我的网络</button>
                 </div>
               </div>
             ) : null}
@@ -1792,7 +1619,7 @@ export function AISetupPage() {
                 重新走一遍
               </button>
             ) : <span />}
-            {state.step < STEPS.length - 1 && !(state.step === 4 && shotIndex < SHOTS.length) && !(state.step === 7 && deployState?.status !== 'done') ? (
+            {state.step < STEPS.length - 1 && !(state.step === 7 && deployState?.status !== 'done') ? (
               <button type="button" className="min-w-36 rounded-lg bg-primary px-6 py-3 text-base font-medium text-primary-foreground shadow-lg disabled:cursor-not-allowed disabled:opacity-50" onClick={next} disabled={(state.step === 1 && optionsLoading) || (state.step === 5 && (!!catalogError || regionsLoading || noRegions || (state.billing !== 'payg' ? !termPrice : !hourlyPrice))) || (state.step === 6 && state.billing === 'payg' && !paygBalanceOk) || (state.step === 6 && state.billing === 'five-years' && !state.orderId)}>{NEXT_LABELS[state.step]}</button>
             ) : (
               state.step === STEPS.length - 1 ? <span className="text-sm text-foreground-muted">全部完成</span> : null

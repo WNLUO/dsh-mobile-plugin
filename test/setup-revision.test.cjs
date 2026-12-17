@@ -119,21 +119,20 @@ test('地域查询失败不再伪装成没库存', () => {
   assert.match(source, /AUTH_FAILURE\.test/, '按 stderr 判定鉴权失败');
 });
 
-test('页面序号只回退、图片能上一张、凭证必填且地域不可用拦截', () => {
+test('页面序号只回退、授权进度可轮询且地域不可用拦截', () => {
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
   assert.match(page, /const clickable = i < state\.step && i <= maxStep/, '不许点序号往前跳');
-  assert.match(page, /onClick=\{prevShot\}/);
-  assert.match(page, /disabled=\{shotIndex === 0\}/);
-  assert.match(page, /请先填写 AccessKey ID 和 Secret/);
-  // 2026-12-17：凭证校验改用不需要业务权限的 GetCallerIdentity；旧的配置弹窗已被支付页取代。
-  assert.match(page, /setup-balance\?mode=identity/, '凭证只验身份，不再拿余额当有效性检查');
-  assert.match(page, /setAccessKeySecret\(''\)/, '验证通过后才清空 Secret');
-  assert.match(page, /onClick=\{backToCredential\}/);
+  // 2026-12-17 需求变更：第 4 步改用主账号浏览器授权，不再有 RAM 截图翻页与 AccessKey 输入。
+  // 旧断言（prevShot、AccessKey 必填、清空 Secret、删子账号按钮）随流程删除而删除，不是放宽实现。
+  assert.match(page, /\/api\/relay\/agent\/aliyun-oauth/, '第 4 步调授权口');
+  assert.match(page, /awaiting-auth/, '页面认等待授权态并据此轮询');
+  assert.match(page, /setup-balance/, '余额仍在付款步检查');
+  assert.doesNotMatch(page, /AccessKey ID/, '不再让填 AccessKey');
   assert.match(page, /\(state\.step === 5 && \(!!catalogError \|\| regionsLoading \|\| noRegions/, '地域失败、加载中或没有可开地区时下一步禁用');
   assert.match(page, /event\.key === 'Escape'/);
   assert.match(page, /确定重新走一遍？/);
   assert.match(page, /已有服务器不会被删除/);
-  assert.match(page, /已删除了，点我/);
+  assert.match(page, /查看我的网络/, '完成页进管理页，不再是删子账号');
   assert.match(page, /连不上本机，请确认 DSH 开着后重试/);
   assert.match(page, /const detail = deployState\.notice \|\| deployState\.error/);
   assert.doesNotMatch(page, /\$\{deployState\.error \|\| deployState\.notice\}/);
@@ -168,16 +167,16 @@ test('右下角 AI 状态分连接中 / 在线 / 未连接三态，文案随状�
   assert.doesNotMatch(page, /\{aiStatus === 'online' \? 'bg-green-500' : 'bg-orange-500'\}\s*\n\s*AI在线/, '不许退回固定文案');
 });
 
-test('凭证页 CLI 没就绪会主动触发预取，cli-missing 也会重跑准备，不让用户干等', () => {
+test('授权页 CLI 没就绪会主动触发预取，cli-missing 各页给提示，不让用户干等', () => {
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
-  // 填凭证页读预取状态时，idle（从没开始过，如刷新恢复到本步）要主动 POST 启动。
+  // 授权页读预取状态时，idle（从没开始过，如刷新恢复到本步）要主动 POST 启动。
   assert.match(page, /cli\.status === 'idle'[\s\S]{0,240}?apiPost\('\/api\/relay\/agent\/setup-prepare'/, 'idle 要主动触发预取');
   assert.match(page, /prepareKicked/, '要有防重复触发的标记');
-  // verifyCredential 收到 cli-missing 时也要重新触发预取，而不是只显示一句死提示。
-  const idx = page.indexOf("reply.code === 'cli-missing'");
-  const branch = page.slice(idx, idx + 500);
-  assert.match(branch, /apiPost\('\/api\/relay\/agent\/setup-prepare'/, 'cli-missing 要重新触发准备');
-  assert.match(branch, /setPrepareHint/, 'cli-missing 要给准备进度提示');
+  // 2026-12-17 需求变更：旧 verifyCredential 的 cli-missing 分支随 AK 流程删除。
+  // CLI 没就绪现在由授权页的预取提示 + 重试准备、权限自检与余额页各自的 cli-missing 文案兜底。
+  assert.ok(page.includes("check.code === 'cli-missing'"), '权限自检认出没装 CLI');
+  assert.ok(page.includes("balanceCode === 'cli-missing'"), '余额页认出没装 CLI');
+  assert.match(page, /重试准备/, '预取失败有重试入口');
 });
 
 test('正向 notice 不再假装叫了 AI', () => {
@@ -238,8 +237,9 @@ test('喂给 AI 的措辞：反馈成功失败都发、付款超时指的是付�
   assert.match(notify, /流程结束（跑通、修好、没修好、卡住都一样）都要用 dsh_feedback/);
   const deploy = read('lib', 'agent', 'setup-deploy.js');
   assert.match(deploy, /如果已经付款，点付款页的『我已付款，重新检查』继续/);
-  // 11 张截图最后一张（勾六个策略）有引导文案，不能是空串。
-  assert.match(page, /\['勾选六个策略', shotSixPolicies, '[^']/);
+  // 2026-12-17 需求变更：11 张 RAM 子账号截图整段删除，授权改为浏览器主账号登录。
+  assert.match(page, /主账号在浏览器里登录授权/, '授权引导要说清是主账号浏览器登录');
+  assert.doesNotMatch(page, /勾选六个策略/);
 });
 
 test('盯流程首句要求 AI 接手即主动读状态报进度，不再空等结束', () => {
