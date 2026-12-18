@@ -16,11 +16,17 @@ const (
 )
 
 // registerPayload 与中转注册帧的 JSON 字段对齐：secret 是 registerSecret 的对偶值，
-// path 是可选的 WS 升级路径（服务端用它给宿主发 WS_UPGRADE）。空值省略，不写空串。
+// path 是可选的 WS 升级路径（服务端用它给宿主发 WS_UPGRADE）。
+//
+// headers 是随这条数据流一起交给宿主的请求头，中转按 `quic.rs` 的
+// `FORWARD_HEADER_NAMES` 白名单挑选。设备凭据必须放在这里：宿主收到 WS_UPGRADE
+// 后会再拨一次自己的 `/api/mobile/v1/preview`，那条路由还要判一次 `authorized()`，
+// 中转没有、也不该有那枚凭据。空 map 省略，不写空对象。
 type registerPayload struct {
-	InstanceID string `json:"instanceId"`
-	Secret     string `json:"secret,omitempty"`
-	Path       string `json:"path,omitempty"`
+	InstanceID string            `json:"instanceId"`
+	Secret     string            `json:"secret,omitempty"`
+	Path       string            `json:"path,omitempty"`
+	Headers    map[string]string `json:"headers,omitempty"`
 }
 
 type registeredPayload struct {

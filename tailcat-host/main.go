@@ -349,8 +349,8 @@ func (r *runtime) emitReady() error {
 	return r.emit(map[string]any{"event": "ready", "address": address})
 }
 
-const pilotUsage = "用法: tailcat-host quic-pilot --relay <中转 UDP 地址> --instance <实例号> --secret <密钥> [--path <WS 路径>]\n" +
-	"也可位置参数: tailcat-host quic-pilot <中转 UDP 地址> <实例号> <密钥> [--path <WS 路径>]\n" +
+const pilotUsage = "用法: tailcat-host quic-pilot --relay <中转 UDP 地址> --instance <实例号> --secret <密钥> [--path <WS 路径>] [--header <名: 值> ...]\n" +
+	"也可位置参数: tailcat-host quic-pilot <中转 UDP 地址> <实例号> <密钥> [--path <WS 路径>] [--header <名: 值> ...]\n" +
 	"stdin 的字节经一条数据流转发出去，服务端回显写到 stdout；信号只走 stderr：\n" +
 	"  quic-pilot-ready <instanceId>   注册成功\n" +
 	"  quic-pilot-fallback <code>      失败，随后非零退出\n" +
@@ -360,12 +360,14 @@ const pilotUsage = "用法: tailcat-host quic-pilot --relay <中转 UDP 地址> 
 // stdout 收服务端回显。stderr 的 ready/fallback 是给接线方的判据，不混进回显字节。
 func runQUICPilot(args []string, in io.Reader, out io.Writer, errOut io.Writer) int {
 	var relayAddr, instanceID, secret, path string
+	var headerArgs []string
 	seen := map[string]bool{}
 	keys := map[string]string{
 		"--relay": "relay", "-relay": "relay",
 		"--instance": "instance", "-instance": "instance",
 		"--secret": "secret", "-secret": "secret",
 		"--path": "path", "-path": "path",
+		"--header": "header", "-header": "header",
 	}
 	var positional []string
 	for i := 0; i < len(args); i++ {
@@ -396,6 +398,8 @@ func runQUICPilot(args []string, in io.Reader, out io.Writer, errOut io.Writer) 
 				secret = value
 			case "path":
 				path = value
+			case "header":
+				headerArgs = append(headerArgs, value)
 			}
 			seen[key] = true
 			continue
@@ -416,10 +420,16 @@ func runQUICPilot(args []string, in io.Reader, out io.Writer, errOut io.Writer) 
 	if relayAddr == "" || instanceID == "" {
 		return pilotFail(errOut, quicpilot.CodeArgs, 2)
 	}
+	// 注册帧里的 headers 随数据流一起交给宿主；宿主预览路由会再用一次这里的设备凭据。
+	// 格式不对就按参数错退出、让上层回落 WSS，而不是发一条必然 401 的注册帧。
+	headers, ok := parsePilotHeaders(headerArgs)
+	if !ok {
+		return pilotFail(errOut, quicpilot.CodeArgs, 2)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	conn, err := quicpilot.DialWithPath(ctx, relayAddr, instanceID, secret, path)
+	conn, err := quicpilot.DialWithPathHeaders(ctx, relayAddr, instanceID, secret, path, headers)
 	if err != nil {
 		return pilotFailFor(errOut, err)
 	}
@@ -441,6 +451,41 @@ func runQUICPilot(args []string, in io.Reader, out io.Writer, errOut io.Writer) 
 		return pilotFailFor(errOut, err)
 	}
 	return 0
+}
+
+// parsePilotHeaders 解析可重复的 `--header <名: 值>`。名字必须是 token、值里不许有控制字符；
+// 任一条不合格就整体按参数错退出——宁可这条预览回落 WSS，也不发一条缺凭据的注册帧。
+// 不回显原文：这些值里放的就是设备凭据。
+func parsePilotHeaders(values []string) (map[string]string, bool) {
+	if len(values) == 0 {
+		return nil, true
+	}
+	headers := make(map[string]string, len(values))
+	for _, raw := range values {
+		name, value, found := strings.Cut(raw, ":")
+		name = strings.TrimSpace(name)
+		value = strings.TrimSpace(value)
+		if !found || !validHeaderName(name) || value == "" || strings.ContainsAny(value, "\r\n\x00") {
+			return nil, false
+		}
+		headers[name] = value
+	}
+	return headers, true
+}
+
+func validHeaderName(name string) bool {
+	if name == "" || len(name) > 64 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		ch := name[i]
+		switch {
+		case ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch >= '0' && ch <= '9', ch == '-', ch == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func pilotFail(w io.Writer, code string, exit int) int {

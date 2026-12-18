@@ -243,7 +243,12 @@ func TestHostUnderstandsP2PCommands(t *testing.T) {
 	host.waitFor(t, "p2pStopped", 30*time.Second)
 	host.send(t, map[string]any{"command": "p2pStatus"})
 	stopped := host.waitFor(t, "p2pStatus", 30*time.Second)
+	// 空表这条**故意没有 peerKey**：一条隧道都没有时没有对端可写。插件按 running:false
+	// 收回整张表（助手崩溃重拉后进程里的表就是空的），所以这里反过来钉住「不该有」。
 	assertEventShape(t, stopped, "running", "url", "path", "active", "detail", "candidates")
+	if _, ok := stopped["peerKey"]; ok {
+		t.Fatalf("空表状态不该带 peerKey（没有对端可写）：%+v", stopped)
+	}
 	if stopped["running"] == true { t.Fatalf("停掉之后还说在跑：%+v", stopped) }
 }
 
@@ -419,5 +424,66 @@ func TestP2PUpsertStopsOldHandle(t *testing.T) {
 	}
 	if now := p2p.Diagnose(newHandle); strings.Contains(now, p2p.ErrNoPeer) {
 		t.Fatalf("新句柄 %d 没登记上：%s", newHandle, now)
+	}
+}
+
+// TestP2PStartKeepsDirectTunnel 钉「同一台手机换候选不拆已打通的直连」。
+//
+// 候选抖动是常态：IPv6 临时地址轮换、某轮 STUN 只回来一部分，集合就不一样了。拆了重打要换
+// 一块 socket、两边一起退回打洞（几秒到几十秒不可用），而手机侧对同一件事是在同一个 socket
+// 上交接待会合目标。真打洞要两台设备，这里把「这条打到哪里了」换成 direct 来钉判据。
+func TestP2PStartKeepsDirectTunnel(t *testing.T) {
+	keys, err := p2p.GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("造电脑自己的密钥失败：%v", err)
+	}
+	phone, err := p2p.GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("造手机公钥失败：%v", err)
+	}
+	var out strings.Builder
+	r := &runtime{ctx: context.Background(), out: &out}
+	t.Cleanup(stopP2P)
+	start := func(candidates []string) {
+		t.Helper()
+		if err := r.startP2P(command{
+			P2PPrivateKey: keys.Private,
+			P2PPeerKey:    phone.Public,
+			P2PPeerPublic: candidates,
+			P2PListenPort: p2pPort,
+			P2PTargetPort: 19446,
+		}); err != nil {
+			t.Fatalf("起隧道失败：%v", err)
+		}
+	}
+
+	start([]string{"203.0.113.1:5000"})
+	key := p2pPeerID(phone.Public)
+	first := p2pTunnels[key].handle
+	if first == 0 {
+		t.Fatalf("起来了却没登记句柄")
+	}
+
+	original := p2pPathOf
+	t.Cleanup(func() { p2pPathOf = original })
+
+	p2pPathOf = func(int64) string { return "direct" }
+	start([]string{"203.0.113.9:6000"})
+	if got := p2pTunnels[key].handle; got != first {
+		t.Fatalf("已经打通的直连被换成新句柄（%d → %d）：候选抖动不该拆隧道", first, got)
+	}
+	if len(p2pTunnels) != 1 {
+		t.Fatalf("同一把公钥只该有一条，实际 %d 条", len(p2pTunnels))
+	}
+	// 这一发仍要回 p2pReady：插件那边等的是这条回执，不该变成「重新会合」。
+	if !strings.Contains(out.String(), `"event":"p2pReady"`) {
+		t.Fatalf("复用直连时也要回 p2pReady：%s", out.String())
+	}
+
+	// 没打通的那一档仍按老规矩换一条：手机每轮起来的端口都是新的，旧那条的候选已经作废。
+	p2pPathOf = func(int64) string { return "failed" }
+	start([]string{"203.0.113.10:7000"})
+	if got := p2pTunnels[key].handle; got == first {
+		t.Fatalf("打不通时还复用旧句柄 %d：该换一条重新打洞", first)
 	}
 }

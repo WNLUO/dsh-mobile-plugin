@@ -3,6 +3,11 @@
 // 安全边界：服务端当前用自签证书，这里显式设置 InsecureSkipVerify 仅用于试点；它不做证书链
 // 校验，绝不能复制到生产链路（生产仍走 WSS）。不开 0-RTT，也不做连接迁移。注册 3 秒超时就
 // 关链并返回 timeout，由上层决定是否回落 WSS。
+//
+// 注册帧里的 headers 会随数据流一起交给宿主（中转只做白名单转发）。预览回到宿主自己的
+// 路由时还要再判一次设备凭据，所以调用方要把手机这条升级请求出示的凭据头传进来。
+//
+// 助手源码以根仓 tailcat-host 为准：插件包里那份 tailcat-host 是发版时同步的镜像，不单独维护。
 package quicpilot
 
 import (
@@ -13,6 +18,7 @@ import (
 	"io"
 	"net"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -106,6 +112,13 @@ func Dial(ctx context.Context, addr, instanceID, secret string) (*Conn, error) {
 // DialWithPath 拨 UDP 地址、校验 ALPN，在首条双向流上发 register 帧并等 registered。
 // 3 秒内没拿到 registered 就关链返回 timeout；被拒返回 rejected，帧异常返回 protocol。
 func DialWithPath(ctx context.Context, addr, instanceID, secret, path string) (*Conn, error) {
+	return DialWithPathHeaders(ctx, addr, instanceID, secret, path, nil)
+}
+
+// DialWithPathHeaders 与 DialWithPath 相同，另把 headers 写进注册帧交给中转：
+// 中转按白名单挑出 accept / content-type / x-dsh-device / x-dsh-instance 与两枚设备凭据头，
+// 随 WS_UPGRADE 一起发给宿主。空名字、空值的项直接丢掉，不改变顺序语义（头本身无序）。
+func DialWithPathHeaders(ctx context.Context, addr, instanceID, secret, path string, headers map[string]string) (*Conn, error) {
 	if addr == "" || instanceID == "" {
 		return nil, &Error{Kind: KindArgs, Code: CodeArgs, Detail: "addr/instanceId required"}
 	}
@@ -137,7 +150,12 @@ func DialWithPath(ctx context.Context, addr, instanceID, secret, path string) (*
 		return nil, c.abort(registerFail(regCtx, err))
 	}
 	_ = s.SetReadDeadline(time.Now().Add(RegisterTimeout))
-	payload, err := json.Marshal(registerPayload{InstanceID: instanceID, Secret: secret, Path: path})
+	payload, err := json.Marshal(registerPayload{
+		InstanceID: instanceID,
+		Secret:     secret,
+		Path:       path,
+		Headers:    cleanHeaders(headers),
+	})
 	if err != nil {
 		return nil, c.abort(&Error{Kind: KindProtocol, Code: CodeRegisterFrame, cause: err})
 	}
@@ -164,6 +182,27 @@ func DialWithPath(ctx context.Context, addr, instanceID, secret, path string) (*
 		return nil, c.abort(e)
 	}
 	return c, nil
+}
+
+// cleanHeaders 去掉空名字 / 空值那一类没意义的项；不在这里裁剪长度或重排——
+// 白名单与上限都在中转，客户端只负责把调用方给的凭据原样带上。
+func cleanHeaders(headers map[string]string) map[string]string {
+	if len(headers) == 0 {
+		return nil
+	}
+	cleaned := make(map[string]string, len(headers))
+	for name, value := range headers {
+		name = strings.TrimSpace(name)
+		value = strings.TrimSpace(value)
+		if name == "" || value == "" {
+			continue
+		}
+		cleaned[name] = value
+	}
+	if len(cleaned) == 0 {
+		return nil
+	}
+	return cleaned
 }
 
 // OpenDataStream 注册成功后开一条新的双向流给试点数据用。

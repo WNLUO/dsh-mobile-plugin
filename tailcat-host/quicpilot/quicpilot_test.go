@@ -16,6 +16,7 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,10 @@ func TestRegisterFrameBytes(t *testing.T) {
 		InstanceID: "inst-7",
 		Secret:     "s3cret",
 		Path:       "/api/mobile/v1/preview?port=5173",
+		Headers: map[string]string{
+			"x-dsh-device-credential": "t1.1234.abcd",
+			"authorization":           "Bearer t1.1234.abcd",
+		},
 	}
 	payload, err := json.Marshal(want)
 	if err != nil {
@@ -102,7 +107,7 @@ func TestRegisterFrameBytes(t *testing.T) {
 	if err := json.Unmarshal(wire[frameHeaderLen:], &back); err != nil {
 		t.Fatal(err)
 	}
-	if back != want {
+	if !reflect.DeepEqual(back, want) {
 		t.Fatalf("payload round trip = %+v, want %+v", back, want)
 	}
 
@@ -112,6 +117,9 @@ func TestRegisterFrameBytes(t *testing.T) {
 	}
 	if strings.Contains(string(bare), "path") {
 		t.Fatalf("empty path must be omitted, got %s", bare)
+	}
+	if strings.Contains(string(bare), "headers") {
+		t.Fatalf("empty headers must be omitted, got %s", bare)
 	}
 
 	replyWire := encodeFrame(frameRegistered, 0, []byte(`{"ok":true}`))
@@ -158,17 +166,25 @@ func TestDialAndDataRoundTrip(t *testing.T) {
 		InstanceID: "inst-7",
 		Secret:     "s3cret",
 		Path:       "/api/mobile/v1/preview?port=5173",
+		Headers: map[string]string{
+			"x-dsh-device-credential": "t1.1234.abcd",
+			"authorization":           "Bearer t1.1234.abcd",
+		},
 	}
-	conn, err := DialWithPath(context.Background(), addr, want.InstanceID, want.Secret, want.Path)
+	conn, err := DialWithPathHeaders(context.Background(), addr, want.InstanceID, want.Secret, want.Path, want.Headers)
 	if err != nil {
-		t.Fatalf("DialWithPath: %v", err)
+		t.Fatalf("DialWithPathHeaders: %v", err)
 	}
 	defer conn.Close()
 
 	select {
 	case rp := <-got:
-		if rp != want {
+		if !reflect.DeepEqual(rp, want) {
 			t.Fatalf("server saw register %+v, want %+v", rp, want)
+		}
+		// 宿主侧预览路由要再判一次鉴权，凭据头没到就等于这条流必 401。
+		if rp.Headers["x-dsh-device-credential"] != "t1.1234.abcd" {
+			t.Fatalf("凭据头没有到注册帧里：%+v", rp.Headers)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("server never saw register frame")

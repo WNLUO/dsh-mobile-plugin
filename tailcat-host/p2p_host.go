@@ -1,4 +1,7 @@
-// 电脑侧点对点隧道按 peer 持有，空状态与运行状态保持同一 IPC 形状。
+// 电脑侧点对点隧道按 peer 持有，运行状态一台手机一条事件、带 peerKey。
+//
+// 「空表」是唯一没有 peerKey 的状态：一条隧道都没有时没有对端可写，插件按 running:false
+// 把整张表收回（助手崩溃重拉之后进程里的表就是空的，那是插件唯一的回收信号）。
 //
 // 这一半刻意做得很薄：私钥、对端公钥、候选、端口全都由插件通过 IPC 交进来，助手自己
 // 不生成任何身份、也不决定「该不该开」——白名单与配对窗口那套判断留在插件里，和
@@ -35,6 +38,12 @@ type p2pTunnel struct {
 // （`launch` → `opMu` 串行），所以不另加锁。
 var p2pTunnels = map[string]p2pTunnel{}
 
+// p2pPathOf 读一条隧道打到哪里了。
+//
+// 单独一个变量是为了守卫能钉「已经打通的直连不再重建」：真打洞要两台设备、真 NAT，
+// 而这条判据本身只需要知道当前的 path。
+var p2pPathOf = p2p.Path
+
 // p2pPort 是电脑在隧道里听的那个端口。与手机侧 `p2p-tunnel` 记的 `port` 同一个数，
 // 也是插件 `lib/p2p/session.cjs` 里 `P2P_PORT` 的同一个值。多台手机共用这个数：每条
 // 隧道有自己的用户态栈，同一个端口号在各自栈里是各自的一个口。
@@ -67,6 +76,18 @@ func p2pPeerID(key string) string {
 func (r *runtime) startP2P(cmd command) error {
 	key := p2pPeerID(cmd.P2PPeerKey)
 	peer := strings.TrimSpace(cmd.P2PPeerKey)
+	// 已经打通的直连不拆：同一台手机换个候选集合是常事（IPv6 临时地址轮换、某轮 STUN 只回来
+	// 一部分），而拆了重打要换一块 socket、两边一起退回打洞，几秒到几十秒不可用。手机侧对同一
+	// 件事是「在同一个 socket 上交接待会合目标」，这里只把新目标交给它，句柄与 socket 都不动。
+	if existing, ok := p2pTunnels[key]; ok && p2pPathOf(existing.handle) == "direct" {
+		// 这一轮手机还没报出候选（空表）：不动旧目标，已经打通的洞不因为一次空回合被清掉。
+		if len(cmd.P2PPeerPublic) > 0 || len(cmd.P2PPeerLocal) > 0 {
+			if code := p2p.UpdateCandidates(existing.handle, cmd.P2PPeerPublic, cmd.P2PPeerLocal); code != "" && code != p2p.ErrInvalid {
+				return r.emit(map[string]any{"event": "error", "code": code})
+			}
+		}
+		return r.emitP2PReady(existing)
+	}
 	// **只收掉自己那条**：早先这里是无条件全停，第二台手机来会合就把第一台踢掉。
 	// 同一台手机重来一次仍要换一条 —— 手机每轮起来的 socket 端口都是新的，旧那条的
 	// 候选已经作废，留着只会两个洞互相让路。
@@ -84,13 +105,17 @@ func (r *runtime) startP2P(cmd command) error {
 		return r.emit(map[string]any{"event": "error", "code": code})
 	}
 	p2pTunnels[key] = p2pTunnel{handle: handle, peer: peer}
-	// 报「本机这半边起来了」，**并带上我自己的候选**：对端拿到这份才会知道往哪打。
-	// 不给候选，对端只能空等 —— 这条通道永远通不了。`peerKey` 让插件知道这是给哪台手机的。
+	return r.emitP2PReady(p2pTunnels[key])
+}
+
+// emitP2PReady 报「本机这半边起来了」，**并带上我自己的候选**：对端拿到这份才会知道往哪打。
+// 不给候选，对端只能空等 —— 这条通道永远通不了。`peerKey` 让插件知道这是给哪台手机的。
+func (r *runtime) emitP2PReady(item p2pTunnel) error {
 	return r.emit(map[string]any{
 		"event":      "p2pReady",
-		"peerKey":    peer,
-		"url":        p2p.LocalURL(handle),
-		"candidates": p2p.Candidates(handle),
+		"peerKey":    item.peer,
+		"url":        p2p.LocalURL(item.handle),
+		"candidates": p2p.Candidates(item.handle),
 	})
 }
 
@@ -132,7 +157,9 @@ func (r *runtime) emitP2PKeys() error {
 
 // emitP2PStatus 如实报每条隧道此刻的现场，**一台手机一条事件**。
 //
-// 一台都没有时仍补齐状态字段（没有对端可写进 peerKey）。有多条时一台一条事件。
+// 一台都没有时报一条 running:false 的空表状态：没有对端可写 peerKey，其余字段照旧补齐
+// （与运行态同一套键，插件按同一张表校验）。插件据这一条收回整张表 —— 这是「助手换了
+// 新进程、表已经空了」在 IPC 上唯一的表达。
 func (r *runtime) emitP2PStatus() error {
 	if len(p2pTunnels) == 0 {
 		return r.emit(map[string]any{"event": "p2pStatus", "running": false,
