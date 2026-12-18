@@ -1,6 +1,7 @@
 // 2026-12-15：一键搭建第八步换代存活心跳：旧代还在跑时新代不误判卡死重跑，真中断仍按 15 分钟恢复。
 // 2026-12-15：重置把订单/实例等云侧状态一并清掉；镜像 sha512 校验不再依赖 Windows 没有的 shasum。
 // 2026-12-15：写回不再调用发布包里没有的 scripts/agent-network.mjs，改在 lib 内联走本机匿名口。
+// 2026-12-19：预检认 profile 容忍 aliyun CLI 给当前行加的尾星标，带星/不带星都能识别为已写入。
 'use strict';
 
 const test = require('node:test');
@@ -8,6 +9,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const Module = require('node:module');
+const childProcess = require('node:child_process');
 
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-heartbeat-'));
 process.env.DSH_HOME = HOME;
@@ -149,4 +152,40 @@ test('地域查询缺 CLI 与 OSS 未开通都给可读提示，付款入口等�
   assert.match(page, /const paymentReady = state\.billing === 'payg'/, '付款页要有统一的付款就绪判据');
   assert.match(page, /!\['awaiting-payment', 'error'\]\.includes/, '未付款或订单异常不能放行');
   assert.match(page, /state\.step === 7 && !paymentReady/, '下一步用付款就绪判据门禁');
+});
+
+/** 模块加载时就把 execFile 抄进局部常量：先挂假体再编译；profileWritten 没导出，编译后补一行导出。 */
+function loadProfileWritten(stdout) {
+  const original = childProcess.execFile;
+  childProcess.execFile = (bin, args, _opts, cb) => {
+    if (args[0] === 'configure' && args[1] === 'list') { cb(null, stdout, ''); return; }
+    cb(null, '', '');
+  };
+  try {
+    const filename = path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js');
+    const source = fs.readFileSync(filename, 'utf8');
+    const changed = `${source}\nmodule.exports.profileWritten = profileWritten;\n`;
+    const mod = new Module(filename, module);
+    mod.filename = filename;
+    mod.paths = Module._nodeModulePaths(path.dirname(filename));
+    mod._compile(changed, filename);
+    return mod.exports.profileWritten;
+  } finally {
+    childProcess.execFile = original;
+  }
+}
+
+test('预检认 profile：当前行的尾星标不影响，带星与不带星都识别为已写入', async () => {
+  const starred = loadProfileWritten([
+    'Profile | Credential | Region',
+    'default | default-ak | cn-hangzhou',
+    'opc-test * | test-ak | cn-chengdu',
+  ].join('\n'));
+  assert.equal(await starred(), true, 'aliyun CLI 3.6.8 给当前 profile 加的尾星标不能拦下预检');
+
+  const plain = loadProfileWritten([
+    'Profile | Credential | Region',
+    'opc-test | test-ak | cn-chengdu',
+  ].join('\n'));
+  assert.equal(await plain(), true, '不带星的原样也要识别为已写入');
 });
