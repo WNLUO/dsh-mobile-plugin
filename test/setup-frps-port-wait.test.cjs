@@ -3,6 +3,7 @@
 // 2026-12-18：写回等 frp 重启超时不再等于失败（首次启动要整包下载 frpc），超时交给 waitFrpLinked 续等。
 // 2026-12-18：frps 安装包下载对齐 frpc 多源回退，官方不通换镜像，sha256 校验保持不动。
 // 2026-12-18：反馈 4955/4957/4959 —— 等链路到点的报错要写清「配置已保存、差什么、可直接重试写回」并留原始状态附注。
+// 2026-12-18：frps 先等 SSH 就绪再解包，scp 前逐个确认文件还在；被安全软件删掉时给人话，不直出原始 stat 错误。
 'use strict';
 
 const test = require('node:test');
@@ -147,6 +148,54 @@ test('SSH 始终连不上：到重试上限就停，报「检查安全组/密钥
   assert.equal(calls, 3, '探到上限就收手，不能一直重试');
   assert.equal(pauses.length, 2, '最后一次失败后不再多睡一轮');
   assert.ok(!base.commands.some((command) => command.includes('install.sh')), 'SSH 没就绪就不该往下装 frps');
+});
+
+test('SSH 就绪等待排在解包/准备本机文件之前：等的时候本机还没有要上传的文件', async () => {
+  seedSetup();
+  const { stepFrps } = await serverPromise;
+  const dir = path.join(HOME, 'mobile-deploy-frp');
+  const base = fakeDeps();
+  // 前面用例可能已经生成过这几个文件，先清掉，才能看出 waitSsh 时它们是否已经被准备。
+  for (const name of ['frps.toml', 'frps.init', 'install.sh']) fs.rmSync(path.join(dir, name), { force: true });
+  let seenDuringWait = null;
+  const sshFn = async (ip, command) => {
+    if (command === 'id -un' && seenDuringWait === null) seenDuringWait = fs.readdirSync(dir);
+    return base.sshFn(ip, command);
+  };
+  const secret = await stepFrps({ sshFn, scpFn: base.scpFn, probe: async () => true });
+
+  assert.match(secret, /^[0-9a-f]{48}$/);
+  assert.ok(seenDuringWait, '首次 SSH 探活必须发生过');
+  assert.ok(!seenDuringWait.includes('frps.toml') && !seenDuringWait.includes('frps.init') && !seenDuringWait.includes('install.sh'),
+    '等 SSH 时还没准备本机文件；先解包再等会把文件停留窗口拉长到最多几十秒');
+  assert.ok(base.commands.some((command) => command.includes('install.sh')), '就绪后照常装完');
+});
+
+test('解包后文件被删：scp 前逐个确认，缺文件给人话而不是原始 stat 错误', async () => {
+  seedSetup();
+  const { stepFrps } = await serverPromise;
+  const dir = path.join(HOME, 'mobile-deploy-frp');
+  const base = fakeDeps();
+  let scpCalls = 0;
+  const sshFn = async (ip, command) => {
+    if (command.startsWith('mkdir -p')) {
+      // 模拟安全软件在文件落盘后按内容把它删掉，这正是 scp 报 stat local 的来源。
+      fs.rmSync(path.join(dir, 'frps.init'), { force: true });
+      return '';
+    }
+    return base.sshFn(ip, command);
+  };
+  const scpFn = async () => { scpCalls += 1; return ''; };
+
+  await assert.rejects(stepFrps({ sshFn, scpFn, probe: async () => true }), (error) => {
+    assert.match(error.message, /frps\.init/, '说清少了哪个文件');
+    assert.match(error.message, /安全软件/, '给出多半是安全软件按内容删除的判断');
+    assert.match(error.message, /信任\/排除项后重试这一步/, '给出可执行的下一步');
+    assert.doesNotMatch(error.message, /stat local|No such file or directory/, '不能再把 scp 的原始错误直出给用户');
+    return true;
+  });
+  assert.equal(scpCalls, 0, '缺文件就不该再交给 scp');
+  assert.ok(!base.commands.some((command) => command.includes('install.sh')), '没传上去就不该继续装');
 });
 
 test('frps 那步首次 SSH 接的是有界探活，不再单次直连', () => {
