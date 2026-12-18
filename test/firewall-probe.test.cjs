@@ -1,3 +1,4 @@
+// 2026-12-18：反馈 4951 —— 钉住按程序查过滤器的 NotFound 兜底，真查询失败仍终止整段脚本。
 // 2026-12-15：反馈 3930 —— 按端口放行的入站规则也要算自检放行，补回归与变异验证。
 'use strict';
 
@@ -157,6 +158,25 @@ test('Windows：脚本从端口过滤器反查纯端口入站规则，排除带�
   assert.match(WINDOWS_SCRIPT, /Get-NetFirewallApplicationFilter -PolicyStore ActiveStore\)\.Count -gt 0/);
   assert.match(WINDOWS_SCRIPT, /\.Direction\)" -ne "Inbound"/);
   assert.match(WINDOWS_SCRIPT, /portRules = \$portRules/);
+});
+
+test('Windows：按程序查过滤器的 NotFound 单独兜住，其它查询失败仍终止整段脚本', () => {
+  // 反馈 4951：全局 $ErrorActionPreference="Stop" 下，没有这个程序的过滤器会抛
+  // CmdletizationQuery_NotFound_AppPath 终止错误，脚本在产出 JSON 前就断了，纯端口规则那段
+  // 永远走不到。只把这一种「没查到」当空数组继续，其它失败照旧让整段脚本失败回 parse-failed。
+  const query = 'Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -Program $path';
+  const at = WINDOWS_SCRIPT.indexOf(query);
+  assert.ok(at >= 0, '仍按程序路径查应用过滤器');
+  // 只看这条查询附近的那一段，别把 228 行那条 $active 的 try/catch 也算进来。
+  const around = WINDOWS_SCRIPT.slice(Math.max(0, at - 40), at + query.length + 260);
+  assert.match(around, /try\s*\{[^}]*\$filters = @\(/, '这条查询要在自己的 try 里');
+  assert.match(around, /\}\s*catch\s*\{/, '后面要跟 catch');
+  assert.match(around, /FullyQualifiedErrorId/, '按错误 ID 区分 NotFound 与真失败');
+  assert.match(around, /-notmatch\s+"CmdletizationQuery_NotFound_AppPath"/i, 'ID 判定大小写不敏感');
+  assert.match(around, /\$filters = @\(\)/, 'NotFound 当空数组继续走端口规则');
+  assert.match(around, /-notmatch\s+"CmdletizationQuery_NotFound_AppPath"\)\s*\{\s*throw;/,
+    '非 NotFound 的错误仍 throw，整段脚本失败');
+  assert.doesNotMatch(WINDOWS_SCRIPT, /SilentlyContinue/, '不许用 SilentlyContinue 吞掉真异常');
 });
 
 test('自检结论：照引导加了端口规则后不再报 firewall-blocked', async () => {
