@@ -237,6 +237,8 @@ export function RelayConfigDialog({
   const [registerSecretDraft, setRegisterSecretDraft] = useState('')
   /** TCP 那栏的填写提示：这格只收「主机:端口」，填了带 scheme 的地址就提示去「直连地址」。 */
   const [tcpHint, setTcpHint] = useState('')
+  /** 直连那栏的填写提示：必须带 http(s)://，否则存进去产不出候选、二维码也拿不到这条。 */
+  const [directHint, setDirectHint] = useState('')
   /** 自建中转的检测结果：用宿主已有的 /api/relay/probe-relays 确认「是不是我们的中转」并取版本、延迟。 */
   const [selfProbe, setSelfProbe] = useState<{ state: 'idle' | 'checking' | 'ok' | 'not-relay' | 'fail'; ms?: number; version?: string }>({ state: 'idle' })
   /** 直连地址的回环检测：打回 service=dsh-mobile-plugin 且 instanceId 与本机一致才算「绕回本机」。 */
@@ -302,6 +304,13 @@ export function RelayConfigDialog({
     return /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) ? host : ''
   }
 
+  /** 直连那栏的判据与宿主 `manualCandidate` 一致：必须能解析出一条带 http(s):// 的完整地址。 */
+  function directAddressOk(value: string): boolean {
+    const url = value.trim().replace(/\/+$/, '')
+    if (!/^https?:\/\/[^\s/]+/i.test(url)) return false
+    try { return Boolean(new URL(url).hostname) } catch { return false }
+  }
+
   // 只在开窗那一刻灌一次当前值：status 每 3 秒换一个对象，
   // 把它当依赖会让正在敲的字被轮询覆盖掉。
   useEffect(() => {
@@ -338,6 +347,7 @@ export function RelayConfigDialog({
       editedPreferredRef.current = false
       setLanHint('')
       setTcpHint('')
+      setDirectHint('')
       setSelfProbe({ state: 'idle' })
       setDirectProbe({ state: 'idle' })
       setTcpProbe({ state: 'idle' })
@@ -560,6 +570,11 @@ export function RelayConfigDialog({
     // 手填地址：空串是合法值（= 清掉这一条），所以这里跟 `name` 不一样，只在**真的变了**时带上，
     // 而不是「非空才带」。
     const direct = trimUrl(manualLanUrl)
+    // 裸写 IP / 域名存进去不会生效（产候选只认带 http(s):// 的值），提交时与输入时都当场提示。
+    if (direct && !directAddressOk(direct)) {
+      setDirectHint(t('panel.address.directSchemeHint'))
+      return
+    }
     if (direct !== trimUrl(addressBook?.manual ?? '')) patch.manualLanUrl = direct
     const ipv6 = trimUrl(manualIpv6Url)
     // 基线是「真落盘过的手填」或「探测到的那条」：用户没动过、框里还是探测地址时不算改，
@@ -922,10 +937,13 @@ export function RelayConfigDialog({
                       placeholder={t('panel.address.directPlaceholder')}
                       onChange={(event) => {
                         editedLanRef.current = true
-                        setManualLanUrl(event.target.value)
+                        const next = event.target.value
+                        setManualLanUrl(next)
                         setDirectProbe({ state: 'idle' })
+                        setDirectHint(next.trim() && !directAddressOk(next) ? t('panel.address.directSchemeHint') : '')
                       }}
                     />
+                    {directHint ? <p className="text-xs text-error">{directHint}</p> : null}
                     {/^http:\/\//i.test(trimUrl(manualLanUrl)) ? (
                       <p className="text-xs text-warning">{t('panel.address.plainHttpWarn')}</p>
                     ) : null}

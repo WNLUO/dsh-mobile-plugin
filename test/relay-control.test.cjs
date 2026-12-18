@@ -200,6 +200,29 @@ test('保存配置：手填的 IPv6 地址写得进去，空串能清掉', async
   await wait(AFTER_RESPONSE_MS + 60);
 });
 
+test('保存配置：直连地址裸写 IP 被拒并给出写法示例，带 http(s):// 照常通过', async () => {
+  const { deps, state } = makeDeps({ state: baseState({ manualLanUrl: '', manualIpv6Url: '' }) });
+  const handlers = createRelayControlHandlers(deps);
+  const rejected = fakeRes();
+  await handlers.handleRelayConfigSave({}, reqWith({ manualLanUrl: '100.120.249.95:51887' }), rejected);
+  assert.equal(rejected.status, 400);
+  assert.equal(rejected.body.ok, false);
+  assert.match(rejected.body.error.message, /http:\/\/100\.120\.249\.95:51887/, '拒绝文案要带一个正确写法示例');
+  assert.equal(state.manualLanUrl, '', '存了也不生效的值不许落盘');
+
+  const accepted = fakeRes();
+  await handlers.handleRelayConfigSave({}, reqWith({ manualLanUrl: ' http://100.120.249.95:51887/ ' }), accepted);
+  assert.equal(accepted.status, 200);
+  assert.equal(state.manualLanUrl, 'http://100.120.249.95:51887');
+
+  // 只拦直连这一格：同一发里裸写的 IPv6 照旧通过（它的格式判据不在这里）。
+  const ipv6 = fakeRes();
+  await handlers.handleRelayConfigSave({}, reqWith({ manualIpv6Url: '240e::1' }), ipv6);
+  assert.equal(ipv6.status, 200);
+  assert.equal(state.manualIpv6Url, '240e::1');
+  await wait(AFTER_RESPONSE_MS + 60);
+});
+
 test('保存配置：先回包、再推给旁路（副作用必须在响应之后）', async () => {
   const { deps, calls, state } = makeDeps();
   const handlers = createRelayControlHandlers(deps);

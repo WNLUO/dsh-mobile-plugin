@@ -490,6 +490,34 @@ test('行为：手填的 IPv6 直连地址写得进、读得回，空串能清�
   assert.equal(state.manualIpv6Url, '', '空串 = 清掉这一条');
 });
 
+test('行为：面板保存的直连地址同样拦裸 IP，带 http(s):// 才写进去', async () => {
+  // 与手机保存路径共用 `addressSlotProblem`：两路都必须拒，不能面板放过、手机拦下。
+  const state = { manualLanUrl: '', manualIpv4Url: '', manualIpv6Url: '' };
+  const calls = [];
+  const table = controlRoutes({ state, settingsCalls: calls });
+  const handler = table.get('/api/relay/config');
+
+  const rejected = {};
+  await handler({ method: 'POST', body: { manualLanUrl: '100.120.249.95:51887' } }, rejected);
+  assert.equal(rejected.status, 400);
+  assert.equal(rejected.body.ok, false);
+  assert.match(rejected.body.error.message, /http:\/\/100\.120\.249\.95:51887/, '拒绝文案要带一个正确写法示例');
+  assert.equal(state.manualLanUrl, '');
+  assert.equal(calls.length, 0, '被拒的这一发不许落盘');
+
+  const accepted = {};
+  await handler({ method: 'POST', body: { manualLanUrl: ' https://home.example.com:8443/ ' } }, accepted);
+  assert.equal(accepted.status, 200);
+  assert.equal(state.manualLanUrl, 'https://home.example.com:8443');
+
+  // 只拦直连那一格：IPv4 / IPv6 两格裸写照旧存得进去。
+  const others = {};
+  await handler({ method: 'POST', body: { manualIpv4Url: '1.2.3.4:51887', manualIpv6Url: '240e::1' } }, others);
+  assert.equal(others.status, 200);
+  assert.equal(state.manualIpv4Url, '1.2.3.4:51887');
+  assert.equal(state.manualIpv6Url, '240e::1');
+});
+
 test('行为：手填的 IPv6 地址坏形状不写进去，也不连累同一发里的其余字段', async () => {
   // 控制面这一条的老口径是逐字段忽略（与移动端「整次拒绝」不同），保持原样；
   // 关键是坏形状**绝不能**写进 settings —— 那会让下一次产候选读到一个不是字符串的值。
