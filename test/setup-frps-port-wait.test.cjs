@@ -5,6 +5,7 @@
 // 2026-12-18：反馈 4955/4957/4959 —— 等链路到点的报错要写清「配置已保存、差什么、可直接重试写回」并留原始状态附注。
 // 2026-12-18：frps 先等 SSH 就绪再解包，scp 前逐个确认文件还在；被安全软件删掉时给人话，不直出原始 stat 错误。
 // 2026-12-18：SSH 等就绪到上限的报错同时提示本机出站 22 可能被拦与换网络/备用端口。
+// 2026-12-18：反馈 5082/5113 —— 校验读包先短重试，仍失败给人话；校验值不符仍按坏包报。
 'use strict';
 
 const test = require('node:test');
@@ -223,12 +224,57 @@ test('frps 下载整包校验：对得上放行、对不上抛错并删掉坏包
   const bytes = Buffer.from('REAL-FRPS-ARCHIVE');
   const good = crypto.createHash('sha256').update(bytes).digest('hex');
   fs.writeFileSync(file, bytes);
-  assert.doesNotThrow(() => verifyArchive(file, good));
+  await assert.doesNotReject(verifyArchive(file, good));
   fs.writeFileSync(file, Buffer.from('TAMPERED'));
-  assert.throws(() => verifyArchive(file, good), /校验失败/);
+  await assert.rejects(verifyArchive(file, good), (error) => {
+    assert.match(error.message, /校验失败/);
+    assert.doesNotMatch(error.message, /安全软件/, '校验值不符是坏包，不能混成安全软件问题');
+    return true;
+  });
   assert.equal(fs.existsSync(file), false, '坏包必须当场删掉，不能留给下一轮 tar');
-  assert.throws(() => verifyArchive(file, good), /读取 frps 下载包失败/, '文件不在也要明确报错');
+  await assert.rejects(verifyArchive(file, good), /下载的安装包读不出来/, '文件不在也要明确报错');
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('校验读包被短暂占用：短重试几次后照常放行', async () => {
+  const { verifyArchive } = await serverPromise;
+  const bytes = Buffer.from('REAL-FRPS-ARCHIVE');
+  const good = crypto.createHash('sha256').update(bytes).digest('hex');
+  let reads = 0;
+  const pauses = [];
+  await assert.doesNotReject(verifyArchive('/tmp/frp.tar.gz', good, {
+    interval: 123,
+    readFile: () => {
+      reads += 1;
+      if (reads < 3) throw Object.assign(new Error('UNKNOWN: unknown error, open ...'), { code: 'UNKNOWN' });
+      return bytes;
+    },
+    pause: async (ms) => { pauses.push(ms); },
+  }));
+  assert.equal(reads, 3, '前两次读失败要继续试，第三次读到了就放行');
+  assert.deepEqual(pauses, [123, 123], '只在失败后短暂等待，成功不再多等');
+});
+
+test('校验读包始终失败：重试到上限给人话，不直出原始系统错误', async () => {
+  const { verifyArchive } = await serverPromise;
+  let reads = 0;
+  const pauses = [];
+  await assert.rejects(verifyArchive('/tmp/frp.tar.gz', 'a'.repeat(64), {
+    interval: 321,
+    readFile: () => {
+      reads += 1;
+      throw Object.assign(new Error("UNKNOWN: unknown error, open 'C:\\Users\\me\\frp.tar.gz'"), { code: 'UNKNOWN' });
+    },
+    pause: async (ms) => { pauses.push(ms); },
+  }), (error) => {
+    assert.match(error.message, /下载的安装包读不出来/, '说清是包读不出来');
+    assert.match(error.message, /安全软件/, '给出多半被安全软件删了或占着的判断');
+    assert.match(error.message, /信任\/排除项后重试这一步/, '给出可执行的下一步');
+    assert.doesNotMatch(error.message, /UNKNOWN|unknown error|open |EACCES|EPERM/, '不把原始系统错误码甩给用户');
+    return true;
+  });
+  assert.equal(reads, 3, '短重试到上限就停，不无限拖流程');
+  assert.deepEqual(pauses, [321, 321], '两次失败后各等一轮，第三次失败直接报');
 });
 
 test('frps 安装包下载走 frpc 同一条多源回退，且下完先校验再解压', () => {
