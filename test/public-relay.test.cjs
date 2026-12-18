@@ -409,22 +409,21 @@ test('状态 publicRelay 格与运行时五格形状一致；坏值按没连上�
   assert.deepEqual(schema.publicRelayCapabilities, ['text']);
 });
 
-test('providerLines：public 作为绝对队尾排在 MQTT 之后，空/没连上就不报', () => {
+test('providerLines：public 排在队尾，空/没连上就不报', () => {
   const state = {
     zeroNewsUrl: 'https://zn.example', frpUrl: 'host.example:7000',
     customRoutes: [{ url: 'https://custom.example', name: '自建', transport: 'tcp' }],
-    mqttLines: [{ url: 'wss://broker.example/mqtt', connectedAt: 1 }],
     publicRelayConnected: true, publicRelayUrl: 'https://relay.example',
     publicRelayId: 'r1', publicRelayCapabilities: ['text'],
   };
   const lines = providerLinesOf(state);
-  assert.deepEqual(lines.map((l) => l.transport), ['http', 'tcp', 'tcp', 'mqtt', 'public']);
+  assert.deepEqual(lines.map((l) => l.transport), ['http', 'tcp', 'tcp', 'public']);
   assert.deepEqual(lines[lines.length - 1], {
     url: 'https://relay.example', name: '公用中转', transport: 'public', capabilities: ['text'],
   });
   const down = providerLinesOf({ ...state, publicRelayConnected: false });
   assert.ok(!down.some((l) => l.transport === 'public'));
-  assert.equal(down[down.length - 1].transport, 'mqtt');
+  assert.equal(down[down.length - 1].transport, 'tcp');
 });
 
 test('customRoutes 归一与 schema 接纳 transport:public，不退化成 http', () => {

@@ -63,8 +63,7 @@
 - 配对码与配对策略可选，设备凭据能单独吊销，也能一次全撤。
 - 离线推送随地址目录服务一并停用；电脑在线时任务完成与交互卡提醒仍正常送到手机。
 - 自建中转要配 `TUNNEL_REGISTER_SECRET`（电脑侧填同一个值），否则谁都能把隧道注册成你的实例、顶掉你的连接；中转会在注册回执里告诉电脑有没有校验，`/api/relay/status` 的 `tunnelGuard` 显示 `enforced` / `open` / `unknown`（老中转不发就是 `unknown`）。
-- 不用 MQTT 保底线路的话，在本机 `~/.dsh/relay.json` 里加 `"mqttFallback": false` 再重启 DeepSeek Harness；插件就不装配兜底、不拉远端 broker 清单、也不连公共 broker，不必去改包里的文件。缺省为开，没有中转的用户照旧有这条兜底。
-- 公用中转保底线路同理：在 `~/.dsh/relay.json` 里加 `"publicRelayFallback": false` 再重启，插件就不拉公用中转清单、也不连任何公用中转服务器。缺省为开。
+- 不想用公用中转保底线路的话：在 `~/.dsh/relay.json` 里加 `"publicRelayFallback": false` 再重启，插件就不拉公用中转清单、也不连任何公用中转服务器。缺省为开。
 
 移动 API 只开手机需要的口子（`/api/mobile/v1/*`）—— 不暴露 shell、系统设置与任意文件写入。
 

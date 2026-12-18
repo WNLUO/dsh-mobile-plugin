@@ -1,8 +1,5 @@
 // 2026-12-10：快隧道没跑时残留的 trycloudflare 死地址不进码；命名隧道与正常运行照旧（反馈 3304:10144）。
-// 2026-12-09：只有 mqtt lines 不算出码地址，http/tcp 线路仍算。
-// 2026-12-18：MQTT / 公用中转不进配对码——它们是配对后的保底通道，不是扫码能拨的入口。
-// 2026-12-09：wss broker 不再混进 lanUrls 的直连候选。
-// 2026-12-09：补 provision 缺失回归——MQTT 降级跳过，其它线路与整张配对码照常出。
+// 2026-12-18：公用中转不进配对码——它是配对后的保底通道，不是扫码能拨的入口。
 // 2026-11-27：进码的服务商名字按二维码字节预算截短，完整名字仍在心跳与总控那份里。
 // 配对二维码带上服务商线路：以后加服务商不用再改二维码（与心跳 / 总控同源）。
 // 公用中转正式退役：码里不再塞内置地址，下面关于二维码兜底的旧断言不再成立。
@@ -11,7 +8,6 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const Module = require('node:module');
 
 const { providerLinesOf } = require('../lib/relay/provider-lines.cjs');
 const { pairingPayload, pairingHasAddress } = require('../lib/relay/pairing-payload.cjs');
@@ -167,43 +163,49 @@ test('老包可用的线路都写进 lanUrls：http 服务商进，tcp 服务商
   ]);
 });
 
-test('MQTT 不进配对码：wss broker 既不进 routes，也不进 lanUrls', () => {
-  // MQTT 要等配对成功、拿到 instanceId 后才能起桥，扫码那一刻拨不了；它改由心跳下发。
+test('公用中转不进配对码：保底通道既不进 routes，也不进 lanUrls', () => {
+  // 公用中转要等配对完成、拿到 instanceId 后才有意义，扫码那一刻拨不了；它改由心跳下发。
   // 写进 routes 会被面板当成「码里有这条」，写进 lanUrls 更会被当直连候选，都是假信号。
-  const mqttA = 'wss://broker-cn.emqx.io:8084/mqtt';
-  const mqttB = 'wss://broker.hivemq.com:8884/mqtt';
+  const publicUrl = 'wss://relay.example.com/device';
   const { payload } = pairingPayload(baseState({
     zeroNewsUrl: 'https://zero.example.com',
-    mqttLines: [{ url: mqttA }, { url: mqttB }],
+    publicRelayConnected: true,
+    publicRelayUrl: publicUrl,
+    publicRelayCapabilities: ['text'],
   }), 18787);
   assert.deepEqual(payload.routes.map((row) => `${row.transport}:${row.url}`), [
     'http:https://zero.example.com',
   ], '只有能扫码直拨的 http/tcp 线路进 routes');
-  assert.deepEqual(payload.lanUrls, ['https://zero.example.com'], 'wss broker 不进直连候选，真实 http 线路照旧进（老包兼容）');
-  assert.ok(payload.lanUrls.every((url) => !url.startsWith('wss://')));
+  assert.deepEqual(payload.lanUrls, ['https://zero.example.com'], '公用中转不进直连候选，真实 http 线路照旧进（老包兼容）');
 
-  // lanPort 传 0 关掉本机 IPv6 候选；只剩 MQTT 时码里没有任何配对入口。
-  const mqttOnly = pairingPayload(baseState({ mqttLines: [{ url: mqttA }] }), 0).payload;
-  assert.deepEqual(mqttOnly.lanUrls, []);
-  assert.equal(mqttOnly.routes, undefined, 'MQTT 不占 routes，避免面板误以为码里有可用线路');
-  assert.equal(pairingHasAddress(mqttOnly), false, '扫码那一刻 mqtt 不是拨号候选，不能据此出码');
+  // lanPort 传 0 关掉本机 IPv6 候选；只剩公用中转时码里没有任何配对入口。
+  const publicOnly = pairingPayload(baseState({
+    publicRelayConnected: true,
+    publicRelayUrl: publicUrl,
+    publicRelayCapabilities: ['text'],
+  }), 0).payload;
+  assert.deepEqual(publicOnly.lanUrls, []);
+  assert.equal(publicOnly.routes, undefined, '公用中转不占 routes，避免面板误以为码里有可用线路');
+  assert.equal(pairingHasAddress(publicOnly), false, '扫码那一刻公用中转不是拨号候选，不能据此出码');
 });
 
-test('pairingHasAddress：只有 mqtt 不出码，任一 http/tcp 线路照旧出码', () => {
-  const mqttUrl = 'wss://broker-cn.emqx.io:8084/mqtt';
+test('pairingHasAddress：只有公用中转发不出码，任一 http/tcp 线路照旧出码', () => {
+  const publicUrl = 'wss://relay.example.com/device';
   assert.equal(pairingHasAddress({
-    routes: [{ transport: 'mqtt', url: mqttUrl }],
-  }), false, 'mqtt 只送文字，扫码没有可拨地址');
+    routes: [{ transport: 'public', url: publicUrl }],
+  }), false, '公用中转是配对后的保底通道，扫码没有可拨地址');
 
   const withHttp = pairingPayload(baseState({
     zeroNewsUrl: 'https://zero.example.com',
-    mqttLines: [{ url: mqttUrl }],
+    publicRelayConnected: true,
+    publicRelayUrl: publicUrl,
   }), 0).payload;
   assert.equal(pairingHasAddress(withHttp), true, '有 http 线路时照旧出码');
 
   const withTcp = pairingPayload(baseState({
     customRoutes: [{ url: 'host.example:9000', name: '自建', transport: 'tcp' }],
-    mqttLines: [{ url: mqttUrl }],
+    publicRelayConnected: true,
+    publicRelayUrl: publicUrl,
   }), 0).payload;
   assert.equal(pairingHasAddress(withTcp), true, '有 tcp 线路时照旧出码');
 
@@ -254,65 +256,4 @@ test('空配置不再往码里塞内置地址，也不写回宿主配置', () =>
   assert.equal(own.relayUrl, 'https://own.example');
   assert.equal(own.relayUrls, undefined, '单条自建不写数组');
   assert.equal(own.relayUrls?.[0] ?? own.relayUrl, own.relayUrl, '首项恒等于 relayUrl');
-});
-
-/** 临时让 provision.cjs 加载失败（模拟回滚/裁剪包里没有 lib/mqtt），同步跑完立即还原。 */
-function withoutProvision(fn) {
-  const provisionPath = require.resolve('../lib/mqtt/provision.cjs');
-  const originalLoad = Module._load;
-  Module._load = function (request, parent, isMain) {
-    let resolved;
-    try { resolved = Module._resolveFilename(request, parent, isMain); } catch { return originalLoad.call(this, request, parent, isMain); }
-    if (resolved === provisionPath) {
-      const error = new Error("Cannot find module '../mqtt/provision.cjs'");
-      error.code = 'MODULE_NOT_FOUND';
-      throw error;
-    }
-    return originalLoad.call(this, request, parent, isMain);
-  };
-  try {
-    return fn();
-  } finally {
-    Module._load = originalLoad;
-  }
-}
-
-test('provision 模块缺失：MQTT 那条跳过，其它线路照常返回，整张配对码不炸', () => {
-  const state = baseState({
-    zeroNewsUrl: 'https://zero.example.com',
-    jdxbUrl: 'nb.nblink.cc:15565',
-    frpUrl: 'https://frp.example.com',
-    customRoutes: [{ url: 'host.example:9000', name: '自定义', transport: 'tcp' }],
-    mqttConnected: true,
-    mqttUrl: 'wss://broker-cn.emqx.io:8084/mqtt',
-    mqttLines: [{ url: 'wss://broker-cn.emqx.io:8084/mqtt' }],
-  });
-  withoutProvision(() => {
-    const lines = providerLinesOf(state);
-    assert.deepEqual(lines.map((row) => `${row.transport}:${row.url}`), [
-      'http:https://zero.example.com',
-      'tcp:nb.nblink.cc:15565',
-      'http:https://frp.example.com',
-      'tcp:host.example:9000',
-    ], 'MQTT 整条跳过，已收集的线路一条不少');
-    assert.ok(lines.every((row) => row.transport !== 'mqtt'), '缺失 provision 时不报 MQTT 线路');
-    const { payload } = pairingPayload(state, 18787);
-    assert.deepEqual(payload.routes.map((row) => `${row.transport}:${row.url}`), [
-      'http:https://zero.example.com',
-      'tcp:nb.nblink.cc:15565',
-      'http:https://frp.example.com',
-      'tcp:host.example:9000',
-    ], '出码链路也活着，不再回 400/500 空码');
-  });
-});
-
-test('provision 可用时 MQTT 线路用中性名（用户不区分平台/国家）', () => {
-  const lines = providerLinesOf({
-    mqttConnected: true,
-    mqttUrl: 'wss://broker-cn.emqx.io:8084/mqtt',
-    mqttLines: [{ url: 'wss://broker.hivemq.com:8884/mqtt' }],
-  });
-  assert.deepEqual(lines, [
-    { url: 'wss://broker.hivemq.com:8884/mqtt', name: 'MQTT', transport: 'mqtt' },
-  ], '成功路径用 provision 的中性 labelOf，不暴露平台');
 });

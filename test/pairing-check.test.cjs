@@ -1,4 +1,3 @@
-// 2026-12-12：补 MQTT（wss://）线路回归——不进自检清单、不计 summary、只记进 notChecked（反馈 3472:10731）。
 // 2026-12-06：补环境代理回归——拨自己的地址不许跟着全局 fetch 走代理，外部线路照旧。
 // 2026-11-28：补服务商 TCP 线路（FRP 裸 host:port）的守卫：补前缀、幂等、端到端拨得通。
 // 2026-11-26：配对地址自检的守卫——码里每条地址真拨一次，拨自己的那条只算「本机回环」。
@@ -96,36 +95,21 @@ test('已带 scheme 的 TCP 线路不被重复补前缀（幂等）', () => {
   assert.equal(targets[0].url, 'tcp://110.42.96.64:37971')
 })
 
-test('只有 MQTT 线路：不进自检清单，也不算「全失败」', async () => {
-  const mqttUrl = 'wss://broker-cn.emqx.io:8084/mqtt'
-  const result = await pairingCheck(stateOf({ mqttLines: [{ url: mqttUrl }] }), { lanPort: 0, timeoutMs: 500 })
-  assert.deepEqual(result.targets, [], 'wss 线路扫码时不拨，不当成可拨地址')
-  assert.equal(result.summary.total, 0, 'MQTT 不计入 total')
-  assert.equal(result.summary.okCount, 0)
-  assert.equal(result.summary.allFailed, false, '没有可拨地址不是「全挂」，不许挡住二维码')
-  assert.equal(result.summary.nothingToCheck, true)
-  assert.deepEqual(result.notChecked, [], 'MQTT 已不在配对码里，自检不再单列它')
-})
-
-test('MQTT 与 http / tcp 线路同列：只拨后两者，汇总不含 MQTT', async (t) => {
+test('http 与 tcp 线路同列：两条都拨，汇总计入两者', async (t) => {
   const httpPort = await startServer(t, (_req, res) => res.end('ok'))
   const tcpPort = await startTcpServer(t)
-  const mqttUrl = 'wss://broker.hivemq.com:8884/mqtt'
   const result = await pairingCheck(stateOf({
     relayUrl: `http://127.0.0.1:${httpPort}`,
     frpUrl: `127.0.0.1:${tcpPort}`,
-    mqttLines: [{ url: mqttUrl }],
   }), { timeoutMs: 2000 })
-  assert.equal(result.targets.some((row) => row.url === mqttUrl), false, 'MQTT 不进自检清单')
-  assert.equal(result.targets.some((row) => row.error === 'bad-target'), false, '不再留下 wss 拨不了的坏行')
+  assert.equal(result.targets.some((row) => row.error === 'bad-target'), false, '不留拨不了的坏行')
   assert.equal(result.targets.find((row) => row.kind === 'relay').ok, true, 'http 线路照旧拨')
   const frp = result.targets.find((row) => row.name === 'FRP')
   assert.equal(frp.transport, 'tcp')
   assert.equal(frp.ok, true, 'tcp 线路照旧拨')
-  assert.equal(result.summary.total, 2, 'MQTT 不计入 total')
-  assert.equal(result.summary.okCount, 2, 'MQTT 不计入 okCount')
+  assert.equal(result.summary.total, 2)
+  assert.equal(result.summary.okCount, 2)
   assert.equal(result.summary.allFailed, false)
-  assert.ok(!result.notChecked.includes('mqtt'), 'MQTT 已不在配对码里，自检不再单列它')
 })
 
 test('IPv6 地址也能取出主机名', () => {

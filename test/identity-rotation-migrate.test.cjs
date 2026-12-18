@@ -151,9 +151,9 @@ test('装配迁移当前三类登记，旧外壳mux无迁移方法时清掉更�
   assert.equal(scopes.size, 0);
   assert.deepEqual(calls, [['sse', 'current', 'next'], ['preview', 'current', 'next']]);
 });
-// 换号回调同时重连 MQTT 与公用中转两条线路，装配代码不再是一句调用：断言改成取出闭包真跑，
-// 既锁「两条线路都 rebind」，也不再把实现钉死在某一种写法上。
-test('装配在换号回调里叫 MQTT 与公用中转 rebind（换 topic 订阅），失败不影响换号', () => {
+// 换号回调让公用中转按新号重算订阅，装配代码不再是一句调用：断言改成取出闭包真跑，
+// 既锁「rebind」，也不再把实现钉死在某一种写法上。
+test('装配在换号回调里叫公用中转 rebind（换订阅），失败不影响换号', () => {
   const source = fs.readFileSync(path.join(__dirname, '../lib/impl.js'), 'utf8');
   const start = source.indexOf('onIdentityChanged: ');
   assert.ok(start >= 0, '装配必须注入换号回调');
@@ -171,13 +171,13 @@ test('装配在换号回调里叫 MQTT 与公用中转 rebind（换 topic 订阅
   const body = source.slice(open, end + 1);
   const calls = [];
   const rebind = () => calls.push('rebind');
-  const callback = new Function('mqttFacade', 'publicRelayFacade', `return () => ${body}`)({ rebind }, { rebind });
+  const callback = new Function('publicRelayFacade', `return () => ${body}`)({ rebind });
   callback();
-  assert.deepEqual(calls, ['rebind', 'rebind'], '换号后 MQTT 与公用中转都要按新号重算订阅 topic');
+  assert.deepEqual(calls, ['rebind'], '换号后公用中转要按新号重算订阅');
   const throws = { rebind() { throw new Error('线路已停'); } };
-  const safe = new Function('mqttFacade', 'publicRelayFacade', `return () => ${body}`)(throws, { rebind: () => {} });
+  const safe = new Function('publicRelayFacade', `return () => ${body}`)(throws);
   assert.doesNotThrow(() => safe(), '一条线路 rebind 失败不能挡住换号');
-  assert.ok(/mqttFacade = mqtt/.test(source), 'MQTT facade 必须在装配后交给换号回调');
+  assert.ok(/publicRelayFacade = publicRelay/.test(source), '公用中转 facade 必须在装配后交给换号回调');
 });
 test('变异：删除换号连接迁移钩子会被真实登记行为拒绝', async () => {
   const file = path.join(__dirname, '../lib/relay/identity-rotate.cjs');
