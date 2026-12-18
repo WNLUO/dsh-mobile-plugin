@@ -429,7 +429,8 @@ test('吊销全部授权也撤掉总控的推送登记：回包之后按设备�
   });
   t.mock.method(console, 'warn', () => {});
   const { deps } = makeDeps({
-    state: baseState({ controlToken: 'control-token' }),
+    // 总控入口由配置给（内置地址已下线）：没有它就没有可撤的推送登记。
+    state: baseState({ controlToken: 'control-token', controlUrl: 'https://control.example/findme' }),
     deps: {
       credentials: {
         // 同一台手机重复列出来也只撤一次。
