@@ -4,6 +4,7 @@
 // 2026-12-18：frps 安装包下载对齐 frpc 多源回退，官方不通换镜像，sha256 校验保持不动。
 // 2026-12-18：反馈 4955/4957/4959 —— 等链路到点的报错要写清「配置已保存、差什么、可直接重试写回」并留原始状态附注。
 // 2026-12-18：frps 先等 SSH 就绪再解包，scp 前逐个确认文件还在；被安全软件删掉时给人话，不直出原始 stat 错误。
+// 2026-12-18：SSH 等就绪到上限的报错同时提示本机出站 22 可能被拦与换网络/备用端口。
 'use strict';
 
 const test = require('node:test');
@@ -143,7 +144,15 @@ test('SSH 始终连不上：到重试上限就停，报「检查安全组/密钥
     pause: async (ms) => { pauses.push(ms); },
   });
 
-  await assert.rejects(stepFrps({ sshFn, scpFn: base.scpFn, waitSsh }), /检查安全组\/密钥/);
+  const error = await stepFrps({ sshFn, scpFn: base.scpFn, waitSsh }).then(
+    () => null,
+    (caught) => caught,
+  );
+  assert.ok(error, 'SSH 没就绪必须失败，不能继续往下走');
+  assert.match(error.message, /检查安全组\/密钥/);
+  assert.match(error.message, /本机网络拦了出站 22/, '要给本机出站被拦的可能，不能只指向服务器侧');
+  assert.match(error.message, /换网络/, '给出换网络重试的动作');
+  assert.match(error.message, /备用端口/, '给出备用端口的做法');
 
   assert.equal(calls, 3, '探到上限就收手，不能一直重试');
   assert.equal(pauses.length, 2, '最后一次失败后不再多睡一轮');
