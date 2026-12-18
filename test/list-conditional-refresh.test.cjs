@@ -184,18 +184,17 @@ test('workspaces：rev 命中时回 unchanged 且不带 items；fresh=1 不走',
   assert.equal(other.items.length, 1);
 });
 
-test('sessions：预览 / 已读 / 更新时间变化不改 revision，旧 rev 照旧命中', async () => {
+test('sessions：预览 / 更新时间变化不改 revision，旧 rev 照旧命中', async () => {
   const ctx = makeCtx();
   const full = await get(handleSessions, ctx, SESSIONS);
   const before = full.revision;
 
-  // 同一批会话：只动 lastMessage / completed / updatedAt 这类行内状态。
+  // 同一批会话：只动 lastMessage / updatedAt 这类纯展示状态，运行与完成都没变。
   const { sessionListProjectionOf } = require('../lib/mobile/session-cache.js');
   const state = sessionListProjectionOf(ctx);
   assert.ok(state.rows, '先取一份清单，投影里才有行');
   for (const row of state.rows) {
     row.base.lastMessage = { role: 'assistant', text: '流式预览更新了', at: Date.now() };
-    row.base.completed = true;
     row.base.updatedAt += 1000;
   }
 
@@ -204,4 +203,27 @@ test('sessions：预览 / 已读 / 更新时间变化不改 revision，旧 rev �
   const trimmed = await get(handleSessions, ctx, `${SESSIONS}?rev=${encodeURIComponent(before)}`);
   assert.equal(trimmed.unchanged, true);
   assert.equal(Object.hasOwn(trimmed, 'items'), false);
+});
+
+test('sessions：只改上一轮完成态也要换 revision，旧 rev 不再命中', async () => {
+  // `?rev=` 命中时回的是不带 items 的 unchanged，App 收到就不重铺任何一行；
+  // 所以「一轮跑完」这件事变了，指纹必须跟着变，哪怕 running 早已翻面、预览一字没动。
+  const ctx = makeCtx();
+  const full = await get(handleSessions, ctx, SESSIONS);
+  const before = full.revision;
+  const listed = full.items.find((item) => item.sessionId === 's1');
+
+  const { recordLastTurn } = require('../lib/mobile/session-last-turn.js');
+  // s1 早已不在跑：这一轮结束只更新「上一轮事实」，running 与预览都不变。
+  recordLastTurn(ctx, 's1', {
+    turn: (listed.lastTurn?.turn || 0) + 1,
+    endedAt: Math.max(listed.lastTurn?.endedAt || 0, Date.now()) + 1_000,
+    status: 'completed',
+  });
+
+  const after = await get(handleSessions, ctx, `${SESSIONS}?rev=${encodeURIComponent(before)}`);
+  assert.notEqual(after.revision, before, '完成态必须进清单指纹');
+  assert.equal(after.unchanged, undefined, '完成态变了不许回 unchanged');
+  assert.equal(after.items.length, 2);
+  assert.equal(after.items.find((item) => item.sessionId === 's1').lastTurn.status, 'completed');
 });
