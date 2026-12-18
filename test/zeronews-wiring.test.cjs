@@ -1,3 +1,4 @@
+// 2026-12-18：彻底清理 reset 成功后 configured 要复位；reset 未成功不复位（5008:14985）。
 // 2026-12-15：OSC 8 控制码 + 中文提示里的确认链接要抓得到，交互终端报错不甩 usage 原文。
 // 2026-12-11：自动恢复撞云端僵住（进程活着但没认下）有界停一次再重拉的守卫，含次数上限与 id=23 边界。
 // 2026-12-11：重启后自动恢复卡 login 档要退避重试的守卫（有身份才排，手动点不排）。
@@ -208,6 +209,47 @@ test('彻底清理：reset 失败也清插件状态，但把失败如实带回�
   assert.equal(result.ok, false);
   assert.match(result.error, /need admin/);
   assert.ok(env.updates.some((p) => p.zeroNewsBound === false), '失败也不让界面继续说已绑定');
+  env.cleanup();
+});
+
+test('彻底清理成功后 configured 一并复位，状态不再停在已配置', async () => {
+  // 5008:14985：purge 之后 phase 已 off、身份也清了，configured 却还是 true，面板状态因此不准。
+  let configured = true;
+  const runner = {
+    start: async () => ({ phase: 'off' }),
+    stop: () => ({ phase: 'off', configured }),
+    status: () => ({ phase: 'off', configured }),
+    resetConfigured: () => { configured = false; return { phase: 'off', configured }; },
+  };
+  const env = mountWith(runner, {
+    state: { zeroNewsEnabled: false },
+    purgeLocal: async () => ({ ok: true, reset: { attempted: true, ok: true, error: '' }, cacheRemoved: true, error: '' }),
+  });
+  const result = await env.facade.purge();
+  assert.equal(result.ok, true);
+  const status = env.facade.status();
+  assert.equal(status.phase, 'off');
+  assert.equal(status.configured, false, 'reset 成功、身份已清，configured 必须复位');
+  env.cleanup();
+});
+
+test('彻底清理 reset 未成功时 configured 不复位，别假装身份已清', async () => {
+  let configured = true;
+  let resets = 0;
+  const runner = {
+    start: async () => ({ phase: 'off' }),
+    stop: () => ({ phase: 'off', configured }),
+    status: () => ({ phase: 'off', configured }),
+    resetConfigured: () => { resets += 1; configured = false; return { phase: 'off', configured }; },
+  };
+  const env = mountWith(runner, {
+    state: { zeroNewsEnabled: false },
+    purgeLocal: async () => ({ ok: false, reset: { attempted: true, ok: false, error: 'need admin' }, cacheRemoved: false, error: 'need admin' }),
+  });
+  const result = await env.facade.purge();
+  assert.equal(result.ok, false);
+  assert.equal(resets, 0, 'reset 没成功就不复位');
+  assert.equal(env.facade.status().configured, true);
   env.cleanup();
 });
 

@@ -1,3 +1,4 @@
+// 2026-12-18：resetConfigured() 复位「已配置」，断线（stop）不复位（5008:14985）。
 // 2026-12-11：等云端超时守卫——文案要点明端口可能被另一份 ZeroNews 占用、透出 CLI 失败原文，retryable 仍为真（3360 问题一）。
 // 2026-12-10：起客户端后先有界等云端 connected 再建隧道，没连上不建、报非终态交接线层退避；限额拒回读为空时分「未连=可重试 / 已连=终态」两档（3186d 原语义保留，新增 3186e）。
 // 2026-12-10：冷启清单未同步时 add 被限额拒，先短间隔有界回读 endpoints：读到已有隧道就复用、读不到仍判终态（负责 3186c/3186d）。
@@ -247,6 +248,8 @@ test('写过 token 之后，状态里记住「这台机器有身份」', async (
   assert.equal(runner.status().configured, false, '一开始没有身份');
   await runner.start({ token: 'demo-auth-token-123' });
   assert.equal(runner.status().configured, true, '写成功之后要记住，面板才不用再要一次');
+  assert.equal(runner.resetConfigured().configured, false, '官方 reset 清掉身份后要复位');
+  assert.equal(runner.status().configured, false);
 });
 
 test('AuthToken 写失败：如实报错，不起隧道的后续步骤', async () => {
