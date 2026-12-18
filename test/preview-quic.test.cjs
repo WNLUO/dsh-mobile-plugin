@@ -1,4 +1,5 @@
 // 2026-12-12：预览链路接 QUIC 试点的守卫：默认不改老管道、注册失败/超时回落、字节共用语义、子进程清理。
+// 2026-12-19：注册成功后只在「宿主还没开始回应 + 只读请求」时回落，并把已发出的请求重投一次。
 'use strict'
 /**
  * QUIC 试点数据管道的宿主侧契约。
@@ -17,7 +18,12 @@ const { test } = require('node:test')
 const { pathToFileURL } = require('node:url')
 
 const WebSocket = require('ws')
-const { createPreviewService, QUIC_REGISTER_TIMEOUT_MS } = require('../lib/relay/preview.js')
+const {
+  createPreviewService,
+  isIdempotentPreviewMethod,
+  parsePreviewRequestMethod,
+  QUIC_REGISTER_TIMEOUT_MS,
+} = require('../lib/relay/preview.js')
 
 const PREVIEW_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'lib', 'relay', 'preview.js'), 'utf8')
 const IMPL_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'lib', 'impl.js'), 'utf8')
@@ -327,7 +333,7 @@ test('注册成功后还没转过字节就断：丢掉 QUIC 改拨 TCP，首批�
   }
 })
 
-test('已经转给宿主的字节不重投：数据面中途断掉不再回落 TCP', async () => {
+test('宿主已经开始回应：数据面中途断掉不再回落 TCP', async () => {
   const dev = startDevServer()
   const devPort = await listen(dev.server)
   const state = { requests: [], closes: 0, pauses: 0, resumes: 0, stream: null }
@@ -353,6 +359,114 @@ test('已经转给宿主的字节不重投：数据面中途断掉不再回落 T
     await new Promise((resolve) => dev.server.close(resolve))
     service.close()
   }
+})
+
+test('只读请求还没等到回应就断：回落 TCP 并把已发出的请求重投一次', async () => {
+  const dev = startDevServer()
+  const devPort = await listen(dev.server)
+  const state = { requests: [], closes: 0, pauses: 0, resumes: 0, stream: null, writes: [] }
+  const service = createPreviewService({
+    authorized: () => true,
+    protectedPorts: () => new Set(),
+    onLog: () => {},
+    // 只记下写进来的请求，不回任何字节：宿主还没开始回应。
+    quicDialer: (request) => {
+      const stream = new (require('node:events').EventEmitter)()
+      stream.destroyed = false
+      state.requests.push(request)
+      state.stream = stream
+      stream.write = (chunk) => { state.writes.push(Buffer.from(chunk)); return true }
+      stream.pause = () => { state.pauses += 1 }
+      stream.resume = () => { state.resumes += 1 }
+      return { ready: Promise.resolve(stream), close: () => { state.closes += 1; stream.destroyed = true } }
+    },
+  })
+  const front = await startFront(service)
+  const ws = new WebSocket(`ws://127.0.0.1:${front.port}/api/mobile/v1/preview?port=${devPort}`)
+  const chunks = []
+  try {
+    ws.on('message', (data) => chunks.push(Buffer.from(data)))
+    await once(ws, 'open')
+    await waitFor(() => Boolean(state.stream))
+    await new Promise((resolve) => setImmediate(resolve))
+    const request = httpGet(`localhost:${devPort}`)
+    ws.send(request)
+    await waitFor(() => state.writes.length === 1)
+
+    // 请求已经写进 QUIC 流，但 dev server 一个字节都没回：回落 TCP 时要把这份请求重投一遍，
+    // 否则浏览器会一直等一个永远不会到来的响应。
+    state.stream.emit('close', 'stream-exit:5')
+    await waitFor(() => chunks.length > 0)
+    assert.equal(dev.seen.length, 1, '回落之后 dev server 要收到这条（被重投的）请求')
+    assert.ok(Buffer.concat(chunks).toString().includes('<h1>dev ok</h1>'), '重投的请求要拿到正常响应')
+    assert.deepEqual(
+      {
+        attempts: service.quicStats().attempts,
+        ready: service.quicStats().ready,
+        fallbacks: service.quicStats().fallbacks,
+        lastReason: service.quicStats().lastReason,
+      },
+      { attempts: 1, ready: 1, fallbacks: 1, lastReason: 'stream-exit:5' },
+    )
+  } finally {
+    try { ws.terminate() } catch { /* 已关 */ }
+    await front.close()
+    await new Promise((resolve) => dev.server.close(resolve))
+    service.close()
+  }
+})
+
+test('非只读请求还没等到回应就断也不回落：重投会让写请求在 dev server 上做两遍', async () => {
+  const dev = startDevServer()
+  const devPort = await listen(dev.server)
+  const state = { requests: [], closes: 0, stream: null, writes: [] }
+  const service = createPreviewService({
+    authorized: () => true,
+    protectedPorts: () => new Set(),
+    onLog: () => {},
+    quicDialer: (request) => {
+      const stream = new (require('node:events').EventEmitter)()
+      stream.destroyed = false
+      state.requests.push(request)
+      state.stream = stream
+      stream.write = (chunk) => { state.writes.push(Buffer.from(chunk)); return true }
+      stream.pause = () => {}
+      stream.resume = () => {}
+      return { ready: Promise.resolve(stream), close: () => { state.closes += 1; stream.destroyed = true } }
+    },
+  })
+  const front = await startFront(service)
+  const ws = new WebSocket(`ws://127.0.0.1:${front.port}/api/mobile/v1/preview?port=${devPort}`)
+  try {
+    await once(ws, 'open')
+    await waitFor(() => Boolean(state.stream))
+    await new Promise((resolve) => setImmediate(resolve))
+    ws.send(Buffer.from(`POST /submit HTTP/1.1\r\nHost: localhost:${devPort}\r\nContent-Length: 0\r\n\r\n`))
+    await waitFor(() => state.writes.length === 1)
+    state.stream.emit('close', 'stream-exit:5')
+    await once(ws, 'close')
+    assert.equal(dev.seen.length, 0, '写请求不许重投')
+    assert.equal(service.quicStats().fallbacks, 0, '非只读请求不回落')
+  } finally {
+    try { ws.terminate() } catch { /* 已关 */ }
+    await front.close()
+    await new Promise((resolve) => dev.server.close(resolve))
+    service.close()
+  }
+})
+
+test('回落判据只认 GET/HEAD/OPTIONS，请求行认不出就不重投', () => {
+  assert.equal(isIdempotentPreviewMethod('GET'), true)
+  assert.equal(isIdempotentPreviewMethod('HEAD'), true)
+  assert.equal(isIdempotentPreviewMethod('OPTIONS'), true)
+  for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', '']) {
+    assert.equal(isIdempotentPreviewMethod(method), false, method)
+  }
+  assert.equal(parsePreviewRequestMethod(Buffer.from('GET / HTTP/1.1\r\n')), 'GET')
+  assert.equal(parsePreviewRequestMethod(Buffer.from('OPTIONS * HTTP/1.1\r\n')), 'OPTIONS')
+  assert.equal(parsePreviewRequestMethod(Buffer.from('GE')), '', '请求行没写完时不许瞎猜')
+  assert.equal(parsePreviewRequestMethod(Buffer.from('get / HTTP/1.1\r\n')), '', '不是大写方法名就不认')
+  assert.equal(parsePreviewRequestMethod(Buffer.alloc(0)), '')
 })
 
 test('impl：开关默认关，助手命令与 stderr 标记按 Go 契约', async () => {
@@ -493,6 +607,9 @@ test('源码契约：默认 3 秒、QUIC 与 TCP 共用同一段搬运、关着�
   assert.ok(PREVIEW_SOURCE.includes('previewCredentialHeaders'), '注册帧没把设备凭据带下去')
   assert.ok(PREVIEW_SOURCE.includes('quicDataPlanePath'), '数据面桥回宿主的那一跳没有被拦住')
   assert.ok(PREVIEW_SOURCE.includes('rollbackToTcp'), '注册成功后的零字节中断没有回落路径')
+  assert.ok(PREVIEW_SOURCE.includes('canFallbackToTcp'), '回落判据丢失：会重投写请求')
+  assert.ok(PREVIEW_SOURCE.includes("new Set(['GET', 'HEAD', 'OPTIONS'])"), '只读方法白名单丢了')
+  assert.ok(PREVIEW_SOURCE.includes('replayRequestHead'), '回落时没有重投已写出的请求字节')
   assert.ok(IMPL_SOURCE.includes('quicStatsOf = () => preview.quicStats()'), '回落账没接进状态取值器')
   assert.ok(IMPL_SOURCE.includes('quicPilot: quic'), '状态没带出 QUIC 诊断')
   assert.ok(DIALER_SOURCE.includes("state && state.quicPilotEnabled === true"), '开关必须只认实例显式开启')

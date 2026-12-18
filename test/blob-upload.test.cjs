@@ -47,6 +47,79 @@ test('旧中转或无效能力保留id0整包和空cipher刷新，背压传播�
   await assert.rejects(upload.send(frameOf('x')), /backpressure|closed/);
 });
 
+/* ── creds-only 回执：ok 是续期成功，not ok 是「中转上没有这条」 ───────────── */
+
+async function credsOnlyMissContract(mutate = source => source) {
+  const Sender = memorySender(mutate);
+  let upload;
+  const { upload: actual, frames } = fixture((_type, id, _body) => {
+    setImmediate(() => upload.onAck(id, { ok: false, credsOnly: true, miss: true }));
+    return 'sent';
+  }, Sender);
+  upload = actual;
+  upload.configure({ maxChunkBytes: 3, maxBlobBytes: 100, credsAck: true });
+  const result = await upload.send({ ...frameOf('empty'), cipher: '' });
+  assert.equal(frames.length, 1, 'creds-only 只发一帧');
+  assert.ok(frames[0].id > 0, 'creds-only 要用非零 id：中转只把 id≠0 的回执路由回上传机');
+  assert.deepEqual(
+    result,
+    { ok: false, credsOnly: true, miss: true },
+    '中转说没有这条时要报 miss，上层据此清指纹、下一轮重推正文',
+  );
+  assert.equal(upload.meta, null, '回执落地后不能留着未决账');
+}
+
+test('creds-only 回执：ok 是续期成功，not ok 报 miss 而不是链路错误', async () => {
+  let upload;
+  const { upload: actual, frames } = fixture((_type, id, _body) => {
+    setImmediate(() => upload.onAck(id, { ok: true, credsOnly: true }));
+    return 'sent';
+  });
+  upload = actual;
+  upload.configure({ maxChunkBytes: 3, maxBlobBytes: 100, credsAck: true });
+  assert.deepEqual(await upload.send({ ...frameOf('empty'), cipher: '' }), { ok: true, credsOnly: true });
+  assert.equal(frames.length, 1);
+  assert.ok(frames[0].id > 0);
+  await credsOnlyMissContract();
+});
+
+test('creds-only 关掉时会以关闭错误结束，不让宿主无限等回执', async () => {
+  const { upload } = fixture(() => 'sent');
+  upload.configure({ maxChunkBytes: 3, maxBlobBytes: 100, credsAck: true });
+  const pending = upload.send({ ...frameOf('empty'), cipher: '' });
+  await nextTurn();
+  assert.ok(upload.meta, '等回执期间要有未决账');
+  upload.close('stop');
+  await assert.rejects(pending, /stop/);
+  assert.equal(upload.meta, null);
+});
+
+test('隧道分发：id≠0 的 blobPut 回执真的落到 BlobUpload（creds-only 靠这条路等结果）', async () => {
+  const { RelayTunnel } = require('../lib/relay/tunnel.js');
+  const { createFrameDecoder } = require('../lib/relay/protocol.js');
+  const tunnel = new RelayTunnel({
+    relayUrl: 'wss://relay.example/tunnel', instanceId: 'blob-ack', upstream: 'http://127.0.0.1:1234',
+  });
+  const sent = [];
+  tunnel.ws = { readyState: 1, bufferedAmount: 0, send: (frame) => sent.push(Buffer.from(frame)) };
+  tunnel.blobUpload.configure({ maxChunkBytes: 3, maxBlobBytes: 100, credsAck: true });
+  const pending = tunnel.pushBlob({ scope: 'messages', key: 'session', creds: ['1'.repeat(64)], cipher: '' });
+  assert.equal(sent.length, 1, 'creds-only 要真的发出去');
+  let id = 0;
+  createFrameDecoder((frame) => { id = frame.id })(sent[0]);
+  assert.ok(id > 0, 'creds-only 必须用非零 id：id=0 的回执不进 BlobUpload');
+  tunnel.handleFrame({ type: T.blobPut, id, payload: Buffer.from(JSON.stringify({ ok: false, credsOnly: true, miss: true })) });
+  assert.deepEqual(await pending, { ok: false, credsOnly: true, miss: true });
+  assert.equal(tunnel.blobUpload.meta, null, '回执落地后不留未决账');
+});
+
+test('变异：creds-only miss 被当成成功会被断言拒绝', async () => {
+  await assert.rejects(credsOnlyMissContract(source => replaceMutation(source,
+    'else if (value && value.credsOnly === true) meta.resolve({ ok: false, credsOnly: true, miss: true });',
+    'else if (value && value.credsOnly === true) meta.resolve({ ok: true, credsOnly: true });')),
+  { code: 'ERR_ASSERTION', message: /miss/ });
+});
+
 test('只切解码字节，逐片ack前不发后片，done前不resolve', async () => {
   const { upload, frames } = fixture();
   upload.configure({ maxChunkBytes: 3, maxBlobBytes: 100 });
@@ -206,7 +279,7 @@ test('真实pusher上传未确认不挡镜像，失败仍会再推且成功后�
   }
 });
 
-function blobPusherFixture(sidecar, mutate = source => source) {
+function blobPusherFixture(sidecar, mutate = source => source, options = {}) {
   const source = fs.readFileSync(path.join(__dirname, '../lib/mirror/pusher.cjs'), 'utf8');
   const start = source.indexOf('  let blobRoundRunning = false;');
   const end = source.indexOf('  // 镜像推送的唯一出口', start);
@@ -230,8 +303,10 @@ function blobPusherFixture(sidecar, mutate = source => source) {
     const collectFileBlobSources = undefined, statFileSource = undefined, fileBlobFingerprint = undefined;
     const readFileSource = undefined, buildFileBlobPut = undefined, FILE_MAX_PLAIN_BYTES = undefined;
     const MAX_BLOB_MESSAGE_FRAMES_PER_ROUND = 6, MAX_BLOB_FILE_FRAMES_PER_ROUND = 2, MAX_CREDS_ONLY_BATCH = 32;
+    const MAX_BLOB_RENEWALS_PER_ROUND = 4;
     const pushedMessageBlobs = pushed, pushedFileBlobs = new Map();
     let blobHistoryKey = null, blobCredsKey = null;
+    const blobRenewIntervalMs = () => (deps.renewMs === undefined ? 86400000 : deps.renewMs);
     const blobLogOnce = new Map();
     const noteBlobGaps = () => {}, blobLog = () => {}, blobLogClear = () => {}, errorText = String;
     const deleteRemovedSessionBlobs = async () => {};
@@ -247,7 +322,7 @@ function blobPusherFixture(sidecar, mutate = source => source) {
       },
       idle: () => !blobRoundRunning,
     };
-  `)({ sidecar, pushed });
+  `)({ sidecar, pushed, renewMs: options.renewMs });
 }
 
 async function flushBlobRound() {
@@ -288,6 +363,44 @@ async function stoppedRoundContract(mutate) {
 }
 
 test('pusher独立停止重开后迟到成功不记指纹且旧轮不发后续blob', () => stoppedRoundContract());
+
+/* ── creds-only 回执说 miss：清掉已推指纹，下一轮重推正文 ─────────────── */
+
+async function renewMissContract(mutate = source => source) {
+  const calls = [];
+  const boot = blobPusherFixture({
+    pushBlob: frame => {
+      calls.push(frame);
+      if (frame.cipher === '') return Promise.resolve({ ok: false, miss: true });
+      return Promise.resolve({ ok: true, done: true });
+    },
+  }, mutate, { renewMs: 0 });
+  const stop = boot.cleanup(0);
+  try {
+    boot.schedule({ messages: { first: { items: [] } } }, ['digest']);
+    await flushBlobRound();
+    const bodies = () => calls.filter(frame => frame.cipher !== '');
+    assert.equal(bodies().length, 1, '第一轮先推正文');
+    assert.ok(calls.some(frame => frame.cipher === ''), '续期节拍到了就要发 creds-only');
+    assert.equal(boot.pushed.size, 0, '回过 miss 的条目不认「已经推过」');
+    boot.schedule({ messages: { first: { items: [] } } }, ['digest']);
+    await flushBlobRound();
+    assert.equal(bodies().length, 2, '中转上没有这条时，下一轮要重推正文');
+  } finally {
+    stop();
+    await flushBlobRound();
+  }
+}
+
+test('creds-only 回执说 miss：清掉已推指纹，下一轮重推正文', async () => {
+  await renewMissContract();
+});
+
+test('变异：不认 creds-only 的 miss 会被重推断言拒绝', async () => {
+  await assert.rejects(renewMissContract(source => replaceMutation(source,
+    '\n        if (result && result.ok === false) {', '\n        if (false) {')),
+  { code: 'ERR_ASSERTION', message: /回过 miss 的条目不认|下一轮要重推正文/ });
+});
 
 async function senderDirtyContract(kind, mutate) {
   const Sender = memorySender(mutate);

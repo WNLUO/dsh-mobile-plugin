@@ -48,7 +48,7 @@ const {
 const {
   activeByDevice, tunnelUrlOf, isBinaryContentType, inboundAllowed, outboundAllowed, createConnectionManager,
 } = require('../lib/public-relay/connection.cjs');
-const { mountPublicRelay, dormantStatus } = require('../lib/public-relay/wiring.cjs');
+const { mountPublicRelay, dormantStatus, FIRST_CONNECT_FAILURES_BEFORE_REFRESH } = require('../lib/public-relay/wiring.cjs');
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -180,9 +180,10 @@ test('清单源：多源取 updated_at 最新；全失败且从没成功过回�
   assert.equal(empty.source, 'builtin');
 });
 
-test('六个默认源都在，且都是 https', () => {
-  assert.equal(DEFAULT_SOURCES.length, 6);
+test('五个默认源都在，且都是 https，已下线的总控域名不在其中', () => {
+  assert.equal(DEFAULT_SOURCES.length, 5);
   assert.ok(DEFAULT_SOURCES.every((url) => url.startsWith('https://')));
+  assert.ok(DEFAULT_SOURCES.every((url) => !url.includes('ai-hub.wnluo.com')));
 });
 
 /* ---------- 限流：1Mbps 按设备令牌桶 ---------- */
@@ -561,6 +562,79 @@ test('装配：首启拉一次、定时循环刷新、全断强拉', async () =>
   await tick(); await tick();
   assert.ok(h.fetches.length >= 2, '全断那一刻强拉一次清单');
   assert.equal(facade.status().connected, false);
+});
+
+test('装配：全断强拉只在清单内容真变时重建连接', async () => {
+  const h = mountHarness();
+  let manifest = signManifest([line('r1')]);
+  const facade = h.mountPublicRelay(h.options({
+    fetchImpl: async (url) => { h.fetches.push(url); return okResponse(manifest); },
+  }));
+  await tick(); await tick();
+  assert.equal(h.tunnels.length, 1);
+  h.tunnels[0].opts.onRegistered();
+  await tick();
+
+  // 全断：绕过 TTL 真拉一次。内容没变就什么都不做 —— 管理器一拆一建，刚排好的退避重拨
+  // 连同 status 里的计数一起没了，换不来任何新东西。
+  h.tunnels[0].opts.onClose(1000, '');
+  await tick(); await tick();
+  assert.equal(h.fetches.length, 2, '全断那一刻绕 TTL 真拉一次（首启一次 + 强拉一次）');
+  assert.equal(h.tunnels.length, 1, '清单内容没变时不许重建');
+  assert.equal(h.tunnels[0].stopped, true);
+  const retry = h.timers.pending().filter((job) => job.ms === 1000);
+  assert.equal(retry.length, 1, '掉线后仍按退避排一次重拨');
+
+  // 重拨上、注册成功；这一轮清单内容真的变了，再全断才该换线。
+  retry[0].fn();
+  await tick(); await tick();
+  assert.equal(h.tunnels.length, 2);
+  h.tunnels[1].opts.onRegistered();
+  manifest = signManifest([line('r2', 'https://b.example')]);
+  h.tunnels[1].opts.onClose(1000, '');
+  await tick(); await tick(); await tick();
+  assert.equal(h.tunnels.length, 3, '内容真变了才重建连接管理器');
+  assert.equal(h.tunnels[2].opts.relayUrl, 'wss://b.example/tunnel', '换到清单里的新服务器');
+  facade.stop();
+});
+
+test('装配：首次连接连续失败到阈值也强拉一次清单，内容真变了才换线', async () => {
+  const { FlakyTunnel, tunnels } = flakyTunnels(99);
+  const timers = manualTimers();
+  const fetches = [];
+  let state = { instanceId: 'dev-first', relayUrl: '', relayUrls: [] };
+  const settings = { update: async (patch) => { state = { ...state, ...patch }; } };
+  let manifest = signManifest([line('r1')]);
+  const facade = mountPublicRelay({
+    mount: (_name, factory) => factory(), warn: () => {}, settings, getState: () => state,
+    ctx: { effect: (fn) => fn() }, name: 'test', TunnelImpl: FlakyTunnel,
+    upstreamPortOf: () => 3080, setTimer: timers.setTimer, clearTimer: timers.clearTimer,
+    now: () => 1000, publicKey: testPublicKey, manifestSources: ['https://x.example/lines.json'],
+    fetchImpl: async (url) => { fetches.push(url); return okResponse(manifest); },
+  });
+  const fireNextDial = async () => {
+    const jobs = timers.pending().filter((job) => job.ms < 60 * 60 * 1000);
+    assert.equal(jobs.length, 1, '同刻只该挂着一个重拨');
+    timers.clearTimer(jobs[0]);
+    jobs[0].fn();
+    await tick(); await tick();
+  };
+  await tick(); await tick();
+  assert.equal(fetches.length, 1, '首启拉一次');
+  assert.equal(tunnels.length, 1, '首连就发起了拨号');
+
+  // 没到阈值前只按退避重拨，不绕 TTL 重拉。
+  for (let i = 0; i < FIRST_CONNECT_FAILURES_BEFORE_REFRESH - 2; i += 1) await fireNextDial();
+  assert.equal(tunnels.length, FIRST_CONNECT_FAILURES_BEFORE_REFRESH - 1, '阈值前每一发都只按退避重拨');
+  assert.equal(fetches.length, 1, '没到阈值不许重拉清单');
+
+  // 第 N 发仍失败：够数了，强拉一次；这份内容真的变了，于是重建并换到新服务器。
+  manifest = signManifest([line('r2', 'https://b.example')]);
+  await fireNextDial();
+  assert.equal(fetches.length, 2, '首连连续失败到阈值要强拉一次清单');
+  assert.equal(tunnels.length, FIRST_CONNECT_FAILURES_BEFORE_REFRESH + 1);
+  assert.equal(tunnels[tunnels.length - 1].opts.relayUrl, 'wss://b.example/tunnel', '内容变了才重建并换线');
+  facade.stop();
 });
 
 test('装配：换号 facade.rebind 先停后起，按新号重新注册', async () => {

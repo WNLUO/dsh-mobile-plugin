@@ -1005,6 +1005,35 @@ test('单台吊销响应保留数字closed', async () => {
   assert.equal(typeof res.body.closed, 'number');
 });
 
+test('单台吊销回包后按那台的 deviceId 撤总控推送登记', async (t) => {
+  const core = require('../lib/relay/core.js');
+  // 落盘状态里有总控入口与这台实例的写令牌：撤销这一发读的就是它们（与移动端那条吊销
+  // 同一份收尾，见 `mobile/paired-devices.js` 的 `revokePushedNotifications`）。
+  t.mock.method(core, 'loadState', () => ({
+    instanceId: 'push-instance', controlUrl: 'https://control.push.test/findme', controlToken: 'write-1',
+  }));
+  const posts = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    posts.push({ url, ...init, payload: JSON.parse(init.body) });
+    return { ok: true };
+  });
+  t.mock.method(console, 'warn', () => {});
+  const store = { revokeDevice: () => 1, listDevices: () => [], listDevicesWithHistory: () => ({ devices: [], history: [] }) };
+  const table = controlRoutes({ state: { instanceId: 'push-instance' }, credentials: store });
+
+  const res = {};
+  await table.get('/api/relay/devices/revoke')({ method: 'POST', body: { deviceId: 'phone-1' }, headers: {} }, res);
+  assert.equal(res.body.ok, true);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(posts.length, 1, '吊销落地后要撤这台手机在总控的登记');
+  assert.equal(posts[0].url, 'https://control.push.test/findme/push/token/delete', '撤的是总控的推送令牌删除口');
+  assert.equal(posts[0].method, 'POST');
+  assert.equal(posts[0].headers.authorization, 'Bearer write-1', '撤销只认写令牌');
+  assert.equal(posts[0].headers['x-dsh-instance'], 'push-instance');
+  assert.deepEqual(posts[0].payload, { deviceId: 'phone-1' });
+});
+
 function networkRoutesModule(mutate = source => source, globals = {}) {
   const module = { exports: {} };
   vm.runInNewContext(mutate(fs.readFileSync(CONTROL_PLANE, 'utf8')), {

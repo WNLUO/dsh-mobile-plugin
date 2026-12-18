@@ -1,4 +1,5 @@
 // 2026-12-18：自建中转加「激活码」那一格（限制模式准入）：可填可清、只写不回显，被拒时点名先填码。
+// 2026-12-19：把已有备用提为主用时旧主用留作备用（清空这一栏才删），kept 只排除新主用。
 // 2026-12-18：中转地址保存改为「只换主用、不动备用」：整组发给宿主，面板开着时不再把旧主用顶回去。
 // 2026-12-12：中转配置加 QUIC 试点开关，沿用现有 Switch，变过才进 onSave 补丁。
 // 2026-12-10：本机组件路径从正文挪进「配置」弹窗——frpc 归 FRP 那一栏，cloudflared 归服务商页的 Cloudflare 卡。
@@ -585,14 +586,16 @@ export function RelayConfigDialog({
     // 中转地址：这一栏只摆主用那条，别的备用地址不在这里。宿主收 `relayUrl` 时按「写单值等于
     // 写单元素列表」收敛（docs/relay-multi-address.md），只发它就会把整组备用中转真的删掉 —
     // 面板上看不见它们，删了也没有任何提示。所以有备用时发完整列表：新主用在队首、其余的按
-    // 现状跟在后面；清空这一栏只把这台从列表里拿掉，还有备用就由下一条顶上，不整组删空。
+    // 现状跟在后面；把已有备用提为主用时，旧主用也留在列表里当备用。清空这一栏只把这台从
+    // 列表里拿掉，还有备用就由下一条顶上，不整组删空。
     // 判「动没动过」用开窗时的基线（`relayBaseline`），不是实时状态：面板开着时换线是常事。
     const primaryRelay = trimUrl(relayUrl)
     const baselineRelay = trimUrl(relayBaseline.current)
     if (primaryRelay !== baselineRelay) {
       const kept = (Array.isArray(status.relayUrls) ? status.relayUrls : [])
         .map(trimUrl)
-        .filter((url) => url && url !== primaryRelay && url !== baselineRelay)
+        // 新主用永远排除；基线只在清空这一栏时排除（那一下的语义是「删掉开窗时那台」）。
+        .filter((url) => url && url !== primaryRelay && (primaryRelay !== '' || url !== baselineRelay))
       if (kept.length > 0) patch.relayUrls = [primaryRelay, ...kept].filter(Boolean)
       else patch.relayUrl = primaryRelay
     }

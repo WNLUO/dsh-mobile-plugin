@@ -1,3 +1,5 @@
+// 2026-12-19：补两条宿主级守卫——择路写回的尾部取配置原序（不是这一轮的尝试顺序）；
+//   关掉局域网发现时端口换号照旧生效（`publishRequired`），不被「发布失败」回滚。
 // 首连改为有界并发竞速：输家可被拨但必须立刻关闭，不再钉「完全没被碰过」。
 'use strict';
 
@@ -197,6 +199,15 @@ function workerConfig(relayUrls, overrides = {}) {
   };
 }
 
+/** 拿一个确实没人听的端口：绑一下、记下号、马上关掉。 */
+async function closedPort() {
+  const server = http.createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
 test('换到下一条：第一条判死，别的能连上的候选被选中并写回', async () => {
   const relays = await startThree();
   const parent = await startParent();
@@ -292,6 +303,77 @@ test('写回队首之后不许重建隧道：同一份列表再下发一次仍�
     await facade.stop();
     await new Promise((resolve) => parent.close(resolve));
     await closeAll(relays);
+  }
+});
+
+test('写回只把中选那条提到队首：尾部留配置原序，不按这一轮的尝试顺序重排', async () => {
+  // 契约（docs/relay-multi-address.md）：延迟只决定这一轮先试谁，不把整组按延迟/失败账重排。
+  // 下面这一轮里 `route.urls`（这一轮的尝试顺序）与配置原序一定不同，写回若照抄它就会露馅。
+  const first = await startFakeRelay();
+  const deadPort = await closedPort();
+  const third = await startFakeRelay();
+  const thirdUrl = third.url;
+  const thirdPort = third.port;
+  // 先关掉第三条：首轮它和第二条一样连不上，只有第一条能注册成功。
+  await third.close();
+  const parent = await startParent();
+  const facade = await startFacade(parent);
+  let revived = null;
+  try {
+    const relayUrls = [first.url, `http://127.0.0.1:${deadPort}`, thirdUrl];
+    await facade.configure(workerConfig(relayUrls));
+    const initial = await waitForStatus(facade, (s) => s?.tunnel?.state === 'connected', 12_000, '只有第一条活着，应连上它');
+    assert.equal(initial.relayUrl, relayUrls[0]);
+    assert.deepEqual(initial.relayUrls, relayUrls, '首轮队首本来就是配置首项，不写回');
+
+    // 换一线：第一条断掉、第三条起来，第二条始终是死的。
+    // 重连时断掉的第一条会被失败账排到队尾，这一轮的尝试顺序于是与配置原序不同。
+    first.fail();
+    revived = await startFakeRelay({ port: thirdPort });
+    const adopted = await waitForStatus(
+      facade,
+      (s) => s?.tunnel?.state === 'connected' && s?.relayUrl === thirdUrl,
+      20_000,
+      '第三条起来之后，退避重连应换到它',
+    );
+    assert.deepEqual(adopted.relayUrls, [thirdUrl, relayUrls[0], relayUrls[1]],
+      '中选那条提到队首，其余照配置原序；照抄这一轮尝试顺序会写成 [第三条, 死二, 断一]');
+    assert.deepEqual(adopted.tunnel.route?.urls, adopted.relayUrls, '报给宿主的写回形状与 /status 一致');
+  } finally {
+    await facade.stop();
+    await new Promise((resolve) => parent.close(resolve));
+    await first.close();
+    if (revived) await revived.close();
+    await third.close().catch(() => {});
+  }
+});
+
+test('关掉局域网发现时端口换号照常生效，不被「发布失败」回滚', async () => {
+  // 发现关着时调用方给的是「发布恒失败」的桩：那是「没有发布这一档」，不是换号失败。
+  // 读成失败就会回滚到被占的原端口并报 error，而手机此刻正按旧端口找这台电脑。
+  const relay = await startFakeRelay();
+  const parent = await startParent();
+  const facade = await startFacade(parent);
+  const blocker = http.createServer((_req, res) => res.end('busy'));
+  await new Promise((resolve) => blocker.listen(0, '0.0.0.0', resolve));
+  const busyPort = blocker.address().port;
+  try {
+    await facade.configure(workerConfig([relay.url], {
+      lanEnabled: true,
+      lanDiscoveryEnabled: false,
+      lanPort: busyPort,
+    }));
+    const status = await waitForStatus(facade, (s) => s?.lan?.state === 'listening', 10_000, '换到的新端口应该照常监听');
+    assert.equal(status.lan.requestedPort, busyPort, '请求的还是被占的那个端口');
+    assert.notEqual(status.lan.port, busyPort, '被占之后内核另分了一个端口');
+    assert.ok(status.lan.port > 0, '新端口要真的在监听');
+    assert.equal(status.lan.error, null, '换号不是失败');
+    assert.equal(status.lan.discovery.state, 'off', '发现没开：这一轮没有发布，也就没有发布失败');
+  } finally {
+    await facade.stop();
+    await new Promise((resolve) => blocker.close(resolve));
+    await new Promise((resolve) => parent.close(resolve));
+    await relay.close();
   }
 });
 

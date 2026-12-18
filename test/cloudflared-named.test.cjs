@@ -565,11 +565,70 @@ test('runner：QUIC 失败只在连接超时回落一次 --protocol http2，且 
   assert.ok(spawns[1].args.slice(0, runAt).includes('--protocol'));
   assert.ok(spawns[1].args.slice(0, runAt).includes('http2'), '回落 flag 必须在 run 子命令之前');
 
-  // 回落之后再失败：不再排第二次，别把 http2 也切掉来回折腾。
+  // 回落之后再失败：不再换一次协议（别把 http2 也切掉来回折腾）；但连接超时这一发仍要
+  // 收掉进程、按退避重试 —— 否则进程一直挂着、重试永远排不上（见下一条用例）。
   children[1].stderr.emit('data', 'ERR Failed to dial a quic connection error="timeout"\n');
   fireConnect();
-  assert.equal(timers.filter(t => !t.cleared).length, 0, '只回落一次，不循环');
+  const afterSecondTimeout = timers.filter(t => !t.cleared);
+  assert.equal(afterSecondTimeout.length, 1, '连接超时要排一次重试，不是干等');
+  assert.equal(afterSecondTimeout[0].ms, 2000, '重试沿用当前退避档，不回落成 1 秒热循环');
   assert.equal(spawns.length, 2);
+  runner.dispose();
+});
+
+test('runner：连接超时没注册要收掉子进程并按退避重试，面板重连真的重来', async () => {
+  // 未注册的进程既没连上、也不会自己退出：不收掉它，退避重试永远排不上，而面板看到
+  // running=false 会给一个「重新连接」，点下去又被 start() 的「已经在跑」挡住 —— 点了没反应。
+  const timers = [];
+  const setTimerImpl = (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return t; };
+  const clearTimerImpl = (t) => { if (t) t.cleared = true; };
+  const spawned = [];
+  const runner = createNamedRunner({
+    tokenOf: () => 'TOK', hostnameOf: () => 't.example.com', portOf: () => 51887,
+    ensureBin: async () => ({ path: '/bin/cloudflared' }),
+    spawnImpl: () => {
+      const c = fakeChild();
+      c.killed = false;
+      c.kill = () => { c.killed = true; return true; };
+      spawned.push(c);
+      return c;
+    },
+    setTimerImpl, clearTimerImpl, connectTimerImpl: setTimerImpl, clearConnectTimerImpl: clearTimerImpl,
+  });
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  assert.equal(spawned.length, 1);
+  assert.equal(runner.status().running, false);
+
+  // 连接超时到点：收进程 + 排一次退避重试，状态不再画「正在启动」。
+  const connectTimer = timers.find(t => !t.cleared && t.ms === 40_000);
+  assert.ok(connectTimer, '排了连接超时');
+  connectTimer.cleared = true;
+  connectTimer.fn();
+  assert.equal(spawned[0].killed, true, '未注册的子进程必须收掉，不能挂着空等');
+  const retry = timers.filter(t => !t.cleared);
+  assert.equal(retry.length, 1, '收掉之后要排一次重试');
+  assert.equal(retry[0].ms, 1000, '退避第一档');
+  const st = runner.status();
+  assert.equal(st.pid, null, '进程已经收掉了');
+  assert.equal(st.starting, false, '超时之后不能还画「正在启动」');
+  assert.equal(st.retrying, true, '要如实报「正在重试」');
+  assert.match(st.error, /还没连上/, '面板要看到连接超时的原因');
+
+  // 到点真的重拉一条新进程，它也会重新计连接超时。
+  retry[0].cleared = true;
+  retry[0].fn();
+  await new Promise(r => setImmediate(r));
+  assert.equal(spawned.length, 2, '退避到点要真的再起一条');
+  assert.equal(spawned[1].killed, false);
+
+  // 面板「重新连接」：进程在、但一直没注册时也必须真的重来一次。
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  assert.equal(spawned[1].killed, true, '没注册的旧进程要被收掉');
+  assert.equal(spawned.length, 3, '点重连要拉起新一代，不能空响');
+  spawned[2].stdout.emit('data', 'Registered tunnel connection connIndex=0\n');
+  assert.equal(runner.status().running, true);
   runner.dispose();
 });
 

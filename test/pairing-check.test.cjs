@@ -1,3 +1,4 @@
+// 2026-12-19：自检覆盖整组中转（含备用）与每一条公网 IPv6，与出码判据同宽；删掉任一循环必红。
 // 2026-12-06：补环境代理回归——拨自己的地址不许跟着全局 fetch 走代理，外部线路照旧。
 // 2026-11-28：补服务商 TCP 线路（FRP 裸 host:port）的守卫：补前缀、幂等、端到端拨得通。
 // 2026-11-26：配对地址自检的守卫——码里每条地址真拨一次，拨自己的那条只算「本机回环」。
@@ -95,6 +96,20 @@ test('已带 scheme 的 TCP 线路不被重复补前缀（幂等）', () => {
   assert.equal(targets[0].url, 'tcp://110.42.96.64:37971')
 })
 
+test('自检清单覆盖整组中转与每一条公网 IPv6（与出码判据同宽）', () => {
+  const targets = targetsOf({
+    relayUrl: 'https://a.example',
+    relayUrls: ['https://a.example', 'https://b.example'],
+    ipv6Candidates: ['http://[240e:1:2::5]:18787', 'http://[240e:1:2::6]:18787'],
+  })
+  // 备用中转也是配对候选：首项此刻不可达时它可能正通着，只拨首项会把整档误判成不可达。
+  assert.deepEqual(targets.filter((row) => row.kind === 'relay').map((row) => row.url),
+    ['https://a.example', 'https://b.example'], '整组中转每条都要拨，首项只出现一次')
+  // 公网 IPv6 是「手机不在同一个 Wi-Fi 时唯一拨得到」的那一档，漏掉它会让一张真能扫的码被藏起来。
+  assert.deepEqual(targets.filter((row) => row.kind === 'ipv6').map((row) => row.url),
+    ['http://[240e:1:2::5]:18787', 'http://[240e:1:2::6]:18787'], '每条公网 IPv6 都要拨')
+})
+
 test('http 与 tcp 线路同列：两条都拨，汇总计入两者', async (t) => {
   const httpPort = await startServer(t, (_req, res) => res.end('ok'))
   const tcpPort = await startTcpServer(t)
@@ -174,6 +189,22 @@ test('端到端：FRP 裸 TCP 线路走完整拼码链路，自检拨得通', as
   assert.equal(frp.url, `tcp://127.0.0.1:${port}`)
   assert.equal(frp.ok, true, '裸 TCP 线路拨得通')
   assert.equal(result.summary.allFailed, false)
+})
+
+test('端到端：主用中转不通、备用通着，自检照样不算全失败', async (t) => {
+  const live = await startServer(t, (_req, res) => res.end('ok'))
+  const dead = await freePort()
+  const liveUrl = `http://127.0.0.1:${live}`
+  const deadUrl = `http://127.0.0.1:${dead}`
+  const result = await pairingCheck(stateOf({ relayUrl: deadUrl, relayUrls: [deadUrl, liveUrl] }), { timeoutMs: 1500 })
+  const relays = result.targets.filter((row) => row.kind === 'relay')
+  assert.deepEqual(relays.map((row) => row.url), [deadUrl, liveUrl], '整组都要进自检')
+  assert.equal(relays.find((row) => row.url === deadUrl).ok, false)
+  assert.equal(relays.find((row) => row.url === liveUrl).ok, true, '备用那条真的被拨过')
+  // 回环地址按「拨自己」记（与下面那条用例同一口径）：要钉的是备用那条真被拨到，
+  // 只拨首项时这里会变成 allFailed。
+  assert.equal(result.summary.allFailed, false, '备用通了就不是全失败，不能只拨首项')
+  assert.equal(result.summary.okCount, 1)
 })
 
 test('拨自己：局域网地址算本机回环，外部地址不算', async (t) => {

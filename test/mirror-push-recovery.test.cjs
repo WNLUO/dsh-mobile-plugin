@@ -17,6 +17,7 @@
  */
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -123,6 +124,7 @@ async function withPusher(state, run) {
   const listSignal = createListSignal();
   const sessionSignal = createSessionSignal();
   const pushed = [];
+  const blobs = [];
   const sidecar = { fail: false };
   // 事件流：`state.emit()` 往里推一帧宿主事件。清单变没变由事件说了算（见 BG_LIST_REBUILD_FALLBACK_MS），
   // 所以每个用例的 state 都得有这两样。
@@ -151,13 +153,20 @@ async function withPusher(state, run) {
         if (sidecar.fail) throw new Error('sidecar facade request failed: 503 (tunnel not connected)');
         pushed.push(payload);
       },
+      // 只有配了历史密钥的用例才有 blob 往来；没配时 pusher 一条都不发。
+      pushBlob: async (frame) => {
+        blobs.push(frame);
+        return state.pushBlob ? state.pushBlob(frame) : { ok: true, done: true };
+      },
     }),
+    getHistoryKey: () => state.historyKey || '',
+    credentialDigests: () => (state.historyKey ? [{ hash: '1'.repeat(64) }] : []),
     listSignal,
     sessionSignal,
   });
   const stop = pusher.start();
   try {
-    await run({ pusher, pushed, sidecar, h, listSignal, sessionSignal, ctx });
+    await run({ pusher, pushed, blobs, sidecar, h, listSignal, sessionSignal, ctx });
   } finally {
     stop();
     h.restore();
@@ -371,6 +380,33 @@ test('隧道断开再连上后同一份清单会重推一次（中转重启后�
     h.tick(500);
     await waitFor(() => pushed.length > before, 200);
     assert.ok(pushed.length > before, '重连后内容一个字没变也必须重推一次');
+  });
+});
+
+test('隧道重连清 blob 已推账：中转重启后同一条会话的正文会再推一次', async () => {
+  // blob 那本账跟镜像判重是两回事：中转重启 / 实例被清之后那边一条 blob 都不剩，
+  // 而内容指纹没变就再也不会推正文，手机离线读历史会一直是 404。
+  const state = {
+    items: [mkItem()],
+    events: [assistantEvent(7)],
+    historyKey: crypto.randomBytes(32).toString('base64url'),
+  };
+  await withPusher(state, async ({ pusher, blobs, h }) => {
+    const bodies = () => blobs.filter((frame) => frame.cipher !== '');
+    await waitFor(() => bodies().length >= 1);
+    const before = bodies().length;
+
+    state.tunnel = false;
+    h.tick(500);
+    await flush();
+    state.tunnel = true;
+    h.tick(500); // 这一拍清镜像基准与 blob 已推账
+    await flush();
+
+    // 重连后这条会话的正文又被带上来一次：内容一个字没变，只有账被清了才会重推。
+    pusher.pushSessionImmediately(SID);
+    await waitFor(() => bodies().length > before);
+    assert.ok(bodies().length > before, '重连后必须重推正文，否则中转那边永远补不回这条 blob');
   });
 });
 

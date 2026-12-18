@@ -1,3 +1,4 @@
+// 2026-12-19：编辑渠道失败保留这次重填的 Key；回滚只针对新建（旧值读不回来）。
 // 2026-12-18：表单的 Key 重新落进凭据槽（credentialRefOf），清单回 keySet / writable；
 //   12-17 收口时整段丢过，手机新建的渠道于是没有 Key、第一次模型请求就 401。
 // 2026-12-14：GPT-5 的公开档位随快照去掉 minimal，模型能力断言跟着快照走。
@@ -14,7 +15,8 @@
  *     （桌面面板 2026-10-19 踩过一次），所以断言里连路径都逐字比对。
  *  2. **Key 只进不出**：表单带来的那串写进 `credentialRefOf(id)` 这一个凭据槽（与桌面端
  *     同一把），值从不回传；清单只报宿主给的「设没设 / 能不能写」。新建必须带 Key，
- *     编辑留空 = 沿用原值；路由没写成时把刚写进去的 Key 收回来，不留一条没人引用的钥匙。
+ *     编辑留空 = 沿用原值；新建路由没写成时把刚写进去的 Key 收回来，不留一条没人引用的
+ *     钥匙；编辑失败不回滚（旧值读不回来，收回只会把原来的渠道弄成没 Key）。
  *  3. **插件提供的那批不出现写操作**：清单里标成 external，App 不给入口，插件侧也不接
  *     它们的删除（删除接口只认 `llm-pi-ai` 里真的存在的那一条）。
  *  4. **获取模型由宿主代问**：协议与地址交给宿主 `llm.discoverModels`，地址不带
@@ -27,7 +29,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const http = require('node:http');
+const path = require('node:path');
 
 const { readRouteTable } = require('./lib/wiring.cjs');
 const {
@@ -437,6 +441,55 @@ test('新增失败：报宿主的原话，且不留半截写入', async () => {
     assert.equal(server.vault.has('OFM_BAD_ROUTE_KEY'), false);
   } finally {
     await server.close();
+  }
+});
+
+test('编辑失败：这次重填的 Key 保留（旧值读不回来，回滚只会把渠道弄成没 Key）', async () => {
+  const server = await serve({ mutateError: true, seed: { OFM_MY_GATEWAY_KEY: { value: 'sk-old', writable: true } } });
+  try {
+    const { status, body } = await server.post('/channels/save', {
+      id: 'my-gateway',
+      name: '我的网关',
+      protocol: 'openai-completions',
+      baseUrl: 'https://gw.example.com',
+      apiKey: 'sk-rotated',
+      models: [{ id: 'gpt-x' }],
+    });
+    assert.equal(status, 400);
+    assert.equal(body.error.code, 'settings-rejected');
+    // 凭据库只写不读：旧值已经拿不回来，收掉新值等于渠道没 Key，所以编辑失败不能回滚。
+    assert.equal(server.calls.filter((call) => call.method === 'credentials.unset').length, 0);
+    assert.equal(server.vault.get('OFM_MY_GATEWAY_KEY').value, 'sk-rotated');
+  } finally {
+    await server.close();
+  }
+});
+
+/** 从面板保存逻辑里取出 `kept` 过滤表达式并执行：只取样这一小段判据，不加载 React。 */
+function keptFilterOf(file) {
+  const source = fs.readFileSync(file, 'utf8');
+  const match = source.match(/const kept = \(Array\.isArray\(status\.relayUrls\)[\s\S]*?\.filter\(\(url\) => ([^\n]+)\)/);
+  assert.ok(match, `${file} 里找不到中转保存的 kept 过滤`);
+  const predicate = new Function('url', 'primaryRelay', 'baselineRelay', `return (${match[1]});`);
+  return (urls, primary, baseline) => urls
+    .map((url) => url.trim().replace(/\/+$/, ''))
+    .filter((url) => predicate(url, primary, baseline));
+}
+
+test('面板：把已有备用提为主用时旧主用仍在；两套面板同一判据', () => {
+  const panels = [
+    ['插件面板', path.join(__dirname, '..', 'React', 'src', 'components', 'RelayConfigDialog.tsx')],
+    ['桌面壳面板', path.join(__dirname, '..', '..', 'dsh-desktop', 'src', 'panel', 'components', 'RelayConfigDialog.tsx')],
+  ];
+  const urls = ['https://a.example', 'https://b.example', 'https://c.example'];
+  for (const [label, file] of panels) {
+    const kept = keptFilterOf(file);
+    // A 是开窗时的主用，用户把已有备用 B 提上来：A 不能从列表里消失，否则保存即删掉一条配置。
+    assert.deepEqual(kept(urls, 'https://b.example', 'https://a.example'),
+      ['https://a.example', 'https://c.example'], `${label}：提 B 为主用后 A 要留作备用`);
+    // 清空这一栏的语义是「删掉开窗时那台」，这时才排除基线。
+    assert.deepEqual(kept(urls, '', 'https://a.example'),
+      ['https://b.example', 'https://c.example'], `${label}：清空时才把旧主用去掉`);
   }
 });
 
