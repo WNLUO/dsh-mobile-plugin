@@ -1,3 +1,4 @@
+// 2026-12-18：命名隧道只给手机补一格，远程桌面通道表不许多画（Cloudflare 仍是独立一档）。
 // 远程桌面的候选里要有插件上报的第三方线路，和手机走同一批。
 'use strict';
 const test = require('node:test');
@@ -51,6 +52,8 @@ test('Cloudflare 作为独立通道进远程候选，命名隧道优先于快速
     cloudflareNamedUrl: 'https://fixed.example.com',
   });
   assert.deepEqual(named.filter((row) => row.channel === 'cloudflare').map((row) => row.url), ['https://fixed.example.com']);
+  assert.equal(named.filter((row) => row.channel === 'custom').some((row) => row.url === 'https://fixed.example.com'), false,
+    '手机侧补的命名隧道不进远程 custom 通道：远程自己已按 cloudflare 一档报它，重复会画两遍');
 });
 
 test('坏地址与重复地址被挡掉', () => {
