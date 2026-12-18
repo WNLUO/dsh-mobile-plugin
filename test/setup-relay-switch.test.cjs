@@ -106,6 +106,40 @@ test('读不到状态（请求抛错 / 非 2xx / 没有 enabled 字段）照旧�
   }
 });
 
+
+test('上一次「总开关关着」的告警在写回成功后被清掉，别的 notice 不动', async () => {
+  const { stepWriteback } = await serverPromise
+  // 先造一条我们自己的过期告警，确认成功后会被清掉。
+  seedWriteback()
+  fs.writeFileSync(SETUP_FILE, JSON.stringify({
+    serverIp: '192.0.2.10',
+    notice: '本机插件的「远程访问」总开关现在是关的，局域网监听没有起来。',
+    noticeAt: 123,
+  }))
+  const { fetchImpl } = fetchWithEnabled(true)
+  const result = await stepWriteback({
+    fetchImpl,
+    endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
+    waitLinked: async (_host, _port, ip) => ({ remote: `${ip}:51887`, health: { apiVersion: '1.0.0' } }),
+  })
+  assert.equal(result.remote, '192.0.2.10:51887')
+  const cleared = JSON.parse(fs.readFileSync(SETUP_FILE, 'utf8'))
+  assert.equal(cleared.notice, '', '过期告警要清空')
+  assert.equal(cleared.noticeAt, 0)
+
+  // 页面自己写的、与总开关无关的 notice 要留着：清错等于吞掉用户/AI 该看到的信息。
+  seedWriteback()
+  fs.writeFileSync(SETUP_FILE, JSON.stringify({ serverIp: '192.0.2.10', notice: '付款后还需去控制台确认', noticeAt: 456 }))
+  const second = await stepWriteback({
+    fetchImpl: fetchWithEnabled(true).fetchImpl,
+    endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
+    waitLinked: async (_host, _port, ip) => ({ remote: `${ip}:51887`, health: { apiVersion: '1.0.0' } }),
+  })
+  assert.equal(second.remote, '192.0.2.10:51887')
+  const kept = JSON.parse(fs.readFileSync(SETUP_FILE, 'utf8'))
+  assert.equal(kept.notice, '付款后还需去控制台确认', '与总开关无关的 notice 不能清')
+})
+
 test('总开关开着时照常写回，不误拦', async () => {
   seedWriteback();
   const { stepWriteback } = await serverPromise;
