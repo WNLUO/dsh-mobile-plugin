@@ -1,3 +1,4 @@
+// 2026-12-18：缓存命中先复核落盘时记下的尺寸与 sha256，截断/内容不符/无记录都要删掉重下。
 // CLOUDFLARED 镜像坏响应逐源隔离，首源与响应体超时不能吃掉后源预算。
 'use strict';
 
@@ -184,7 +185,9 @@ test('缓存命中：不联网，直接给路径', async () => {
   const cachedDir = path.join(root, CLOUDFLARED_VERSION, 'linux-x64');
   fs.mkdirSync(cachedDir, { recursive: true });
   const cached = path.join(cachedDir, 'cloudflared');
-  fs.writeFileSync(cached, 'cached');
+  const body = Buffer.from('cached');
+  fs.writeFileSync(cached, body);
+  fs.writeFileSync(path.join(cachedDir, 'cloudflared.json'), JSON.stringify({ bytes: body.length, sha256: sha256(body) }));
   let called = 0;
   const fetchImpl = async () => { called += 1; throw new Error('不该联网'); };
   const r = await ensureCloudflared({ platformId: 'linux-x64', env: noPath, cacheRoot: root, fetchImpl });
@@ -192,6 +195,44 @@ test('缓存命中：不联网，直接给路径', async () => {
   assert.equal(r.path, cached);
   assert.equal(r.version, CLOUDFLARED_VERSION);
   assert.equal(called, 0);
+});
+
+for (const [label, corrupt] of [
+  ['被截断（尺寸不符）', (body) => body.subarray(0, 3)],
+  ['内容不符（尺寸一致）', (body) => Buffer.from(body).fill(0x58)],
+]) {
+  test(`缓存${label}：删掉并重新下载`, async () => {
+    const root = tempDir();
+    const cachedDir = path.join(root, CLOUDFLARED_VERSION, 'linux-x64');
+    fs.mkdirSync(cachedDir, { recursive: true });
+    const cached = path.join(cachedDir, 'cloudflared');
+    const good = Buffer.from('GOOD-CACHED-BIN');
+    fs.writeFileSync(cached, corrupt(good));
+    fs.writeFileSync(path.join(cachedDir, 'cloudflared.json'), JSON.stringify({ bytes: good.length, sha256: sha256(good) }));
+    const archive = makeTarGz([{ name: 'cloudflared', content: 'FRESH-BIN' }]);
+    const asset = { file: 'x.tgz', archive: 'tar.gz', bin: 'cloudflared', sha256: sha256(archive) };
+    let called = 0;
+    const fetchImpl = async () => { called += 1; return { ok: true, status: 200, arrayBuffer: async () => archive }; };
+    const r = await ensureCloudflared({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, baseUrl: 'https://example.invalid/v', fetchImpl });
+    assert.equal(called, 1, '坏缓存必须触发重新下载');
+    assert.equal(r.source, 'download');
+    assert.equal(fs.readFileSync(r.path, 'utf8'), 'FRESH-BIN', '坏文件要被新下的一份替换');
+  });
+}
+
+test('缓存没有落盘记录：不复用，按缺失重新下载', async () => {
+  const root = tempDir();
+  const cachedDir = path.join(root, CLOUDFLARED_VERSION, 'linux-x64');
+  fs.mkdirSync(cachedDir, { recursive: true });
+  fs.writeFileSync(path.join(cachedDir, 'cloudflared'), 'UNKNOWN-ORIGIN');
+  const archive = makeTarGz([{ name: 'cloudflared', content: 'FRESH-BIN' }]);
+  const asset = { file: 'x.tgz', archive: 'tar.gz', bin: 'cloudflared', sha256: sha256(archive) };
+  let called = 0;
+  const fetchImpl = async () => { called += 1; return { ok: true, status: 200, arrayBuffer: async () => archive }; };
+  const r = await ensureCloudflared({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, baseUrl: 'https://example.invalid/v', fetchImpl });
+  assert.equal(called, 1, '无法确认来路的缓存不能当成品');
+  assert.equal(r.source, 'download');
+  assert.equal(fs.readFileSync(r.path, 'utf8'), 'FRESH-BIN');
 });
 
 test('下载成功（.tgz）：校验 + 解包 + 落盘 + 可执行位', async () => {
