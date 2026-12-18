@@ -477,9 +477,11 @@ function keptFilterOf(file) {
 }
 
 test('面板：把已有备用提为主用时旧主用仍在；两套面板同一判据', () => {
+  const desktopPanel = path.join(__dirname, '..', '..', 'dsh-desktop', 'src', 'panel', 'components', 'RelayConfigDialog.tsx');
+  // 桌面壳面板在对面主仓；插件公开仓单独检出时不在场，这一半对账照 client-factory 的惯例跳过。
   const panels = [
     ['插件面板', path.join(__dirname, '..', 'React', 'src', 'components', 'RelayConfigDialog.tsx')],
-    ['桌面壳面板', path.join(__dirname, '..', '..', 'dsh-desktop', 'src', 'panel', 'components', 'RelayConfigDialog.tsx')],
+    ...(fs.existsSync(desktopPanel) ? [['桌面壳面板', desktopPanel]] : []),
   ];
   const urls = ['https://a.example', 'https://b.example', 'https://c.example'];
   for (const [label, file] of panels) {

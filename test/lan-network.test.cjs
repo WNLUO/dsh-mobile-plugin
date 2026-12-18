@@ -769,8 +769,8 @@ test('容器里没有局域网候选：容器 eth0 不进清单，172 段判据�
   // 不在容器：eth0 的 172 段照旧是合法局域网候选（1012 拍板不被本改动推翻）。
   assert.deepEqual(lanUrls(18787, containerIfaces, { inContainer: false }), ['http://172.18.0.2:18787'])
   // 在容器：同一份网卡快照一条私网候选都不产出。
-  assert.deepEqual(lanUrls(18787, containerIfaces, { inContainer: true }), [])
-  assert.deepEqual(lanCandidates(18787, containerIfaces, { inContainer: true }), [])
+  assert.deepEqual(lanUrls(18787, containerIfaces, { inContainer: true, isHostNic: () => false }), [])
+  assert.deepEqual(lanCandidates(18787, containerIfaces, { inContainer: true, isHostNic: () => false }), [])
 })
 
 // 反馈 3197：NAS Docker network_mode: host 下容器看到的是宿主真实网卡（bridge0=192.168.31.200，
@@ -798,10 +798,10 @@ test('桥接容器仍为空：只有 lo + eth0 时维持 1569 清空，eth0 不�
   const bridged = ifaces({ lo: '127.0.0.1', eth0: '172.18.0.2' })
   // 同一份快照：不在容器时 eth0 的 172 段照旧是合法候选；在容器时一条都不产出。
   assert.deepEqual(lanUrls(18787, bridged, { inContainer: false }), ['http://172.18.0.2:18787'])
-  assert.deepEqual(lanUrls(18787, bridged, { inContainer: true }), [])
+  assert.deepEqual(lanUrls(18787, bridged, { inContainer: true, isHostNic: () => false }), [])
   // 虚拟网卡挂私网也不算「宿主真实网卡」，桥接容器仍清空。
   const withVirtual = ifaces({ lo: '127.0.0.1', eth0: '172.18.0.2', docker0: '172.17.0.1', 'br-4fda23006641': '172.18.1.1' })
-  assert.deepEqual(lanUrls(18787, withVirtual, { inContainer: true }), [])
+  assert.deepEqual(lanUrls(18787, withVirtual, { inContainer: true, isHostNic: () => false }), [])
 })
 
 // 反馈 3326：NAS / 树莓派 / 关掉 predictable names 的机器上，宿主唯一那块真实网卡就叫 eth0。
