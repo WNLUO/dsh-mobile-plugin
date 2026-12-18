@@ -2,6 +2,7 @@
 // 钉住：状态损坏不静默重来、心跳过期立刻自愈、reset 代次、安全组与交换机同 VPC、
 // 页面序号只回退、上一张、凭证必填与校验、地域失败拦截、正向通知清理、AI 收尾教程。
 // 2026-12-18：续跑文案必须写清 POST 带 Content-Type: application/json 与 body {}，不再只说「空 body」。
+// 2026-12-18：CLI 预取的暂存名保留可执行扩展名（Windows 上 `.tmp` 结尾 spawn 会 EPERM）。
 'use strict';
 
 const test = require('node:test');
@@ -351,6 +352,26 @@ test('CLI 与镜像并行预取、状态写入串行不互相覆盖', () => {
   assert.match(prepare, /Promise\.all\(\[ensureCli\(\), ensureImage\(\)\]\)/, '并行预取');
   assert.match(prepare, /function patchSerial/, '状态写入串行');
   assert.match(prepare, /await writeChain/, '返回前等写入落盘');
+});
+
+test('CLI 暂存名保留可执行扩展名，Windows 语义下不以 .tmp 收尾', async () => {
+  const { stagingCliPath } = await import('../lib/agent/setup-prepare.js');
+  const winTarget = path.join(HOME, 'tools', 'aliyun', 'aliyun.exe');
+  const winStaging = stagingCliPath(winTarget);
+  assert.equal(path.dirname(winStaging), path.dirname(winTarget), '暂存与正式文件同目录，rename 才是原子换名');
+  assert.match(winStaging, /\.exe$/, 'Windows 上 spawn 只认可执行扩展名，暂存名要以 .exe 收尾');
+  assert.doesNotMatch(winStaging, /\.tmp$/, '.tmp 结尾会让 cliWorks 永远 EPERM，预取永远不 ready');
+  assert.notEqual(path.basename(winStaging), 'aliyun.exe', '不能先落到正式名上，验过跑得起来才换名');
+  const posixStaging = stagingCliPath(path.join(HOME, 'tools', 'aliyun', 'aliyun'));
+  assert.doesNotMatch(posixStaging, /\.tmp$/, '其他平台也不再用 .tmp 收尾');
+});
+
+test('预取用暂存名验跑再换成正式名，失败路径清掉暂存文件', () => {
+  const prepare = read('lib', 'agent', 'setup-prepare.js');
+  assert.match(prepare, /const staging = stagingCliPath\(target\)/, '暂存名由同一个 helper 生成');
+  assert.match(prepare, /await cliWorks\(staging\)/, '要验的就是随后换到正式位置的那份');
+  assert.match(prepare, /fs\.renameSync\(staging, target\)/, '验过才换成正式名');
+  assert.match(prepare, /finally \{\n\s*\/\/[^\n]*\n\s*fs\.rmSync\(staging, \{ force: true \}\)/, '失败或抛错都在 finally 里清暂存');
 });
 
 test('授权页终端保留预取与授权记录，付款确认和完成页回读不被跳过', () => {
