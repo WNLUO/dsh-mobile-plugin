@@ -467,6 +467,19 @@ func TestP2PStartKeepsDirectTunnel(t *testing.T) {
 	original := p2pPathOf
 	t.Cleanup(func() { p2pPathOf = original })
 
+	// 复用不是「什么都不做」：这一轮的候选必须交给助手，由它在同一条隧道上换会合目标
+	// （UpdateCandidates）。不交的话插件那边按新候选想往哪打，电脑却一直往上一轮的地址打，
+	// 网卡换地址、手机换网之后那条洞只是「看起来还通」。删掉这处调用，这条断言必红。
+	var handed [][2][]string
+	originalUpdate := p2pUpdateCandidates
+	t.Cleanup(func() { p2pUpdateCandidates = originalUpdate })
+	p2pUpdateCandidates = func(handle int64, candidates, localCandidates []string) string {
+		handed = append(handed, [2][]string{
+			append([]string(nil), candidates...), append([]string(nil), localCandidates...),
+		})
+		return originalUpdate(handle, candidates, localCandidates)
+	}
+
 	p2pPathOf = func(int64) string { return "direct" }
 	start([]string{"203.0.113.9:6000"})
 	if got := p2pTunnels[key].handle; got != first {
@@ -474,6 +487,12 @@ func TestP2PStartKeepsDirectTunnel(t *testing.T) {
 	}
 	if len(p2pTunnels) != 1 {
 		t.Fatalf("同一把公钥只该有一条，实际 %d 条", len(p2pTunnels))
+	}
+	if len(handed) != 1 {
+		t.Fatalf("复用直连时没把本轮候选交给助手（UpdateCandidates 调用 %d 次）", len(handed))
+	}
+	if got := handed[0][0]; len(got) != 1 || got[0] != "203.0.113.9:6000" {
+		t.Fatalf("交给助手的候选不对：%v", got)
 	}
 	// 这一发仍要回 p2pReady：插件那边等的是这条回执，不该变成「重新会合」。
 	if !strings.Contains(out.String(), `"event":"p2pReady"`) {
