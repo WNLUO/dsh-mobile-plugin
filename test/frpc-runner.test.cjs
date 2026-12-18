@@ -2,6 +2,7 @@
 // FRP 真实端口等待与运行跟随、JSON 配置、有限重试及主动停止取消回归。
 // 2026-12-04：反馈 #72 —— 钉住域名型代理上报地址转 https 域名，且 TCP 线路不受影响。
 // 2026-12-07：新增 EFTYPE spawn 错误必须说成人话的断言。
+// 2026-12-18：反馈 4962 —— 钉住晚连通后的慢速补发现；反馈 4955/4957 —— 权限/找不到两档要点名杀软并给排除项动作。
 'use strict';
 
 // 2026-11-19：补一条断言——启动同步抛 UNKNOWN 时要翻译成能照着排查的提示，而不是原始 errno。
@@ -251,6 +252,40 @@ test('spawn EFTYPE：旧系统不支持二进制格式要说成人话，不给�
   assert.doesNotMatch(st.error, /^启动 frpc 失败：spawn EFTYPE$/, '不能只剩原始报错');
 });
 
+/** 权限被拒 / 找不到文件时，用户实际看到的原因多半是杀软拦下或隔离，必须给出加排除项的动作。 */
+async function blockedSpawnContract(create = createFrpcRunner) {
+  for (const code of ['EACCES', 'EPERM', 'ENOENT']) {
+    const err = new Error(`spawn ${code}`);
+    err.code = code;
+    const runner = create({
+      root: tempDir(),
+      portOf: () => 49906,
+      ensure: async () => ({ ok: true, path: 'C:\\Users\\x\\.dsh\\frpc\\frpc.exe' }),
+      spawnImpl: () => { throw err; },
+    });
+    runner.saveConfig(CONFIG);
+    const st = await runner.start();
+    try {
+      assert.match(st.error, /杀软|Defender/, `${code}：要点名可能被安全软件当风险程序拦下/隔离`);
+      assert.match(st.error, /信任|排除/, `${code}：要给出加信任/排除项的动作`);
+      assert.match(st.error, /管理员/, `${code}：要说明加排除项需要管理员权限`);
+    } finally { await runner.clear(); }
+  }
+}
+
+test('spawn EACCES/EPERM/ENOENT：说清可能被杀软拦下，并给出加信任/排除项的动作', async () => {
+  await blockedSpawnContract();
+});
+
+test('变异：权限被拒只说「安全策略拦截」时，新断言必须红', async () => {
+  const broken = runnerFactory((source) => {
+    const needle = '可能被杀软 / Windows Defender 判为风险程序拦下，请到安全软件里把该文件加信任 / 排除项（需要管理员权限），再重试。';
+    assert.ok(source.includes(needle), '变异点必须命中当前实现');
+    return source.replace(needle, '请检查这个文件是否被禁止执行或被安全策略拦截。');
+  });
+  await assert.rejects(blockedSpawnContract(broken), (err) => err instanceof assert.AssertionError);
+});
+
 test('withAdminPort 在 [[proxies]] 前补本机管理接口，已有就不动', () => {
   const out = withAdminPort(CONFIG, 17401);
   assert.match(out, /webServer\.port = 17401/);
@@ -485,6 +520,93 @@ test('frpc 退出与主动停止都撤回写过的公网地址，不只清内存
   await runner.stop();
   assert.deepEqual(gone, ['example.com:6000', 'example.com:6000']);
   assert.deepEqual(published, ['example.com:6000', 'example.com:6000']);
+});
+
+/** frpc 晚于首次发现窗口才连上：慢速补发现必须自己把地址补回来。 */
+async function lateLinkContract(create = createFrpcRunner) {
+  const clock = retryClock();
+  const published = [];
+  let calls = 0;
+  const runner = create({
+    root: tempDir(), portOf: () => 18787, ...clock,
+    ensure: async () => ({ ok: true, path: '/fake/frpc' }),
+    spawnImpl: () => fakeChild(),
+    fetchImpl: async () => {
+      calls += 1;
+      // 第一次（启动时那次发现）管理接口还没就绪，之后才报出分配地址。
+      if (calls === 1) return { ok: false, json: async () => ({}) };
+      return { ok: true, json: async () => ({ tcp: [{ remote_addr: 'example.com:6000' }] }) };
+    },
+    onRemoteAddress: async (value, isCurrent) => { if (isCurrent()) published.push(value); },
+  });
+  runner.saveConfig(CONFIG);
+  await runner.start();
+  try {
+    assert.equal(runner.status().remoteAddress, '', '首次发现窗口里还没连上');
+    const slow = [...clock.timers.values()].find((entry) => entry.ms === 15000);
+    assert.ok(slow, '首次发现没拿到地址时要在 15 秒后补取');
+    await clock.tick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(published, ['example.com:6000'], '晚连通的地址要补上并写回');
+    assert.equal(runner.status().remoteAddress, 'example.com:6000');
+  } finally { await runner.clear(); }
+}
+
+test('frpc 晚连通：15 秒后慢速补发现拿到地址并写回', async () => {
+  await lateLinkContract();
+});
+
+test('变异：撤掉慢速补发现，晚连通断言必须红', async () => {
+  const broken = runnerFactory((source) => {
+    assert.ok(source.includes('armSlowRediscover(token);'), '变异点必须命中当前实现');
+    return source.replace('armSlowRediscover(token);', ';');
+  });
+  await assert.rejects(lateLinkContract(broken), (err) => err instanceof assert.AssertionError);
+});
+
+test('慢速补发现随进程退出与主动停止撤掉，不在旧代空转', async () => {
+  const clock = retryClock();
+  const children = [];
+  const runner = createFrpcRunner({
+    root: tempDir(), portOf: () => 18787, ...clock,
+    ensure: async () => ({ ok: true, path: '/fake/frpc' }),
+    spawnImpl: () => { const child = fakeChild(); children.push(child); return child; },
+    fetchImpl: async () => ({ ok: false, json: async () => ({}) }),
+    onRemoteAddress: () => {},
+  });
+  runner.saveConfig(CONFIG);
+  await runner.start();
+  assert.ok([...clock.timers.values()].some((entry) => entry.ms === 15000), '启动后先排一拍补发现');
+  children[0].emit('close', 0, null);
+  assert.equal([...clock.timers.values()].some((entry) => entry.ms === 15000), false, '进程退出要撤掉补发现');
+  await runner.stop();
+  assert.equal(clock.timers.size, 0, '主动停止不留定时器');
+});
+
+test('就地重载后补挂监听：这一次发现落空也排一拍慢速补发现', async () => {
+  const clock = retryClock();
+  const published = [];
+  let calls = 0;
+  const runner = createFrpcRunner({
+    root: tempDir(), portOf: () => 18787, ...clock,
+    ensure: async () => ({ ok: true, path: '/fake/frpc' }),
+    spawnImpl: () => fakeChild(),
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) return { ok: false, json: async () => ({}) };
+      return { ok: true, json: async () => ({ tcp: [{ remote_addr: 'example.com:7000' }] }) };
+    },
+  });
+  runner.saveConfig(CONFIG);
+  await runner.start();
+  assert.equal([...clock.timers.values()].some((entry) => entry.ms === 15000), false, '启动时没监听就不排补发现');
+  try {
+    runner.setAddressListener(async (value, isCurrent) => { if (isCurrent()) published.push(value); });
+    assert.ok([...clock.timers.values()].some((entry) => entry.ms === 15000), '补挂监听后要排补发现');
+    await clock.tick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(published, ['example.com:7000']);
+  } finally { await runner.clear(); }
 });
 
 // 反馈 3113：慢链路下载二进制时，status 要能看出已下载/总字节。

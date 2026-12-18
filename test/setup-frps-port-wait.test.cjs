@@ -2,6 +2,7 @@
 // 2026-12-16：实例一到 Running 首次 SSH 也改为有界重试探活，sshd 晚几秒就绪不再被 Connection closed 误判失败。
 // 2026-12-18：写回等 frp 重启超时不再等于失败（首次启动要整包下载 frpc），超时交给 waitFrpLinked 续等。
 // 2026-12-18：frps 安装包下载对齐 frpc 多源回退，官方不通换镜像，sha256 校验保持不动。
+// 2026-12-18：反馈 4955/4957/4959 —— 等链路到点的报错要写清「配置已保存、差什么、可直接重试写回」并留原始状态附注。
 'use strict';
 
 const test = require('node:test');
@@ -292,4 +293,46 @@ test('超时后链路到上限仍不通，才报 frpc 没接上', async () => {
     waitLinked: async () => { throw new Error('frpc 没接上 192.0.2.10:51887'); },
     waitHealthFn: async () => ({}),
   }), /frpc 没接上 192\.0\.2\.10:51887/);
+});
+
+test('等链路到上限的报错：人话 + frp 原因/下载进度 + 可直接重试写回，原始状态留作附注', async () => {
+  const { waitFrpLinked } = await serverPromise;
+  const pauses = [];
+  const fetchImpl = async (url) => {
+    if (String(url).includes('/api/relay/status')) {
+      return {
+        ok: true,
+        json: async () => ({
+          frp: {
+            running: true,
+            error: 'login to server failed: dial tcp 192.0.2.10:7000: i/o timeout',
+            starting: false,
+            retrying: false,
+            downloadedBytes: 1024,
+            totalBytes: 4096,
+          },
+        }),
+      };
+    }
+    throw new Error('health timeout');
+  };
+
+  await assert.rejects(
+    waitFrpLinked('127.0.0.1', 58782, '192.0.2.10', {
+      attempts: 2,
+      interval: 1,
+      fetchImpl,
+      pause: async (ms) => { pauses.push(ms); },
+    }),
+    (error) => {
+      assert.match(error.message, /配置已经写好并保存在这台机器上/, '先告诉用户配置没丢');
+      assert.match(error.message, /192\.0\.2\.10:51887/, '说清还差哪条隧道');
+      assert.match(error.message, /login to server failed: dial tcp/, '带上 frp 自己报的原因');
+      assert.match(error.message, /1024\/4096 字节/, '带上下载进度');
+      assert.match(error.message, /重试「写回」这一步/, '给出下一步动作');
+      assert.match(error.message, /附注（原始状态）/, '原始状态留作排查附注');
+      return true;
+    },
+  );
+  assert.equal(pauses.length, 1, '最后一次失败后不再多睡一轮');
 });

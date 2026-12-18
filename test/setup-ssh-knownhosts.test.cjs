@@ -1,6 +1,7 @@
 // 2026-12-18：known_hosts 路径含单引号会让 OpenSSH 解析失败；残留清理被占用不能中断已校验的安装。
 // 2026-12-18：把参数构造与 EPERM 容错钉在真实函数行为上，变异掉就红。
 // 2026-12-18：frps 下载改走 provision 多源后，清理用例改用注入的 fetch/asset，不再依赖 curl 假体。
+// 2026-12-18：反馈 4955/4959/4061 族 —— Windows 用私钥前收紧 ACL，ssh 报私钥权限时给中文和可照抄命令。
 'use strict';
 
 const test = require('node:test');
@@ -133,6 +134,69 @@ test('变异 A：setup-frpc 改回裸拼路径，sshLogin 新断言转红', asyn
   const loaded = loadWithExecFile('lib/agent/setup-frpc.js', REVERT_FRPC_KNOWN_HOSTS, ['sshLogin']);
   await loaded.exports.sshLogin('192.0.2.10');
   assert.throws(() => assertSafeKnownHosts(loaded.calls[0].args, 'sshLogin 变异'), /known_hosts 只给标准 none|单引号/);
+});
+
+const KEY_PATH = path.join(process.env.DSH_HOME, 'mobile-deploy-key.pem');
+
+function assertKeyAcl(calls) {
+  const call = calls.find((entry) => entry.bin === 'icacls');
+  assert.ok(call, 'Windows 上用私钥前要跑一次 icacls');
+  assert.equal(call.args[0], KEY_PATH, '收紧的必须是这把私钥');
+  assert.deepEqual(call.args.slice(1, 3), ['/inheritance:r', '/grant:r'], '先去继承再授权');
+  assert.ok(call.args.includes('SYSTEM:R') && call.args.includes('Administrators:R'), '保留系统与服务账号');
+  assert.ok(call.args.some((arg) => arg.endsWith(':R') && !/^(SYSTEM|Administrators)/.test(arg)), '只留当前用户读');
+}
+
+/** 只把平台判断改成 Windows，其余逻辑保持真实：真机上 macOS 不会跑 icacls。 */
+const FORCE_WINDOWS_ACL = (src) => {
+  const needle = "if (platform !== 'win32' || keyFileLocked === file) return;";
+  assert.ok(src.includes(needle), '变异点必须命中当前实现');
+  return src.replace(needle, 'if (keyFileLocked === file) return;');
+};
+
+test('Windows 上用私钥前 best-effort 收紧 ACL：去继承、只留当前用户读 + SYSTEM + Administrators', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', FORCE_WINDOWS_ACL, ['ssh']);
+  await loaded.exports.ssh('192.0.2.10', 'id -un');
+  assertKeyAcl(loaded.calls);
+  assert.equal(loaded.calls.filter((entry) => entry.bin === 'icacls').length, 1, '同一份私钥只收紧一次');
+});
+
+test('变异：拿掉用私钥前的 ACL 收紧，icacls 断言转红', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', (src) => {
+    const forced = FORCE_WINDOWS_ACL(src);
+    assert.ok(forced.includes('lockDownKeyFile(keyFile());'), '变异点必须命中当前实现');
+    return forced.replaceAll('lockDownKeyFile(keyFile());', ';');
+  }, ['ssh']);
+  await loaded.exports.ssh('192.0.2.10', 'id -un');
+  assert.equal(loaded.calls.some((entry) => entry.bin === 'icacls'), false);
+  assert.throws(() => assertKeyAcl(loaded.calls), /icacls/);
+});
+
+test('icacls 失败静默继续：不阻断 ssh 连接', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', (src) => src, ['lockDownKeyFile']);
+  assert.doesNotThrow(() => loaded.exports.lockDownKeyFile(KEY_PATH, {
+    platform: 'win32',
+    run: () => { throw new Error('icacls 不存在'); },
+  }));
+});
+
+test('ssh 报私钥权限过宽：补中文说明和可照抄的 icacls 命令，无关错误原样返回', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', (src) => src, ['sshFailure']);
+  const friendly = loaded.exports.sshFailure(new Error('Bad permissions. Try removing permissions for user: S-1-5-32-545 @@@\nUNPROTECTED PRIVATE KEY FILE!'));
+  assert.match(friendly.message, /Windows 的 OpenSSH 认为这份私钥权限太宽/);
+  assert.match(friendly.message, /icacls ".*mobile-deploy-key\.pem" \/inheritance:r \/grant:r/);
+  assert.match(friendly.message, /管理员身份打开 PowerShell/, '要说清怎么执行');
+  const plain = new Error('Connection closed by 22');
+  assert.equal(loaded.exports.sshFailure(plain), plain, '无关错误不额外加戏');
+});
+
+test('ssh 失败原文含私钥权限时，抛出的错误带中文说明', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', (src) => src, ['ssh'], (bin, args, cb) => {
+    if (bin !== 'ssh') return false;
+    cb(new Error('Bad permissions'), '', 'Bad permissions @@@ UNPROTECTED PRIVATE KEY FILE!');
+    return true;
+  });
+  await assert.rejects(loaded.exports.ssh('192.0.2.10', 'id -un'), /OpenSSH 认为这份私钥权限太宽[\s\S]*icacls/);
 });
 
 const FAKE_ARCHIVE = Buffer.from('fake-frps-archive-for-cleanup-guard');
