@@ -4,6 +4,7 @@
 // 另钉两件事：tunnel 层 flag 必须在 run 子命令之前；退出/Usage 错误要进 error 且 token 脱敏。
 // 2026-12-07：新增命名隧道 EFTYPE spawn 错误必须说成人话的断言。
 // 2026-12-16：新增注册成功后必须清掉连接阶段红字（running=true/url 非空/error 为空）、注册后 ERR 仍记录的守卫。
+// 2026-12-18：新增多连接按 connIndex 聚合的守卫：单条断开不撤地址、全断才撤、老格式回落、整体信号优先。
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -351,6 +352,119 @@ test('runner：只有 Registered tunnel connection 才报对外地址，地址�
   children[0].stdout.emit('data', 'Registered tunnel connection connIndex=0\n');
   assert.equal(address, 'https://t.example.com');
   runner.dispose();
+});
+
+test('runner：多连接按 connIndex 聚合，单条 Connection terminated 不撤地址', async () => {
+  let address = '';
+  const gone = [];
+  const children = [];
+  const runner = createNamedRunner({
+    tokenOf: () => 'tok', hostnameOf: () => 't.example.com', portOf: () => 51887,
+    ensureBin: async () => ({ path: '/bin/cloudflared' }),
+    spawnImpl: () => { const c = fakeChild(); children.push(c); return c; },
+    onAddress: (url) => { address = url; },
+    onAddressGone: (url) => { gone.push(url); },
+  });
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  children[0].stdout.emit('data', [
+    'Registered tunnel connection connIndex=0',
+    'Registered tunnel connection connIndex=1',
+    'Registered tunnel connection connIndex=2',
+    'Registered tunnel connection connIndex=3',
+    '',
+  ].join('\n'));
+  assert.equal(address, 'https://t.example.com', '第一条连接注册就发布地址');
+  assert.equal(runner.status().running, true);
+
+  children[0].stdout.emit('data', 'Connection terminated connIndex=1\n');
+  const st = runner.status();
+  assert.equal(st.running, true, '还有 0/2/3 三条健康连接，不能显示断开');
+  assert.equal(st.url, 'https://t.example.com', '地址不能撤回');
+  assert.deepEqual(gone, [], '单条断开不能触发地址撤回');
+  runner.dispose();
+});
+
+test('runner：只有全部 connIndex 都 terminated 才撤地址', async () => {
+  let address = '';
+  const gone = [];
+  const children = [];
+  const runner = createNamedRunner({
+    tokenOf: () => 'tok', hostnameOf: () => 't.example.com', portOf: () => 51887,
+    ensureBin: async () => ({ path: '/bin/cloudflared' }),
+    spawnImpl: () => { const c = fakeChild(); children.push(c); return c; },
+    onAddress: (url) => { address = url; },
+    onAddressGone: (url) => { gone.push(url); },
+  });
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  children[0].stdout.emit('data', [
+    'Registered tunnel connection connIndex=0',
+    'Registered tunnel connection connIndex=1',
+    '',
+  ].join('\n'));
+  children[0].stdout.emit('data', 'Connection terminated connIndex=0\n');
+  assert.deepEqual(gone, [], '还剩一条连接时不动地址');
+  children[0].stdout.emit('data', 'Connection terminated connIndex=1\n');
+  assert.deepEqual(gone, ['https://t.example.com'], '最后一条断开才撤回地址');
+  assert.equal(address, 'https://t.example.com');
+  const st = runner.status();
+  assert.equal(st.running, false);
+  assert.equal(st.url, '');
+  runner.dispose();
+});
+
+test('runner：没有 connIndex 的老日志退回整体断开，不会永久卡在已连上', async () => {
+  const gone = [];
+  const children = [];
+  const runner = createNamedRunner({
+    tokenOf: () => 'tok', hostnameOf: () => 't.example.com', portOf: () => 51887,
+    ensureBin: async () => ({ path: '/bin/cloudflared' }),
+    spawnImpl: () => { const c = fakeChild(); children.push(c); return c; },
+    onAddress: () => {},
+    onAddressGone: (url) => { gone.push(url); },
+  });
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  children[0].stdout.emit('data', 'Registered tunnel connection\n');
+  assert.equal(runner.status().running, true);
+  children[0].stdout.emit('data', 'Connection terminated\n');
+  assert.deepEqual(gone, ['https://t.example.com'], '老格式断开行仍要撤地址');
+  assert.equal(runner.status().running, false);
+
+  // 老格式注册后收到带 index 的断开行：没有在册连接可删，也必须整体断开。
+  children[0].stdout.emit('data', 'Registered tunnel connection\n');
+  children[0].stdout.emit('data', 'Connection terminated connIndex=0\n');
+  assert.deepEqual(gone, ['https://t.example.com', 'https://t.example.com'], '不能因为拿不到注册 index 就卡住');
+  runner.dispose();
+});
+
+test('runner：Unregistered / Lost connection 是整体断开信号，优先于 connIndex 聚合', async () => {
+  for (const line of [
+    'Unregistered tunnel connection connIndex=0',
+    'Lost connection with the edge',
+  ]) {
+    const gone = [];
+    const children = [];
+    const runner = createNamedRunner({
+      tokenOf: () => 'tok', hostnameOf: () => 't.example.com', portOf: () => 51887,
+      ensureBin: async () => ({ path: '/bin/cloudflared' }),
+      spawnImpl: () => { const c = fakeChild(); children.push(c); return c; },
+      onAddress: () => {},
+      onAddressGone: (url) => { gone.push(url); },
+    });
+    await runner.start();
+    await new Promise(r => setImmediate(r));
+    children[0].stdout.emit('data', [
+      'Registered tunnel connection connIndex=0',
+      'Registered tunnel connection connIndex=1',
+      '',
+    ].join('\n'));
+    children[0].stdout.emit('data', `${line}\n`);
+    assert.deepEqual(gone, ['https://t.example.com'], `「${line}」必须按整体断开处理`);
+    assert.equal(runner.status().running, false);
+    runner.dispose();
+  }
 });
 
 test('runner：注册成功清掉连接阶段旧 ERR，running 不再挂红字；注册后的 ERR 仍记录', async () => {
