@@ -2,6 +2,7 @@
 // 2026-12-11：补退役中转地址的面板守卫——退役域名标停用、普通自建地址不受影响、色调降级。
 // 2026-12-03：群码入口已撤，SSR 冒烟去掉对应组件与用例。
 // 2026-11-26：两档版日夜按钮与外壳按钮组已清掉，SSR 冒烟改用三档版唯一实现。
+// 2026-12-19：补一键搭建写回前总开关关闭的守卫——提示条出现、按钮走 relay/toggle、文案十一门齐。
 // 冒烟渲染：在 node 里把各张卡与配置弹窗渲染一遍，抓运行期崩（不依赖浏览器）。
 // Base UI 的弹窗走 portal，SSR 渲染出来是空字符串，弹窗要另用浏览器验收。
 // 2026-11-24：公告组件早删了，烟测里那三处残留引用清掉。
@@ -429,6 +430,38 @@ guard('权限文案含换目录与停客户端指引',
   RC['zh-Hans']['panel.remote.shellPermission'].includes('目录')
   && RC['zh-Hans']['panel.remote.shellPermission'].includes('客户端'))
 guard('WebView2 文案含运行库修复指引', RC['zh-Hans']['panel.remote.shellWebview'].includes('WebView2'))
+
+// ── 一键搭建写回：总开关关着先提示，页面上给「打开远程访问并重试」────────────────
+//
+// 页面本身要真浏览器点（开关状态来自轮询，点完才重跑写回），这里钉住能静态验的部分：
+// 关闭时有那颗按钮和说明、按钮点击先打 relay/toggle {enabled:true} 再重试写回、
+// 只有读到 enabled === false 才挂提示条、文案十一门齐全。
+const { SetupRelaySwitchPrompt } = await server.ssrLoadModule('/src/components/SetupRelaySwitchPrompt.tsx')
+const { SETUP: SETUP_TABLE } = await server.ssrLoadModule('/src/lib/i18n/messages/setup.ts')
+const promptHtml = renderToString(h(SetupRelaySwitchPrompt, { busy: false, error: '', onEnable: noop }))
+guard('总开关关着时出现说明与「打开远程访问并重试」',
+  promptHtml.includes(t('panel.setup.relayOffTitle'))
+  && promptHtml.includes(t('panel.setup.relayOffHint'))
+  && promptHtml.includes(t('panel.setup.relayEnableAndRetry')))
+const enablingHtml = renderToString(h(SetupRelaySwitchPrompt, { busy: true, error: '', onEnable: noop }))
+guard('正在打开时按钮换成进行中并禁用',
+  enablingHtml.includes(t('panel.setup.relayEnabling')) && enablingHtml.includes('disabled'))
+const promptErrorHtml = renderToString(h(SetupRelaySwitchPrompt, { busy: false, error: 'toggle failed', onEnable: noop }))
+guard('打开失败的原因显示在提示条里', promptErrorHtml.includes('toggle failed'))
+
+const setupPageSrc = await readFile(new URL('../src/components/AISetupPage.tsx', import.meta.url), 'utf8')
+guard('按钮点击路径先调 relay/toggle {enabled:true} 再自动重试写回',
+  setupPageSrc.includes("apiPost('/api/relay/toggle', { enabled: true }")
+  && setupPageSrc.includes('await deployNext()'))
+guard('只有读到 enabled === false 才提示，且完成态不再挂提示条',
+  setupPageSrc.includes('view.enabled === false')
+  && setupPageSrc.includes("relayOff && deployState?.status !== 'done' ? (")
+  && setupPageSrc.includes('<SetupRelaySwitchPrompt'))
+
+for (const key of ['panel.setup.relayOffTitle', 'panel.setup.relayOffHint', 'panel.setup.relayEnableAndRetry', 'panel.setup.relayEnabling']) {
+  const missing = Object.entries(SETUP_TABLE).filter(([, table]) => !table[key]).map(([language]) => language)
+  guard(`${key} 十一门语言齐全（缺：${missing.join(',') || '无'}）`, missing.length === 0 && Object.keys(SETUP_TABLE).length === 11)
+}
 
 await server.close()
 process.exit(failed ? 1 : 0)

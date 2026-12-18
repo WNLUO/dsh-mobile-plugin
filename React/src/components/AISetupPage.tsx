@@ -7,9 +7,11 @@
 // 2026-12-17：主账号授权页改用浏览器授权，不再建 RAM 子账号、不再抄 AccessKey。
 // 2026-12-18：启动首句的续跑 POST 写清要带 Content-Type: application/json 和 body {}，不再只说「空 body」。
 // 2026-12-18：本机部署状态被清空后不再自动开跑，点「继续配置」才重新开始，删掉的文件不被写回。
+// 2026-12-19：写回前总开关关着时先提示，并在页面上给「打开远程访问并重试」；不替用户自动打开。
 import { useEffect, useRef, useState } from 'react'
 
 import { apiGet, apiPost, errorText, panelApiUrl, replyErrorText } from '../lib/api.ts'
+import { SetupRelaySwitchPrompt } from './SetupRelaySwitchPrompt.tsx'
 
 import networkPlans from '../assets/network-plans.jpg'
 import aliyunFlow from '../assets/aliyun-flow.jpg'
@@ -289,6 +291,10 @@ export function AISetupPage() {
   const [maxStep, setMaxStep] = useState(0)
   const [deployPollError, setDeployPollError] = useState('')
   const [deployLogs, setDeployLogs] = useState<string[]>([])
+  // 第八步盯着总开关：关着时写回一定失败，先提示并给一键打开（不自动开）的入口。
+  const [relayOff, setRelayOff] = useState(false)
+  const [relayEnabling, setRelayEnabling] = useState(false)
+  const [relaySwitchError, setRelaySwitchError] = useState('')
   const [orderRunning, setOrderRunning] = useState(false)
   const [paymentChecking, setPaymentChecking] = useState(false)
   const [restartDialog, setRestartDialog] = useState(false)
@@ -694,6 +700,22 @@ export function AISetupPage() {
     return () => { alive = false; window.clearTimeout(timer) }
   }, [state.step])
 
+  // 第八步盯着总开关：关着时局域网监听不起、隧道没有本地上游，写回会卡在这上面。
+  // 只读状态，不替用户改开关；打开由下面那颗按钮触发。
+  useEffect(() => {
+    if (state.step !== 8) { setRelayOff(false); return }
+    let alive = true
+    const load = async () => {
+      try {
+        const view = await apiGet<{ enabled?: boolean }>('/api/relay/status', { timeoutMs: 5000 })
+        if (alive) setRelayOff(view.enabled === false)
+      } catch { /* 读不到就按开着处理，不挡原来的流程 */ }
+    }
+    void load()
+    const timer = window.setInterval(() => { void load() }, 5000)
+    return () => { alive = false; window.clearInterval(timer) }
+  }, [state.step])
+
   // 授权页盯着本机预取：CLI 没准备好时先别让人白等，失败给重试入口。
   // 进这张图时若 CLI 还没就绪，主动触发一次预取 —— 覆盖「刷新后恢复到第五步」「dev 跳步」，
   // 这些路径不会经过第二步那次触发，否则用户会在这一页无限等一个永远不会开始的下载。
@@ -862,6 +884,33 @@ export function AISetupPage() {
     } finally {
       deployingRef.current = false
       setDeploying(false)
+    }
+  }
+
+  /** 总开关关着时用户点的「打开远程访问并重试」：开开关，再直接重跑写回这一步。 */
+  const enableRelayAndRetry = async () => {
+    if (relayEnabling) return
+    setRelayEnabling(true)
+    setRelaySwitchError('')
+    try {
+      await apiPost('/api/relay/toggle', { enabled: true }, { timeoutMs: 30_000 })
+      setRelayOff(false)
+      // 开关打开到局域网真的在听还有几秒（写回读的是那一刻的状态），等它在听再重跑；
+      // 最多等 20 秒，超时也照常重试，让后端的报错把原因说清楚。
+      const startedAt = Date.now()
+      while (Date.now() - startedAt < 20_000) {
+        try {
+          const view = await apiGet<{ enabled?: boolean; lan?: { state?: string } }>('/api/relay/status', { timeoutMs: 5000 })
+          if (view.enabled === false) break
+          if (view.lan?.state === 'listening') break
+        } catch { /* 读不到就下一轮再看 */ }
+        await new Promise((resolve) => window.setTimeout(resolve, 1500))
+      }
+      await deployNext()
+    } catch (error) {
+      setRelaySwitchError(errorText(error))
+    } finally {
+      setRelayEnabling(false)
     }
   }
 
@@ -1785,6 +1834,13 @@ export function AISetupPage() {
                   <div className="rounded-lg border border-error p-4 text-sm">
                     <p className="text-error">本机面板现在监听 {lanPort}，一键搭建的隧道固定连 51887；先把控制台里的局域网端口改回 51887，再点开始配置，否则装完手机也连不上。</p>
                   </div>
+                ) : null}
+                {relayOff && deployState?.status !== 'done' ? (
+                  <SetupRelaySwitchPrompt
+                    busy={relayEnabling}
+                    error={relaySwitchError}
+                    onEnable={() => { void enableRelayAndRetry() }}
+                  />
                 ) : null}
                 <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
                   <div className="space-y-3">
