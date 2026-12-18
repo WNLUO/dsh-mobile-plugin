@@ -136,6 +136,48 @@ test('ensure 按 PATH → 缓存 → 下载的优先级，用户不动手装', a
   assert.equal(files['/fresh/zeronews'].toString(), 'downloaded');
 });
 
+test('首次安装下载：弱网挂住时有显式超时，重试与并发调用共用同一发', async () => {
+  const fsImpl = {
+    statSync() { throw new Error('no'); },
+    mkdirSync() {},
+    writeFileSync() {},
+  };
+  // 连接建立了但 body 再也不回来：只靠平台默认的超时会静默挂五分钟。
+  const started = Date.now();
+  const timedOut = await ensureZeroNews({
+    env: () => '', fsImpl, platform: { platform: 'darwin', arch: 'arm64' }, root: '/timeout',
+    fetchImpl: () => new Promise(() => {}), timeoutMs: 30,
+  });
+  assert.equal(timedOut.ok, false);
+  assert.equal(timedOut.code, 'download-timeout', '超时要说清是超时，不是笼统的下载失败');
+  assert.ok(Date.now() - started < 2000, '不能挂到平台默认的五分钟头上限');
+
+  // 同一时刻只下一发：面板点「连接」与自动重连撞在一起时共用这次结果，不并发写同一个缓存文件。
+  let fetches = 0;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const slowFetch = () => {
+    fetches += 1;
+    return gate.then(() => ({ ok: true, arrayBuffer: async () => Uint8Array.from(Buffer.from('bin')).buffer }));
+  };
+  const first = ensureZeroNews({ env: () => '', fsImpl, platform: { platform: 'darwin', arch: 'arm64' }, root: '/shared', fetchImpl: slowFetch, timeoutMs: 5000 });
+  const second = ensureZeroNews({ env: () => '', fsImpl, platform: { platform: 'darwin', arch: 'arm64' }, root: '/shared', fetchImpl: slowFetch, timeoutMs: 5000 });
+  assert.equal(fetches, 1, '第二发在飞时共用第一发');
+  release();
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.ok, true);
+  assert.equal(b.source, 'downloaded', '共用同一发的结果');
+  assert.equal(fetches, 1, '只下了一遍');
+  // 这一发落地后下一次重试是全新的一发，不会被上一次的结果卡住。
+  fetches = 0;
+  await ensureZeroNews({
+    env: () => '', fsImpl, platform: { platform: 'darwin', arch: 'arm64' }, root: '/shared',
+    fetchImpl: async () => { fetches += 1; return { ok: true, arrayBuffer: async () => Uint8Array.from(Buffer.from('bin')).buffer }; },
+    timeoutMs: 5000,
+  });
+  assert.equal(fetches, 1, '落地之后重试重新发起，不共享上一发');
+});
+
 test('Linux 使用版本无关的裸二进制地址，不再依赖会下架的版本 tar', async () => {
   assert.equal(downloadUrlOf('linux', 'x64'), 'https://download.v2.zeronews.cc/linux/x86_x64/zeronews');
   assert.equal(downloadUrlOf('linux', 'arm64'), 'https://download.v2.zeronews.cc/linux/arm64/zeronews');
@@ -183,10 +225,11 @@ test('withWorkDir：读不到入口文件时保守按普通二进制处理', (t)
 
 // ── runner：整条链 ─────────────────────────────────────────────────────────
 
-function harness({ endpoint = 'https://abc.hn.takin.cc', loggedAfter = 0, connected } = {}) {
+function harness({ endpoint = 'https://abc.hn.takin.cc', loggedAfter = 0, connected, attach = false } = {}) {
   const calls = [];
   let checkCount = 0;
-  let spawned = false;
+  // attach：本机已经有一个客户端在跑（不是这次拉起的）；/healthz 跟着这一格走，与真机一致。
+  let spawned = Boolean(attach);
   // 登录状态来自 CLI `status --json`（不是本地 HTTP API —— 两者实测不一致）。
   const runImpl = async (bin, args) => {
     calls.push({ cli: args.join(' ') });
@@ -199,7 +242,8 @@ function harness({ endpoint = 'https://abc.hn.takin.cc', loggedAfter = 0, connec
   const apiResponses = {
     '/api/v1/endpoints': () => ({ code: 200, data: { items: endpoint ? [{ type: 'HTTPS', domain: endpoint, status: 'active' }] : [] } }),
     '/api/v1/tunnels': () => ({ code: 200 }),
-    '/healthz': () => ({ ok: true }),
+    // 本机 API 只在客户端真的起来了才会应答；没有客户端时 37271 上什么也没有。
+    '/healthz': () => (spawned ? { ok: true } : null),
   };
   const fetchImpl = async (url, init) => {
     calls.push({ url, method: (init && init.method) || 'GET' });
@@ -888,7 +932,8 @@ test('连上后守护进程死了：体检把 connected 打回 error 并回调�
   const fetchImpl = async (url) => {
     const key = url.replace(/^https?:\/\/[^/]+/, '');
     if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [{ type: 'HTTPS', domain: 'x.example.com', status: 'active' }] } }) };
-    if (key === '/healthz') return { ok: true, json: async () => ({}) };
+    // 进程真退出时本机 API 一起不通：这是「客户端没了」，不是「云端会话掉了」。
+    if (key === '/healthz') return daemonAlive ? { ok: true, json: async () => ({}) } : { ok: false };
     return { ok: false };
   };
   const runner = createZeroNewsRunner({
@@ -906,6 +951,51 @@ test('连上后守护进程死了：体检把 connected 打回 error 并回调�
   assert.equal(runner.status().url, '');
   assert.equal(runner.status().running, false);
   assert.equal(exits.length, 1, '要交接线层安排自愈重连，别让线路卡在旧状态');
+});
+
+test('判活：云端会话断开而本机客户端还在跑，不报「客户端退出」也不再拉起第二个', async () => {
+  // CLI 的 connected=false 是云端会话的状态，不是本机进程死活：云会话掉线时进程往往还好好的。
+  // 早先这里按「客户端意外退出」报，还顺手再 spawn 一个 start —— 免费档重复拉起会让第二个自己退出。
+  let cloudConnected = true;
+  let clientRunning = false;
+  const exits = [];
+  const spawnCalls = [];
+  const runImpl = async (bin, args) => {
+    if (args[0] === 'status') {
+      return { code: 0, stdout: JSON.stringify({ login: true, connected: clientRunning && cloudConnected, client_id: OWN_IDENTITY.clientId, cloud_server_addr: OWN_IDENTITY.node }), stderr: '' };
+    }
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const fetchImpl = async (url) => {
+    const key = url.replace(/^https?:\/\/[^/]+/, '');
+    if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [{ type: 'HTTPS', domain: 'x.example.com', status: 'active' }] } }) };
+    // 本机客户端还在跑：37271 上照常应答。
+    if (key === '/healthz') return clientRunning ? { ok: true, json: async () => ({ ok: true }) } : { ok: false };
+    return { ok: false };
+  };
+  const runner = createZeroNewsRunner({
+    ensure: async () => ({ ok: true, path: '/x' }), portOf: () => 49906, fetchImpl, runImpl,
+    identityOf: () => OWN_IDENTITY,
+    spawnImpl: (b, args) => { spawnCalls.push(args[0]); clientRunning = true; return { on() {}, unref() {}, kill() {} }; },
+    sleepImpl: () => Promise.resolve(),
+    onUnexpectedExit: (message) => exits.push(message),
+  });
+  const started = await runner.start();
+  assert.equal(started.phase, 'connected');
+  assert.equal(spawnCalls.filter((name) => name === 'start').length, 1);
+
+  cloudConnected = false;
+  await runner.checkAlive({ running: false });
+  const st = runner.status();
+  assert.equal(st.phase, 'error', '云端会话断了这条隧道确实不可用');
+  assert.equal(st.errorReason, 'cloud-session', '要能和「进程退出」区分开');
+  assert.match(st.error, /云端会话/);
+  assert.doesNotMatch(st.error, /意外退出/, '进程没退就不能报成客户端崩了');
+  assert.equal(exits.length, 1, '仍要交接线层安排自愈重连');
+
+  // 重连那一发：进程还活着就复用，绝不再 spawn 第二个。
+  await runner.start();
+  assert.equal(spawnCalls.filter((name) => name === 'start').length, 1, '云端未连上但进程还在，不许重复拉起客户端');
 });
 
 test('体检读不到 CLI 状态时不抖掉一条还能用的线路', async () => {

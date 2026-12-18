@@ -223,7 +223,32 @@ test('重启使用存储当前身份和名单，单peer停止带公钥，老空�
   // 需求变为不接外部组件老形状：老助手只回 running:false 的空状态不再补齐，整条丢。
   children[1].reply({ event: 'p2pStatus', running: false });
   assert.ok(events.some(event => event.event === 'p2pStopped' && event.peerKey === 'phone-b'));
-  assert.equal(events.some(event => event.event === 'p2pStatus'), false, '缺 peerKey 的 p2pStatus 不穿过来');
+  // 2026-12-18 改判据：这条就是「空隧道表」（助手一条隧道都没有，没有对端可写 peerKey）。
+  // 插件要靠它收回上一代那张表，不能再整条丢掉。
+  assert.ok(events.some(event => event.event === 'p2pStatus' && event.running === false), '空表状态必须穿过来');
+  await host.close();
+});
+
+test('空隧道表的两代形状都要穿过来；在跑的状态缺 peerKey 仍丢', async t => {
+  // 助手崩溃重拉之后表是空的，它只能发一条 running:false 的状态：没有对端就没有 peerKey。
+  // 这是插件收回上一代那张「直连·已打通」的唯一入口，整条丢掉就永远没有回收入口。
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const children = [];
+  const events = [];
+  const host = createTailcatHost({ localPort: 12345, state: null, allowedClients: [],
+    resolve: () => 'helper',
+    spawn: () => { const proc = processFixture(); children.push(proc); return proc; },
+    onEvent: (event) => { events.push(event); },
+  });
+  host.start();
+  // 新版形状：七格里少 peerKey，其余照报。
+  children[0].reply({ event: 'p2pStatus', running: false, url: '', path: 'unknown', active: false, detail: '', candidates: [] });
+  // 更老的一代：只报 running:false。
+  children[0].reply({ event: 'p2pStatus', running: false });
+  assert.equal(events.filter((event) => event.event === 'p2pStatus').length, 2, '两代空表形状都要收');
+  // 有对端在跑的状态缺 peerKey 仍要丢：那才是不猜落点的老规矩。
+  children[0].reply({ event: 'p2pStatus', running: true, url: 'http://x', path: 'direct', active: true, detail: '', candidates: [] });
+  assert.equal(events.filter((event) => event.event === 'p2pStatus').length, 2, '在跑的状态缺 peerKey 必须丢');
   await host.close();
 });
 

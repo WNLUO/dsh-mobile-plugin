@@ -84,6 +84,10 @@ export type TunnelSnapshot = {
   /** 命中中转的拒绝文案时才出现，见 ../lib/relay/status.js 的 TUNNEL_ADMISSION。 */
   instanceNotAllowed?: boolean
   admissionHint?: 'register-secret' | 'instance-allowlist'
+  /** 激活码填了没有。**只报布尔、不回显值** —— 面板据此提示「先填激活码」，拿不到码本身。 */
+  licenseSet?: boolean
+  /** 这一轮被中转的限制模式挡下来了（缺码 / 码不对 / 已吊销）。老宿主没有这一格，按 false。 */
+  licenseRequired?: boolean
 }
 
 /**
@@ -302,6 +306,11 @@ export type StatusView = {
   /** 最近一次扫码签发绑定凭据的时间；0 表示尚未绑定，不随手动换码更新。 */
   lastPairingAt?: number
   relayUrl: string
+  /**
+   * 完整的中转地址清单（`relayUrls[0]` 恒等于 `relayUrl`，见 docs/relay-multi-address.md）。
+   * 老宿主没有这一格，按单条处理；面板保存时要原样带回，别把备用地址删掉。
+   */
+  relayUrls?: string[]
   name: string
   pairingPolicy: PairingPolicy
   lanPortFixed?: boolean
@@ -715,6 +724,11 @@ export type PortCheck = {
 export type ConfigPatch = {
   /** 自建中转的注册密钥（宿主侧 `TUNNEL_REGISTER_SECRET` 的对偶值）。空串=不改动，别带。 */
   registerSecret?: string
+  /**
+   * 中转控制台限制模式的激活码。**空串是合法值**（= 清掉），与上面的 `registerSecret` 不同：
+   * 宿主从不在任何读接口回显它，面板只知道填没填（`tunnel.licenseSet`）。
+   */
+  license?: string
   relayUrl?: string
   /** 中转地址清单（宿主保留字段）。 */
   relayUrls?: string[]

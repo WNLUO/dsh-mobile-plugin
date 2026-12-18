@@ -458,7 +458,8 @@ hex 还是 base64），先修到全绿再联调。
 
 **中转控制**
 
-- `/api/mobile/v1/relay/config`、`/config/save`、`/enabled`、`/pairing-code`、`/revoke-all`
+- `/api/mobile/v1/relay/config` — 只读投影：当前配置、运行状态与地址候选。改配置只走电脑面板（控制面 `/api/relay/*`），手机侧没有写入口。
+- `/api/mobile/v1/relay/enabled`、`/pairing-code`、`/revoke-all`
 - `/api/mobile/v1/relay/reconnect`、`/restart-sidecar`、`/check-port`、`/probe`、`/diagnostics`
 
 ---

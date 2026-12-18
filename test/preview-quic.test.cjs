@@ -49,10 +49,13 @@ function startDevServer() {
   return { server, seen }
 }
 
-/** 手机侧：握手完成立刻送首批字节，收齐回程。 */
-function pipe(servicePort, targetPort, { request, settleMs = 1500 } = {}) {
+/** 手机侧：握手完成立刻送首批字节，收齐回程。`headers` 模拟手机升级时带的设备凭据。 */
+function pipe(servicePort, targetPort, { request, settleMs = 1500, headers, query } = {}) {
   return new Promise((resolve) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${servicePort}/api/mobile/v1/preview?port=${targetPort}`)
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${servicePort}${query || `/api/mobile/v1/preview?port=${targetPort}`}`,
+      headers ? { headers } : undefined,
+    )
     const chunks = []
     let handshakeError = null
     const timer = setTimeout(() => { try { ws.terminate() } catch { /* 已断开 */ } }, settleMs)
@@ -196,7 +199,10 @@ test('QUIC 流与原管道共用读写语义：首批字节不丢，半关闭不
     quicDialer: echoDialer(state),
   })
   const front = await startFront(service)
-  const ws = new WebSocket(`ws://127.0.0.1:${front.port}/api/mobile/v1/preview?port=${devPort}`)
+  const ws = new WebSocket(
+    `ws://127.0.0.1:${front.port}/api/mobile/v1/preview?port=${devPort}`,
+    { headers: { 'x-dsh-device-credential': 't1.123.abcd' } },
+  )
   const chunks = []
   try {
     ws.on('message', (data) => chunks.push(Buffer.from(data)))
@@ -214,12 +220,23 @@ test('QUIC 流与原管道共用读写语义：首批字节不丢，半关闭不
     assert.equal(Buffer.concat(chunks).toString(), first.toString() + 'second-chunk', '字节顺序被改了')
     assert.equal(state.stream.writes.length, 2)
 
-    state.stream.emit('close')
+    state.stream.emit('close', 'stream-exit:0')
     await once(ws, 'close')
     assert.equal(dev.seen.length, 0, 'QUIC 已接通时不该再拨原来的 TCP')
     assert.deepEqual(
-      { ready: service.quicStats().ready, fallbacks: service.quicStats().fallbacks, path: state.requests[0].path },
-      { ready: 1, fallbacks: 0, path: `/api/mobile/v1/preview?port=${devPort}` },
+      {
+        ready: service.quicStats().ready,
+        fallbacks: service.quicStats().fallbacks,
+        path: state.requests[0].path,
+        headers: state.requests[0].headers,
+      },
+      {
+        ready: 1,
+        fallbacks: 0,
+        path: `/api/mobile/v1/preview?port=${devPort}&dsh-quic=1`,
+        // 数据流回到宿主还要再判一次鉴权：手机这次出示的凭据必须原样带下去。
+        headers: { 'x-dsh-device-credential': 't1.123.abcd' },
+      },
     )
   } finally {
     try { ws.terminate() } catch { /* 已关 */ }
@@ -227,6 +244,114 @@ test('QUIC 流与原管道共用读写语义：首批字节不丢，半关闭不
     await new Promise((resolve) => dev.server.close(resolve))
     service.close()
     assert.equal(state.closes, 1, '关闭预览服务要收掉 helper 子进程')
+  }
+})
+
+test('QUIC 数据面桥回宿主的内层一跳只拨 TCP，不再二次拨 QUIC', async () => {
+  const dev = startDevServer()
+  const devPort = await listen(dev.server)
+  let calls = 0
+  const service = createPreviewService({
+    authorized: () => true,
+    protectedPorts: () => new Set(),
+    onLog: () => {},
+    quicDialer: () => { calls += 1; return { ready: new Promise(() => {}), close: () => {} } },
+  })
+  const front = await startFront(service)
+  try {
+    const outcome = await pipe(front.port, devPort, {
+      request: httpGet(`localhost:${devPort}`),
+      query: `/api/mobile/v1/preview?port=${devPort}&dsh-quic=1`,
+    })
+    assert.ok(outcome.text.includes('<h1>dev ok</h1>'), '内层那一跳必须直接走 TCP')
+    assert.equal(dev.seen.length, 1)
+    assert.equal(calls, 0, '内层再拨一次 QUIC 就是同路径递归')
+    assert.deepEqual(
+      { attempts: service.quicStats().attempts, ready: service.quicStats().ready },
+      { attempts: 0, ready: 0 },
+    )
+  } finally {
+    await front.close()
+    await new Promise((resolve) => dev.server.close(resolve))
+    service.close()
+  }
+})
+
+test('注册成功后还没转过字节就断：丢掉 QUIC 改拨 TCP，首批字节照常送达', async () => {
+  const dev = startDevServer()
+  const devPort = await listen(dev.server)
+  const state = { attempts: 0, closes: 0, stream: null }
+  const service = createPreviewService({
+    authorized: () => true,
+    protectedPorts: () => new Set(),
+    onLog: () => {},
+    quicDialer: () => {
+      state.attempts += 1
+      const stream = new (require('node:events').EventEmitter)()
+      stream.destroyed = false
+      stream.write = () => true
+      stream.pause = () => {}
+      stream.resume = () => {}
+      state.stream = stream
+      return { ready: Promise.resolve(stream), close: () => { state.closes += 1 } }
+    },
+  })
+  const front = await startFront(service)
+  const ws = new WebSocket(`ws://127.0.0.1:${front.port}/api/mobile/v1/preview?port=${devPort}`)
+  const chunks = []
+  try {
+    ws.on('message', (data) => chunks.push(Buffer.from(data)))
+    await once(ws, 'open')
+    await waitFor(() => Boolean(state.stream))
+    // ready 的 then 里才挂上 close 监听并冲 pending：等一拍再模拟数据面断掉。
+    await new Promise((resolve) => setImmediate(resolve))
+    state.stream.emit('close', 'stream-exit:5')
+    await waitFor(() => state.closes === 1)
+    ws.send(httpGet(`localhost:${devPort}`))
+    await waitFor(() => Buffer.concat(chunks).toString().includes('<h1>dev ok</h1>'))
+    assert.equal(dev.seen.length, 1, '零字节中断后必须改拨 TCP')
+    assert.deepEqual(
+      {
+        attempts: service.quicStats().attempts,
+        ready: service.quicStats().ready,
+        fallbacks: service.quicStats().fallbacks,
+        lastReason: service.quicStats().lastReason,
+      },
+      { attempts: 1, ready: 1, fallbacks: 1, lastReason: 'stream-exit:5' },
+    )
+  } finally {
+    try { ws.terminate() } catch { /* 已关 */ }
+    await front.close()
+    await new Promise((resolve) => dev.server.close(resolve))
+    service.close()
+  }
+})
+
+test('已经转给宿主的字节不重投：数据面中途断掉不再回落 TCP', async () => {
+  const dev = startDevServer()
+  const devPort = await listen(dev.server)
+  const state = { requests: [], closes: 0, pauses: 0, resumes: 0, stream: null }
+  const service = createPreviewService({
+    authorized: () => true,
+    protectedPorts: () => new Set(),
+    onLog: () => {},
+    quicDialer: echoDialer(state),
+  })
+  const front = await startFront(service)
+  const ws = new WebSocket(`ws://127.0.0.1:${front.port}/api/mobile/v1/preview?port=${devPort}`)
+  try {
+    await once(ws, 'open')
+    ws.send(httpGet(`localhost:${devPort}`))
+    await waitFor(() => state.stream && state.stream.writes.length === 1)
+    state.stream.emit('close', 'stream-exit:5')
+    await once(ws, 'close')
+    assert.equal(dev.seen.length, 0, '重投会让同一个请求在 dev server 上出现两遍')
+    assert.equal(service.quicStats().fallbacks, 0)
+  } finally {
+    try { ws.terminate() } catch { /* 已关 */ }
+    await front.close()
+    await new Promise((resolve) => dev.server.close(resolve))
+    service.close()
   }
 })
 
@@ -281,6 +406,22 @@ test('impl：开关默认关，助手命令与 stderr 标记按 Go 契约', asyn
     '--path', '/api/mobile/v1/preview?port=5173',
   ])
   assert.deepEqual(launches[0].opts.stdio, ['pipe', 'pipe', 'pipe'])
+
+  // 手机这次升级出示的设备凭据要原样进命令行；空名字 / 空值不发，别让助手以为带上了。
+  dialer({
+    path: '/api/mobile/v1/preview?port=5173&dsh-quic=1',
+    headers: {
+      'x-dsh-device-credential': 't1.123.abcd',
+      authorization: 'Bearer t1.123.abcd',
+      '': 'ignored',
+      blank: '   ',
+    },
+  })
+  assert.deepEqual(launches[1].args.slice(-4), [
+    '--header', 'x-dsh-device-credential: t1.123.abcd',
+    '--header', 'authorization: Bearer t1.123.abcd',
+  ], '凭据要作为 --header 交给助手，空名字与空值不发')
+  assert.equal(launches[1].args[launches[1].args.indexOf('--path') + 1], '/api/mobile/v1/preview?port=5173&dsh-quic=1')
 
   const child = children[0]
   child.stderr.emit('data', 'quic-pilot-ready instance-abc\n')
@@ -340,7 +481,7 @@ test('源码契约：默认 3 秒、QUIC 与 TCP 共用同一段搬运、关着�
   const attach = PREVIEW_SOURCE.indexOf('const attachUpstream =')
   assert.ok(attach > 0, '缺少 attachUpstream')
   const shared = PREVIEW_SOURCE.slice(attach, attach + 2200)
-  for (const token of ['SEND_HIGH_WATER_BYTES', 'pending', "ws.send(chunk, { binary: true })", "on('close', finish)"]) {
+  for (const token of ['SEND_HIGH_WATER_BYTES', 'pending', "ws.send(chunk, { binary: true })", "socketToUpstream.on('close'"]) {
     assert.ok(shared.includes(token), `共用搬运缺少 ${token}`)
   }
   // 低水位在 startResumePoll 里，由共用搬运的 data 处理器调用：两条管道仍是同一份实现。
@@ -348,7 +489,10 @@ test('源码契约：默认 3 秒、QUIC 与 TCP 共用同一段搬运、关着�
   assert.ok(PREVIEW_SOURCE.includes('ws.bufferedAmount <= SEND_LOW_WATER_BYTES'), '低水位恢复判据丢失')
   assert.ok(PREVIEW_SOURCE.includes('attachUpstream(stream, `quic-pilot:${port}`, true)'), 'QUIC 没有走同一段搬运')
   assert.ok(PREVIEW_SOURCE.includes('attachUpstream(socketToUpstream, describeTarget(host))'), 'TCP 没有走同一段搬运')
-  assert.ok(PREVIEW_SOURCE.includes('if (quicDialer) dialQuic();'), '未注入拨号器时不该有任何 QUIC 分支')
+  assert.ok(PREVIEW_SOURCE.includes('if (quicDialer && quic) dialQuic();'), '未注入拨号器时不该有任何 QUIC 分支')
+  assert.ok(PREVIEW_SOURCE.includes('previewCredentialHeaders'), '注册帧没把设备凭据带下去')
+  assert.ok(PREVIEW_SOURCE.includes('quicDataPlanePath'), '数据面桥回宿主的那一跳没有被拦住')
+  assert.ok(PREVIEW_SOURCE.includes('rollbackToTcp'), '注册成功后的零字节中断没有回落路径')
   assert.ok(IMPL_SOURCE.includes('quicStatsOf = () => preview.quicStats()'), '回落账没接进状态取值器')
   assert.ok(IMPL_SOURCE.includes('quicPilot: quic'), '状态没带出 QUIC 诊断')
   assert.ok(DIALER_SOURCE.includes("state && state.quicPilotEnabled === true"), '开关必须只认实例显式开启')

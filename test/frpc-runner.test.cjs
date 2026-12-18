@@ -4,6 +4,7 @@
 // 2026-12-07：新增 EFTYPE spawn 错误必须说成人话的断言。
 // 2026-12-18：反馈 4999 —— 钉住只对齐第一条代理，手加的第二条起 localPort 原样保留。
 // 2026-12-18：反馈 4962 —— 钉住晚连通后的慢速补发现；反馈 4955/4957 —— 权限/找不到两档要点名杀软并给排除项动作。
+// 2026-12-18：多代理配置下按代理名 / local_addr 认领插件自己那条，别把用户手加的其它服务报成 FRP 线路。
 'use strict';
 
 // 2026-11-19：补一条断言——启动同步抛 UNKNOWN 时要翻译成能照着排查的提示，而不是原始 errno。
@@ -23,7 +24,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
 
-const { createFrpcRunner, alignLocalPort, withAdminPort } = require('../lib/frpc/runner.cjs');
+const { createFrpcRunner, alignLocalPort, withAdminPort, ownProxyOf, pickRemote } = require('../lib/frpc/runner.cjs');
 
 function tempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'frpc-runner-'));
@@ -165,6 +166,64 @@ test('手加第二条代理时只对齐第一条（JSON），第二条 localPort
   assert.equal(out.proxies[0].localPort, 49906);
   assert.deepEqual(out.proxies[1], { name: 'nas', type: 'tcp', localIP: '127.0.0.1', localPort: 5000, remotePort: 6001 });
   assert.throws(() => alignLocalPort(JSON.stringify({ proxies: [{ localPort: 1 }, { local_port: 2 }] }), 6000), /老格式|新格式/, '非首条的旧字段校验照旧');
+});
+
+test('多代理配置：管理接口按代理名认领插件自己那条，不把别人的服务写成 FRP 线路', () => {
+  const own = ownProxyOf(alignLocalPort(TWO_PROXY_TOML, 49906));
+  assert.deepEqual(own, { name: 'dsh', localPort: 49906 }, '自己那条的身份 = 配置里第一条代理');
+  // 别的服务在另一个类型组里排前面：按名字认领，别按 payload 顺序取第一条。
+  assert.equal(pickRemote({
+    http: [{ name: 'nas', local_addr: '127.0.0.1:5000', remote_addr: 'nas.example.com:1111' }],
+    tcp: [{ name: 'dsh', local_addr: '127.0.0.1:49906', remote_addr: '103.40.14.14:51543' }],
+  }, own), '103.40.14.14:51543', 'http 组里的域名型代理不是这条线路');
+  // 同一个类型组里别人排前面也一样。
+  assert.equal(pickRemote({
+    tcp: [
+      { name: 'nas', local_addr: '127.0.0.1:5000', remote_addr: '103.40.14.14:6001' },
+      { name: 'dsh', local_addr: '127.0.0.1:49906', remote_addr: '103.40.14.14:51543' },
+    ],
+  }, own), '103.40.14.14:51543', '同类型组里也要按身份认领');
+  // 服务端不报名字时按落点端口认：那是 frps 报的 local_addr，正好是本机端口。
+  const byPort = ownProxyOf(alignLocalPort(TWO_PROXY_TOML, 49906));
+  byPort.name = '';
+  assert.equal(pickRemote({
+    tcp: [
+      { local_addr: '127.0.0.1:5000', remote_addr: '103.40.14.14:6001' },
+      { local_addr: '127.0.0.1:49906', remote_addr: '103.40.14.14:51543' },
+    ],
+  }, byPort), '103.40.14.14:51543');
+  // 认不出来的两条：宁可不报，也不能把别人的地址写成这条线路。
+  assert.equal(pickRemote({
+    tcp: [
+      { name: 'nas', local_addr: '127.0.0.1:5000', remote_addr: '103.40.14.14:6001' },
+      { name: 'web', local_addr: '127.0.0.1:8080', remote_addr: '103.40.14.14:6002' },
+    ],
+  }, own), '');
+  // JSON 多代理走同一条判据。
+  assert.deepEqual(ownProxyOf(alignLocalPort(TWO_PROXY_JSON, 49906)), { name: 'dsh', localPort: 49906 });
+});
+
+test('读管理接口：多代理配置下写回状态的也是插件自己那条', async () => {
+  const runner = createFrpcRunner({
+    root: tempDir(), portOf: () => 49906,
+    ensure: async () => ({ ok: true, path: '/x' }), spawnImpl: () => fakeChild(),
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        http: [{ name: 'nas', local_addr: '127.0.0.1:5000', remote_addr: 'nas.example.com:1111' }],
+        tcp: [{ name: 'dsh', local_addr: '127.0.0.1:49906', remote_addr: '103.40.14.14:51543' }],
+      }),
+    }),
+  });
+  runner.saveConfig(TWO_PROXY_TOML);
+  const published = [];
+  runner.setAddressListener(async (addr) => { published.push(addr); });
+  await runner.start();
+  const addr = await runner.discoverRemoteAddress(2000);
+  assert.equal(addr, '103.40.14.14:51543', '报给手机/配对码的必须是插件自己那条');
+  assert.equal(runner.status().remoteAddress, '103.40.14.14:51543');
+  assert.deepEqual(published, ['103.40.14.14:51543'], '写回状态层的也只能是自己那条');
+  await runner.clear();
 });
 
 test('源码契约：只对齐第一条代理，TOML 只替换第一处', () => {

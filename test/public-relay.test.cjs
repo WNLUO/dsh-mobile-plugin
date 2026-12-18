@@ -320,6 +320,112 @@ test('一台设备只留一条；收到帧续空闲计时；rebind 按新号重�
   activeByDevice.delete('dev-b');
 });
 
+/* ---------- 拨号失败：单条清单也要自愈 ---------- */
+
+/** 拨号可以失败也可以成功的假隧道；失败那发直接 reject，与真 RelayTunnel 的连接被拒同形。 */
+function flakyTunnels(failures) {
+  const tunnels = [];
+  const state = { failures };
+  class FlakyTunnel {
+    constructor(opts) {
+      this.opts = opts;
+      this.stopped = false;
+      this.sentFrames = [];
+      this.handled = [];
+      this.trySendEncodedFrame = (frame) => { this.sentFrames.push(Buffer.from(frame)); return 'sent'; };
+      this.handleFrame = (frame) => { this.handled.push(frame); };
+      this.start = async () => { if (state.failures > 0) { state.failures -= 1; throw new Error('ECONNREFUSED'); } };
+      this.stop = () => { this.stopped = true; if (typeof this.opts.onClose === 'function') this.opts.onClose(1000, ''); };
+      tunnels.push(this);
+    }
+  }
+  return { FlakyTunnel, tunnels, state };
+}
+
+test('公用中转：单条清单首连就没成功也要排下一次拨号，按退避走不空转', async () => {
+  const { FlakyTunnel, tunnels } = flakyTunnels(2);
+  const timers = manualTimers();
+  const mgr = createConnectionManager({
+    lines: [line('r1')], deviceIdOf: () => 'dev-retry', upstreamPortOf: () => 3080,
+    TunnelImpl: FlakyTunnel, setTimer: timers.setTimer, clearTimer: timers.clearTimer, now: () => 0,
+  });
+  mgr.start();
+  await tick();
+  assert.equal(tunnels.length, 1);
+  assert.equal(mgr.status().phase, 'idle', '首连失败后先停在 idle');
+  let pending = timers.pending();
+  assert.equal(pending.length, 1, '一条清单首连失败也必须排下一次拨号，不能等到热重载');
+  assert.equal(pending[0].ms, 1000, '第一档退避');
+
+  // 第二发仍失败：退避升到 2000，而不是每秒重拨。
+  timers.clearTimer(pending[0]);
+  pending[0].fn();
+  await tick();
+  assert.equal(tunnels.length, 2, '到点要真的再拨一次');
+  pending = timers.pending();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].ms, 2000, '连续失败要升档');
+
+  // 第三发连上：退避归零，之后再掉线仍从第一档起。
+  timers.clearTimer(pending[0]);
+  pending[0].fn();
+  await tick();
+  assert.equal(tunnels.length, 3);
+  tunnels[2].opts.onRegistered();
+  assert.equal(mgr.status().connected, true);
+  tunnels[2].opts.onClose(1000, '');
+  pending = timers.pending();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].ms, 1000, '连上过之后，下一轮退避重新从第一档起');
+  mgr.stop();
+  assert.equal(timers.pending().length, 0, '主动停止要撤掉待触发的重拨');
+  activeByDevice.delete('dev-retry');
+});
+
+test('公用中转：多台清单轮着试，一台都连不上也不把重试打成热循环', async () => {
+  const { FlakyTunnel, tunnels } = flakyTunnels(99);
+  const timers = manualTimers();
+  const mgr = createConnectionManager({
+    lines: [line('r1'), line('r2', 'https://b.example')], deviceIdOf: () => 'dev-rotate',
+    upstreamPortOf: () => 3080, TunnelImpl: FlakyTunnel,
+    setTimer: timers.setTimer, clearTimer: timers.clearTimer, now: () => 0,
+  });
+  mgr.start();
+  await tick();
+  assert.equal(tunnels.length, 1);
+  assert.equal(tunnels[0].opts.relayUrl, 'wss://relay.example/tunnel');
+  const first = timers.pending();
+  assert.equal(first.length, 1);
+  assert.ok(first[0].ms >= 1000, '换下一台也要等退避，不是立刻拨');
+  timers.clearTimer(first[0]);
+  first[0].fn();
+  await tick();
+  assert.equal(tunnels.length, 2, '到点换清单里下一台');
+  assert.equal(tunnels[1].opts.relayUrl, 'wss://b.example/tunnel');
+  mgr.stop();
+  activeByDevice.delete('dev-rotate');
+});
+
+test('公用中转：空闲断是主动收线，不自己再拨回来', async () => {
+  const { FakeTunnel, tunnels } = fakeTunnels();
+  const timers = manualTimers();
+  const mgr = createConnectionManager({
+    lines: [line('r1')], deviceIdOf: () => 'dev-idle', upstreamPortOf: () => 3080,
+    TunnelImpl: FakeTunnel, setTimer: timers.setTimer, clearTimer: timers.clearTimer, now: () => 0, idleMs: 5000,
+  });
+  mgr.start();
+  tunnels[0].opts.onRegistered();
+  const jobs = timers.pending();
+  assert.equal(jobs.length, 1, '连上后只挂着空闲计时');
+  timers.clearTimer(jobs[0]);
+  jobs[0].fn();
+  await tick();
+  assert.equal(mgr.status().phase, 'idle');
+  assert.equal(timers.pending().length, 0, '空闲断是按设计收线，不许排下一次拨号');
+  mgr.stop();
+  activeByDevice.delete('dev-idle');
+});
+
 /* ---------- 端到端：文字请求经 public 隧道到本机 API 并回包 ---------- */
 
 test('端到端：一条文字请求经 public 隧道到本机 API，响应按帧回中转；二进制被拒', async () => {

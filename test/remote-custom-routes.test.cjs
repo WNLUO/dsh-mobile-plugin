@@ -1,4 +1,5 @@
 // 2026-12-18：命名隧道只给手机补一格，远程桌面通道表不许多画（Cloudflare 仍是独立一档）。
+// 2026-12-18：中转只发宿主当前注册的那一条；公用中转（只送文字）不进远程电脑候选。
 // 远程桌面的候选里要有插件上报的第三方线路，和手机走同一批。
 'use strict';
 const test = require('node:test');
@@ -54,6 +55,27 @@ test('Cloudflare 作为独立通道进远程候选，命名隧道优先于快速
   assert.deepEqual(named.filter((row) => row.channel === 'cloudflare').map((row) => row.url), ['https://fixed.example.com']);
   assert.equal(named.filter((row) => row.channel === 'custom').some((row) => row.url === 'https://fixed.example.com'), false,
     '手机侧补的命名隧道不进远程 custom 通道：远程自己已按 cloudflare 一档报它，重复会画两遍');
+});
+
+test('中转只发宿主当前注册的那一条，配置里其余容灾项不当候选', () => {
+  const list = routes({ enabled: true, relayUrl: 'https://relay-a.example', relayUrls: ['https://relay-a.example', 'https://relay-b.example'] });
+  assert.deepEqual(list.filter((row) => row.channel === 'relay').map((row) => row.url), ['https://relay-a.example'],
+    '只报当前那条（队首＝已注册），未注册的容灾项不进业务候选');
+  // 总开关关掉＝宿主没注册任何中转：一条 relay 候选都不该发，否则每次探测都必然红。
+  const off = routes({ enabled: false, relayUrl: 'https://relay-a.example', relayUrls: ['https://relay-a.example'] });
+  assert.deepEqual(off.filter((row) => row.channel === 'relay'), []);
+});
+
+test('公用中转只送文字，不进远程电脑候选（远程隧道是 WSS 升级，必被它拒）', () => {
+  const list = routes({
+    publicRelayConnected: true,
+    publicRelayUrl: 'https://public.example',
+    publicRelayCapabilities: ['text'],
+    zeroNewsUrl: 'https://zero.example',
+  });
+  const custom = list.filter((row) => row.channel === 'custom');
+  assert.deepEqual(custom.map((row) => row.url), ['https://zero.example'], 'public 不混进 custom 档');
+  assert.equal(list.some((row) => row.url === 'https://public.example'), false, '整张候选里都不该有公用中转');
 });
 
 test('坏地址与重复地址被挡掉', () => {

@@ -300,6 +300,44 @@ test('候选真的变了要重开（只听不打起来的隧道拿不到新候�
   assert.deepEqual(starts[1].peerPublic, ['203.0.113.9:6000'], '重开那一发必须带上新候选');
 });
 
+test('空隧道表：助手报「一条隧道都没有」时整张表收回，别继续报上一代的直连', async () => {
+  const { session } = makeSession({ [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub' });
+  session.start();
+  session._event({ event: 'p2pReady', peerKey: 'a', url: 'http://a', candidates: ['203.0.113.1:5000'] });
+  session._event({ event: 'p2pStatus', peerKey: 'a', running: true, url: 'http://a', path: 'direct', active: true, detail: '', candidates: [] });
+  assert.equal(session.status().path, 'direct');
+  assert.equal(session.status().active, true);
+
+  // 助手崩溃重拉：新进程里一条隧道都没有，只能发这条没有 peerKey 的空表状态。
+  // 不收回这张表，面板与会合会一直拿着上一代的「直连·已打通」当真的。
+  const polling = session.refresh();
+  session._event({ event: 'p2pStatus', running: false, url: '', path: 'unknown', active: false, detail: '', candidates: [] });
+  const reply = await polling;
+  assert.equal(reply.running, false, '轮询那一发要当场拿到「没有隧道」，不能等满超时');
+  const status = session.status();
+  assert.deepEqual(status.peers, [], '整张表收掉');
+  assert.equal(status.ready, false);
+  assert.equal(status.path, 'unknown', '不许继续报「直连·已打通」');
+  assert.equal(status.active, false);
+  await session.stop();
+});
+
+test('已打通的直连不因候选抖动重开（与手机侧同一判据）', async () => {
+  // IPv6 临时地址轮换、某轮 STUN 只回来一部分，都会让候选集合变；那不该把已经打通的洞拆了重打。
+  const { session, host } = makeSession({ [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub' });
+  const first = session.open({ phonePublicKey: 'phone-a', candidates: ['203.0.113.1:5000'] });
+  session._event({ event: 'p2pReady', peerKey: 'phone-a', url: 'http://10.99.0.1:48950', candidates: [] });
+  await first;
+  session._event({ event: 'p2pStatus', peerKey: 'phone-a', running: true, url: 'http://10.99.0.1:48950', path: 'direct', active: true, detail: '', candidates: [] });
+
+  const again = await session.open({ phonePublicKey: 'phone-a', candidates: ['203.0.113.9:6000'] });
+  assert.equal(again.ok, true);
+  assert.equal(again.path, 'direct', '复用的还是那条直连');
+  assert.equal(host.written.filter((item) => item.command === 'p2pStart').length, 1, '候选变了也不许 stop+start 拆掉已打通的直连');
+  assert.equal(host.written.some((item) => item.command === 'p2pStop'), false);
+  await session.stop();
+});
+
 test('状态如实反映「通没通」：打不通时 active 必须是假', async () => {
   const { session } = makeSession({
     [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub',

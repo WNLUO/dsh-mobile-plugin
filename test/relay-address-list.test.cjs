@@ -1,3 +1,4 @@
+// 2026-12-18：手机没有改配置的写入口，删掉配置写入那条形状用例。
 // 验证容灾配置完整保留，而移动端只获得当前注册线路。
 // 公用中转正式退役：空配置不再补内置地址；退役清单随后整体撤掉，早年内置域名按普通自建地址保留。
 // 2026-11-21：TCP 目标同时进 lanUrls，让现网 App 扫码配对时能拨它。
@@ -38,7 +39,7 @@ const PKG = path.join(__dirname, '..');
 const core = require(path.join(PKG, 'lib', 'relay', 'core.js'));
 const { createStatusView } = require(path.join(PKG, 'lib', 'relay', 'status.js'));
 const { pairingPayload } = require(path.join(PKG, 'lib', 'relay', 'pairing-payload.cjs'));
-const { configView, configPatch } = require(path.join(PKG, 'lib', 'mobile', 'relay-control.js'));
+const { configView } = require(path.join(PKG, 'lib', 'mobile', 'relay-control.js'));
 const { registerMobileRoutes } = require(path.join(PKG, 'lib', 'routes', 'mobile-api.js'));
 const { registerControlPlaneRoutes } = require(path.join(PKG, 'lib', 'routes', 'control-plane.js'));
 
@@ -205,15 +206,6 @@ test('配置投影回两格，首项恒等（手机据此回显「主用哪条�
   const legacy = configView({ relayUrl: A });
   assert.equal(legacy.relayUrl, A);
   assert.deepEqual(legacy.relayUrls, [A], '老状态没有列表这一格时退化到单条');
-});
-
-test('手机改配置：relayUrls 收数组，形状不对整次拒绝', () => {
-  assert.equal(configPatch({ relayUrls: 'https://a.example' }).ok, false, '字符串不是列表');
-  assert.equal(configPatch({ relayUrls: [A, 1] }).ok, false);
-  assert.equal(configPatch({ relayUrls: [A, 'x'.repeat(501)] }).ok, false, '过长的地址要拒');
-  const ok = configPatch({ relayUrls: [` ${A} `, B] });
-  assert.equal(ok.ok, true);
-  assert.deepEqual(ok.patch.relayUrls, [A, B], '首尾空白在这里修掉（尾斜杠由落盘那一步的规范化管）');
 });
 
 // ── 出口：状态 / 心跳 / 配对 ────────────────────────────────────────────────

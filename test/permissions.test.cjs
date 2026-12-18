@@ -138,9 +138,9 @@ test('BASE / 已知 / 未分类的解析', () => {
   // 同路径不同方法分读写
   assert.equal(P.resolvePermission('/api/mobile/v1/narration', 'GET'), 'view');
   assert.equal(P.resolvePermission('/api/mobile/v1/narration', 'POST'), 'files.write');
-  // relay/config 的 POST 是保存（改地址 / 密钥 / 配对策略），归 manage；只有 GET 是只读自查。
+  // relay/config 只读：手机没有改中转地址的入口，处理函数也不分方法，POST 一样只回投影。
   assert.equal(P.resolvePermission('/api/mobile/v1/relay/config', 'GET'), 'view');
-  assert.equal(P.resolvePermission('/api/mobile/v1/relay/config', 'POST'), 'manage');
+  assert.equal(P.resolvePermission('/api/mobile/v1/relay/config', 'POST'), 'view');
 });
 
 test('带部署前缀的路径与签名口径一致（锚到 /api/mobile/v1/）', () => {

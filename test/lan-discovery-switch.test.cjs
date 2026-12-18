@@ -8,7 +8,7 @@ const path = require('node:path')
 const { createRequire } = require('node:module')
 
 const ROOT = path.join(__dirname, '..')
-const { configView, configPatch } = require(path.join(ROOT, 'lib/mobile/relay-control.js'))
+const { configView } = require(path.join(ROOT, 'lib/mobile/relay-control.js'))
 const { configOf, RemoteControlSettingsSchema } = require(path.join(ROOT, 'lib/relay/config-store.js'))
 const core = require(path.join(ROOT, 'lib/relay/core.js'))
 
@@ -49,12 +49,13 @@ test('老配置没有这一格一律当开；显式 false 才停广播', () => {
   assert.equal(discoveryPublishingOf({ lanEnabled: true, lanDiscoveryEnabled: 'false' }), true, '坏值回默认')
 })
 
-test('手机配置口读写都带这一格；坏形状整次拒绝，不部分写入', () => {
-  assert.deepEqual(configPatch({ lanDiscoveryEnabled: false }), { ok: true, patch: { lanDiscoveryEnabled: false } })
-  assert.deepEqual(configPatch({ lanDiscoveryEnabled: true }), { ok: true, patch: { lanDiscoveryEnabled: true } })
-  for (const bad of ['false', 1, null, [], {}]) {
-    assert.equal(configPatch({ lanDiscoveryEnabled: bad }).ok, false, `坏值 ${JSON.stringify(bad)} 要被拒`)
-  }
+test('手机配置口只读：这一格照实回显，模块不留写入口', () => {
+  // 2026-12-18：手机没有改中转地址的输入框，两条 save 路由与其写形状一起删掉。
+  assert.equal(configView({ lanDiscoveryEnabled: false }).lanDiscoveryEnabled, false)
+  assert.equal(configView({ lanDiscoveryEnabled: true }).lanDiscoveryEnabled, true)
+  const relayControl = require(path.join(ROOT, 'lib/mobile/relay-control.js'))
+  assert.deepEqual(Object.keys(relayControl).filter((key) => /^config/.test(key)), ['configView'],
+    '手机侧只剩只读投影，不再有把这一格写下去的入口')
   assert.ok(RemoteControlSettingsSchema)
 })
 

@@ -73,14 +73,13 @@ const LEGACY_ROUTES = new Map([
 /**
  * App 侧仍声明、插件侧**按用户要求撤掉**的移动端路由：key → 为什么。
  *
- * 2026-11-27 用户明确不要「会用你的密钥」这项能力，插件因此不再代理宿主凭据的
- * 查看 / 写入 / 清除。App 侧本次不动，那三个常量还在 apiPaths.ts 里，但插件侧有意不注册；
- * 对账时按 key 排除，避免把有意撤掉的能力误报成「忘了实现」。
+ * 2026-12-18：宿主凭据三条（credentials / credentialsSet / credentialsUnset）已经重新注册
+ *（渠道表单的 Key 要落进凭据槽），不再豁免——留着豁免等于把这三条真路由的 404 藏起来。
  *
  * `relayControlSync` 随总控一起下线：插件不再向地址目录上报，这条路径不再注册。
  * APP 侧会在后续改动里撤掉这个常量，在那之前按 key 排除。
  */
-const WITHDRAWN_KEYS = new Set(['credentials', 'credentialsSet', 'credentialsUnset', 'relayControlSync']);
+const WITHDRAWN_KEYS = new Set(['relayControlSync']);
 
 /**
  * 插件侧**故意不鉴权**的移动端路由：子路径 → 为什么可以公开。

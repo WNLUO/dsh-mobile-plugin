@@ -1,5 +1,6 @@
+// 2026-12-18：表单的 Key 重新落进凭据槽（credentialRefOf），清单回 keySet / writable；
+//   12-17 收口时整段丢过，手机新建的渠道于是没有 Key、第一次模型请求就 401。
 // 2026-12-14：GPT-5 的公开档位随快照去掉 minimal，模型能力断言跟着快照走。
-// 2026-11-27：渠道契约收窄——插件不读不写 Key，只动 providers 那一段。
 // 新增模型自动识别公开能力，编辑已有模型保留用户能力与扩展字段。
 'use strict';
 
@@ -11,8 +12,9 @@
  *  1. **只动能动的那一段**：写 / 删都只提交 `['providers', <id>]` 的 set / unset。
  *     整段覆盖 `providers` 会把用户在 `cordis.patch.yml` 里手写的其它路由一起抹掉
  *     （桌面面板 2026-10-19 踩过一次），所以断言里连路径都逐字比对。
- *  2. **不碰 Key**：插件既不读也不写 API Key，写接口只有一次 `settings.mutate`，
- *     删接口只有一次 `unset`。
+ *  2. **Key 只进不出**：表单带来的那串写进 `credentialRefOf(id)` 这一个凭据槽（与桌面端
+ *     同一把），值从不回传；清单只报宿主给的「设没设 / 能不能写」。新建必须带 Key，
+ *     编辑留空 = 沿用原值；路由没写成时把刚写进去的 Key 收回来，不留一条没人引用的钥匙。
  *  3. **插件提供的那批不出现写操作**：清单里标成 external，App 不给入口，插件侧也不接
  *     它们的删除（删除接口只认 `llm-pi-ai` 里真的存在的那一条）。
  *  4. **获取模型由宿主代问**：协议与地址交给宿主 `llm.discoverModels`，地址不带
@@ -73,11 +75,39 @@ function fixture() {
 async function serve(options = {}) {
   const calls = [];
   const state = options.state || fixture();
+  // 宿主凭据域：只有「设没设 / 能不能写」这一层，永不回值。vault 里的那把只有 set / unset 能碰。
+  const vault = new Map(Object.entries(options.seed || {}));
   const ctx = {
     get(name) {
       return name === 'llm' ? options.llm : undefined;
     },
     apiProxy: {
+      credentials: {
+        describe: async (request) => {
+          calls.push({ method: 'credentials.describe', request });
+          if (options.credentialsDescribeError) return { result: { ok: false, error: { code: 'credentials-unavailable', message: '问不到凭据' } } };
+          const refs = Array.isArray(request.payload && request.payload.refs) ? request.payload.refs : [];
+          const value = {};
+          for (const ref of refs) {
+            value[ref] = vault.has(ref)
+              ? { configured: true, source: 'stored', writable: vault.get(ref).writable !== false }
+              : { configured: false, writable: true };
+          }
+          return { result: { ok: true, value } };
+        },
+        set: async (request) => {
+          calls.push({ method: 'credentials.set', request });
+          if (options.setError) return { result: { ok: false, error: { code: 'credential-rejected', message: '宿主拒绝写入' } } };
+          const { ref, value } = request.payload || {};
+          vault.set(ref, { value, writable: true });
+          return { result: { ok: true, value: { ok: true } } };
+        },
+        unset: async (request) => {
+          calls.push({ method: 'credentials.unset', request });
+          vault.delete(request.payload && request.payload.ref);
+          return { result: { ok: true, value: { ok: true } } };
+        },
+      },
       settings: {
         describe: async (request) => {
           calls.push({ method: 'settings.describe', request });
@@ -124,6 +154,7 @@ async function serve(options = {}) {
   const base = `http://127.0.0.1:${port}/api/mobile/v1`;
   return {
     calls,
+    vault,
     get: async (path) => {
       const res = await fetch(`${base}${path}`);
       return { status: res.status, body: await res.json() };
@@ -153,12 +184,48 @@ test('清单：自建与插件提供分开列，自建带地址与模型，插�
     assert.equal(custom.source, 'custom');
     assert.equal(custom.baseUrl, 'https://gw.example.com');
     assert.deepEqual(custom.models.map((row) => row.id), ['gpt-x', 'gpt-y']);
+    // 宿主说这条渠道的凭据槽还是空的：界面据 keySet 提示「没设 Key」，不能谎报已设。
+    assert.equal(custom.keySet, false);
+    assert.equal(custom.writable, true);
+    const describe = server.calls.find((call) => call.method === 'credentials.describe');
+    assert.deepEqual(describe.request.payload.refs, ['OFM_MY_GATEWAY_KEY']);
     // 同一条 provider 在 llm.providers 里也出现，但只能以「自建」身份列一次。
     assert.equal(body.channels.filter((row) => row.id === 'my-gateway').length, 1);
     const plugin = body.channels.find((row) => row.id === 'buddy');
     assert.equal(plugin.source, 'external');
     assert.equal(plugin.active, true);
     assert.equal(plugin.keySet, undefined);
+    // 值只进不出：清单里任何位置都不出现那把 Key。
+    assert.equal(JSON.stringify(body).includes('sk-stored'), false);
+  } finally {
+    await server.close();
+  }
+});
+
+test('清单：渠道的 Key 已设时回 keySet:true，环境变量提供的引用回 writable:false', async () => {
+  const seeded = { OFM_MY_GATEWAY_KEY: { value: 'sk-stored', writable: false } };
+  const server = await serve({ seed: seeded });
+  try {
+    const { status, body } = await server.get('/channels');
+    assert.equal(status, 200);
+    const custom = body.channels.find((row) => row.id === 'my-gateway');
+    assert.equal(custom.keySet, true);
+    assert.equal(custom.writable, false);
+  } finally {
+    await server.close();
+  }
+});
+
+test('清单：凭据那一问失败时不给 keySet / writable（默认处理，别谎报没设 Key）', async () => {
+  const server = await serve({ credentialsDescribeError: true });
+  try {
+    const { status, body } = await server.get('/channels');
+    assert.equal(status, 200);
+    const custom = body.channels.find((row) => row.id === 'my-gateway');
+    assert.equal(custom.keySet, undefined);
+    assert.equal(custom.writable, undefined);
+    // 清单本身照旧给全：凭据问不到不影响渠道列表。
+    assert.equal(custom.baseUrl, 'https://gw.example.com');
   } finally {
     await server.close();
   }
@@ -186,17 +253,29 @@ test('清单：内置官方 DeepSeek 标成可导入（带 OpenAI 兼容地址�
   }
 });
 
-test('新增：按路径写 providers.<id>，id 由名字生成并避开已占用的', async () => {
+test('新增：Key 落进这条渠道的凭据槽，按路径写 providers.<id>，id 由名字生成并避开已占用的', async () => {
   const server = await serve();
   try {
     const { status, body } = await server.post('/channels/save', {
       name: 'my gateway 2',
       protocol: 'openai-completions',
       baseUrl: 'https://gw2.example.com/',
+      apiKey: 'sk-new-key',
       models: [{ id: 'm-1' }, { id: 'm-2', name: 'M 2', contextWindow: 1000 }],
     });
     assert.equal(status, 200);
     assert.equal(body.channel.id, 'my-gateway-2');
+    // 保存回包就说准「Key 已设」；值本身不出现在回包里。
+    assert.equal(body.channel.keySet, true);
+    assert.equal(body.channel.writable, true);
+    assert.equal(JSON.stringify(body).includes('sk-new-key'), false);
+
+    // Key 写的是与桌面端同一个引用名（新建的 id → OFM_<ID>_KEY），值原样转发。
+    const keyWrite = server.calls.find((call) => call.method === 'credentials.set');
+    assert.equal(keyWrite.request.rpcId, 'mobile');
+    assert.equal(keyWrite.request.method, 'credentials.set');
+    assert.deepEqual(keyWrite.request.payload, { ref: 'OFM_MY_GATEWAY_2_KEY', value: 'sk-new-key' });
+    assert.equal(server.calls.filter((call) => call.method === 'credentials.set').length, 1);
 
     const mutate = server.calls.find((call) => call.method === 'settings.mutate');
     assert.equal(mutate.request.payload.ns, 'llm-pi-ai');
@@ -210,8 +289,47 @@ test('新增：按路径写 providers.<id>，id 由名字生成并避开已占�
     assert.equal(profile.models[0].contextWindow, 262144);          // 缺省与 pi-ai 同值
     assert.equal(profile.models[1].contextWindow, 1000);
     assert.deepEqual(profile.models[0].reasoningEfforts, { low: 'low', medium: 'medium', high: 'high', max: 'max' });
-    // 整条保存只有一次宿主写：插件不碰 Key，没有额外的凭据写入。
+    // 两处宿主写各一次：凭据槽一次、路由一次；失败回滚那条路没走。
     assert.equal(server.calls.filter((call) => call.method === 'settings.mutate').length, 1);
+    assert.equal(server.calls.filter((call) => call.method === 'credentials.unset').length, 0);
+    assert.equal(server.vault.get('OFM_MY_GATEWAY_2_KEY').value, 'sk-new-key');
+  } finally {
+    await server.close();
+  }
+});
+
+test('新增：不带 Key 回 400，宿主一个写接口都不碰（建出来的路由会是摆设）', async () => {
+  const server = await serve();
+  try {
+    const { status, body } = await server.post('/channels/save', {
+      name: 'no-key',
+      protocol: 'openai-completions',
+      baseUrl: 'https://a.example.com',
+      models: [{ id: 'm-1' }],
+    });
+    assert.equal(status, 400);
+    assert.equal(body.error.code, 'bad-request');
+    assert.equal(server.calls.filter((call) => call.method === 'credentials.set').length, 0);
+    assert.equal(server.calls.filter((call) => call.method === 'settings.mutate').length, 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test('新增：Key 被宿主拒时不写路由，也不留半截配置', async () => {
+  const server = await serve({ setError: true });
+  try {
+    const { status, body } = await server.post('/channels/save', {
+      name: 'rejected-key',
+      protocol: 'openai-completions',
+      baseUrl: 'https://a.example.com',
+      apiKey: 'sk-rejected',
+      models: [{ id: 'm-1' }],
+    });
+    assert.equal(status, 400);
+    assert.equal(body.error.code, 'credential-rejected');
+    assert.equal(body.error.message, '宿主拒绝写入');
+    assert.equal(server.calls.filter((call) => call.method === 'settings.mutate').length, 0);
   } finally {
     await server.close();
   }
@@ -235,7 +353,10 @@ test('编辑：id 不变、能力字段沿用原路由（手机没有那几格�
     assert.equal(status, 200);
     assert.equal(body.channel.id, 'my-gateway');
     assert.equal(body.channel.source, 'custom');
+    // 没重填 Key 就不猜它设没设过：回包里不带 keySet，App 保存后会重新拉一次清单。
     assert.equal(body.channel.keySet, undefined);
+    assert.equal(server.calls.filter((call) => call.method === 'credentials.set').length, 0);
+    assert.equal(server.calls.filter((call) => call.method === 'credentials.unset').length, 0);
 
     const mutate = server.calls.find((call) => call.method === 'settings.mutate');
     assert.deepEqual(mutate.request.payload.ops[0].path, ['providers', 'my-gateway']);
@@ -253,6 +374,28 @@ test('编辑：id 不变、能力字段沿用原路由（手机没有那几格�
     assert.equal(profile.models[1].id, 'gpt-z');
     assert.equal(profile.models[1].contextWindow, 262144);
     assert.deepEqual(profile.models[1].reasoningEfforts, { low: 'low', medium: 'medium', high: 'high', max: 'max' });
+  } finally {
+    await server.close();
+  }
+});
+
+test('编辑：重填 Key 就覆盖同一个凭据槽，留空则完全不动凭据库', async () => {
+  const server = await serve({ seed: { OFM_MY_GATEWAY_KEY: { value: 'sk-old', writable: true } } });
+  try {
+    const form = { id: 'my-gateway', name: '我的网关', protocol: 'openai-completions', baseUrl: 'https://gw.example.com', models: [{ id: 'gpt-x' }] };
+    const replaced = await server.post('/channels/save', { ...form, apiKey: 'sk-rotated' });
+    assert.equal(replaced.status, 200);
+    const writes = server.calls.filter((call) => call.method === 'credentials.set');
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].request.payload, { ref: 'OFM_MY_GATEWAY_KEY', value: 'sk-rotated' });
+    assert.equal(server.vault.get('OFM_MY_GATEWAY_KEY').value, 'sk-rotated');
+
+    server.calls.length = 0;
+    const kept = await server.post('/channels/save', { ...form, apiKey: '   ' });
+    assert.equal(kept.status, 200);
+    assert.equal(server.calls.filter((call) => call.method === 'credentials.set').length, 0);
+    assert.equal(server.calls.filter((call) => call.method === 'credentials.unset').length, 0);
+    assert.equal(server.vault.get('OFM_MY_GATEWAY_KEY').value, 'sk-rotated');
   } finally {
     await server.close();
   }
@@ -282,11 +425,16 @@ test('新增失败：报宿主的原话，且不留半截写入', async () => {
       name: 'bad-route',
       protocol: 'openai-completions',
       baseUrl: 'https://bad.example.com',
+      apiKey: 'sk-rollback',
       models: [{ id: 'm-1' }],
     });
     assert.equal(status, 400);
     assert.equal(body.error.code, 'settings-rejected');
     assert.equal(server.calls.filter((call) => call.method === 'settings.mutate').length, 1);
+    // 路由没写成，刚写进去的 Key 要收回来：别在凭据库里留一条谁也引用不到的钥匙。
+    const rollback = server.calls.find((call) => call.method === 'credentials.unset');
+    assert.deepEqual(rollback.request.payload, { ref: 'OFM_BAD_ROUTE_KEY' });
+    assert.equal(server.vault.has('OFM_BAD_ROUTE_KEY'), false);
   } finally {
     await server.close();
   }
@@ -322,11 +470,16 @@ test('删除：只 unset providers.<id>；不在自建清单里的 id 回 404 �
     assert.equal(ok.status, 200);
     const mutate = server.calls.find((call) => call.method === 'settings.mutate');
     assert.deepEqual(mutate.request.payload.ops, [{ op: 'unset', path: ['providers', 'my-gateway'] }]);
+    // 路由删掉之后顺手清掉这条渠道的凭据槽（反过来的话中间那段时间模型会以鉴权失败的样子出现）。
+    assert.deepEqual(server.calls.find((call) => call.method === 'credentials.unset').request.payload, { ref: 'OFM_MY_GATEWAY_KEY' });
+    assert.deepEqual(server.calls.map((call) => call.method).filter((name) => name !== 'settings.describe' && name !== 'llm.providers' && name !== 'llm.models'),
+      ['settings.mutate', 'credentials.unset']);
 
     server.calls.length = 0;
     const missing = await server.post('/channels/delete', { id: 'buddy' });
     assert.equal(missing.status, 404);
     assert.equal(server.calls.filter((call) => call.method === 'settings.mutate').length, 0);
+    assert.equal(server.calls.filter((call) => call.method === 'credentials.unset').length, 0);
 
     const bad = await server.post('/channels/delete', { id: 'Bad Id!' });
     assert.equal(bad.status, 400);

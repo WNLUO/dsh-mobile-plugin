@@ -596,6 +596,102 @@ test('runner：非零退出的原因区分 429 与 QUIC/7844，口径与快隧�
   }
 });
 
+test('runner：换端口 reconfigure 必须真的重建进程，面板「重新连接」也不能空响', async () => {
+  const timers = [];
+  const setTimerImpl = (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return t; };
+  const clearTimerImpl = (t) => { if (t) t.cleared = true; };
+  const spawned = [];
+  const children = [];
+  const gone = [];
+  let token = 'TOK-1';
+  const runner = createNamedRunner({
+    tokenOf: () => token, hostnameOf: () => 't.example.com', portOf: () => 51887,
+    ensureBin: async () => ({ path: '/bin/cloudflared' }),
+    spawnImpl: (bin, args) => {
+      const c = fakeChild();
+      children.push(c);
+      c.args = args;
+      c.killed = false;
+      c.kill = () => { c.killed = true; return true; };
+      spawned.push(c);
+      return c;
+    },
+    onAddressGone: (url) => { gone.push(url); },
+    setTimerImpl, clearTimerImpl, connectTimerImpl: setTimerImpl, clearConnectTimerImpl: clearTimerImpl,
+  });
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  children[0].stdout.emit('data', 'Registered tunnel connection connIndex=0\n');
+  assert.equal(runner.status().running, true);
+
+  // 远端 ingress 换成新端口、token 也换了：reconfigure 要杀掉旧进程并按新 token 起新一代。
+  token = 'TOK-2';
+  await runner.reconfigure();
+  await new Promise(r => setImmediate(r));
+  assert.equal(children[0].killed, true, '旧进程必须被收掉');
+  assert.equal(spawned.length, 2, 'reconfigure 必须真的重建进程，不能是空转');
+  assert.ok(spawned[1].args.includes('TOK-2'), '新一代要现读 token');
+  assert.deepEqual(gone, ['https://t.example.com'], '旧注册作废，地址先撤');
+  const st = runner.status();
+  assert.equal(st.running, false, '新一代还没注册，running 必须是假');
+  assert.equal(st.url, '', '没注册就不许再报那个域名');
+  assert.ok(st.pid, '新一代进程已经在跑、正在等注册，不是干等用户再点一次');
+  assert.equal(st.enabled, true, 'desired 不许被 reconfigure 弄丢');
+
+  // 上一代被杀之后不该把它当成「意外退出」排退避；新一代只重新计连接超时。
+  const afterReconfigure = timers.filter(t => !t.cleared);
+  assert.equal(afterReconfigure.length, 1);
+  assert.equal(afterReconfigure[0].ms, 40_000, '换配置不是崩溃，排的是连接超时不是退避重试');
+  spawned[1].stdout.emit('data', 'Registered tunnel connection connIndex=0\n');
+  assert.equal(runner.status().running, true);
+
+  // 面板「重新连接」在 desired 真、进程不在时空响同样是 bug：先造出那个空档再点。
+  spawned[1].emit('exit', null, 'SIGTERM');
+  const pending = timers.filter(t => !t.cleared);
+  assert.equal(pending.length, 1, '进程被杀要排一次重试');
+  runner.stop(); // 断开再连的老路仍要能恢复
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  assert.equal(spawned.length, 3, '断开再连仍会拉起新一代');
+  runner.dispose();
+});
+
+test('runner：退避序号只在显式 start 归零，连续退出要走到 2/4/8 秒', async () => {
+  const timers = [];
+  const setTimerImpl = (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return t; };
+  const clearTimerImpl = (t) => { if (t) t.cleared = true; };
+  const spawned = [];
+  const runner = createNamedRunner({
+    tokenOf: () => 'bad-token', hostnameOf: () => 't.example.com', portOf: () => 51887,
+    ensureBin: async () => ({ path: '/bin/cloudflared' }),
+    spawnImpl: () => { const c = fakeChild(); spawned.push(c); return c; },
+    setTimerImpl, clearTimerImpl, connectTimerImpl: setTimerImpl, clearConnectTimerImpl: clearTimerImpl,
+  });
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  const waits = [];
+  for (let i = 0; i < 4; i += 1) {
+    spawned[spawned.length - 1].emit('exit', 1);
+    const pending = timers.filter(t => !t.cleared);
+    assert.equal(pending.length, 1, `第 ${i + 1} 次退出只排一个重试`);
+    waits.push(pending[0].ms);
+    pending[0].cleared = true;
+    pending[0].fn();
+    await new Promise(r => setImmediate(r));
+  }
+  assert.deepEqual(waits, [1000, 2000, 4000, 8000], '自动重试不许把退避序号清零，否则永远是 1 秒');
+  assert.equal(runner.status().retrying, true, '等待下一档时状态要报「正在重试」');
+  // 显式 start（从没开 → 开）才给一次新的退避机会。
+  runner.stop();
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  spawned[spawned.length - 1].emit('exit', 1);
+  const after = timers.filter(t => !t.cleared);
+  assert.equal(after.length, 1);
+  assert.equal(after[0].ms, 1000, '显式重新连接后回到第一档');
+  runner.dispose();
+});
+
 // ── wiring：状态对外只有标识、configure 两种模式都接线 ────────────────────────
 test('wiring：状态对外只报 hostname/id/url，不含任何 token', () => {
   const root = tempDir();

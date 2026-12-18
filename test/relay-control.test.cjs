@@ -1,23 +1,21 @@
-// 2026-11-25：优先地址的拒绝文案由面板与手机共用，手机这条也要钉住同一句。
+// 2026-12-18：删掉改配置的两条 save 路由的用例（App 没有改中转地址的入口，插件也不再开写入口）。
 // 假响应改用 this 写入，覆盖 EventEmitter 包裹后断言读不到响应体的情况。
 // 验证移动中转配置、有界身份代测与代理诊断，并保留吊销响应收尾。
 'use strict';
 
 /**
- * 手机端改「这台设备的中转与连接配置」—— 驱动真实现，不转写。
+ * 手机端读「这台设备的中转与连接配置」并做它的动作（重连 / 换码 / 吊销 / 重启 / 自检）——
+ * 驱动真实现，不转写。配置本身只读：改中转地址只走电脑面板，手机这一侧没有写入口。
  *
  * 容易写错、而错了又很难在手机上发现的地方：
  *
  *  1. **配置投影不能回显注册密钥**：只报「设没设」。手机这边多回一格就等于多开一条
  *     「读出来抄走」的路。
- *  2. **空串对「优先地址」合法、对「设备名」不合法**：前者是清掉这次选择的唯一方式，后者
- *     会造出一台没名字的宿主。
- *  3. **部分形状不对就整次拒绝**：只写一半会让用户以为全都改好了。
- *  4. **会掐断隧道的动作必须「先回包再动手」**：响应发不出去时，任何「返回结果」的设计都是
+ *  2. **会掐断隧道的动作必须「先回包再动手」**：响应发不出去时，任何「返回结果」的设计都是
  *     假的。所以这里断言「handler 返回时，副作用还没发生」。
- *  5. **吊销全部要真的吊销三处**：中转授权、本机 `dshc_` 凭据、`lanSecret` 与配对码。只做
+ *  3. **吊销全部要真的吊销三处**：中转授权、本机 `dshc_` 凭据、`lanSecret` 与配对码。只做
  *     一处都会留下还能用的旧凭据。
- *  6. **端口自检那两档特殊答案**：宿主自己的网页端口不能当直连端口；它自己正在监听的那个
+ *  4. **端口自检那两档特殊答案**：宿主自己的网页端口不能当直连端口；它自己正在监听的那个
  *     端口 `canListen` 必然失败，但那是「自己的」，不是「被占用」。
  */
 
@@ -41,7 +39,6 @@ process.env.DSH_HOME = DSH_HOME;
 const {
   createRelayControlHandlers,
   configView,
-  configPatch,
   AFTER_RESPONSE_MS,
 } = require('../lib/mobile/relay-control.js');
 
@@ -133,39 +130,10 @@ test('配置投影：注册密钥只报设没设，不回值', () => {
   assert.equal(view.registerSecretSet, true);
   assert.equal(Object.prototype.hasOwnProperty.call(view, 'registerSecret'), false, '配置投影里不许出现 registerSecret 本身');
   assert.equal(configView(baseState({ registerSecret: '' })).registerSecretSet, false);
-  // 两个手填地址都要回显给手机（空串 = 没填），否则手机上的输入框只能每次开局都清空。
+  // 两个手填地址都要回显给手机（空串 = 没填）：手机上这两条是只读展示。
   assert.equal(view.manualLanUrl, '');
   assert.equal(view.manualIpv6Url, '');
   assert.equal(configView(baseState({ manualIpv6Url: 'http://[240e::1]:18787' })).manualIpv6Url, 'http://[240e::1]:18787');
-});
-
-test('改配置：逐项校验，形状不对整次拒绝', () => {
-  assert.equal(configPatch({ relayUrl: 1 }).ok, false);
-  assert.equal(configPatch({ name: '   ' }).ok, false, '设备名不能是空的');
-  assert.equal(configPatch({ lanPort: 80 }).ok, false, '端口低于 1024 要拒');
-  assert.equal(configPatch({ lanPort: 70000 }).ok, false);
-  assert.equal(configPatch({ lanPort: 18787.5 }).ok, false);
-  assert.equal(configPatch({ pairingPolicy: 'always' }).ok, false);
-  assert.equal(configPatch({ registerSecret: 'x'.repeat(513) }).ok, false);
-  assert.equal(configPatch({ preferredLanAddress: 'a'.repeat(65) }).ok, false);
-  assert.equal(configPatch({}).ok, false, '一项都没有时不该当成成功');
-  // 空串优先地址是合法值（清掉这次选择的唯一方式）。
-  const preferred = configPatch({ preferredLanAddress: '' });
-  assert.equal(preferred.ok, true);
-  assert.equal(preferred.patch.preferredLanAddress, '');
-  // 手填的直连地址：与优先地址同一条口径 —— 空串合法（清掉），只挡类型与长度。
-  assert.equal(configPatch({ manualLanUrl: 'a'.repeat(201) }).ok, false);
-  assert.equal(configPatch({ manualLanUrl: 1 }).ok, false);
-  assert.equal(configPatch({ manualLanUrl: '' }).patch.manualLanUrl, '');
-  assert.equal(configPatch({ manualLanUrl: ' https://home.example.com:8443/ ' }).patch.manualLanUrl, 'https://home.example.com:8443');
-  // 手填的 IPv6 直连地址：同一套口径（空串 = 清掉，只挡类型与长度与 200 字上限）。
-  assert.equal(configPatch({ manualIpv6Url: 'a'.repeat(201) }).ok, false);
-  assert.equal(configPatch({ manualIpv6Url: 1 }).ok, false);
-  assert.equal(configPatch({ manualIpv6Url: '' }).patch.manualIpv6Url, '');
-  assert.equal(
-    configPatch({ manualIpv6Url: ' http://[240e::1]:18787/ ' }).patch.manualIpv6Url,
-    'http://[240e::1]:18787',
-  );
 });
 
 test('读配置：一次给全配置与地址候选', async () => {
@@ -187,88 +155,19 @@ test('读配置：一次给全配置与地址候选', async () => {
   assert.equal(lastV6.url, 'http://[2001:4860:4860::8888]:18787');
 });
 
-test('保存配置：手填的 IPv6 地址写得进去，空串能清掉', async () => {
-  const { deps, state } = makeDeps();
-  const handlers = createRelayControlHandlers(deps);
-  const saved = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ manualIpv6Url: ' http://[240e::1]:18787/ ' }), saved);
-  assert.equal(saved.status, 200);
-  assert.equal(state.manualIpv6Url, 'http://[240e::1]:18787', '写进去的值要去掉空白与末尾斜杠');
-  const cleared = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ manualIpv6Url: '' }), cleared);
-  assert.equal(cleared.body.config.manualIpv6Url, '', '空串 = 清掉这一条');
-  await wait(AFTER_RESPONSE_MS + 60);
-});
-
-test('保存配置：直连地址裸写 IP 被拒并给出写法示例，带 http(s):// 照常通过', async () => {
-  const { deps, state } = makeDeps({ state: baseState({ manualLanUrl: '', manualIpv6Url: '' }) });
-  const handlers = createRelayControlHandlers(deps);
-  const rejected = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ manualLanUrl: '100.120.249.95:51887' }), rejected);
-  assert.equal(rejected.status, 400);
-  assert.equal(rejected.body.ok, false);
-  assert.match(rejected.body.error.message, /http:\/\/100\.120\.249\.95:51887/, '拒绝文案要带一个正确写法示例');
-  assert.equal(state.manualLanUrl, '', '存了也不生效的值不许落盘');
-
-  const accepted = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ manualLanUrl: ' http://100.120.249.95:51887/ ' }), accepted);
-  assert.equal(accepted.status, 200);
-  assert.equal(state.manualLanUrl, 'http://100.120.249.95:51887');
-
-  // 只拦直连这一格：同一发里裸写的 IPv6 照旧通过（它的格式判据不在这里）。
-  const ipv6 = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ manualIpv6Url: '240e::1' }), ipv6);
-  assert.equal(ipv6.status, 200);
-  assert.equal(state.manualIpv6Url, '240e::1');
-  await wait(AFTER_RESPONSE_MS + 60);
-});
-
-test('保存配置：先回包、再推给旁路（副作用必须在响应之后）', async () => {
+test('配置只读：POST 到 /relay/config 也改不了配置（手机没有写入口）', async () => {
+  // 改中转地址只走电脑面板；手机这一侧没有那个输入框，两条 save 路由就没有调用方，已随之删掉。
+  // 这条钉住「删干净了」：handler 里不留存配置那一支，POST 退化成读一次，一个字段都不落盘。
   const { deps, calls, state } = makeDeps();
   const handlers = createRelayControlHandlers(deps);
+  assert.deepEqual(Object.keys(handlers).filter((key) => /save|config/i.test(key)), ['handleRelayConfig'],
+    '只剩只读那条，存配置的 handler 已随两条 save 路由一起删掉');
   const res = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ relayUrl: 'https://new.example.com' }), res);
-  assert.equal(res.status, 200);
+  await handlers.handleRelayConfig({}, reqWith({ relayUrl: 'https://posted.example.com', relayUrls: ['https://posted.example.com'] }), res);
   assert.equal(res.body.ok, true);
-  assert.equal(state.relayUrl, 'https://new.example.com', '配置本身是同步写进去的');
-  assert.equal(calls.sync, 0, '响应返回的那一刻还不许推给旁路 —— 推下去就会把这条隧道掐了');
-  await wait(AFTER_RESPONSE_MS + 60);
-  assert.equal(calls.sync, 1, '响应发完之后才推配置');
-});
-
-test('保存配置：改了端口要先重新探一次端口，否则二维码报的是死地址', async () => {
-  const { deps, calls } = makeDeps();
-  const handlers = createRelayControlHandlers(deps);
-  const res = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ lanPort: 19999 }), res);
-  assert.equal(calls.resolvePort, 1);
-  await wait(AFTER_RESPONSE_MS + 60);
-});
-
-test('保存配置：请求体形状不对回 400，且一个字段都不写', async () => {
-  const { deps, calls } = makeDeps();
-  const handlers = createRelayControlHandlers(deps);
-  const res = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ relayUrl: 'https://ok.example.com', lanPort: 'abc' }), res);
-  assert.equal(res.status, 400);
-  assert.equal(calls.update.length, 0, '整次拒绝，不许部分写入');
-});
-
-test('保存配置：优先地址与面板同一道校验，存了不生效的地址当场拒绝', async () => {
-  const realNetworkInterfaces = os.networkInterfaces;
-  os.networkInterfaces = () => ({ en0: [{ address: '192.168.1.5', family: 'IPv4', internal: false }] });
-  try {
-    const { deps, calls, state } = makeDeps();
-    const handlers = createRelayControlHandlers(deps);
-    const res = fakeRes();
-    await handlers.handleRelayConfigSave({}, reqWith({ preferredLanAddress: '100.86.118.125' }), res);
-    assert.equal(res.status, 400);
-    assert.equal(res.body.error.message, '优先的局域网地址不在这台电脑当前检测到的地址里');
-    assert.equal(calls.update.length, 0, '不生效的地址不许落盘');
-    assert.equal(state.preferredLanAddress, '');
-  } finally {
-    os.networkInterfaces = realNetworkInterfaces;
-  }
+  assert.equal(res.body.config.relayUrl, 'https://relay.example.com', 'POST 只回读，不写配置');
+  assert.equal(state.relayUrl, 'https://relay.example.com');
+  assert.equal(calls.update.length, 0, '一个字段都不许落盘');
 });
 
 test('总开关：关掉遥控先回包再推配置', async () => {
@@ -399,114 +298,6 @@ test('代理提示接到现有诊断错误，只有配置证据时说明直连�
   }
 });
 
-test('试连（stage:"prepare"）：一行都不落盘，临时实例 id 与正式 id 不同', async () => {
-  const seen = [];
-  const { deps, calls, state } = makeDeps({
-    deps: { verifyRelay: async (opts) => { seen.push(opts); } },
-  });
-  const handlers = createRelayControlHandlers(deps);
-  const res = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ relayUrl: ' https://new.example.com/ ', stage: 'prepare' }), res);
-
-  assert.equal(res.status, 200);
-  assert.deepEqual(res.body, { ok: true, verified: true, target: 'https://new.example.com' });
-  // 「不落盘」是这条的全部意义：填错地址时这台电脑会从网上消失，而改地址的入口就在那条隧道上。
-  assert.equal(calls.update.length, 0, '试连不许写配置');
-  assert.equal(calls.sync, 0, '试连也不许碰正在服务的隧道（推下去就断了）');
-  assert.equal(state.relayUrl, 'https://relay.example.com', '配置里还是老地址');
-  assert.equal(seen.length, 1, '试连要真连一次中转，不是看一眼字符串');
-  const probe = seen[0];
-  assert.notEqual(probe.instanceId, state.instanceId, '临时 id 必须与正式 id 不同：撞上会把正在服务的那条顶掉');
-  assert.ok(probe.instanceId.startsWith(state.instanceId), '临时 id 以正式 id 打头，中转侧看得出是谁在试');
-  assert.ok(probe.instanceId.includes('~probe~'), '临时 id 要带标记段');
-  assert.equal(probe.upstreamPort, 3080, '试连也要一个本地上游端口');
-  assert.equal(probe.relayUrl.replace(/\/+$/, ''), 'https://new.example.com', '验证的就是用户刚填的那个地址');
-});
-
-test('试连失败：回 400 并带上原因，配置一个字都没动', async () => {
-  const { deps, calls, state } = makeDeps({
-    deps: { verifyRelay: async () => { throw new Error('隧道关闭: 1008 bad registration secret'); } },
-  });
-  const handlers = createRelayControlHandlers(deps);
-  const res = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ relayUrl: 'https://typo.example.com', stage: 'prepare' }), res);
-
-  assert.equal(res.status, 400, '验证不通过不许当成功');
-  assert.equal(res.body.verified, false);
-  assert.match(res.body.error.message, /bad registration secret/, '原因要原样带给用户，别换成一句「失败」');
-  assert.equal(calls.update.length, 0);
-  assert.equal(calls.sync, 0);
-  assert.equal(state.relayUrl, 'https://relay.example.com');
-});
-
-test('试连缺新地址 / stage 不认识：回 400，不许当成普通保存', async () => {
-  const { deps, calls } = makeDeps();
-  const handlers = createRelayControlHandlers(deps);
-
-  const noUrl = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ lanPort: 18787, stage: 'prepare' }), noUrl);
-  assert.equal(noUrl.status, 400, '没有新地址就没有可验证的东西');
-
-  const emptyUrl = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ relayUrl: '   ', stage: 'prepare' }), emptyUrl);
-  assert.equal(emptyUrl.status, 400, '空地址没什么可试连的');
-
-  const typo = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ relayUrl: 'https://new.example.com', stage: 'verify' }), typo);
-  assert.equal(typo.status, 400, '只认 prepare / commit，拼错的 stage 不许悄悄按保存处理');
-  assert.equal(calls.update.length, 0);
-});
-
-test('提交（stage:"commit"）换地址：等这次下发完才回包，失败如实回 502', async () => {
-  let applied = false;
-  const { deps, state } = makeDeps({
-    deps: { syncSidecar: async () => { applied = true; } },
-  });
-  const handlers = createRelayControlHandlers(deps);
-  const res = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ relayUrl: 'https://new.example.com', stage: 'commit' }), res);
-
-  assert.equal(res.status, 200);
-  assert.equal(res.body.migrated, true);
-  assert.equal(applied, true, 'commit 必须真的等「迁移 + 重建」走完');
-  assert.equal(state.relayUrl, 'https://new.example.com');
-
-  const failed = makeDeps({
-    deps: { syncSidecar: async () => { throw new Error('sidecar facade request failed: 503 (隧道关闭: 1008 bad registration secret)'); } },
-  });
-  const failRes = fakeRes();
-  await createRelayControlHandlers(failed.deps).handleRelayConfigSave(
-    {}, reqWith({ relayUrl: 'https://bad.example.com', stage: 'commit' }), failRes,
-  );
-  assert.equal(failRes.status, 502, '换地址失败不能先回 200 再记账');
-  assert.equal(failRes.body.error.code, 'relay-switch-failed');
-  assert.match(failRes.body.error.message, /bad registration secret/, '真实原因要一路回到手机上');
-});
-
-test('提交但没换地址：仍按老节奏「先回包、再推下去」', async () => {
-  const { deps, calls } = makeDeps();
-  const handlers = createRelayControlHandlers(deps);
-  const res = fakeRes();
-  await handlers.handleRelayConfigSave({}, reqWith({ name: '新名字', stage: 'commit' }), res);
-  assert.equal(res.status, 200);
-  assert.equal(calls.sync, 0, '响应返回时还没推');
-  await wait(AFTER_RESPONSE_MS + 60);
-  assert.equal(calls.sync, 1);
-});
-
-test('POST /relay/config 与 /relay/config/save 是同一份实现（GET 仍是读配置）', async () => {
-  const { deps, state } = makeDeps();
-  const handlers = createRelayControlHandlers(deps);
-  const res = fakeRes();
-  await handlers.handleRelayConfig({}, reqWith({ relayUrl: 'https://posted.example.com' }), res);
-  assert.equal(res.status, 200);
-  assert.equal(state.relayUrl, 'https://posted.example.com', 'POST 落在这条路径上也要真的改配置');
-
-  const read = fakeRes();
-  await handlers.handleRelayConfig({}, { method: 'GET', headers: {} }, read);
-  assert.equal(read.body.config.relayUrl, 'https://posted.example.com', 'GET 还是读配置');
-});
-
 test('诊断：重建失败的台账报得出来（手机「运行状态」读的就是这一格）', async () => {
   const applyLedger = require('../lib/relay/apply-ledger.cjs');
   applyLedger.reset();
@@ -586,7 +377,7 @@ test('装配没接上时统一回 503，不是 500 代码错误', async () => {
   // 需要 relay.json 真值的那八条：没接线时回「这台没这个能力」，而不是让 handler 去读
   // undefined 被守卫兜成 500 internal（那种错在手机上跟「代码坏了」长得一样）。
   const needWiring = [
-    'handleRelayConfig', 'handleRelayConfigSave', 'handleRelayToggle', 'handleRelayRegenerate',
+    'handleRelayConfig', 'handleRelayToggle', 'handleRelayRegenerate',
     'handleRelayRevokeAll', 'handleRelayReconnect', 'handleRelayRestartSidecar', 'handleRelayDiagnostics',
   ];
   const handlers = createRelayControlHandlers({});
@@ -627,4 +418,39 @@ test('凭据及时失效，回执承载连接有界排空后才重配sidecar', a
   release();
   await wait(10);
   assert.equal(order.at(-1), 'relay');
+});
+
+test('吊销全部授权也撤掉总控的推送登记：回包之后按设备各撤一次', async (t) => {
+  const { EventEmitter } = require('node:events');
+  const posts = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    posts.push({ url, ...init, payload: JSON.parse(init.body) });
+    return { ok: true };
+  });
+  t.mock.method(console, 'warn', () => {});
+  const { deps } = makeDeps({
+    state: baseState({ controlToken: 'control-token' }),
+    deps: {
+      credentials: {
+        // 同一台手机重复列出来也只撤一次。
+        listDevices: () => [{ deviceId: 'phone-a' }, { deviceId: 'phone-b' }, { deviceId: 'phone-a' }],
+        revokeAllByInstance: () => 2,
+      },
+    },
+  });
+  const handlers = createRelayControlHandlers(deps);
+  const res = Object.assign(new EventEmitter(), fakeRes());
+  await handlers.handleRelayRevokeAll({}, reqWith({ confirm: true }), res);
+  assert.equal(res.body.started, true, '先回包（这一发会把请求方自己也踢掉）');
+  assert.equal(posts.length, 0, '回包那一刻还没发撤销');
+  res.emit('finish');
+  await wait(10);
+  assert.deepEqual(posts.map((post) => post.payload.deviceId).sort(), ['phone-a', 'phone-b'],
+    '每台被吊销的手机各撤一次');
+  for (const post of posts) {
+    assert.match(post.url, /\/push\/token\/delete$/);
+    assert.equal(post.method, 'POST');
+    assert.equal(post.headers.authorization, 'Bearer control-token', '撤销用宿主那枚写令牌');
+    assert.equal(post.headers['x-dsh-instance'], 'i1');
+  }
 });

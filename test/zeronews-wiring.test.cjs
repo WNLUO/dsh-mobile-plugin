@@ -807,10 +807,60 @@ test('端口失配：清掉状态里的旧地址，配对码整串都不带失�
   assert.ok(!payload.lanUrls.includes('https://stale.example.com'), 'lanUrls 不带失效域名');
   assert.ok(!text.includes('stale.example.com'), '整串二维码原文里都没有那条失效域名');
 
-  // 变异证明：接线层必须按 reason 认出失配，并用 notify:false 只落盘。
+  // 变异证明：接线层必须按「确定性失败」这一档认出失配（端口失配是其中一种），并用 notify:false 只落盘。
+  // 2026-12-18 改判据：早先只认 errorReason === 'port-mismatch'，其余同样 retryable=false 的确定性失败
+  // （配额满 / 另一个身份占端口 / 客户端太旧）会把死地址一直留在状态里。这里钉的是新判据。
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'wiring.cjs'), 'utf8');
-  assert.match(source, /result\.errorReason === 'port-mismatch'/, '要按 reason 认出端口失配');
+  assert.match(source, /result\.phase === 'error' && result\.retryable === false && getState\(\)\.zeroNewsUrl/, '要按确定性失败这一档认领死地址');
   assert.match(source, /zeroNewsUrl: '' \}, \{ notify: false \}/, '清地址要 notify:false，避免通知循环');
+});
+
+test('确定性失败（非端口失配）：也要撤销状态里的 zeroNewsUrl，别让死线路继续进心跳与配对码', async () => {
+  // 典型现场：上一次连上留下了地址，随后一次 start 命中 identity-mismatch / 客户端太旧 / 配额满这类
+  // 确定性失败（retryable=false，不会再自愈重连）。早先只有 port-mismatch 会清地址，其余几种的旧域名
+  // 一直挂在状态里，providerLinesOf 照旧把它报给手机与配对码。
+  const writes = [];
+  let starts = 0;
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: 'https://stale.example.com', zeroNewsBound: true };
+  const runner = {
+    start: async () => {
+      starts += 1;
+      return {
+        phase: 'error',
+        error: '本机有另一个身份的 ZeroNews 客户端占用，请让开端口或用它自己的配置处理',
+        errorReason: 'identity-mismatch',
+        retryable: false,
+      };
+    },
+    stop: () => ({ phase: 'off' }),
+    status: () => ({ phase: 'off' }),
+    checkLocalAlive: async () => ({ phase: 'off' }),
+  };
+  let staleCalls = 0;
+  const facade = mountZeroNews({
+    mount: (_name, run) => run(),
+    settings: {
+      update: async (patch, options) => { writes.push({ patch, options }); Object.assign(state, patch); },
+    },
+    getState: () => state,
+    control: {},
+    warn: () => {},
+    ctx: { effect: () => () => {} },
+    name: 'test-terminal-revoke',
+    portOf: () => 18787,
+    retryBaseMs: 5,
+    runnerFactory: () => runner,
+    ensure: async () => ({ ok: true, path: '/x' }),
+    onRouteStale: () => { staleCalls += 1; },
+  });
+
+  await facade.start();
+  assert.equal(state.zeroNewsUrl, '', '确定性失败之后那条地址一定连不上，必须撤销');
+  assert.ok(writes.some((w) => w.patch.zeroNewsUrl === '' && w.options && w.options.notify === false),
+    '清地址只落盘，别触发一轮重配');
+  assert.equal(staleCalls, 1, '撤销后要让兜底线路重新判一次（回环口被占时的公网入口）');
+  const { providerLinesOf } = require('../lib/relay/provider-lines.cjs');
+  assert.deepEqual(providerLinesOf(state).map((line) => line.url), [], '撤销后不再进心跳 / 配对码');
 });
 
 test('落点端口：判据给出新落点时不再沿用旧隧道端口，让 set-local 去改', () => {

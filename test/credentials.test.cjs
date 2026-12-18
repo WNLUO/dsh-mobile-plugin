@@ -1,3 +1,4 @@
+// 2026-12-18：宿主凭据三条代理路由恢复（渠道表单的 Key 要落槽），源码契约改为「路由模块存在且三件套齐全」。
 // 2026-11-27：插件不再代理宿主凭据，这里只留设置页从 schema 推导凭据引用的纯函数契约。
 'use strict';
 
@@ -94,10 +95,15 @@ test('normalizeNamespace：只有既有密钥槽又推导得出引用时才给 c
   assert.deepEqual(badSchema.secrets, [{ path: 'apiKey', set: true }]);
 });
 
-test('源码契约：host-settings 仍导出 credentialRefOf，但插件没有凭据代理路由', () => {
+test('源码契约：host-settings 仍导出 credentialRefOf，凭据代理路由已恢复', () => {
   const root = path.join(__dirname, '..');
   const settings = fs.readFileSync(path.join(root, 'lib/mobile/host-settings.js'), 'utf8');
   assert.match(settings, /function credentialRefOf\(schema, value\)/);
   assert.match(settings, /out\.credentialRef = credential\.ref/);
-  assert.equal(fs.existsSync(path.join(root, 'lib/mobile/credentials.js')), false);
+  // 2026-12-18 需求变更：渠道表单的 Key 重新落进凭据槽，宿主凭据三条代理路由恢复 ——
+  // 12-17 收口时「插件不碰 Key」的前提已不成立，这条断言跟着需求走。
+  const proxy = require('../lib/mobile/credentials.js');
+  assert.equal(typeof proxy.handleCredentialsDescribe, 'function');
+  assert.equal(typeof proxy.handleCredentialsSet, 'function');
+  assert.equal(typeof proxy.handleCredentialsUnset, 'function');
 });

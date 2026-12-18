@@ -1,3 +1,4 @@
+// 2026-12-18：手机改配置的写入口已删，端口固定开关只剩配置投影这一侧要钉。
 // 2026-11-29：只有显式固定端口才锁；穿透与手填地址不再锁。
 // 固定入口、原端口短暂重试与自动换号接线的行为及变异验证。
 'use strict';
@@ -31,13 +32,11 @@ test('只有显式勾了固定端口才锁；穿透、手填地址与普通中�
   assert.equal(lanPortLockReason({ relayUrl: 'https://relay.example' }), '');
 });
 
-test('固定开关与手机端口配置共用严格校验且默认不锁定', () => {
-  const { configPatch, configView } = require('../lib/mobile/relay-control.js');
+test('固定开关进配置投影，且默认不锁定', () => {
+  const { configView } = require('../lib/mobile/relay-control.js');
   const { configOf } = require('../lib/relay/config-store.js');
   assert.equal(configOf({}).lanPortFixed, false);
   assert.equal(configView({}).lanPortFixed, false);
-  assert.deepEqual(configPatch({ lanPortFixed: true }).patch, { lanPortFixed: true });
-  assert.equal(configPatch({ lanPortFixed: 'true' }).ok, false);
 });
 
 test('临时占用先重试同端口；仍占用就随机换号', async () => {
@@ -87,15 +86,13 @@ test('新装默认端口在三处口径一致，且不是老默认 18787', () =>
   assertFreshDefault(require('../lib/relay/core.js'), require('../lib/relay/config-store.js'), require('../lib/mobile/relay-control.js'));
 });
 
-test('回环判据是运行时字段：有默认值，但不进手机配置投影与补丁口', () => {
+test('回环判据是运行时字段：有默认值，但不进手机配置投影', () => {
   const core = require('../lib/relay/core.js');
   const { configOf } = require('../lib/relay/config-store.js');
-  const { configView, configPatch } = require('../lib/mobile/relay-control.js');
+  const { configView } = require('../lib/mobile/relay-control.js');
   assert.deepEqual(core.defaultState().loopbackVerdict, { state: '', reason: '', at: 0 });
   assert.equal(Object.hasOwn(configOf(core.defaultState()), 'loopbackVerdict'), false);
   assert.equal(Object.hasOwn(configView(core.defaultState()), 'loopbackVerdict'), false);
-  const forced = configPatch({ loopbackVerdict: { state: 'blocked' } }).patch;
-  assert.ok(!forced || !Object.hasOwn(forced, 'loopbackVerdict'), '手机配置口不接受这一格');
 });
 
 test('变异：任一处默认值改回 18787，同一条断言必须转红', () => {

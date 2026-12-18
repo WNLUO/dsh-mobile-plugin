@@ -16,7 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const { createPushNotifier } = require('../lib/mobile/push-notify.js');
+const { createPushNotifier, revokePushToken } = require('../lib/mobile/push-notify.js');
 const { controlPushTargetOf } = require('../lib/relay/control-token.js');
 
 const BASE = 'https://control.test/findme';
@@ -167,4 +167,35 @@ test('心跳与配对回包都下发 control 三格', () => {
   const PAIRING = path.join(__dirname, '..', 'lib', 'mobile', 'pairing.js');
   assert.match(fs.readFileSync(ROUTES, 'utf8'), /control: typeof getControl === 'function' \? getControl\(\) : null/);
   assert.match(fs.readFileSync(PAIRING, 'utf8'), /\.\.\.\(controlInfo \? \{ control: controlInfo \} : \{\}\)/);
+});
+
+test('吊销授权时按设备撤推送登记：写令牌、幂等入口、缺目标就不发', async (t) => {
+  const posts = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    posts.push({ url, ...init, payload: JSON.parse(init.body) });
+    return { ok: true };
+  });
+  const target = controlPushTargetOf({ controlToken: TOKEN, instanceId: 'instance-1' }, BASE);
+  assert.equal(await revokePushToken(target, ' phone-1 '), true, '手机标识两头的空白不影响撤销');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].url, `${BASE}/push/token/delete`);
+  assert.equal(posts[0].method, 'POST');
+  assert.equal(posts[0].headers.authorization, `Bearer ${TOKEN}`);
+  assert.equal(posts[0].headers['x-dsh-instance'], 'instance-1');
+  assert.deepEqual(posts[0].payload, { deviceId: 'phone-1' });
+  // 没有总控目标 / 不知道是哪台手机：一发都不发，也不抛错。
+  assert.equal(await revokePushToken(null, 'phone-1'), false);
+  assert.equal(await revokePushToken(target, ''), false);
+  assert.equal(posts.length, 1);
+});
+
+test('撤销失败只留日志，不把「吊销授权」这个动作打红', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('socket hang up'); });
+  const warns = [];
+  t.mock.method(console, 'warn', (...args) => { warns.push(args); });
+  const target = controlPushTargetOf({ controlToken: TOKEN, instanceId: 'instance-1' }, BASE);
+  assert.equal(await revokePushToken(target, 'phone-1'), false);
+  const drop = warns.find(call => call[0] && String(call[0]).includes('push revoke failed'));
+  assert.ok(drop, '撤不掉要留一行日志');
+  assert.match(drop[1].reason, /^socket hang up$/);
 });

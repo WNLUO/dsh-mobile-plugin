@@ -1,3 +1,5 @@
+// 2026-12-18：自建中转加「激活码」那一格（限制模式准入）：可填可清、只写不回显，被拒时点名先填码。
+// 2026-12-18：中转地址保存改为「只换主用、不动备用」：整组发给宿主，面板开着时不再把旧主用顶回去。
 // 2026-12-12：中转配置加 QUIC 试点开关，沿用现有 Switch，变过才进 onSave 补丁。
 // 2026-12-10：本机组件路径从正文挪进「配置」弹窗——frpc 归 FRP 那一栏，cloudflared 归服务商页的 Cloudflare 卡。
 // 2026-12-01：「添加地址」在局域网那栏按宿主同一判据先拦，只收裸 IPv4 且必须是检测到的候选。
@@ -171,7 +173,8 @@ type Props = {
 /**
  * 网络配置（铺在首页，2026-11-23）：这台宿主能被手机摸到的几条地址都在这里改。
  *
- *   ① 中转地址（`relayUrl`）—— 自建中转，可编辑，右侧给中转仓库与「检测」；
+ *   ① 中转地址（`relayUrl`）—— 自建中转的主用那条，可编辑，右侧给中转仓库与「检测」；
+ *      备用的那几条不在这一栏显示，但保存时要原样带回去（见 `submit`）；
  *   ② 局域网地址（`preferredLanAddress`）—— 网卡候选里「手机优先用哪条」，右上角一颗
  *      「选择地址」开选择弹窗（地址可能好几条，摊在本窗里会把版面撑变形）；
  *   ③ 直连地址（`manualLanUrl`）—— 自己把端口暴露到公网域名 / 公网 IP 时填的那一条；
@@ -210,6 +213,12 @@ export function RelayConfigDialog({
   /** 首页先看两张大入口卡；点一张就收起卡片、展开那块详细区域，顶部可返回。 */
   const [networkChoice, setNetworkChoice] = useState<'choice' | 'provider' | 'custom'>('choice')
   const [relayUrl, setRelayUrl] = useState(status.relayUrl)
+  /**
+   * 开窗那一刻的中转主用。判断「用户动过这一栏没有」用它，不用 `status.relayUrl`：
+   * 面板开着时宿主会自动换线（写回把主用换成另一台），拿实时状态当基线会把「没动过的旧地址」
+   * 当成一次修改重新提交，把刚连上的隧道又拆一次。
+   */
+  const relayBaseline = useRef(status.relayUrl)
   /** 直连地址（`manualLanUrl`）：用户手填的穿透域名 / 公网 IP。 */
   const [manualLanUrl, setManualLanUrl] = useState('')
   /** IPv6 直连地址（`manualIpv6Url`）：手填的公网 IPv6 入口；没填过时先显示探测到的那条。 */
@@ -235,6 +244,10 @@ export function RelayConfigDialog({
   const [registerSecretDialogOpen, setRegisterSecretDialogOpen] = useState(false)
   /** 弹窗里的密钥草稿，开窗清空（不回显已存的），填了才写下去。 */
   const [registerSecretDraft, setRegisterSecretDraft] = useState('')
+  /** 自建中转的激活码弹窗（中转控制台限制模式的准入凭证）：与密钥同一套「只写不回显」。 */
+  const [licenseDialogOpen, setLicenseDialogOpen] = useState(false)
+  /** 弹窗里的激活码草稿，开窗清空（宿主不回显已存的值）。 */
+  const [licenseDraft, setLicenseDraft] = useState('')
   /** TCP 那栏的填写提示：这格只收「主机:端口」，填了带 scheme 的地址就提示去「直连地址」。 */
   const [tcpHint, setTcpHint] = useState('')
   /** 直连那栏的填写提示：必须带 http(s)://，否则存进去产不出候选、二维码也拿不到这条。 */
@@ -316,6 +329,7 @@ export function RelayConfigDialog({
   useEffect(() => {
     if (!open) return
     setRelayUrl(status.relayUrl)
+    relayBaseline.current = status.relayUrl
     setRegisterSecretDraft('')
     setRegisterSecretDialogOpen(false)
     setIpVersionPolicy(status.ipVersionPolicy ?? 'auto')
@@ -389,6 +403,14 @@ export function RelayConfigDialog({
   }, [open])
 
   const canSave = busy === ''
+
+  /**
+   * 激活码填了没有：宿主只回一个布尔（**值不回显**），老宿主没有这一格时按「没填」画。
+   * 被中转的限制模式挡下来时（`licenseRequired`）在下面那一行点名「先填激活码」——
+   * 准入拒绝看起来和「全部连不上」一样，不点名的话用户只会去怀疑网络。
+   */
+  const licenseSet = status.tunnel?.licenseSet === true
+  const licenseMissing = status.tunnel?.licenseRequired === true && !licenseSet
 
   /** 直连那两条按宿主口径去掉尾部斜杠：它拼出来的是一条候选 URL，多一个 `/` 就多一条重复项。 */
   const trimUrl = (value: string) => value.trim().replace(/\/+$/, '')
@@ -560,7 +582,20 @@ export function RelayConfigDialog({
       return
     }
     const patch: ConfigPatch & { quicPilotEnabled?: boolean } = {}
-    if (relayUrl.trim() !== status.relayUrl) patch.relayUrl = relayUrl.trim()
+    // 中转地址：这一栏只摆主用那条，别的备用地址不在这里。宿主收 `relayUrl` 时按「写单值等于
+    // 写单元素列表」收敛（docs/relay-multi-address.md），只发它就会把整组备用中转真的删掉 —
+    // 面板上看不见它们，删了也没有任何提示。所以有备用时发完整列表：新主用在队首、其余的按
+    // 现状跟在后面；清空这一栏只把这台从列表里拿掉，还有备用就由下一条顶上，不整组删空。
+    // 判「动没动过」用开窗时的基线（`relayBaseline`），不是实时状态：面板开着时换线是常事。
+    const primaryRelay = trimUrl(relayUrl)
+    const baselineRelay = trimUrl(relayBaseline.current)
+    if (primaryRelay !== baselineRelay) {
+      const kept = (Array.isArray(status.relayUrls) ? status.relayUrls : [])
+        .map(trimUrl)
+        .filter((url) => url && url !== primaryRelay && url !== baselineRelay)
+      if (kept.length > 0) patch.relayUrls = [primaryRelay, ...kept].filter(Boolean)
+      else patch.relayUrl = primaryRelay
+    }
     // 注册密钥不在这里带：它在地址框的「注册密钥」按钮弹窗里单独保存（status 不回明文，
     // 主窗无从判断动没动过；空串进 patch 会被宿主当成「清空」）。
     // 出站协议族：跟落盘的现值比，真的变了才带，别每次都触发一轮隧道重建。
@@ -799,6 +834,41 @@ export function RelayConfigDialog({
                     {/^http:\/\//i.test(trimUrl(relayUrl)) ? (
                       <p className="text-xs text-warning">{t('panel.address.plainHttpWarn')}</p>
                     ) : null}
+                  </Field>
+
+                  {/* 激活码：中转控制台开了「限制模式」时的准入凭证。只写不回显，可填可清；
+                      被挡下来时这一行直接点名「先填激活码」。 */}
+                  <Field>
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                        <FieldLabel>{t('panel.relay.license')}</FieldLabel>
+                        <span className="text-xs text-foreground-muted">
+                          {t(licenseSet ? 'panel.relay.licenseSet' : 'panel.relay.licenseUnset')}
+                        </span>
+                      </div>
+                      <div className="ml-auto flex items-center gap-1">
+                        {licenseSet ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={!canSave}
+                            onClick={() => onSave({ license: '' })}
+                          >
+                            {t('panel.relay.licenseClear')}
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={!canSave}
+                          onClick={() => { setLicenseDraft(''); setLicenseDialogOpen(true) }}
+                        >
+                          {t(licenseSet ? 'panel.common.edit' : 'panel.relay.licenseFill')}
+                        </Button>
+                      </div>
+                    </div>
+                    {licenseMissing ? <p className="text-xs text-warning">{t('panel.relay.licenseNeeded')}</p> : null}
+                    <p className="text-xs text-foreground-muted">{t('panel.relay.licenseHint')}</p>
                   </Field>
 
                   <Field>
@@ -1193,6 +1263,36 @@ export function RelayConfigDialog({
               // 留空 = 不改动（空串进 patch 会被宿主当成「清空密钥」）；填了才写下去。
               if (registerSecretDraft !== '') onSave({ registerSecret: registerSecretDraft })
               setRegisterSecretDialogOpen(false)
+            }}>
+              {t('panel.common.save')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 激活码：与注册密钥同一套弹窗——只写不回显（宿主那格从不回值），留空=不改动。 */}
+      <Dialog open={licenseDialogOpen} onOpenChange={setLicenseDialogOpen}>
+        <DialogContent className="w-[min(440px,92vw)]">
+          <DialogHeader>
+            <DialogTitle>{t('panel.relay.license')}</DialogTitle>
+          </DialogHeader>
+          <DialogBody>
+            <Input
+              inputProps={{ id: 'relay-license', autoComplete: 'off', spellCheck: false, className: 'font-mono' }}
+              value={licenseDraft}
+              placeholder={t('panel.relay.licensePlaceholder')}
+              onChange={(event) => setLicenseDraft(event.target.value)}
+            />
+            <p className="mt-2 text-xs text-foreground-muted">{t('panel.relay.licenseHint')}</p>
+          </DialogBody>
+          <DialogFooter className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setLicenseDialogOpen(false)}>
+              {t('panel.common.cancel')}
+            </Button>
+            <Button variant="primary" disabled={!canSave || licenseDraft.trim() === ''} onClick={() => {
+              // 留空不算输入：清掉得走旁边那颗「清空」（宿主把空串当成一次真的清空）。
+              onSave({ license: licenseDraft.trim() })
+              setLicenseDialogOpen(false)
             }}>
               {t('panel.common.save')}
             </Button>

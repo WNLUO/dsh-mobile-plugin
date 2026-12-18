@@ -58,6 +58,7 @@ function injectControllerDeps(t) {
     gateways: [],
     routerCalls: [],
     routerOpen: null,
+    routerProbe: null,
     routerSnapshot: () => ({ route: null, routes: [], latencyMs: null }),
   };
   require.cache[paths.network] = { id: paths.network, filename: paths.network, loaded: true, exports: {
@@ -67,8 +68,9 @@ function injectControllerDeps(t) {
     createRemoteRouter: () => {
       const router = {
         open: state.routerOpen || (async () => { throw new Error('未配置 router.open'); }),
-        probe: async () => { state.routerCalls.push({ router, method: 'probe' }); },
-        networkChanged: async () => { state.routerCalls.push({ router, method: 'networkChanged' }); },
+        // state.routerProbe 决定这一轮探测的结论：抛错 / 返回快照 / 返回带 inconclusive 的快照。
+        probe: async () => { state.routerCalls.push({ router, method: 'probe' }); return state.routerProbe ? state.routerProbe() : undefined; },
+        networkChanged: async () => { state.routerCalls.push({ router, method: 'networkChanged' }); return state.routerProbe ? state.routerProbe() : undefined; },
         snapshot: () => state.routerSnapshot(),
         refresh: async () => [],
         diagnose: async () => [],
@@ -267,7 +269,26 @@ test('单轮没探全不抛错也不判整台离线：返回 snapshot 留证据'
   assert.ok(snapshot && typeof snapshot === 'object', '没探全也要返回 snapshot');
   assert.equal(snapshot.route, null, '不把整台电脑判成离线');
   assert.equal(snapshot.routes.length, 5);
+  assert.equal(snapshot.inconclusive, true, '结论不足必须带出去：resolve 不等于「连上了」');
   router.close();
+
+  // 候选全部探完、确实全失败时仍按失败抛：那才是能下结论的轮次。
+  const all = Array.from({ length: 2 }, (_, index) => ({ url: `http://lan${index}.invalid`, channel: 'lan' }));
+  const whole = createRemoteRouter({ binding: { id: 'B', routes: all }, transport: {
+    async probeRemote() { throw error(); },
+    async openRemoteStream() { return result(); },
+  } });
+  await assert.rejects(whole.probe(), (err) => err.code === 'REMOTE_CONNECT');
+  whole.close();
+
+  // 成功的那一轮不带 inconclusive。
+  const ok = createRemoteRouter({ binding: { id: 'C', routes: [{ url: 'http://lan.invalid', channel: 'lan' }] }, transport: {
+    async probeRemote() { return 5; },
+    async openRemoteStream() { return result(); },
+  } });
+  const snapshotOk = await ok.probe();
+  assert.notEqual(snapshotOk.inconclusive, true, '探通了的轮次是能下结论的');
+  ok.close();
 });
 
 test('固定挡位那条路不存在时按自动兜底，不抛没有可用的远程线路', async () => {
@@ -421,6 +442,39 @@ test('丢网后的心跳不再对着空网探活、不把状态改成离线', as
   await new Promise(setImmediate);
   assert.equal(state.routerCalls.length, callsBefore, '丢网后心跳不得调用 probe');
   assert.deepEqual((await controller.list()).map((row) => row.state), before, '丢网后心跳不得把状态改成离线');
+});
+
+test('心跳：这一轮没探全（inconclusive）不算连上，也不清掉最后一条报错', async (t) => {
+  const { createRemoteController, state } = injectControllerDeps(t);
+  const transport = { pairComputer: async () => ({ id: 'A', instanceId: 'A', name: '电脑A', routes: [{ url: 'http://lan.invalid', channel: 'lan' }] }) };
+  const controller = createRemoteController({ store: memoryStore(), transport, name: '本机' });
+  t.after(() => controller.close());
+  await controller.add('invite');
+  await controller.open('A');
+  await new Promise(setImmediate);
+
+  // 先造一个「连接失败」的现场：报错与离线状态都要被后人看见。
+  state.routerProbe = () => { throw error('REMOTE_CONNECT'); };
+  await controller.probe('A');
+  const failed = (await controller.list())[0];
+  assert.equal(failed.state, 'offline');
+  assert.equal(failed.lastErrorCode, 'REMOTE_CONNECT');
+
+  // 这一轮只探了一部分候选、一次都没成功：既不是连上也不是离线，状态必须原样。
+  state.routerProbe = () => ({ route: null, routes: [], inconclusive: true });
+  await state.network.onTick(Date.now() + 60_000);
+  await new Promise(setImmediate);
+  const afterIncomplete = (await controller.list())[0];
+  assert.equal(afterIncomplete.state, 'offline', '没探全不许判成已连接');
+  assert.equal(afterIncomplete.lastErrorCode, 'REMOTE_CONNECT', '没探全不许擦掉最后一条能行动的报错');
+
+  // 真探通的那一轮才翻成已连接并清错误。
+  state.routerProbe = () => ({ route: null, routes: [] });
+  await state.network.onTick(Date.now() + 120_000);
+  await new Promise(setImmediate);
+  const healed = (await controller.list())[0];
+  assert.equal(healed.state, 'connected');
+  assert.equal(healed.lastError || '', '', '探通之后才清掉旧报错');
 });
 
 test('换网非 lost 让所有绑定（含没打开过的）都重选线路', async (t) => {

@@ -1,3 +1,5 @@
+// 2026-12-18：宿主凭据三条（describe/set/unset）回到金标准 —— 移动端 Key 管理恢复，
+//   桥上没有这个命名空间时 `ctx.apiProxy.credentials` 是 undefined，渠道清单一进就 500。
 // 2026-11-27：金标准里不再包含宿主凭据的 describe/resolve/set/unset。
 // 手机模型选择改走会话能力，与桌面默认保存解耦。
 // rc.5 子代理 wire、根可用性与显式 follow 激活兼容用例。
@@ -84,6 +86,10 @@ const GOLDEN = {
   'agentTeams.setEnabled': ['agentTeams', 'setEnabled', ['agentId', 'enabled']],
   'settings.describe': ['settings', 'describe', []],  // descriptor 不收参数
   'settings.mutate': ['settings', 'mutate', []],  // inv 的默认包装；pick 出 ns/ops/expectedRevision 后仍由 inv 包成 {}
+  // 宿主 `credentials.describe(refs)` 回平表（键是引用名），set / unset 各自的 wire 名照 descriptor。
+  'credentials.describe': ['credentials', 'describe', ['refs']],
+  'credentials.set': ['credentials', 'set', ['ref', 'value']],
+  'credentials.unset': ['credentials', 'unset', ['ref']],
   'llm.providers': ['llm', 'listProviders', []],  // 宿主方法是 listProviders，不是 providers
   'account.getState': ['account', 'getState', []],
   'account.getProfile': ['account', 'getProfile', ['client']],
@@ -172,6 +178,59 @@ test('每条端点打给宿主的 namespace / method / args 键名与金标准�
     }
   }
   assert.deepEqual(mismatches, [], `端点表与金标准不一致：\n${mismatches.join('\n')}`);
+});
+
+test('宿主凭据三条：describe 的平表原样当 value 交回，set / unset 原样转发、拒绝照实上报', async () => {
+  // 「平表别多拆一层」是这块最容易写错的地方：宿主 `credentials.describe(refs)` 回的键就是
+  // 引用名本身，多包一层 `{credentials: ...}` 会让每个引用都读成「未配置」。
+  const calls = [];
+  const flat = { OFM_MY_GATEWAY_KEY: { configured: true, source: 'stored', writable: true } };
+  const api = createApiProxy({
+    get: (key) => (key === 'typertGateway'
+      ? {
+          async invoke(request) {
+            calls.push(request);
+            if (request.method === 'describe') return flat;
+            return { ok: true };
+          },
+          async stream() { return Readable.from([]); },
+        }
+      : undefined),
+    logger: { warn() {} },
+  });
+
+  const described = await api.credentials.describe({ rpcId: 'mobile', payload: { refs: ['OFM_MY_GATEWAY_KEY'] } });
+  assert.deepEqual(described, { result: { ok: true, value: flat } });
+  assert.deepEqual(calls[0].args, { refs: ['OFM_MY_GATEWAY_KEY'] });
+
+  const wrote = await api.credentials.set({ rpcId: 'mobile', payload: { ref: 'OFM_MY_GATEWAY_KEY', value: 'sk-x' } });
+  assert.deepEqual(wrote, { result: { ok: true, value: { ok: true } } });
+  assert.deepEqual(calls[1].args, { ref: 'OFM_MY_GATEWAY_KEY', value: 'sk-x' });
+
+  const cleared = await api.credentials.unset({ rpcId: 'mobile', payload: { ref: 'OFM_MY_GATEWAY_KEY' } });
+  assert.deepEqual(cleared, { result: { ok: true, value: { ok: true } } });
+  assert.deepEqual(calls[2].args, { ref: 'OFM_MY_GATEWAY_KEY' });
+
+  // 宿主拒绝写入（引用来自启动环境时就是这条）：错误码 / 原话 / details 原样进旧信封，
+  // 调用方据此把宿主原话给界面，而不是把它当成写成功。
+  const denied = createApiProxy({
+    get: (key) => (key === 'typertGateway'
+      ? {
+          async invoke() {
+            const error = new Error('凭据写入被拒');
+            error.code = 'credential/rejected';
+            error.details = { ref: 'OFM_MY_GATEWAY_KEY' };
+            throw error;
+          },
+        }
+      : undefined),
+    logger: { warn() {} },
+  });
+  const refusal = await denied.credentials.set({ rpcId: 'mobile', payload: { ref: 'OFM_MY_GATEWAY_KEY', value: 'sk-x' } });
+  assert.equal(refusal.result.ok, false);
+  assert.equal(refusal.result.error.code, 'credential/rejected');
+  assert.equal(refusal.result.error.message, '凭据写入被拒');
+  assert.deepEqual(refusal.result.error.details, { ref: 'OFM_MY_GATEWAY_KEY' });
 });
 
 test('session.prompt defaults an omitted mode to queue and preserves explicit modes', async () => {

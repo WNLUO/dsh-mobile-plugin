@@ -1,12 +1,13 @@
+// 2026-12-18：手机改中转的写入口已删，这个文件钉的是试连自身的真行为（当前无生产调用方）。
 'use strict';
 
 /**
  * 试连中转的**真实现**（`lib/relay/verify.js`）：拿临时实例 id 真连一次、注册上了才算地址
  * 能用，连完立刻断开。
  *
- * 宿主侧那几条 handler 测试把试连换成了假体（它们要钉的是「不落盘」「400 带原因」），这个
- * 文件补的是假体盖不住的那一半：帧真的发出去了吗、注册被拒时错误是不是原样浮上来、临时 id
- * 是不是真的与正式 id 不同。用一个只认 register / registered 两帧的假中转，全程环回。
+ * 手机端没有改中转地址的入口（改配置只走电脑面板），所以这里没有生产调用方要对的合同；
+ * 它钉的是试连本身：帧真的发出去了吗、注册被拒时错误是不是原样浮上来、临时 id 是不是真的
+ * 与正式 id 不同。用一个只认 register / registered 两帧的假中转，全程环回。
  */
 
 const assert = require('node:assert/strict');
@@ -83,7 +84,7 @@ test('试连成功：真的注册了一次，然后立刻断开（不在中转�
   }
 });
 
-test('试连被拒：错误原样抛出（手机上那句提示就是它），连接照样断掉', async () => {
+test('试连被拒：错误原样抛出（调用方照抄这句），连接照样断掉', async () => {
   const relay = await startFakeRelay({ reject: 'bad registration secret' });
   try {
     await assert.rejects(
@@ -102,7 +103,7 @@ test('试连被拒：错误原样抛出（手机上那句提示就是它），�
   }
 });
 
-test('地址形状不对：连都不连，当场抛（与保存配置同一个判据）', async () => {
+test('地址形状不对：连都不连，当场抛（与控制面保存配置同一个判据）', async () => {
   await assert.rejects(
     () => verifyRelayRegistration({
       relayUrl: 'relay.example.com',
