@@ -2,6 +2,7 @@
 // FRP 真实端口等待与运行跟随、JSON 配置、有限重试及主动停止取消回归。
 // 2026-12-04：反馈 #72 —— 钉住域名型代理上报地址转 https 域名，且 TCP 线路不受影响。
 // 2026-12-07：新增 EFTYPE spawn 错误必须说成人话的断言。
+// 2026-12-18：反馈 4999 —— 钉住只对齐第一条代理，手加的第二条起 localPort 原样保留。
 // 2026-12-18：反馈 4962 —— 钉住晚连通后的慢速补发现；反馈 4955/4957 —— 权限/找不到两档要点名杀软并给排除项动作。
 'use strict';
 
@@ -49,6 +50,20 @@ function fakeChild() {
 }
 
 const CONFIG = ['serverAddr = "1.2.3.4"', 'serverPort = 8000', '[[proxies]]', 'type = "tcp"', 'localIP = "127.0.0.1"', 'localPort = 18787'].join('\n');
+
+const TWO_PROXY_TOML = [
+  'serverAddr = "1.2.3.4"', 'serverPort = 8000',
+  '[[proxies]]', 'name = "dsh"', 'type = "tcp"', 'localIP = "127.0.0.1"', 'localPort = 18787', 'remotePort = 6000',
+  '', '[[proxies]]', 'name = "nas"', 'type = "tcp"', 'localIP = "127.0.0.1"', 'localPort = 5000', 'remotePort = 6001',
+].join('\n');
+
+const TWO_PROXY_JSON = JSON.stringify({
+  serverAddr: '1.2.3.4', serverPort: 8000,
+  proxies: [
+    { name: 'dsh', type: 'tcp', localIP: '127.0.0.1', localPort: 18787, remotePort: 6000 },
+    { name: 'nas', type: 'tcp', localIP: '127.0.0.1', localPort: 5000, remotePort: 6001 },
+  ],
+}, null, 2);
 
 function runnerFactory(mutate = (source) => source) {
   const file = require.resolve('../lib/frpc/runner.cjs');
@@ -136,6 +151,29 @@ test('需求变为不接外部组件老形状：下划线老字段拒绝并提�
   assert.match(out, /serverPort = 8000/, 'serverPort 不该被改');
   assert.throws(() => alignLocalPort('local_port = 22', 6000), /老格式|新格式/);
   assert.throws(() => alignLocalPort(JSON.stringify({ proxies: [{ local_port: 22 }] }), 6000), /老格式|新格式/);
+});
+
+test('手加第二条代理时只对齐第一条（TOML），第二条 localPort 原样保留', () => {
+  const out = alignLocalPort(TWO_PROXY_TOML, 49906);
+  assert.equal(out.match(/localPort = 49906/g).length, 1, '只有第一条被对齐');
+  assert.match(out, /localPort = 5000/, '第二条代理的 localPort 不该被插件改掉');
+  assert.match(out, /remotePort = 6001/);
+});
+
+test('手加第二条代理时只对齐第一条（JSON），第二条 localPort 与字段原样保留', () => {
+  const out = JSON.parse(alignLocalPort(TWO_PROXY_JSON, 49906));
+  assert.equal(out.proxies[0].localPort, 49906);
+  assert.deepEqual(out.proxies[1], { name: 'nas', type: 'tcp', localIP: '127.0.0.1', localPort: 5000, remotePort: 6001 });
+  assert.throws(() => alignLocalPort(JSON.stringify({ proxies: [{ localPort: 1 }, { local_port: 2 }] }), 6000), /老格式|新格式/, '非首条的旧字段校验照旧');
+});
+
+test('源码契约：只对齐第一条代理，TOML 只替换第一处', () => {
+  const source = fs.readFileSync(require.resolve('../lib/frpc/runner.cjs'), 'utf8');
+  assert.equal((source.match(/localPort = value/g) || []).length, 1, 'JSON 分支只给第一条赋 localPort');
+  assert.match(source, /config\.proxies\[0\]/);
+  const toml = /\/\^\([^\n]*localPort[^\n]*\/([a-z]*),/.exec(source);
+  assert.ok(toml, 'TOML localPort 替换正则还在');
+  assert.equal(toml[1], 'im', 'TOML 替换不带 g，只改第一处');
 });
 
 test('保存配置时把 localPort 对齐到当前实际端口，并记启用', () => {
