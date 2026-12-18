@@ -1,3 +1,4 @@
+// 2026-12-19：吊销还要连带作废这台设备签出的入场券；别的设备签出的票不受影响。
 // 2026-12-18：单台吊销要把总控的推送登记一起撤掉，否则被吊销的手机还收这台电脑的通知。
 'use strict';
 
@@ -21,6 +22,8 @@ process.env.DSH_CONTROL_URL = 'https://control.test/findme';
 
 const core = require('../lib/relay/core.js');
 const { handlePairedDevicesRevoke } = require('../lib/mobile/paired-devices.js');
+const { createTransferTickets } = require('../lib/mobile/transfer-tickets.js');
+const { createSyncHandlers } = require('../lib/mobile/sync.js');
 
 const BASE = 'https://control.test/findme';
 const TOKEN = 'synthetic-write-token';
@@ -129,4 +132,32 @@ test('凭据库报错时不撤推送登记（吊销没落地，登记不该先�
   await drain();
   assert.equal(body.ok, false);
   assert.equal(posts.length, 0);
+});
+
+test('吊销设备连带作废它签出的票，别的设备签出的票不受影响', async (t) => {
+  saveControlState({ controlToken: '' });
+  t.mock.method(console, 'warn', () => {});
+  const ticketStore = createTransferTickets();
+  const syncHandlers = createSyncHandlers({ state: { instanceId: INSTANCE }, ticketStore });
+  /** 以某台已配对设备的身份领券（守卫平时把凭据记录挂在 req.__dshRecord 上）。 */
+  const mintAs = async (deviceId, body) => {
+    const res = { writeHead(status) { this.status = status; }, end(raw) { this.body = JSON.parse(String(raw)); } };
+    await syncHandlers.handleMintTickets(null, { method: 'POST', body, __dshRecord: { deviceId } }, res);
+    return res.body.tickets;
+  };
+
+  const mine = await mintAs('phone-1', { count: 2 });
+  const other = await mintAs('phone-2', { count: 1 });
+  assert.equal(ticketStore.size(), 3);
+
+  const { res, deps } = fixture();
+  deps.ticketStore = ticketStore;
+  const body = await revoke({ body: { deviceId: 'phone-1' } }, res, deps);
+  assert.equal(body.ok, true);
+
+  for (const { ticketId } of mine) {
+    assert.equal(ticketStore.resolve(INSTANCE, ticketId), null, '被吊销设备签出的票必须作废');
+  }
+  assert.equal(ticketStore.resolve(INSTANCE, other[0].ticketId), other[0].ticket, '别的设备签出的票照样能用');
+  assert.equal(ticketStore.size(), 1);
 });
