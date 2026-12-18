@@ -304,7 +304,7 @@ test('变异：不撤掉退出的 FRP 地址会被断链契约拒绝', async () 
 });
 
 test('变异：重启不主动发现会被动态TCP同步契约拒绝', async () => {
-  await assert.rejects(recoveryAddressContract((source) => source.replace("if (addressListener) void discoverRemoteAddress().catch(() => '');", '')), assert.AssertionError);
+  await assert.rejects(recoveryAddressContract((source) => source.replace("void discoverRemoteAddress().catch(() => '')", '')), assert.AssertionError);
 });
 
 /**

@@ -135,7 +135,7 @@ test('MQTT 连上时作为队尾 transport:mqtt 线路上报，全断即清空',
   assert.deepEqual(dirty.map(line => line.url), [BROKERS[0]]);
 });
 
-test('配对二维码：MQTT 只留在 routes，wss broker 不混进 lanUrls 的直连候选', () => {
+test('配对二维码：MQTT 不进码，wss broker 也不混进 lanUrls 的直连候选', () => {
   const state = {
     name: 'host', instanceId: 'abc123', pairingCode: '123456', pairingTicket: 'x'.repeat(43),
     relayUrl: '', lanEnabled: false, lanPort: 18787,
@@ -143,8 +143,9 @@ test('配对二维码：MQTT 只留在 routes，wss broker 不混进 lanUrls 的
     mqttLines: [{ url: BROKERS[0] }, { url: BROKERS[1] }],
   };
   const { payload } = pairingPayload(state, 18787);
-  assert.deepEqual(payload.routes.filter((row) => row.transport === 'mqtt').map((row) => row.url),
-    [BROKERS[0], BROKERS[1]], '两条 broker 原样留在 routes');
+  // 需求变更（2026-12「二维码只带配对入口」）：mqtt 要等配对后起桥，broker 只随心跳 / 总控
+  // 下发，不再进配对码，所以这里过滤后必须为空。
+  assert.deepEqual((payload.routes ?? []).filter((row) => row.transport === 'mqtt'), [], 'MQTT 不进配对码');
   assert.deepEqual(payload.lanUrls, ['https://zero.example.com'], '真 http 线路照旧进 lanUrls，wss broker 不进');
   assert.ok(payload.lanUrls.every((url) => !url.startsWith('wss://')), 'lanUrls 不许有 wss broker 拨号候选');
 });
