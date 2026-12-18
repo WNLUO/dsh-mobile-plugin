@@ -1,9 +1,10 @@
 // 2026-12-15：订单取消/失效后重试不能复用已取消实例；正常待付款不受影响。
 // 假体写法照抄仓内用例：临时 DSH_HOME + 状态文件见 setup-deploy-heartbeat.test.cjs，
 // 真命令经 PATH 查找见 git-api.test.cjs；这里在 PATH 前放一个假 aliyun 顶掉真 CLI。
-// 2026-12-16：等付款超时也清实例/订单 ID，补超时后重试重新下单的回归守卫。
+// 2026-12-16：等付款超时保留订单与实例 ID（用户可能已经付款，清掉就对不上那台机器），
+// 补「重进时先核实、确认真没有机器才清并重新下单」的回归守卫。
 // 2026-12-18：补时间窗回归——老订单超出默认 1 小时窗口也要能判成已付，缺实例创建时间时保持旧行为。
-// 2026-12-18：等付款超时重新按「订单作废」处理——清掉失效实例/订单 ID，重试必须重新下单。
+// 2026-12-18：重进实例步骤先向云端核实，连续几次查不到才清 ID 重新下单；机器还在就报清楚、不重复下单。
 'use strict';
 
 const test = require('node:test');
@@ -52,6 +53,13 @@ const fakeCli = [
   '  "ecs DescribeImages")',
   "    printf '{\"Images\":{\"Image\":[{\"Status\":\"Available\"}]}}'",
   '    ;;',
+  '  "ecs DescribeInstances")',
+  '    if [ "${FAKE_INSTANCE_EXISTS:-0}" = "1" ]; then',
+  "      printf '{\"Instances\":{\"Instance\":[{\"InstanceId\":\"i-dead\",\"Status\":\"Pending\"}]}}'",
+  '    else',
+  "      printf '{}'",
+  '    fi',
+  '    ;;',
   '  "ecs RunInstances")',
   "    printf '{\"InstanceIdSets\":{\"InstanceIdSet\":[\"i-fresh-1\"]}}'",
   '    ;;',
@@ -79,9 +87,9 @@ fs.chmodSync(FAKE_CLI, 0o755);
 const ORIGINAL_PATH = process.env.PATH;
 process.env.PATH = `${BIN}${path.delimiter}${ORIGINAL_PATH || ''}`;
 
-function writeDeploy(updatedAt = Date.now()) {
+function writeDeploy(updatedAt = Date.now(), status = 'awaiting-payment') {
   fs.writeFileSync(DEPLOY_FILE, JSON.stringify({
-    status: 'awaiting-payment', step: 2,
+    status, step: 2,
     steps: STEP_IDS.map((id, index) => ({
       id, label: id,
       status: index < 2 ? 'done' : id === 'instance' ? 'pending' : 'pending',
@@ -153,7 +161,7 @@ test('正常待付款订单不被误清，状态仍在等付款', async () => {
   assert.ok(!cliCalls().includes('RunInstances'), '没失效就不该重新下单');
 });
 
-test('等付款超时后清掉实例与订单 ID，重试重新下单', async () => {
+test('等付款超时只置 error，保留实例与订单 ID', async () => {
   const mod = await import('../lib/agent/setup-deploy.js');
   mod.resetState(); // 清掉前面用例留下的 paymentWatch，确保这次能挂上可点火的定时器
   const realSetTimeout = global.setTimeout;
@@ -185,32 +193,68 @@ test('等付款超时后清掉实例与订单 ID，重试重新下单', async ()
     const afterTimeout = JSON.parse(fs.readFileSync(path.join(HOME, 'mobile-deploy-state.json'), 'utf8'));
     assert.equal(afterTimeout.status, 'error');
     assert.match(afterTimeout.error, /等待付款超时/);
-    assert.match(afterTimeout.notice, /重新下单/, '要告诉用户重试会重新下单');
-    assert.match(afterTimeout.notice, /控制台/, '云端可能还有资源，提示用户去控制台确认');
-    const cleared = readSetup();
-    // 需求变更（2026-12-18）：超时后订单已不可付，保留死 ID 会让重试永远卡在等付款；
-    // 改为清掉实例 / 订单 ID 与创建时间，重试重新下单。云端资源不自动删，让用户去控制台确认。
-    assert.ok(!('instanceId' in cleared), '超时后失效实例 ID 必须清掉');
-    assert.ok(!('orderId' in cleared), '超时后失效订单 ID 必须清掉');
-    assert.ok(!('instanceCreatedAt' in cleared), '下单时间快照随订单一起清掉');
-    assert.equal(cleared.imageId, 'm-1', '镜像导入过，保留可复用');
-    assert.equal(cleared.vSwitchId, 'vsw-1', '交换机与密钥等共享资源不误清');
-    assert.equal(cleared.keyPairName, 'kp-1');
-
-    fs.rmSync(CALLS, { force: true });
-    process.env.FAKE_PAYMENT_STATUS = 'Paid';
-    await mod.runNext();
-
-    const waiting = JSON.parse(fs.readFileSync(DEPLOY_FILE, 'utf8'));
-    assert.equal(waiting.status, 'awaiting-payment', '重新下单后停在新订单的等付款，不再无限重试死订单');
-    assert.ok(cliCalls().includes('RunInstances'), '超时后重试必须真的重新下单，不能沿用失效实例');
-    const fresh = readSetup();
-    assert.equal(fresh.instanceId, 'i-fresh-1', '拿新实例继续，不再用超时前的死实例');
-    assert.notEqual(fresh.instanceId, 'i-dead');
-    assert.equal(fresh.imageId, 'm-1');
+    assert.match(afterTimeout.notice, /我已付款，重新检查/, '要告诉已付款的用户点按钮复核');
+    assert.match(afterTimeout.notice, /核实这笔订单/, '要说明重试会先核实订单，不再直接说重新下单');
+    assert.doesNotMatch(afterTimeout.notice, /订单已作废/);
+    const kept = readSetup();
+    // 用户拍板（2026-12-18）：保留订单与实例 ID——用户可能已经把这笔钱付了，清掉就再也对不上那台机器。
+    // 真失效由重进实例步骤时向云端核实后再清，超时本身不动这些 ID。
+    assert.equal(kept.instanceId, 'i-dead', '超时后实例 ID 必须保留');
+    assert.equal(kept.orderId, 'order-1', '超时后订单 ID 必须保留');
+    assert.ok(kept.instanceCreatedAt, '下单时间快照也要保留');
+    assert.equal(kept.imageId, 'm-1', '镜像导入过，保留可复用');
+    assert.equal(kept.vSwitchId, 'vsw-1', '交换机与密钥等共享资源不误清');
+    assert.equal(kept.keyPairName, 'kp-1');
   } finally {
     global.setTimeout = realSetTimeout;
     global.clearTimeout = realClearTimeout;
+  }
+});
+
+test('重进时实例连续查不到：确认真没有机器才清 ID 并按当前配置重新下单', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  mod.resetState(); // 清掉超时用例挂上的 paymentWatch
+  writeDeploy(Date.now(), 'error');
+  writeSetup({ orderChargeType: 'PrePaid', orderRegion: 'cn-chengdu', instanceCreatedAt: Date.now() - 31 * 60_000 });
+  fs.rmSync(CALLS, { force: true });
+  process.env.FAKE_PAYMENT_STATUS = 'Unpaid';
+  delete process.env.FAKE_INSTANCE_EXISTS;
+
+  await mod.runNext();
+
+  const describes = cliCalls().split('\n').filter((line) => line.includes('ecs DescribeInstances'));
+  assert.ok(describes.length >= 3, '要连续核实几次空结果才判失效，不能一次查不到就清');
+  const waiting = JSON.parse(fs.readFileSync(DEPLOY_FILE, 'utf8'));
+  assert.equal(waiting.status, 'awaiting-payment', '确认真没有机器后按当前配置重新下单，回到新订单的等付款');
+  assert.ok(cliCalls().includes('RunInstances'), '旧实例确认不存在后必须重新下单');
+  const fresh = readSetup();
+  assert.equal(fresh.instanceId, 'i-fresh-1', '拿新实例继续，不再用超时前的死实例');
+  assert.notEqual(fresh.instanceId, 'i-dead');
+  assert.equal(fresh.imageId, 'm-1');
+});
+
+test('重进时实例仍在且订单未付款：保留 ID、不重复下单，报清楚让人去控制台支付', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  mod.resetState();
+  writeDeploy(Date.now(), 'error');
+  writeSetup({ orderChargeType: 'PrePaid', orderRegion: 'cn-chengdu', instanceCreatedAt: Date.now() - 31 * 60_000 });
+  fs.rmSync(CALLS, { force: true });
+  process.env.FAKE_PAYMENT_STATUS = 'Unpaid';
+  process.env.FAKE_INSTANCE_EXISTS = '1';
+  try {
+    await mod.runNext();
+    const after = JSON.parse(fs.readFileSync(DEPLOY_FILE, 'utf8'));
+
+    assert.equal(after.status, 'error');
+    assert.match(after.error, /机器已在云端/, '机器还在就要说清楚，不能静默退回再等 30 分钟');
+    assert.match(after.notice, /控制台/, '要让人去控制台确认并支付');
+    assert.match(after.notice, /我已付款，重新检查/, '付完款要走复核入口，不能重复下单');
+    const kept = readSetup();
+    assert.equal(kept.instanceId, 'i-dead', '机器还在时实例 ID 必须保留');
+    assert.equal(kept.orderId, 'order-1', '订单 ID 也要保留才能对上这台机器');
+    assert.ok(!cliCalls().includes('RunInstances'), '机器还在就绝不重复下单');
+  } finally {
+    delete process.env.FAKE_INSTANCE_EXISTS;
   }
 });
 
@@ -282,7 +326,7 @@ test('超过默认 1 小时窗口的已付订单仍能判成已付并继续部�
 
 test.after(() => {
   process.env.PATH = ORIGINAL_PATH;
-  for (const key of ['FAKE_ENFORCE_WINDOW', 'FAKE_ORDER_CREATE_TIME', 'FAKE_ONE_HOUR_AGO', 'FAKE_PAYMENT_STATUS']) delete process.env[key];
+  for (const key of ['FAKE_ENFORCE_WINDOW', 'FAKE_ORDER_CREATE_TIME', 'FAKE_ONE_HOUR_AGO', 'FAKE_PAYMENT_STATUS', 'FAKE_INSTANCE_EXISTS']) delete process.env[key];
   fs.rmSync(HOME, { recursive: true, force: true });
   fs.rmSync(BIN, { recursive: true, force: true });
 });
