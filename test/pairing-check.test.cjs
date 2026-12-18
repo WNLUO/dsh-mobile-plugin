@@ -104,7 +104,7 @@ test('只有 MQTT 线路：不进自检清单，也不算「全失败」', async
   assert.equal(result.summary.okCount, 0)
   assert.equal(result.summary.allFailed, false, '没有可拨地址不是「全挂」，不许挡住二维码')
   assert.equal(result.summary.nothingToCheck, true)
-  assert.deepEqual(result.notChecked, ['mqtt'], '接口自述这条没拨')
+  assert.deepEqual(result.notChecked, [], 'MQTT 已不在配对码里，自检不再单列它')
 })
 
 test('MQTT 与 http / tcp 线路同列：只拨后两者，汇总不含 MQTT', async (t) => {
@@ -125,7 +125,7 @@ test('MQTT 与 http / tcp 线路同列：只拨后两者，汇总不含 MQTT', a
   assert.equal(result.summary.total, 2, 'MQTT 不计入 total')
   assert.equal(result.summary.okCount, 2, 'MQTT 不计入 okCount')
   assert.equal(result.summary.allFailed, false)
-  assert.ok(result.notChecked.includes('mqtt'), 'MQTT 只记进 notChecked')
+  assert.ok(!result.notChecked.includes('mqtt'), 'MQTT 已不在配对码里，自检不再单列它')
 })
 
 test('IPv6 地址也能取出主机名', () => {

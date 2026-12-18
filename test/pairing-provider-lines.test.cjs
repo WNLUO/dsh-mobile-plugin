@@ -1,6 +1,7 @@
 // 2026-12-10：快隧道没跑时残留的 trycloudflare 死地址不进码；命名隧道与正常运行照旧（反馈 3304:10144）。
 // 2026-12-09：只有 mqtt lines 不算出码地址，http/tcp 线路仍算。
-// 2026-12-09：二维码 routes 保留 mqtt，wss broker 不再混进 lanUrls 的直连候选。
+// 2026-12-18：MQTT / 公用中转不进配对码——它们是配对后的保底通道，不是扫码能拨的入口。
+// 2026-12-09：wss broker 不再混进 lanUrls 的直连候选。
 // 2026-12-09：补 provision 缺失回归——MQTT 降级跳过，其它线路与整张配对码照常出。
 // 2026-11-27：进码的服务商名字按二维码字节预算截短，完整名字仍在心跳与总控那份里。
 // 配对二维码带上服务商线路：以后加服务商不用再改二维码（与心跳 / 总控同源）。
@@ -166,9 +167,9 @@ test('老包可用的线路都写进 lanUrls：http 服务商进，tcp 服务商
   ]);
 });
 
-test('MQTT 线路在 routes 里保持 mqtt，wss broker 不进 lanUrls（真实 http 照旧进）', () => {
-  // wss broker 只是 MQTT 送文字用的通道：App 侧只收 http/https 当拨号地址，写进 lanUrls
-  // 会被静默丢弃，还白占二维码字节、扰乱候选顺序；mqtt 那档只走 routes。
+test('MQTT 不进配对码：wss broker 既不进 routes，也不进 lanUrls', () => {
+  // MQTT 要等配对成功、拿到 instanceId 后才能起桥，扫码那一刻拨不了；它改由心跳下发。
+  // 写进 routes 会被面板当成「码里有这条」，写进 lanUrls 更会被当直连候选，都是假信号。
   const mqttA = 'wss://broker-cn.emqx.io:8084/mqtt';
   const mqttB = 'wss://broker.hivemq.com:8884/mqtt';
   const { payload } = pairingPayload(baseState({
@@ -176,15 +177,15 @@ test('MQTT 线路在 routes 里保持 mqtt，wss broker 不进 lanUrls（真实 
     mqttLines: [{ url: mqttA }, { url: mqttB }],
   }), 18787);
   assert.deepEqual(payload.routes.map((row) => `${row.transport}:${row.url}`), [
-    'http:https://zero.example.com', `mqtt:${mqttA}`, `mqtt:${mqttB}`,
-  ], 'MQTT 两档都不能降格成 http，仍按配置顺序留在 routes');
+    'http:https://zero.example.com',
+  ], '只有能扫码直拨的 http/tcp 线路进 routes');
   assert.deepEqual(payload.lanUrls, ['https://zero.example.com'], 'wss broker 不进直连候选，真实 http 线路照旧进（老包兼容）');
   assert.ok(payload.lanUrls.every((url) => !url.startsWith('wss://')));
 
-  // lanPort 传 0 关掉本机 IPv6 候选，只留 mqtt 这一条；线路本身仍在 routes 供新版 App 显示。
+  // lanPort 传 0 关掉本机 IPv6 候选；只剩 MQTT 时码里没有任何配对入口。
   const mqttOnly = pairingPayload(baseState({ mqttLines: [{ url: mqttA }] }), 0).payload;
   assert.deepEqual(mqttOnly.lanUrls, []);
-  assert.deepEqual(mqttOnly.routes.map((row) => `${row.transport}:${row.url}`), [`mqtt:${mqttA}`]);
+  assert.equal(mqttOnly.routes, undefined, 'MQTT 不占 routes，避免面板误以为码里有可用线路');
   assert.equal(pairingHasAddress(mqttOnly), false, '扫码那一刻 mqtt 不是拨号候选，不能据此出码');
 });
 

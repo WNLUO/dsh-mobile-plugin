@@ -986,7 +986,7 @@ function networkRoutesModule(mutate = source => source, globals = {}) {
   return module.exports.registerControlPlaneRoutes;
 }
 
-async function pairingWindowContract(mutate, change, phase = 'window') {
+async function pairingWindowContract(mutate, change, phase = 'render') {
   const core = require('../lib/relay/core.js');
   const e2ee = require('../lib/shared/e2ee.js');
   const { openSealedPairRequest } = require('../lib/shared/e2ee-pair.js');
@@ -1009,8 +1009,7 @@ async function pairingWindowContract(mutate, change, phase = 'window') {
     } };
     return nativeRequire(id);
   } });
-  const table = controlRoutes({ state, registerRoutes,
-    tailcat: { async openPairingWindow() { if (phase === 'window') await pause(); return null; } } });
+  const table = controlRoutes({ state, registerRoutes });
   const res = {};
   const request = table.get('/api/relay/pairing')({ method: 'GET', url: '/api/relay/pairing' }, res);
   await waiting;
@@ -1049,17 +1048,14 @@ async function pairingWindowContract(mutate, change, phase = 'window') {
   assert.equal(open(invite.instanceId, Buffer.alloc(32, 4).toString('base64url')).ok, false, '错误票据仍须被拒绝');
 }
 
-test('二维码等待隧道窗口期间换码、配对成功或换身份，取完成后的当前票据', async () => {
+test('二维码渲染期间换码、配对成功或换身份，取完成后的当前票据', async () => {
   for (const change of ['regenerate', 'paired', 'identity']) await pairingWindowContract(undefined, change);
 });
-test('等待隧道窗口或二维码渲染时停用，不返回二维码；渲染中轮换票据和身份要求重新获取', async () => {
+test('二维码渲染时停用，不返回二维码；渲染中轮换票据和身份要求重新获取', async () => {
   await pairingWindowContract(undefined, 'disabled');
   for (const change of ['regenerate', 'paired', 'identity', 'disabled']) await pairingWindowContract(undefined, change, 'render');
 });
 test('变异：提前捕获票据或省略渲染完成复核，会被二维码验票流程拒绝', async () => {
-  const snapshot = '    const source = previewUrl ? { ...state, relayUrl: previewUrl, relayUrls: [previewUrl] } : state\n    const { payload } = pairingPayload(source, lanPortInUse())\n';
-  await assert.rejects(pairingWindowContract(source => source.replace(snapshot, '')
-    .replace('    const tailcat = deps.tailcat', `${snapshot}    const tailcat = deps.tailcat`), 'regenerate'), assert.AssertionError);
   const currentCheck = "!state.enabled || payload.instanceId !== state.instanceId || payload.code !== state.pairingCode || payload.ticket !== (state.pairingTicket || '')";
   for (const change of ['regenerate', 'identity', 'disabled']) {
     await assert.rejects(pairingWindowContract(source => source.replace(currentCheck, 'false'), change, 'render'), assert.AssertionError);
@@ -1451,11 +1447,12 @@ test('控制面不再把「局域网能绑」当成公网落点可用', () => {
   assert.match(handler.handler, /canListen\(port, '0\.0\.0\.0'\)/, '端口探针仍只回答局域网能不能绑，语义不许改');
 });
 
-test('出码只带一次性门票：隧道段只在唯一通路时进码，点对点不再带候选清单', async () => {
+test('出码只带配对入口：隧道与点对点不进码，没有入口时不出码', async () => {
   const base = { enabled: true, instanceId: 'i1', pairingCode: '123456',
     pairingTicket: Buffer.alloc(32, 1).toString('base64url'),
     relayUrl: 'https://relay.example.com', name: 'host', lanEnabled: false, lanPort: 18787 };
   let invite;
+  let opened = 0;
   const registerRoutes = networkRoutesModule(source => source, { require(id) {
     if (id === 'qrcode') return { async toString(text) {
       invite = JSON.parse(new URL(text).searchParams.get('data'))
@@ -1465,25 +1462,25 @@ test('出码只带一次性门票：隧道段只在唯一通路时进码，点�
   } })
   const window = { address: 'tcp'.repeat(40), port: 48942, key: 'nodekey:' + 'a'.repeat(64),
     proof: 'b'.repeat(128), expiresAt: Date.now() + 120000 };
-  const tailcat = { async openPairingWindow() { return window } };
+  const tailcat = { async openPairingWindow() { opened += 1; return window } };
   const p2p = { exchange: () => ({ ok: true, publicKey: 'PUBKEY', port: 48950,
     candidates: ['192.168.1.2:1234', '[240e::1]:1234'], localCandidates: ['10.0.0.1:1234'] }) };
   const table = controlRoutes({ state: { ...base }, registerRoutes, tailcat, p2p });
   const res = {};
   await table.get('/api/relay/pairing')({ method: 'GET', url: '/api/relay/pairing' }, res);
   assert.equal(res.status, 200, JSON.stringify(res.body));
-  assert.equal(invite.tailcat, undefined, '中转已经能配对，隧道那一段不该再重复进码');
-  assert.equal(invite.p2p.peerKey, 'PUBKEY', '点对点身份照旧带出去');
-  assert.equal(invite.p2p.candidates, undefined, '打洞候选由会合接口回给手机，不写进二维码');
-  assert.equal(invite.p2p.localCandidates, undefined, '本机候选同样不重复投递');
+  assert.equal(invite.tailcat, undefined, '隧道是配对后的数据通道，不进配对码');
+  assert.equal(invite.p2p, undefined, '点对点身份由会合接口下发，不进配对码');
+  assert.equal(opened, 0, '出码不该再顺带开一次两分钟的隧道窗口');
 
-  // 一条别的路都没有时，隧道就是唯一入口：这时必须留在码里，否则新机根本连不上。
-  const sole = controlRoutes({ state: { ...base, relayUrl: '', relayUrls: [] }, registerRoutes, tailcat });
+  // 一条配对入口都没有时，隧道 / 点对点都不算地址：不出码，别让手机扫一张注定失败的码。
+  // lanPort 置 0 关掉这台测试机自己的 IPv6 候选，才能稳定复现「一条配对入口都没有」。
+  const sole = controlRoutes({ state: { ...base, relayUrl: '', relayUrls: [], lanPort: 0 }, registerRoutes, tailcat, p2p });
   invite = undefined;
   const onlyRes = {};
   await sole.get('/api/relay/pairing')({ method: 'GET', url: '/api/relay/pairing' }, onlyRes);
-  assert.equal(onlyRes.status, 200, JSON.stringify(onlyRes.body));
-  assert.equal(invite.tailcat.address, window.address, '没有别的路时隧道必须进码');
+  assert.equal(onlyRes.status, 409, JSON.stringify(onlyRes.body));
+  assert.equal(invite, undefined, '出不了码就不该生成二维码文本');
 });
 
 test('最坏载荷下仍能出码：二维码不会被重复投递的地址撑爆', async () => {

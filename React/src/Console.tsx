@@ -509,10 +509,11 @@ export function Console() {
                 bare
                 status={status}
                 pairing={pairing}
+                addresses={addresses}
                 busy={busy}
                 error={pairingError}
                 onRetryPairing={() => void loadPairing()}
-                onRefreshQr={() => void refreshQr()}
+                onRefreshQr={refreshQr}
                 onChangePolicy={(policy) => void savePolicy(policy)}
                 onToggleRemote={(enabled) => void toggle(enabled)}
               />

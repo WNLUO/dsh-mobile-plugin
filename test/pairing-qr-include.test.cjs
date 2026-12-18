@@ -1,4 +1,5 @@
-// 2026-11-30：放大二维码的五类勾选回归：默认全选逐字不变、只留手填、全不选不出空码。
+// 2026-12-18：勾选扩到服务商 / Cloudflare；隧道 / P2P / MQTT 都不再算配对入口。
+// 2026-11-30：放大二维码的勾选回归：默认全选逐字不变、只留手填、全不选不出空码。
 'use strict';
 
 const test = require('node:test');
@@ -79,16 +80,45 @@ test('全不选：削完没有任何地址，宿主不出空码；面板只提�
   const src = path.join(__dirname, '..', 'React', 'src');
   const card = fs.readFileSync(path.join(src, 'components', 'PairingCard.tsx'), 'utf8');
   assert.match(card, /if \(next\.length === 0\) return/, '空集合当场返回，不发取码请求');
-  assert.match(card, /setQrInclude\(\[\.\.\.PAIRING_QR_KEYS\]\)/, '每次打开弹窗回到全选');
+  assert.match(card, /const keys = availableKeys\.length \? availableKeys : \[\.\.\.PAIRING_QR_KEYS\]/, '每次打开弹窗回到当前可用的全部');
+  assert.match(card, /setQrPreviewError\(errorText\(err\)\)/, '取码失败保留勾选并把原因摆出来，不静默退回全选');
   assert.match(card, /panel\.pairing\.qrIncludeNone/, '空集合给提示');
 });
 
-test('服务商线路不在这五类里：routes 与它进 lanUrls 的那份兼容副本照旧', () => {
-  const { payload } = pairingPayload(stateOf({ zeroNewsUrl: 'https://zero.example.com' }), PORT);
-  filterPairingInclude(payload, 'tcp', stateOf({ zeroNewsUrl: 'https://zero.example.com' }));
-  assert.deepEqual(payload.routes.map((row) => row.url), ['https://zero.example.com']);
-  assert.ok(payload.lanUrls.includes('https://zero.example.com'));
-  assert.equal(payload.tcpUrl, 'tcp.example.com:9000');
+test('服务商归 provider、Cloudflare 归 cloudflare：勾选能分别裁，兼容副本一起走', () => {
+  const state = stateOf({ zeroNewsUrl: 'https://zero.example.com', cloudflareUrl: 'https://cf.example.com' });
+  const full = pairingPayload(state, PORT).payload;
+  assert.deepEqual(full.routes.map((row) => row.url), ['https://zero.example.com', 'https://cf.example.com']);
+
+  const onlyProvider = pairingPayload(state, PORT).payload;
+  filterPairingInclude(onlyProvider, 'provider', state);
+  assert.deepEqual(onlyProvider.routes.map((row) => row.url), ['https://zero.example.com']);
+  assert.ok(onlyProvider.lanUrls.includes('https://zero.example.com'), '勾中的服务商保留兼容副本');
+  assert.ok(!onlyProvider.lanUrls.includes('https://cf.example.com'), '没勾的 Cloudflare 兼容副本也要剔掉');
+
+  const onlyCf = pairingPayload(state, PORT).payload;
+  filterPairingInclude(onlyCf, 'cloudflare', state);
+  assert.deepEqual(onlyCf.routes.map((row) => row.url), ['https://cf.example.com']);
+  assert.ok(onlyCf.lanUrls.includes('https://cf.example.com'));
+  assert.ok(!onlyCf.lanUrls.includes('https://zero.example.com'));
+
+  // 只勾 TCP：服务商和 Cloudflare 都不在码里，勾中的 TCP 仍在。
+  const onlyTcp = pairingPayload(state, PORT).payload;
+  filterPairingInclude(onlyTcp, 'tcp', state);
+  assert.equal(onlyTcp.routes, undefined);
+  assert.ok(!onlyTcp.lanUrls.includes('https://zero.example.com'));
+  assert.ok(!onlyTcp.lanUrls.includes('https://cf.example.com'));
+  assert.equal(onlyTcp.tcpUrl, 'tcp.example.com:9000');
+});
+
+test('只勾局域网但机器没有局域网地址：不出码，不再靠隧道 / P2P 撑出一张假码', () => {
+  const state = stateOf({ lanEnabled: false, manualLanUrl: '', manualIpv4Url: '', zeroNewsUrl: '', cloudflareUrl: '' });
+  const { payload } = pairingPayload(state, 0);
+  filterPairingInclude(payload, 'lan', state);
+  assert.equal(payload.relayUrl, undefined);
+  assert.equal(payload.ipv6Candidates, undefined);
+  assert.deepEqual(payload.lanUrls, []);
+  assert.equal(pairingHasAddress(payload), false);
 });
 
 test('出码路由按 query 只过滤这一份 payload，取码那两行保持原样', () => {
@@ -99,10 +129,10 @@ test('出码路由按 query 只过滤这一份 payload，取码那两行保持�
   assert.ok(src.includes(snapshot), '票据复核的变异用例钉着这两行，不能改');
 });
 
-test('五类勾选与全不选提示在十一门语言里都齐', () => {
+test('勾选与空态提示在十一门语言里都齐', () => {
   const text = fs.readFileSync(
     path.join(__dirname, '..', 'React', 'src', 'lib', 'i18n', 'messages', 'panel.ts'), 'utf8');
-  for (const suffix of ['Title', 'Relay', 'Lan', 'Direct', 'Ipv6', 'Tcp', 'None']) {
+  for (const suffix of ['Title', 'Relay', 'Lan', 'Direct', 'Ipv6', 'Tcp', 'Provider', 'Cloudflare', 'None', 'Empty', 'Summary']) {
     const key = `panel.pairing.qrInclude${suffix}`;
     const count = (text.match(new RegExp(`'${key.replaceAll('.', '\\.')}':`, 'g')) ?? []).length;
     assert.equal(count, 11, `${key} 要十一门语言都有`);

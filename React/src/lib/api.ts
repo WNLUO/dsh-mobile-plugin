@@ -1,7 +1,8 @@
 // 2026-12-10：Cloudflare 状态补首次下载字节数（downloadedBytes / totalBytes），面板据此报进度。
 // 2026-12-07：回环探针契约加 browser-disabled（宿主禁止浏览器访问），与端口被抢分开。
 // 2026-12-01：中文界面优先显示宿主给的具体原因，不再一律收成「请求参数不对」。
-// 2026-11-30：二维码勾选预览的五类 token 与 URL 收在这里，放大弹窗与宿主 ?include= 同一套词。
+// 2026-12-18：勾选 token 增加服务商 / Cloudflare，和宿主 ?include= 同一套词。
+// 2026-11-30：二维码勾选预览的 token 与 URL 收在这里，放大弹窗与宿主 ?include= 同一套词。
 // 2026-11-28：报错按错误码/中文原文取词，外文界面不再冒宿主给的中文。
 // 2026-11-28：状态契约与配置补丁补 `ipVersionPolicy`（出站协议族：auto / ipv4-first / ipv4-only）。
 // 2026-11-25：状态契约补回环入口端口、绕开标记、冲突形态与兜底原因码（老宿主缺格按缺省）。
@@ -487,16 +488,31 @@ export type PairingInfo = {
   pairingCode: string
   lanPort: number
   lanPortAdjusted: boolean
-  /** 这次取码有没有顺带开出一条隧道段；老宿主没有这个字段。 */
+  /** 老宿主曾把临时隧道段塞进码里；现在不再进码，这一格保留给旧面板的续码逻辑。 */
   tailcat?: PairingTailcat | null
+  /** 这张码里带的 http/tcp 服务商线路（含 Cloudflare）。 */
+  routes?: PairingRoute[]
+  /** 这张码里的公网 IPv6 直连候选。 */
+  ipv6Candidates?: string[]
+  /** 手填直连地址；没填时是空串。 */
+  directUrl?: string
+  /** 手填 TCP 直连目标；没填时是空串。 */
+  tcpUrl?: string
   svg: string
 }
 
+/** 二维码里一条可扫码直拨的服务商线路。 */
+export type PairingRoute = {
+  url: string
+  transport: 'http' | 'tcp'
+  name?: string
+}
+
 /**
- * 放大弹窗左侧五类勾选的 token，顺序就是界面上的顺序。宿主按同一组词解析 `?include=`；
+ * 放大弹窗左侧勾选的 token，顺序就是界面上的顺序。宿主按同一组词解析 `?include=`；
  * 全选时不带参数，宿主生成的码与没有这个功能时逐字一致。
  */
-export const PAIRING_QR_KEYS = ['relay', 'lan', 'direct', 'ipv6', 'tcp'] as const
+export const PAIRING_QR_KEYS = ['relay', 'lan', 'direct', 'ipv6', 'tcp', 'provider', 'cloudflare'] as const
 export type PairingQrKey = (typeof PAIRING_QR_KEYS)[number]
 
 /** 勾选集合 → 取码 URL。空集合由调用方挡住，不发请求；全选不带参数。 */
