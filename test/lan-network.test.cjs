@@ -834,12 +834,12 @@ test('容器里 advertisedCandidates 退到公网候选 + 手填地址，不是�
     ['http://172.18.0.2:18787'],
   )
   assert.deepEqual(
-    advertisedCandidates(18787, ifs, { inContainer: true }).map((c) => c.url),
+    advertisedCandidates(18787, ifs, { inContainer: true, isHostNic: () => false }).map((c) => c.url),
     ['http://36.140.243.33:18787'],
   )
   // 手填地址走 withManualCandidate 单独追加，不受容器开关影响（容器用户常靠手填公网入口）。
   assert.deepEqual(
-    withManualCandidate(lanInterfaces(18787, ifs, { inContainer: true }), 'https://my-host.example:8443').map((c) => c.url),
+    withManualCandidate(lanInterfaces(18787, ifs, { inContainer: true, isHostNic: () => false }), 'https://my-host.example:8443').map((c) => c.url),
     ['https://my-host.example:8443'],
   )
 })
