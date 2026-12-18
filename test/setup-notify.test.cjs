@@ -1,9 +1,11 @@
 // 2026-12-15：一键搭建同一失败的状态字样变化不得换 requestId，否则宿主去重失效、重复打扰。
+// 2026-12-18：进度通知不占 setup 的 notice 格；真失败仍然写，避免退回上一步后旧文案留在那一格。
 'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const PAGE_ERROR = '第八步自动化更新（已完成 2/6 步，状态 error）：第 3 步「创建云服务器」失败：订单状态 invalid，付款未完成。详情里的 IP / 订单号只用于修复，不要复述进对话或反馈。';
@@ -54,4 +56,59 @@ test('页面重试时正文固定取 state.notice，不以 error→notice 切换
   const page = fs.readFileSync(path.join(__dirname, '..', 'React', 'src', 'components', 'AISetupPage.tsx'), 'utf8');
   assert.match(page, /const detail = deployState\.notice \|\| deployState\.error/);
   assert.doesNotMatch(page, /\$\{deployState\.error \|\| deployState\.notice\}/);
+});
+
+async function mountDeploy(t) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-progress-'));
+  const previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  let handler = null;
+  let body = {};
+  let sent = null;
+  const { registerAgentDeployRoutes } = await import('../lib/agent/setup-deploy.js');
+  registerAgentDeployRoutes({
+    registerRoute: (entry) => { handler = entry.handler; },
+    localOnly: (_methods, fn) => fn,
+    readJson: async () => body,
+    sendJson: (_res, status, payload) => { sent = { status, payload }; },
+    ctx: {},
+  });
+  const setup = () => {
+    try { return JSON.parse(fs.readFileSync(path.join(home, 'mobile-setup-state.json'), 'utf8')); }
+    catch (error) {
+      if (error && error.code === 'ENOENT') return {};
+      throw error;
+    }
+  };
+  return {
+    post: async (next) => {
+      body = next;
+      sent = null;
+      await handler({ method: 'POST' }, {});
+      return sent;
+    },
+    setup,
+  };
+}
+
+test('进度通知只发消息，不写 setup 的 notice 格（那一格只留给失败原因）', async (t) => {
+  const { post, setup } = await mountDeploy(t);
+  fs.writeFileSync(path.join(process.env.DSH_HOME, 'mobile-setup-state.json'), JSON.stringify({ step: 7 }));
+  const res = await post({ action: 'progress', step: 7, label: '付款或充值' });
+  assert.equal(res.status, 200);
+  assert.equal(setup().notice, undefined, '进度不能占失败通知那一格');
+  assert.equal(setup().noticeAt, undefined, '进度不能写 noticeAt');
+});
+
+test('真失败仍写 setup 的 notice 格，退回上一步的清理不会把失败原因一起丢掉', async (t) => {
+  const { post, setup } = await mountDeploy(t);
+  const notice = '第 3 步「创建云服务器」失败：镜像 sha512 校验失败';
+  const res = await post({ action: 'notify', notice, manual: true });
+  assert.equal(res.status, 200);
+  assert.equal(setup().notice, notice, '失败原因必须落盘给 AI 读');
 });

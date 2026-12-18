@@ -1,4 +1,5 @@
 // 2026-12-16：一键搭建状态口白名单要收 vSwitchId，手工建好交换机后经接口写回即可续跑。
+// 2026-12-18：页面退回上一步时状态口清掉 notice，旧步骤的失败/进度提示不跟着回去。
 'use strict';
 
 const test = require('node:test');
@@ -39,4 +40,22 @@ test('状态口仍拒其它未知字段，加白名单只放交换机 ID 不整�
   const res = await post({ totallyUnknownField: 1 });
   assert.equal(res.status, 400);
   assert.equal(res.payload.error.code, 'bad-request');
+});
+
+test('用户退回上一步时清掉 notice 与 noticeAt，旧步骤的提示不留在现在这一步', async () => {
+  await post({ step: 8, notice: '用户已走到第 8 步「付款或充值」。', noticeAt: 1797522608537 });
+  const back = await post({ step: 6 });
+  assert.equal(back.status, 200);
+  assert.equal(back.payload.state.notice, undefined, '退回后 notice 必须清空');
+  assert.equal(back.payload.state.noticeAt, undefined);
+  const saved = JSON.parse(fs.readFileSync(path.join(HOME, 'mobile-setup-state.json'), 'utf8'));
+  assert.equal(saved.notice, undefined, '清空要落盘，不能只在回包里');
+});
+
+test('同一步重复写入与正常前推都不清 notice，清理只认 step 确实变小', async () => {
+  await post({ step: 6, notice: '第 3 步失败：镜像校验失败', noticeAt: 1 });
+  const same = await post({ step: 6, scope: 'cn' });
+  assert.equal(same.payload.state.notice, '第 3 步失败：镜像校验失败');
+  const forward = await post({ step: 7 });
+  assert.equal(forward.payload.state.notice, '第 3 步失败：镜像校验失败', '前推不清失败原因');
 });
