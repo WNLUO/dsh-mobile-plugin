@@ -6,6 +6,7 @@
 // 2026-12-17：八步格子改为整张流程图，手动四步与自动四步一图分清。
 // 2026-12-17：主账号授权页改用浏览器授权，不再建 RAM 子账号、不再抄 AccessKey。
 // 2026-12-18：启动首句的续跑 POST 写清要带 Content-Type: application/json 和 body {}，不再只说「空 body」。
+// 2026-12-18：本机部署状态被清空后不再自动开跑，点「继续配置」才重新开始，删掉的文件不被写回。
 import { useEffect, useRef, useState } from 'react'
 
 import { apiGet, apiPost, errorText, panelApiUrl, replyErrorText } from '../lib/api.ts'
@@ -280,7 +281,7 @@ export function AISetupPage() {
   const [balanceCode, setBalanceCode] = useState('')
   const [balanceChecked, setBalanceChecked] = useState(false)
   const [lanPort, setLanPort] = useState<number | null>(null)
-  const [deployState, setDeployState] = useState<{ status: string; steps: { id: string; label: string; status: string }[]; error: string; notice: string } | null>(null)
+  const [deployState, setDeployState] = useState<{ status: string; steps: { id: string; label: string; status: string }[]; error: string; notice: string; generation?: number } | null>(null)
   const [deploying, setDeploying] = useState(false)
   const [notifyStatus, setNotifyStatus] = useState('')
   const [aiLost, setAiLost] = useState(false)
@@ -293,6 +294,9 @@ export function AISetupPage() {
   const [restartDialog, setRestartDialog] = useState(false)
   const lastDeployNotice = useRef('')
   const autoContinue = useRef(false)
+  // 本轮见过非空部署态后，又收到干净空态，说明本机状态文件被清掉了；此时不再自动开跑。
+  const deploySeenLiveRef = useRef(false)
+  const deployCleanedRef = useRef(false)
   const restored = useRef(false)
   const devSkipWrite = useRef(false)
   const maxStepRef = useRef(0)
@@ -646,6 +650,18 @@ export function AISetupPage() {
           setDeployLogs(Array.isArray(reply.logs) ? reply.logs : [])
           setDeployPollError('')
           status = reply.state.status
+          // 用户删掉本机 setup / deploy 状态文件后，轮询会读回一份干净空态。见过非空态之后
+          // 再读到它，就认定本机是被清理过的：别再自动开跑，也别把空态当「还没开始」。
+          const steps = reply.state.steps || []
+          const empty = status === 'idle' && !reply.state.error && !reply.state.notice
+            && (Number(reply.state.generation) || 0) === 0
+            && steps.length > 0 && steps.every((step) => step.status === 'pending')
+          if (empty) {
+            if (deploySeenLiveRef.current) deployCleanedRef.current = true
+          } else {
+            deploySeenLiveRef.current = true
+            deployCleanedRef.current = false
+          }
           // 自愈：付款页包年包月，部署停在 idle 但 instance 还没建（如自动下单只跑了一半），
           // 没有报错时就再推一次下单，别让流程卡在「日志停住、订单没生成」。10 秒防抖，
           // 且不在下单进行中（orderRequested）时才推。
@@ -763,6 +779,7 @@ export function AISetupPage() {
 
   // 进第 8 步就自动开跑：按量付费没有任何已完成步骤，也必须自动开始，不能等用户点。
   useEffect(() => {
+    if (deployCleanedRef.current) return
     if (state.step !== 8 || !deployState || deployState.status !== 'idle') return
     if (!deployState.steps?.some((s) => s.status === 'pending')) return
     if (deployingRef.current) return
@@ -1043,6 +1060,8 @@ export function AISetupPage() {
     setDeployPollError('')
     lastDeployNotice.current = ''
     autoContinue.current = false
+    deploySeenLiveRef.current = false
+    deployCleanedRef.current = false
     autoRelaunched.current = false
     prepareKicked.current = false
     prepareStartedHere.current = false
@@ -1824,6 +1843,9 @@ export function AISetupPage() {
                     </button>
                   </div>
                 )}
+                {deployCleanedRef.current ? (
+                  <p className="text-sm text-foreground-muted">本机状态已被清理，点「继续配置」才会重新开始。</p>
+                ) : null}
                 {notifyStatus ? <p className="text-sm text-foreground-muted">{notifyStatus}</p> : null}
               </>
             )}

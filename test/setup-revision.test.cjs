@@ -532,6 +532,30 @@ test('主账号授权的版本门槛与 RAM 应用前置：准备口与授权口
   assert.match(guide, /未被授权/, '教程也要给 RAM 应用前置指引');
 });
 
+test('本机部署状态被清理后不再自动开跑，点「继续配置」才重新开始', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  // 判据：轮询见过非空态之后又读到干净空态（idle、无 error/notice、步骤全 pending、代次 0）。
+  const readIdx = page.indexOf('const fetchState');
+  const fetch = page.slice(readIdx, readIdx + 1600);
+  assert.match(fetch, /const empty = status === 'idle' && !reply\.state\.error && !reply\.state\.notice/, '干净空态要无报错');
+  assert.match(fetch, /\(Number\(reply\.state\.generation\) \|\| 0\) === 0/, '代次 0 才算没跑过');
+  assert.match(fetch, /steps\.every\(\(step\) => step\.status === 'pending'\)/, '干净空态要求步骤全 pending');
+  assert.match(fetch, /if \(deploySeenLiveRef\.current\) deployCleanedRef\.current = true/, '见过非空态才算被清理');
+  assert.match(fetch, /deployCleanedRef\.current = false/, '收到非空态要复位');
+  // 自动开跑分支必须先看清理标记，否则删掉的文件会被页面的自动 POST 写回来。
+  const autoIdx = page.indexOf('// 进第 8 步就自动开跑');
+  assert.ok(autoIdx > 0, '自动开跑入口还在');
+  const auto = page.slice(autoIdx, autoIdx + 500);
+  assert.match(auto, /if \(deployCleanedRef\.current\) return/, '本机状态被清理后不许自动开跑');
+  // 「重新走一遍」复位标记，重新开始仍按设计自动跑。
+  const restartIdx = page.indexOf('const restart = async');
+  const restart = page.slice(restartIdx, restartIdx + 1600);
+  assert.match(restart, /deploySeenLiveRef\.current = false/, '重新走一遍复位「见过非空态」');
+  assert.match(restart, /deployCleanedRef\.current = false/, '重新走一遍复位清理标记');
+  // 停下来要给用户一句能照着做的说明。
+  assert.match(page, /本机状态已被清理，点「继续配置」才会重新开始。/);
+});
+
 test.after(() => {
   fs.rmSync(HOME, { recursive: true, force: true });
 });
