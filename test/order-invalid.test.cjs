@@ -3,6 +3,7 @@
 // 真命令经 PATH 查找见 git-api.test.cjs；这里在 PATH 前放一个假 aliyun 顶掉真 CLI。
 // 2026-12-16：等付款超时也清实例/订单 ID，补超时后重试重新下单的回归守卫。
 // 2026-12-18：补时间窗回归——老订单超出默认 1 小时窗口也要能判成已付，缺实例创建时间时保持旧行为。
+// 2026-12-18：等付款超时重新按「订单作废」处理——清掉失效实例/订单 ID，重试必须重新下单。
 'use strict';
 
 const test = require('node:test');
@@ -184,26 +185,28 @@ test('等付款超时后清掉实例与订单 ID，重试重新下单', async ()
     const afterTimeout = JSON.parse(fs.readFileSync(path.join(HOME, 'mobile-deploy-state.json'), 'utf8'));
     assert.equal(afterTimeout.status, 'error');
     assert.match(afterTimeout.error, /等待付款超时/);
+    assert.match(afterTimeout.notice, /重新下单/, '要告诉用户重试会重新下单');
+    assert.match(afterTimeout.notice, /控制台/, '云端可能还有资源，提示用户去控制台确认');
     const cleared = readSetup();
-    // 需求变更（2026-12-17）：订单取消才清实例 / 订单 ID；付款超时改为保留，
-    // 因为用户可能刚好在这笔上付了钱，清掉就再也对不上那台机器。只重置状态为 error。
-    assert.equal(cleared.instanceId, 'i-dead', '超时保留实例 ID，供已付款时核对');
-    assert.equal(cleared.orderId, 'order-1', '超时保留订单 ID，供已付款时核对');
+    // 需求变更（2026-12-18）：超时后订单已不可付，保留死 ID 会让重试永远卡在等付款；
+    // 改为清掉实例 / 订单 ID 与创建时间，重试重新下单。云端资源不自动删，让用户去控制台确认。
+    assert.ok(!('instanceId' in cleared), '超时后失效实例 ID 必须清掉');
+    assert.ok(!('orderId' in cleared), '超时后失效订单 ID 必须清掉');
+    assert.ok(!('instanceCreatedAt' in cleared), '下单时间快照随订单一起清掉');
     assert.equal(cleared.imageId, 'm-1', '镜像导入过，保留可复用');
     assert.equal(cleared.vSwitchId, 'vsw-1', '交换机与密钥等共享资源不误清');
     assert.equal(cleared.keyPairName, 'kp-1');
 
     fs.rmSync(CALLS, { force: true });
     process.env.FAKE_PAYMENT_STATUS = 'Paid';
-    const retried = await mod.runNext();
+    await mod.runNext();
 
-    // 需求变更（2026-12-17）：超时保留实例 / 订单 ID（用户可能已付款，清掉就对不上账），
-    // 付款成功后复用这笔订单已建的实例继续往下跑，而不是重新下单建机器。
-    assert.equal(retried.status, 'running', '付款成功后继续往下跑，不再停在等付款');
-    assert.ok(!cliCalls().includes('RunInstances'), '已付订单的实例要复用，不能重复建机器造成二次扣费');
+    const waiting = JSON.parse(fs.readFileSync(DEPLOY_FILE, 'utf8'));
+    assert.equal(waiting.status, 'awaiting-payment', '重新下单后停在新订单的等付款，不再无限重试死订单');
+    assert.ok(cliCalls().includes('RunInstances'), '超时后重试必须真的重新下单，不能沿用失效实例');
     const fresh = readSetup();
-    assert.equal(fresh.instanceId, 'i-dead', '复用超时时保留的实例 ID');
-    assert.equal(fresh.orderId, 'order-1');
+    assert.equal(fresh.instanceId, 'i-fresh-1', '拿新实例继续，不再用超时前的死实例');
+    assert.notEqual(fresh.instanceId, 'i-dead');
     assert.equal(fresh.imageId, 'm-1');
   } finally {
     global.setTimeout = realSetTimeout;
