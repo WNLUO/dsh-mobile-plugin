@@ -1,0 +1,153 @@
+// 2026-12-18：导入镜像的临时 OSS 桶在建桶成功时就要落盘，上传断线后重试要能按记录清掉，
+// 不能等 ImportImage 成功才记——否则旧桶和残留分片留在用户账号里没人知道。
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-image-bucket-'));
+const BIN = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-image-bucket-bin-'));
+const CALLS = path.join(HOME, 'cli-calls.log');
+process.env.DSH_HOME = HOME;
+const oldPath = process.env.PATH;
+process.env.PATH = `${BIN}${path.delimiter}${oldPath || ''}`;
+
+const SETUP_FILE = path.join(HOME, 'mobile-setup-state.json');
+const DEPLOY_FILE = path.join(HOME, 'mobile-deploy-state.json');
+const STEP_IDS = ['precheck', 'image', 'instance', 'network', 'frps', 'writeback'];
+
+// rm 成功 / 失败两种假体，其余命令只记录不执行，避免测试碰真的阿里云。
+function writeFakeCli({ rmFails = false } = {}) {
+  const cli = [
+    '#!/bin/sh',
+    `printf '%s\\n' "$*" >> "${CALLS}"`,
+    'if [ "$1" = "oss" ] && [ "$2" = "rm" ]; then',
+    rmFails ? "  printf 'Forbidden.RAM: denied\\n' >&2" : '  exit 0',
+    '  exit 1',
+    'fi',
+    "printf '{}\\n'",
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(BIN, 'aliyun'), cli);
+  fs.chmodSync(path.join(BIN, 'aliyun'), 0o755);
+  const curl = ['#!/bin/sh', `printf '%s\\n' "curl $*" >> "${CALLS}"`, 'exit 1', ''].join('\n');
+  fs.writeFileSync(path.join(BIN, 'curl'), curl);
+  fs.chmodSync(path.join(BIN, 'curl'), 0o755);
+}
+
+function calls() {
+  try { return fs.readFileSync(CALLS, 'utf8'); } catch { return ''; }
+}
+
+function seedSetup(overrides = {}) {
+  const setup = {
+    region: 'cn-shanghai',
+    workspace: '/tmp/workspace',
+    model: 'test-model',
+    imageBucket: 'dsh-mobile-old',
+    imageBucketRegion: 'cn-chengdu',
+    imageObject: 'alpine.qcow2',
+    ...overrides,
+  };
+  fs.writeFileSync(SETUP_FILE, `${JSON.stringify(setup, null, 2)}\n`);
+}
+
+function seedDeploy() {
+  fs.writeFileSync(DEPLOY_FILE, `${JSON.stringify({
+    status: 'idle', step: 0,
+    steps: STEP_IDS.map((id) => ({ id, label: id, status: id === 'precheck' ? 'done' : 'pending' })),
+    error: '', notice: '', updatedAt: Date.now(), generation: 3,
+  }, null, 2)}\n`);
+}
+
+function readSetup() {
+  return JSON.parse(fs.readFileSync(SETUP_FILE, 'utf8'));
+}
+
+test.after(() => {
+  process.env.PATH = oldPath;
+  fs.rmSync(HOME, { recursive: true, force: true });
+  fs.rmSync(BIN, { recursive: true, force: true });
+});
+
+test('上次上传断线留下的桶：重跑镜像步骤先按记录的地域删掉，再走下载', async () => {
+  writeFakeCli();
+  fs.rmSync(CALLS, { force: true });
+  seedSetup();
+  seedDeploy();
+  const deploy = await import('../lib/agent/setup-deploy.js');
+
+  await deploy.runNext();
+
+  assert.match(calls(), /oss rm .*dsh-mobile-old/, '重跑要按记录删掉旧临时桶');
+  assert.match(calls(), /oss rm .*--region cn-chengdu/, '删桶要用建桶时记的地域，不能拿当前地域');
+  assert.doesNotMatch(calls(), /oss mb /, '旧桶清掉之前不许再建新桶');
+  assert.match(calls(), /^curl /m, '清完旧桶才继续下载镜像');
+  const setup = readSetup();
+  assert.equal(setup.imageBucket, undefined, '桶删掉后记录也要清');
+  assert.equal(setup.imageBucketRegion, undefined);
+});
+
+test('旧桶清不掉就停下并保留记录，不新建桶也不继续下载', async () => {
+  writeFakeCli({ rmFails: true });
+  fs.rmSync(CALLS, { force: true });
+  seedSetup();
+  seedDeploy();
+  const deploy = await import('../lib/agent/setup-deploy.js');
+
+  await deploy.runNext();
+  const next = deploy.state();
+
+  assert.equal(next.status, 'error');
+  assert.match(next.notice, /临时 OSS 桶没清掉/);
+  assert.doesNotMatch(calls(), /oss mb /, '清不掉旧桶时不能再建一个');
+  assert.doesNotMatch(calls(), /^curl /m, '清桶失败应停在下载之前');
+  const setup = readSetup();
+  assert.equal(setup.imageBucket, 'dsh-mobile-old', '记录要留着让下一次重试接着清');
+  assert.equal(setup.imageBucketRegion, 'cn-chengdu');
+});
+
+test('镜像还在导入时不动它正在读的临时桶', async () => {
+  writeFakeCli();
+  fs.rmSync(CALLS, { force: true });
+  seedSetup({ imageId: 'm-pending' });
+  seedDeploy();
+  const deploy = await import('../lib/agent/setup-deploy.js');
+
+  await deploy.runNext();
+
+  assert.doesNotMatch(calls(), /oss rm /, '导入中的镜像还要读桶，不能提前删');
+  const setup = readSetup();
+  assert.equal(setup.imageBucket, 'dsh-mobile-old', '记录留着，等镜像导入完再清');
+});
+
+test('reset 只清部署状态，临时桶记录留给下一次镜像步骤清', async () => {
+  writeFakeCli();
+  fs.rmSync(CALLS, { force: true });
+  seedSetup();
+  seedDeploy();
+  const deploy = await import('../lib/agent/setup-deploy.js');
+
+  deploy.resetState();
+
+  const setup = readSetup();
+  assert.equal(setup.imageBucket, 'dsh-mobile-old', 'reset 不能把临时桶记录一起丢掉');
+  assert.equal(setup.imageBucketRegion, 'cn-chengdu');
+});
+
+test('建桶成功立刻落桶名与地域，且在上传命令之前', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js'), 'utf8');
+  const mb = source.indexOf("ossArgs('mb'");
+  const record = source.indexOf('current.imageBucket = bucket', mb);
+  const regionAt = source.indexOf('current.imageBucketRegion = region()', record);
+  const write = source.indexOf('writeSetup(current)', regionAt);
+  const cp = source.indexOf("ossArgs('cp'", mb);
+  assert.ok(mb >= 0, '镜像步骤要先建临时桶');
+  assert.ok(record > mb, '建桶成功后立刻落桶名');
+  assert.ok(regionAt > record, '同一处记下建桶地域');
+  assert.ok(write > regionAt, '两个字段写回前都要赋值');
+  assert.ok(cp > write, '必须在上传分片之前落盘，上传断线才会留下记录');
+});

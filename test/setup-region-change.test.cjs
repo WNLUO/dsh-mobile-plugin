@@ -1,6 +1,8 @@
 // 2026-12-18：反馈 4989 —— 页面回退到第 6 步改地域后，image 步已是 done 不会重跑，
 // 旧地域的 imageId / 密钥 / 交换机 / 实例仍被拿去新地域用，最后只能手动清理 + reset。
 // 这里锁住：镜像导入时记下 deployRegion，发现地域变了就清空地域级产物、部署步骤退回起点。
+// 2026-12-18：导入镜像的临时桶记录不跟着地域清掉，留给下一次镜像步骤按记录的地域删，
+// 否则换地域后旧桶和残留分片就再没人知道。
 'use strict';
 
 const test = require('node:test');
@@ -34,6 +36,7 @@ function oldRegionSetup(overrides = {}) {
     model: 'test-model',
     imageId: 'm-chengdu',
     imageBucket: 'dsh-mobile-oss',
+    imageBucketRegion: 'cn-chengdu',
     imageObject: 'alpine.qcow2',
     keyPairName: 'dsh-mobile-key',
     vpcId: 'vpc-chengdu',
@@ -79,12 +82,15 @@ test('地域从 cn-chengdu 改成 cn-shanghai：旧地域产物全清、步骤�
   assert.equal(reconcileRegion(), true);
 
   const setup = readJson(SETUP_FILE);
-  for (const key of ['imageId', 'imageBucket', 'imageObject', 'keyPairName', 'vpcId', 'vSwitchId',
+  for (const key of ['imageId', 'keyPairName', 'vpcId', 'vSwitchId',
     'securityGroupId', 'securityGroupOpen', 'instanceId', 'serverIp', 'allocationId', 'eipAssociated',
     'orderId', 'orderChargeType', 'orderRegion', 'instanceCreatedAt',
     'frpRunning', 'frpRemoteAddress', 'frpVersion', 'healthCheckedAt']) {
     assert.equal(setup[key], undefined, `${key} 是旧地域的产物，必须清掉`);
   }
+  assert.equal(setup.imageBucket, 'dsh-mobile-oss', '临时桶记录要留下，下一次镜像步骤才清得掉');
+  assert.equal(setup.imageObject, 'alpine.qcow2');
+  assert.equal(setup.imageBucketRegion, 'cn-chengdu', '清桶要按建桶时的地域，不能拿新地域去删');
   assert.equal(setup.deployRegion, 'cn-shanghai', '清完记下新地域，同地域再跑不再重复清');
   assert.equal(setup.done, undefined, '换了地域就不是部署完成态');
   assert.equal(setup.workspace, '/tmp/workspace', '与地域无关的配置不能被误删');
