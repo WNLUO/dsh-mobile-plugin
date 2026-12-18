@@ -1,3 +1,4 @@
+// 2026-12-19：退役公用中转只在出码时滤掉，配置原样保留；断言钉住「只滤码、不改配置」。
 // 2026-12-18：手机没有改配置的写入口，删掉配置写入那条形状用例。
 // 验证容灾配置完整保留，而移动端只获得当前注册线路。
 // 公用中转正式退役：空配置不再补内置地址；退役清单随后整体撤掉，早年内置域名按普通自建地址保留。
@@ -39,6 +40,7 @@ const PKG = path.join(__dirname, '..');
 const core = require(path.join(PKG, 'lib', 'relay', 'core.js'));
 const { createStatusView } = require(path.join(PKG, 'lib', 'relay', 'status.js'));
 const { pairingPayload } = require(path.join(PKG, 'lib', 'relay', 'pairing-payload.cjs'));
+const { isRetiredRelayUrl } = require(path.join(PKG, 'lib', 'relay', 'retired-public-relays.cjs'));
 const { configView } = require(path.join(PKG, 'lib', 'mobile', 'relay-control.js'));
 const { registerMobileRoutes } = require(path.join(PKG, 'lib', 'routes', 'mobile-api.js'));
 const { registerControlPlaneRoutes } = require(path.join(PKG, 'lib', 'routes', 'control-plane.js'));
@@ -256,6 +258,46 @@ test('配对二维码 payload 两格都在：老手机读 relayUrl，新手机�
   assert.equal(none.relayUrl, '');
   assert.equal(none.relayUrls, undefined, '空配置不写数组');
   assert.ok(!none.lanUrls.length, '局域网关着时也不该冒出地址');
+});
+
+test('出码滤掉已退役的公用中转，配置与自建线路原样保留', () => {
+  const RETIRED = 'https://ai-hub-de-1.wnluo.com';
+  const CUSTOM = 'https://my.relay.example';
+  const base = {
+    name: 'host', instanceId: 'i1', pairingCode: '123456', pairingTicket: 't'.repeat(43),
+    lanEnabled: false, lanPort: 18787, preferredLanAddress: '', manualLanUrl: '', manualIpv6Url: '',
+  };
+
+  // 只有退役地址：按「这台电脑没配中转」的老行为，relayUrl 空串、不写 relayUrls。
+  const only = pairingPayload({ ...base, relayUrl: RETIRED, relayUrls: [RETIRED] }, 18787).payload;
+  assert.equal(only.relayUrl, '', '退役地址不能顶在首项');
+  assert.equal(only.relayUrls, undefined, '全被滤空时不写数组');
+  assert.ok(!JSON.stringify(only).includes('ai-hub-de-1.wnluo.com'));
+
+  // 退役 + 一条自建：自建那条成为首项，退役那条整条不出现。
+  const mixed = pairingPayload({ ...base, relayUrl: RETIRED, relayUrls: [RETIRED, CUSTOM] }, 18787).payload;
+  assert.equal(mixed.relayUrl, CUSTOM, '首项必须是自建那条');
+  assert.equal(mixed.relayUrls, undefined, '只剩一条时按单值写，不重复塞数组');
+  assert.ok(!JSON.stringify(mixed).includes('ai-hub-de-1.wnluo.com'), '退役地址不进码');
+
+  // 自建线路照旧进码（退役清单只认那几个精确 host）。
+  const kept = pairingPayload({ ...base, relayUrl: A, relayUrls: [A, B] }, 18787).payload;
+  assert.equal(kept.relayUrl, A);
+  assert.deepEqual(kept.relayUrls, [A, B]);
+  const filtered = pairingPayload({ ...base, relayUrl: A, relayUrls: [A, RETIRED, B] }, 18787).payload;
+  assert.deepEqual(filtered.relayUrls, [A, B], '只去掉退役那条，其余顺序不变');
+
+  // 配置一个字不动：传给纯函数的那份 state 连列表带内容都还是原样。
+  const state = { ...base, relayUrl: RETIRED, relayUrls: [RETIRED, CUSTOM] };
+  const before = JSON.parse(JSON.stringify(state));
+  pairingPayload(state, 18787);
+  assert.deepEqual(state, before, '只滤出码，不改配置');
+
+  // 精确 host 匹配：别的域名、坏地址都不算退役。
+  assert.equal(isRetiredRelayUrl('https://ai-hub-de-1.wnluo.com:8443/path'), true, '同 host 带端口 / 路径也算');
+  assert.equal(isRetiredRelayUrl('https://AI-HUB-DE-1.WNLUO.COM'), true, 'host 不分大小写');
+  assert.equal(isRetiredRelayUrl('https://relay.ai-hub-de-1.wnluo.com'), false, '子域名不是退役地址');
+  assert.equal(isRetiredRelayUrl('not a url'), false, '解析失败算不是');
 });
 
 test('配对二维码把 TCP 目标同时写进 lanUrls（过渡桥）', () => {
