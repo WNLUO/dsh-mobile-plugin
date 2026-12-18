@@ -2,6 +2,7 @@
 // 2026-12-18：把参数构造与 EPERM 容错钉在真实函数行为上，变异掉就红。
 // 2026-12-18：frps 下载改走 provision 多源后，清理用例改用注入的 fetch/asset，不再依赖 curl 假体。
 // 2026-12-18：反馈 4955/4959/4061 族 —— Windows 用私钥前收紧 ACL，ssh 报私钥权限时给中文和可照抄命令。
+// 2026-12-18：反馈 4970/4973 —— Win32-OpenSSH 不认 none，守卫改钉平台空设备；Host key 失败不再被 ConnectTimeout 误判成超时。
 'use strict';
 
 const test = require('node:test');
@@ -76,25 +77,45 @@ function optionValues(args) {
   return values;
 }
 
+const CURRENT_KNOWN_HOSTS = process.platform === 'win32' ? 'NUL' : '/dev/null';
+
 /** 只看 -o 值：-i 的 identityfile 路径含单引号不受影响，不能一起禁掉。 */
-function assertSafeKnownHosts(args, label) {
+function assertSafeKnownHosts(args, label, expected = CURRENT_KNOWN_HOSTS) {
   const values = optionValues(args).filter((value) => value.startsWith('UserKnownHostsFile='));
-  assert.deepEqual(values, ['UserKnownHostsFile=none'], `${label}：known_hosts 只给标准 none`);
+  assert.deepEqual(values, [`UserKnownHostsFile=${expected}`], `${label}：known_hosts 按平台取空设备 ${expected}`);
   assert.ok(!optionValues(args).some((value) => value.includes(QUOTE_MARK)), `${label}：-o 选项不能带含单引号的用户目录`);
 }
 
-const REVERT_SERVER_KNOWN_HOSTS = (src) => {
-  const needle = "'-o', 'UserKnownHostsFile=none', '-o', 'ConnectTimeout=15'";
-  assert.ok(src.includes(needle), '变异点必须命中当前实现');
-  return src.replaceAll(needle, "'-o', `UserKnownHostsFile=${knownHostsFile()}`, '-o', 'ConnectTimeout=15'");
+/** known_hosts 取值直接读 process.platform，切一下就能验 Windows 分支，不改实现。 */
+async function withPlatform(platform, fn) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
+  try { return await fn(); } finally { Object.defineProperty(process, 'platform', descriptor); }
+}
+
+const SERVER_KNOWN_HOSTS_NEEDLE = "'-o', `UserKnownHostsFile=${knownHostsFile()}`, '-o', 'ConnectTimeout=15'";
+
+const REVERT_SERVER_TO_NONE = (src) => {
+  assert.ok(src.includes(SERVER_KNOWN_HOSTS_NEEDLE), '变异点必须命中当前实现');
+  return src.replaceAll(SERVER_KNOWN_HOSTS_NEEDLE, "'-o', 'UserKnownHostsFile=none', '-o', 'ConnectTimeout=15'");
 };
-const REVERT_FRPC_KNOWN_HOSTS = (src) => {
-  const needle = "'-o', 'UserKnownHostsFile=none',";
-  assert.ok(src.includes(needle), '变异点必须命中当前实现');
-  return src.replace(needle, "'-o', `UserKnownHostsFile=${path.join(paths.dshHome(), 'mobile-deploy-known_hosts')}`,");
+const REVERT_SERVER_TO_PATH = (src) => {
+  assert.ok(src.includes(SERVER_KNOWN_HOSTS_NEEDLE), '变异点必须命中当前实现');
+  return src.replaceAll(SERVER_KNOWN_HOSTS_NEEDLE, "'-o', `UserKnownHostsFile=${path.join(paths.dshHome(), 'mobile-deploy-known_hosts')}`, '-o', 'ConnectTimeout=15'");
 };
 
-test('ssh 参数构造：known_hosts 固定 none，含单引号的用户目录不进 OpenSSH', async () => {
+const FRPC_KNOWN_HOSTS_NEEDLE = "'-o', `UserKnownHostsFile=${knownHostsFile()}`,"
+
+const REVERT_FRPC_TO_NONE = (src) => {
+  assert.ok(src.includes(FRPC_KNOWN_HOSTS_NEEDLE), '变异点必须命中当前实现');
+  return src.replace(FRPC_KNOWN_HOSTS_NEEDLE, "'-o', 'UserKnownHostsFile=none',");
+};
+const REVERT_FRPC_TO_PATH = (src) => {
+  assert.ok(src.includes(FRPC_KNOWN_HOSTS_NEEDLE), '变异点必须命中当前实现');
+  return src.replace(FRPC_KNOWN_HOSTS_NEEDLE, "'-o', `UserKnownHostsFile=${path.join(paths.dshHome(), 'mobile-deploy-known_hosts')}`,");
+};
+
+test('ssh 参数构造：known_hosts 取平台空设备，含单引号的用户目录不进 OpenSSH', async () => {
   const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', (src) => src, ['ssh']);
   await loaded.exports.ssh('192.0.2.10', 'id -un');
   const call = loaded.calls[0];
@@ -121,19 +142,100 @@ test('sshLogin 参数构造：设备接入握手也不受单引号用户目录�
   assertSafeKnownHosts(call.args, 'sshLogin');
 });
 
-test('变异 A：setup-deploy-server 改回裸拼路径，ssh/scp 新断言转红', async () => {
-  const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', REVERT_SERVER_KNOWN_HOSTS, ['ssh', 'scp']);
+test('Windows 上 known_hosts 取 NUL：Win32-OpenSSH 不认 none', async () => {
+  await withPlatform('win32', async () => {
+    const server = loadWithExecFile('lib/agent/setup-deploy-server.js', (src) => src, ['ssh', 'scp']);
+    await server.exports.ssh('192.0.2.10', 'id -un');
+    await server.exports.scp('192.0.2.10', ['frps']);
+    assertSafeKnownHosts(server.calls.find((call) => call.bin === 'ssh').args, 'ssh win32', 'NUL');
+    assertSafeKnownHosts(server.calls.find((call) => call.bin === 'scp').args, 'scp win32', 'NUL');
+
+    const frpc = loadWithExecFile('lib/agent/setup-frpc.js', (src) => src, ['sshLogin']);
+    await frpc.exports.sshLogin('192.0.2.10');
+    assertSafeKnownHosts(frpc.calls[0].args, 'sshLogin win32', 'NUL');
+  });
+});
+
+test('变异 A：setup-deploy-server 把 known_hosts 改回 none，ssh/scp 断言转红', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', REVERT_SERVER_TO_NONE, ['ssh', 'scp']);
   await loaded.exports.ssh('192.0.2.10', 'id -un');
   await loaded.exports.scp('192.0.2.10', ['frps']);
   assert.equal(loaded.calls.length, 2);
-  assert.throws(() => assertSafeKnownHosts(loaded.calls[0].args, 'ssh 变异'), /known_hosts 只给标准 none|单引号/);
-  assert.throws(() => assertSafeKnownHosts(loaded.calls[1].args, 'scp 变异'), /known_hosts 只给标准 none|单引号/);
+  assert.throws(() => assertSafeKnownHosts(loaded.calls[0].args, 'ssh 变异'), /known_hosts 按平台取空设备/);
+  assert.throws(() => assertSafeKnownHosts(loaded.calls[1].args, 'scp 变异'), /known_hosts 按平台取空设备/);
 });
 
-test('变异 A：setup-frpc 改回裸拼路径，sshLogin 新断言转红', async () => {
-  const loaded = loadWithExecFile('lib/agent/setup-frpc.js', REVERT_FRPC_KNOWN_HOSTS, ['sshLogin']);
+test('变异 A：setup-deploy-server 改回裸拼路径，ssh/scp 断言转红', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', REVERT_SERVER_TO_PATH, ['ssh', 'scp']);
+  await loaded.exports.ssh('192.0.2.10', 'id -un');
+  await loaded.exports.scp('192.0.2.10', ['frps']);
+  assert.equal(loaded.calls.length, 2);
+  assert.throws(() => assertSafeKnownHosts(loaded.calls[0].args, 'ssh 变异'), /known_hosts 按平台取空设备|单引号/);
+  assert.throws(() => assertSafeKnownHosts(loaded.calls[1].args, 'scp 变异'), /known_hosts 按平台取空设备|单引号/);
+});
+
+test('变异 B：setup-frpc 把 known_hosts 改回 none，sshLogin 断言转红', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-frpc.js', REVERT_FRPC_TO_NONE, ['sshLogin']);
   await loaded.exports.sshLogin('192.0.2.10');
-  assert.throws(() => assertSafeKnownHosts(loaded.calls[0].args, 'sshLogin 变异'), /known_hosts 只给标准 none|单引号/);
+  assert.throws(() => assertSafeKnownHosts(loaded.calls[0].args, 'sshLogin 变异'), /known_hosts 按平台取空设备/);
+});
+
+test('变异 B：setup-frpc 改回裸拼路径，sshLogin 断言转红', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-frpc.js', REVERT_FRPC_TO_PATH, ['sshLogin']);
+  await loaded.exports.sshLogin('192.0.2.10');
+  assert.throws(() => assertSafeKnownHosts(loaded.calls[0].args, 'sshLogin 变异'), /known_hosts 按平台取空设备|单引号/);
+});
+
+/** 复现现场：error.message 里是「Command failed: <整条 ssh 命令>」，命令里带 ConnectTimeout；stderr 才是真原因。 */
+const HOST_KEY_ERROR = (bin, _args, cb) => {
+  if (bin !== 'ssh') return false;
+  const error = new Error('Command failed: ssh -i key -o UserKnownHostsFile=NUL -o ConnectTimeout=8 -o BatchMode=yes alpine@192.0.2.10 id -un\nHost key verification failed.');
+  error.code = 255;
+  cb(error, '', 'Host key verification failed.');
+  return true;
+};
+
+test('sshLogin 失败分类：Host key verification failed 如实报出，不因命令行的 ConnectTimeout 被算成超时', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-frpc.js', (src) => src, ['sshLogin'], HOST_KEY_ERROR);
+  const result = await loaded.exports.sshLogin('192.0.2.10');
+  assert.equal(result.ok, false);
+  assert.match(result.detail, /Host key verification failed/);
+  assert.doesNotMatch(result.detail, /超时/);
+});
+
+test('sshLogin 失败分类：真正的超时仍报 SSH 连接超时', async () => {
+  const killed = loadWithExecFile('lib/agent/setup-frpc.js', (src) => src, ['sshLogin'], (bin, _args, cb) => {
+    if (bin !== 'ssh') return false;
+    const error = new Error('Command failed: ssh -i key -o ConnectTimeout=8 alpine@192.0.2.10 id -un');
+    error.killed = true;
+    cb(error, '', '');
+    return true;
+  });
+  assert.equal((await killed.exports.sshLogin('192.0.2.10')).detail, 'SSH 连接超时');
+
+  const timedOut = loadWithExecFile('lib/agent/setup-frpc.js', (src) => src, ['sshLogin'], (bin, _args, cb) => {
+    if (bin !== 'ssh') return false;
+    const error = new Error('Command failed: ssh -i key -o ConnectTimeout=8 alpine@192.0.2.10 id -un');
+    error.code = 255;
+    cb(error, '', 'ssh: connect to host 192.0.2.10 port 22: Connection timed out');
+    return true;
+  });
+  assert.equal((await timedOut.exports.sshLogin('192.0.2.10')).detail, 'SSH 连接超时');
+});
+
+const LOOSEN_TIMEOUT = (src) => {
+  const rawNeedle = "const raw = String(stderr || '').trim() || String(error?.message || error || '');";
+  const timedNeedle = "const timedOut = error?.killed === true || error?.code === 'ETIMEDOUT'\n        || /\\b(?:Connection|Operation) timed out\\b/i.test(raw);";
+  assert.ok(src.includes(rawNeedle) && src.includes(timedNeedle), '变异点必须命中当前实现');
+  return src
+    .replace(rawNeedle, "const raw = String(error?.message || error || '');")
+    .replace(timedNeedle, 'const timedOut = /timed?\\s*out|timeout/i.test(raw);');
+};
+
+test('变异：把超时匹配放宽回 /timeout/，Host key 失败被误报超时，断言必须红', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-frpc.js', LOOSEN_TIMEOUT, ['sshLogin'], HOST_KEY_ERROR);
+  const result = await loaded.exports.sshLogin('192.0.2.10');
+  assert.equal(result.detail, 'SSH 连接超时', '变异后命令行里的 ConnectTimeout 被当成超时，说明守卫依赖的正是精确匹配');
 });
 
 const KEY_PATH = path.join(process.env.DSH_HOME, 'mobile-deploy-key.pem');
