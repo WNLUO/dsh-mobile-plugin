@@ -25,7 +25,12 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 
-const { handleSessionFile, FILE_CHUNK_BYTES } = require('../lib/mobile/session-file.js');
+const {
+  handleSessionFile,
+  createSessionFileScope,
+  normalizeRequestedPath,
+  FILE_CHUNK_BYTES,
+} = require('../lib/mobile/session-file.js');
 const e2ee = require('../lib/shared/e2ee.js');
 
 const BASE = '/api/mobile/v1/session/file';
@@ -122,6 +127,32 @@ async function workspace(t) {
   return dir;
 }
 
+/** 只建一条会话的假 ctx（`createSessionFileScope` 要什么就给什么）。 */
+function scopeCtx({ cwd = '', events = [] } = {}) {
+  return {
+    apiProxy: {
+      sessions: {
+        list: async () => ({ result: { ok: true, value: { items: [{ sessionId: 's1', cwd }] } } }),
+        history: async () => ({ result: { ok: true, value: { events } } }),
+      },
+    },
+  };
+}
+
+/**
+ * 临时把 `process.platform` 换成另一套。win32 的盘符 / 反斜杠判定必须在 win32 的 path 上跑，
+ * 而测试机通常是 POSIX；作用域每个请求现读平台，所以换这一格就够了。结束时原样还回去。
+ */
+async function withPlatform(platform, run) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...descriptor, value: platform });
+  try {
+    return await run();
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
+}
+
 test('声明过的文件：按 cwd 解析相对路径，回原始字节与媒体类型', async (t) => {
   const dir = await workspace(t);
   const content = '第一行\nhello\n';
@@ -158,6 +189,63 @@ test('工作区里的文件：不用交付声明也能取（正文里点的链�
     assert.equal(res.bytes.toString('utf8'), content);
     assert.equal(host.calls.history, 0);
   });
+});
+
+test('正文里的 file:/// 链接：POSIX 上解码 %20 后按工作区放行', async (t) => {
+  const dir = await workspace(t);
+  const name = '某论文 修改稿.docx';
+  await fs.writeFile(path.join(dir, name), 'docx-bytes', 'utf8');
+  const url = `file://${encodeURI(path.join(dir, name))}`;
+  assert.match(url, /%20/, '这条要覆盖空格编码');
+
+  await withHost({ cwd: dir, events: [] }, async (host) => {
+    const res = await host.post({ sessionId: 's1', path: url });
+    assert.equal(res.status, 200);
+    assert.equal(res.bytes.toString('utf8'), 'docx-bytes');
+    assert.equal(host.calls.history, 0);
+  });
+});
+
+test('正文里的 file:/// 链接：win32 下归一成本机路径，越界仍是 403', async () => {
+  const cwd = 'E:\\project\\workspace';
+  const name = '某论文 修改稿.docx';
+  const expected = path.win32.join(cwd, 'Documents', name);
+  const url = `file:///E:/project/workspace/Documents/${encodeURIComponent(name)}`;
+  assert.match(url, /%20/, '这条要覆盖空格编码');
+
+  await withPlatform('win32', async () => {
+    const scope = createSessionFileScope(scopeCtx({ cwd }), 's1');
+
+    const fromUrl = await scope.resolve(url);
+    assert.equal(fromUrl.ok, true);
+    assert.equal(fromUrl.target, expected);
+
+    // 少一层 `file://`、带前导斜杠的写法：win32 上摘掉斜杠后同样落在工作区里。
+    const fromSlash = await scope.resolve(`/E:/project/workspace/Documents/${name}`);
+    assert.equal(fromSlash.ok, true);
+    assert.equal(fromSlash.target, expected);
+
+    // 归一不放宽白名单：file:// 指到工作区外照样 403。
+    const outside = await scope.resolve('file:///D:/secret/a.docx');
+    assert.equal(outside.ok, false);
+    assert.equal(outside.status, 403);
+    assert.equal(outside.code, 'outside-workspace');
+  });
+});
+
+test('归一规则：只认 file:// 开头，POSIX 不摘盘符斜杠，非法编码不抛', () => {
+  // win32：摘掉盘符前那个多余的 `/`，空格按 URL 编码解回来。
+  assert.equal(
+    normalizeRequestedPath('file:///E:/Documents/%E6%9F%90%E8%AE%BA%E6%96%87%20.doc', 'win32'),
+    'E:/Documents/某论文 .doc',
+  );
+  // POSIX：同一个 `/E:/…` 是合法的绝对路径，原样保留。
+  assert.equal(normalizeRequestedPath('/E:/data/a.docx', 'linux'), '/E:/data/a.docx');
+  assert.equal(normalizeRequestedPath('file:///E:/data/a.docx', 'linux'), '/E:/data/a.docx');
+  // 不以 `file://` 开头的一律不动（含名字里带 `file:` 的普通相对路径）。
+  assert.equal(normalizeRequestedPath('notes/file:1.txt', 'win32'), 'notes/file:1.txt');
+  // 非法百分号退回原串，不抛。
+  assert.equal(normalizeRequestedPath('file:///tmp/100%zz.docx', 'win32'), 'file:///tmp/100%zz.docx');
 });
 
 test('工作区外的一条都不给：403 outside-workspace，且一次盘都不碰', async (t) => {
