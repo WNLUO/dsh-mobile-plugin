@@ -3,6 +3,7 @@
 // 页面序号只回退、上一张、凭证必填与校验、地域失败拦截、正向通知清理、AI 收尾教程。
 // 2026-12-18：续跑文案必须写清 POST 带 Content-Type: application/json 与 body {}，不再只说「空 body」。
 // 2026-12-18：CLI 预取的暂存名保留可执行扩展名（Windows 上 `.tmp` 结尾 spawn 会 EPERM）。
+// 2026-12-19：付款超时文案断言跟 12-18 的「保留订单、重进先核实」改动对齐。
 'use strict';
 
 const test = require('node:test');
@@ -105,11 +106,11 @@ test('交换机只在规格状态与 cloud_essd 都有货时才可选', async ()
 
 test('付款超时文案区分已付款和未付款，不再一律叫重新下单', () => {
   const source = read('lib', 'agent', 'setup-deploy.js');
-  // 2026-12-17 需求变更：付款超时发生在第 7 步，那里只有「我已付款，重新检查」，
-  // 「重试这一步」是第 8 步按钮，旧文案会让用户找不到按钮，故断言随之改。
-  assert.match(source, /如果已经付款，点付款页的『我已付款，重新检查』继续/);
+  // 2026-12-18 需求变更：付款超时保留订单与实例 ID，重进实例步骤先向云端核实再决定重新下单。
+  // 文案随之收成一句，已付款指付款页的「我已付款，重新检查」，未付款重试会先核实订单。
+  assert.match(source, /已停止自动检测；已付款请点『我已付款，重新检查』/);
   assert.doesNotMatch(source, /点页面『重试这一步』继续/);
-  assert.match(source, /如果还没付款，请到账单页确认后重新下单/);
+  assert.match(source, /未付款可以重试，重试时会先核实这笔订单/);
   assert.match(source, /--VpcId/, '建安全组显式指定 VPC');
   assert.match(source, /DescribeSecurityGroupAttribute/, '旧组 VPC 不一致时核验并重建');
 });
@@ -248,7 +249,8 @@ test('喂给 AI 的措辞：反馈成功失败都发、付款超时指的是付�
   const notify = read('lib', 'agent', 'setup-notify.js');
   assert.match(notify, /流程结束（跑通、修好、没修好、卡住都一样）都要用 dsh_feedback/);
   const deploy = read('lib', 'agent', 'setup-deploy.js');
-  assert.match(deploy, /如果已经付款，点付款页的『我已付款，重新检查』继续/);
+  // 2026-12-18 需求变更：付款超时文案收成一句，按钮仍指向付款页的「我已付款，重新检查」。
+  assert.match(deploy, /已停止自动检测；已付款请点『我已付款，重新检查』/);
   // 2026-12-17 需求变更：11 张 RAM 子账号截图整段删除，授权改为浏览器主账号登录。
   assert.match(page, /主账号在浏览器里登录授权/, '授权引导要说清是主账号浏览器登录');
   assert.doesNotMatch(page, /勾选六个策略/);
