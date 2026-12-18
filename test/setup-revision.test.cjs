@@ -1,6 +1,7 @@
 // 2026-12-15：一键搭建网络审计修订的回归守卫。
 // 钉住：状态损坏不静默重来、心跳过期立刻自愈、reset 代次、安全组与交换机同 VPC、
 // 页面序号只回退、上一张、凭证必填与校验、地域失败拦截、正向通知清理、AI 收尾教程。
+// 2026-12-18：续跑文案必须写清 POST 带 Content-Type: application/json 与 body {}，不再只说「空 body」。
 'use strict';
 
 const test = require('node:test');
@@ -418,6 +419,22 @@ test('文档：真实搭建的反馈不算连通性探测、六步与 step id �
   assert.match(guide, /## 脚本的六步（对应 action:complete 的 step id）/);
   assert.match(guide, /检测到付款后脚本自动继续往下跑/);
   assert.match(guide, /在有货可用区新建一个，不用你去控制台/);
+});
+
+test('续跑文案写清 POST 要带 Content-Type: application/json 与 body {}', () => {
+  for (const file of ['setup-notify.js', 'setup-deploy.js']) {
+    const lines = read('lib', 'agent', file).split('\n').filter((line) => line.includes('一键搭建流程有更新'));
+    assert.ok(lines.length > 0, `${file} 要有续跑通知文案`);
+    for (const line of lines) {
+      assert.match(line, /Content-Type: application\/json/, `${file} 的通知要写清 JSON 头`);
+      assert.match(line, /body \{\}/, `${file} 的通知要写清 body {}`);
+    }
+  }
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.doesNotMatch(page, /空 body POST/, '启动首句不再只说「空 body POST」');
+  const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
+  assert.doesNotMatch(guide, /空 body/, '教程不再只说「空 body」');
+  assert.ok((guide.match(/Content-Type: application\/json/g) || []).length >= 3, '教程三处续跑都要写清 JSON 头');
 });
 
 test('AI 实时感知进度：页面推进主动报进度，盯流程会话收得到', () => {
