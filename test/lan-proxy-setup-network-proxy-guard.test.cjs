@@ -1,3 +1,4 @@
+// 2026-12-19：搭建白名单拆成「页面 / 只读」与「操作」两组——同网其他设备只能看，操作类只认本机来源。
 // 2026-12-18：搭建白名单口不能经公网反代匿名调用。
 // 反代与源站同机时 socket 对端是回环，单看来源分不出来；沿用控制面那份
 // trustedLocalNetworkUi 拒绝转发头 / 公网 Host，直连的本机与同网浏览器不受影响。
@@ -37,13 +38,14 @@ function startUpstream() {
   });
 }
 
-async function startProxy(upstreamPort) {
+async function startProxy(upstreamPort, overrides = {}) {
   const proxy = createLanProxy({
     lanPort: 0,
     pairingCode: '135790',
     instanceId: INSTANCE,
     lanSecret: SECRET,
     upstreamPort,
+    ...overrides,
   });
   await proxy.start();
   return proxy;
@@ -190,13 +192,110 @@ test('/api/relay/agent/ai-launch：反代转发的匿名 POST 不再消耗 AI', 
   }
 });
 
+test('同网另一台设备：能看页面与只读状态，操作类口落回鉴权', async (t) => {
+  const sources = privateSources();
+  if (sources.length === 0) { t.skip('本机没有私网 IPv4 地址'); return; }
+  const source = sources[0];
+  const upstream = await startUpstream();
+  // 注入一份空的本机网卡表：来源是私网地址但不在本机名下，就是「同一网段的另一台机器」。
+  const proxy = await startProxy(upstream.port, { localNetworkAddresses: [] });
+  try {
+    const port = proxy.port();
+    const host = `${source}:${port}`;
+    for (const p of ['/setup-network', '/api/relay/status']) {
+      const res = await request(port, { path: p, localAddress: source, headers: { host } });
+      assert.equal(res.status, 200, `${p} 对同网设备只读放行`);
+    }
+    const blocked = [
+      { path: '/api/relay/agent/setup-deploy', method: 'POST', body: JSON.stringify({ region: 'cn' }) },
+      { path: '/api/relay/agent/setup-frpc', method: 'GET' },
+      { path: '/api/relay/agent/aliyun-credential', method: 'POST', body: JSON.stringify({ accessKeyId: 'x' }) },
+      { path: '/api/relay/toggle', method: 'POST', body: JSON.stringify({ enabled: true }) },
+    ];
+    for (const item of blocked) {
+      const res = await request(port, {
+        path: item.path,
+        method: item.method,
+        localAddress: source,
+        headers: { host, 'content-type': 'application/json' },
+        body: item.body,
+      });
+      assert.equal(res.status, 404, `${item.path} 不能被同网设备免凭据调用`);
+      assert.equal(res.body, '{"ok":false}', '未带凭据的结果要与未命中白名单一致');
+    }
+    assert.equal(upstream.seen.length, 2, '只有页面与只读状态两发到了上游');
+  } finally {
+    await proxy.stop();
+    await new Promise((resolve) => upstream.server.close(resolve));
+  }
+});
+
+test('本机浏览器用局域网 IP 打开：操作类口照常放行', async (t) => {
+  const sources = privateSources();
+  if (sources.length === 0) { t.skip('本机没有私网 IPv4 地址'); return; }
+  const upstream = await startUpstream();
+  const proxy = await startProxy(upstream.port);
+  try {
+    const port = proxy.port();
+    const source = sources[0];
+    const res = await request(port, {
+      path: '/api/relay/agent/setup-deploy',
+      method: 'POST',
+      localAddress: source,
+      headers: { host: `${source}:${port}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ region: 'cn' }),
+    });
+    assert.equal(res.status, 200, '本机网卡地址发起的操作必须照常放行');
+    assert.equal(upstream.seen.length, 1);
+    assert.equal(upstream.seen[0].via, undefined, '操作类口同样是裸转发');
+  } finally {
+    await proxy.stop();
+    await new Promise((resolve) => upstream.server.close(resolve));
+  }
+});
+
+test('操作类口带转发头 / 公网 Host：先被 trustedLocalNetworkUi 挡掉', async () => {
+  const upstream = await startUpstream();
+  const proxy = await startProxy(upstream.port);
+  try {
+    const port = proxy.port();
+    const forwarded = await request(port, {
+      path: '/api/relay/agent/setup-deploy',
+      method: 'POST',
+      headers: {
+        host: `127.0.0.1:${port}`,
+        'content-type': 'application/json',
+        'x-forwarded-for': '203.0.113.7',
+      },
+      body: JSON.stringify({ region: 'cn' }),
+    });
+    assert.equal(forwarded.status, 404, '带转发头不算直连');
+    const publicHost = await request(port, {
+      path: '/api/relay/agent/setup-deploy',
+      method: 'POST',
+      headers: { host: 'dsh.example.com:51887', 'content-type': 'application/json' },
+      body: JSON.stringify({ region: 'cn' }),
+    });
+    assert.equal(publicHost.status, 404, '公网 Host 不算直连');
+    assert.equal(upstream.seen.length, 0);
+  } finally {
+    await proxy.stop();
+    await new Promise((resolve) => upstream.server.close(resolve));
+  }
+});
+
 test('守卫写进源码：去掉判据这条用例必须变红', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'relay', 'lan-proxy.js'), 'utf8');
-  assert.match(source, /const \{ trustedLocalNetworkUi \} = require\('\.\.\/http\/routing\.js'\);/);
+  assert.match(source, /const \{ trustedLocalNetworkUi, isLoopbackAddress \} = require\('\.\.\/http\/routing\.js'\);/);
   assert.match(
     source,
-    /SETUP_NETWORK_PATHS\.has\(url\.pathname\)\s*&&\s*trustedLocalNetworkUi\(req\)/,
-    '免凭据放行必须同时过直连判据，不许悄悄退回无条件放行',
+    /SETUP_NETWORK_VIEW_PATHS\.has\(url\.pathname\)\s*&&\s*trustedLocalNetworkUi\(req\)/,
+    '页面与只读状态必须同时过直连判据',
+  );
+  assert.match(
+    source,
+    /SETUP_NETWORK_OPERATION_PATHS\.has\(url\.pathname\)\s*&&\s*trustedLocalNetworkUi\(req\)\s*&&\s*isOwnMachineRequest\(req\)/,
+    '操作类口必须再加一层本机来源判据，不许只靠直连',
   );
 });
 

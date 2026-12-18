@@ -1,4 +1,5 @@
-// 2026-12-15：一键搭建网络放行——同网浏览器无需配对凭据即可打开这一页并操作它，
+// 2026-12-19：操作类口只认本机来源；这条用例走回环，页面与 agent 口照常放行。
+// 2026-12-15：一键搭建网络放行——浏览器无需配对凭据即可打开这一页并操作它，
 // 转发时不写 via 头（否则宿主控制面的「仅本机」守卫挡掉）；别的控制面口照旧要凭据。
 'use strict'
 
@@ -62,7 +63,7 @@ function requestThrough(port, path, headers = {}, method = 'GET') {
   })
 }
 
-test('白名单页面与 agent 口无凭据也放行，且裸转发（无 via、Host 覆盖为上游）', async () => {
+test('本机直连白名单页面与 agent 口无凭据也放行，且裸转发（无 via、Host 覆盖为上游）', async () => {
   const upstream = await startUpstream()
   const proxy = await startProxy(upstream.port)
   try {
