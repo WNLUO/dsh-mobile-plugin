@@ -78,7 +78,7 @@ test('宿主只听局域网时，探测能找到端口并记下该本机地址',
 
 test('写回沿用探到的本机地址，不退回回环重打一次', () => {
   const source = fs.readFileSync(SERVER, 'utf8');
-  assert.match(source, /const \{ host, port \} = await controlEndpoint\(\)/);
+  assert.match(source, /const \{ host, port \} = await endpoint\(\)/);
   assert.match(source, /http:\/\/\$\{host\}:\$\{port\}\/api\/relay\/agent\/frp/);
   assert.match(source, /http:\/\/\$\{host\}:\$\{port\}\/api\/relay\/status/);
   assert.doesNotMatch(source, /http:\/\/127\.0\.0\.1:\$\{port\}\/api\/relay\/agent\/frp/);

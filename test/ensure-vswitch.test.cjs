@@ -1,5 +1,6 @@
 // 2026-12-15：一键搭建第 3 步的交换机不能取 VSwitch[0]，要落在支持该规格与 cloud_essd 的可用区。
 // 2026-12-16：磁盘 StatusCategory 为空串时仍按字段缺失容忍、可选有货可用区；明确 WithoutStock 仍拒。
+// 2026-12-18：新建交换机后必须轮询到 Available 再给 RunInstances，Pending 下单会报 IncorrectVSwitchStatus。
 'use strict';
 
 const test = require('node:test');
@@ -166,4 +167,49 @@ test('执行器在没 VPC 时走自动创建，不再直接报死', () => {
   assert.match(source, /DescribeVpcAttribute/);
   assert.match(source, /ensureDefaultVpc\(\)/);
   assert.doesNotMatch(source, /if \(!vpcIds\.length\) throw new Error\('没有可用的 VPC'\)/);
+});
+
+test('新建交换机等到 Available 才返回，不再拿 Pending 去 RunInstances', async () => {
+  const { waitVSwitchAvailable } = await import('../lib/agent/setup-deploy.js');
+  const statuses = ['Pending', 'Pending', 'Available'];
+  const calls = [];
+  const sleeps = [];
+
+  await waitVSwitchAvailable('vsw-new', {
+    runFn: async (args) => {
+      calls.push(args);
+      return { VSwitches: { VSwitch: [{ VSwitchId: 'vsw-new', Status: statuses.shift() }] } };
+    },
+    sleepFn: async (ms) => { sleeps.push(ms); },
+    regionId: 'cn-chengdu',
+    attempts: 5,
+    interval: 3000,
+  });
+
+  assert.equal(calls.length, 3, '前两次 Pending 后第三次 Available 就该往下走');
+  assert.deepEqual(calls[0], ['vpc', 'DescribeVSwitches', '--RegionId', 'cn-chengdu', '--VSwitchId', 'vsw-new']);
+  assert.deepEqual(sleeps, [3000, 3000], '成功之后不再多等一轮');
+});
+
+test('交换机一直没到 Available：到上限就报清楚，不无限等', async () => {
+  const { waitVSwitchAvailable } = await import('../lib/agent/setup-deploy.js');
+  let calls = 0;
+
+  await assert.rejects(waitVSwitchAvailable('vsw-stuck', {
+    runFn: async () => { calls += 1; return { VSwitches: { VSwitch: [{ Status: 'Pending' }] } }; },
+    sleepFn: async () => {},
+    regionId: 'cn-chengdu',
+    attempts: 3,
+    interval: 1000,
+  }), /vsw-stuck.*仍是 Pending/);
+
+  assert.equal(calls, 3, '探到上限就收手，不能一直轮询');
+});
+
+test('执行器把就绪确认放在落状态与 RunInstances 之前', () => {
+  const source = fs.readFileSync(SOURCE, 'utf8');
+  const wait = source.indexOf('await waitVSwitchAvailable(newId)');
+  const write = source.indexOf('current.vSwitchId = newId');
+  assert.ok(wait >= 0, '新建交换机后必须等 Available');
+  assert.ok(write > wait, '等成就绪再落状态并返回，RunInstances 拿到的才不是 Pending');
 });

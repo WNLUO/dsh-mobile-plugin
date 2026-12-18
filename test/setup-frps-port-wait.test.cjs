@@ -1,9 +1,12 @@
 // 2026-12-16：一键搭建 frps 那步的公网 7000 端口改为有界轮询，启动命令返回后端口晚几秒 bind 完成不再误判失败。
 // 2026-12-16：实例一到 Running 首次 SSH 也改为有界重试探活，sshd 晚几秒就绪不再被 Connection closed 误判失败。
+// 2026-12-18：写回等 frp 重启超时不再等于失败（首次启动要整包下载 frpc），超时交给 waitFrpLinked 续等。
+// 2026-12-18：frps 安装包下载对齐 frpc 多源回退，官方不通换镜像，sha256 校验保持不动。
 'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -169,11 +172,124 @@ test('frps 下载整包校验：对得上放行、对不上抛错并删掉坏包
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('frps 那步下载完先校验再解压，且校验值取自 provision 那张表', () => {
+test('frps 安装包下载走 frpc 同一条多源回退，且下完先校验再解压', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy-server.js'), 'utf8');
-  const dl = source.indexOf("await exec('curl'");
-  const verify = source.indexOf('verifyArchive(archive, FRP_LINUX_ASSET.sha256)');
-  const untar = source.indexOf("await exec('tar'");
-  assert.ok(dl >= 0 && verify > dl && untar > verify, '顺序必须是 curl → 校验 → tar，坏包不能进解压');
   assert.match(source, /require\('\.\.\/frpc\/provision\.cjs'\)/, '校验值来自 provision，不在两处各写一份');
+  assert.match(source, /baseUrlsOf\(\)/, '镜像表只认 provision 那一张');
+  assert.match(source, /downloadAssetToFile\(/, '复用已有流式下载底座，不另写一套');
+  assert.doesNotMatch(source, /exec\('curl'/, 'Windows 上 curl 的吊销检查不再挡路');
+  const dl = source.indexOf('await downloadFrpsArchive(archive,');
+  const verify = source.indexOf('verifyArchive(archive, asset.sha256)');
+  const untar = source.indexOf("await exec('tar'");
+  assert.ok(dl >= 0 && verify > dl && untar > verify, '顺序必须是多源下载 → sha256 校验 → 解压，坏包不能进解压');
+});
+
+test('frps 安装包官方源不通时自动换镜像，仍按同一份 sha256 校验', async () => {
+  const { downloadFrpsArchive } = await serverPromise;
+  const { MIRROR_BASE_URLS } = await import('../lib/frpc/provision.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-frps-download-'));
+  const archive = path.join(dir, 'frp.tar.gz');
+  const bytes = Buffer.from('FRPS-ARCHIVE-BYTES');
+  const asset = { file: 'x.tar.gz', sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+  const tried = [];
+  const fetchImpl = async (url) => {
+    tried.push(url);
+    if (tried.length === 1) throw Object.assign(new Error('fetch failed'), { cause: new Error('connect ETIMEDOUT') });
+    return { ok: true, status: 200, arrayBuffer: async () => bytes };
+  };
+
+  await downloadFrpsArchive(archive, { fetchImpl, asset });
+
+  assert.equal(fs.readFileSync(archive, 'utf8'), 'FRPS-ARCHIVE-BYTES');
+  assert.equal(tried.length, 2, '首源不通就该换第二条镜像，不用试便停');
+  assert.match(tried[0], /github\.com/);
+  assert.equal(tried[1], `${MIRROR_BASE_URLS[0]}/x.tar.gz`);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('frps 安装包所有源都坏：逐源尝试后报错，坏字节不落盘', async () => {
+  const { downloadFrpsArchive } = await serverPromise;
+  const { baseUrlsOf } = await import('../lib/frpc/provision.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-frps-download-'));
+  const archive = path.join(dir, 'frp.tar.gz');
+  const asset = { file: 'x.tar.gz', sha256: 'f'.repeat(64) };
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return { ok: true, status: 200, arrayBuffer: async () => Buffer.from('BAD-BYTES') };
+  };
+
+  await assert.rejects(downloadFrpsArchive(archive, { fetchImpl, asset }), /个源均失败/);
+  assert.equal(calls, baseUrlsOf().length, '每条源都要给一次机会');
+  assert.equal(fs.existsSync(archive), false, '校验不符的字节必须当场删掉');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function seedWriteback() {
+  const dir = path.join(HOME, 'mobile-deploy-frp');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'frp-token'), `${'a'.repeat(48)}\n`);
+  fs.writeFileSync(path.join(HOME, 'mobile-setup-state.json'), JSON.stringify({ serverIp: '192.0.2.10' }));
+}
+
+function timeoutError() {
+  return Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+}
+
+test('写回等重启超时（首次下载 frpc）不算失败：改用 waitFrpLinked 续等，连通后照常结算', async () => {
+  seedWriteback();
+  const { stepWriteback } = await serverPromise;
+  let postSignal = null;
+  const fetchImpl = async (_url, init) => { postSignal = init.signal; throw timeoutError(); };
+  let linkedArgs = null;
+  const waitLinked = async (host, port, ip) => {
+    linkedArgs = [host, port, ip];
+    return { remote: `${ip}:51887`, health: { ok: true, service: 'dsh-mobile-plugin', apiVersion: '1.2.3' } };
+  };
+
+  const result = await stepWriteback({
+    fetchImpl,
+    endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
+    waitLinked,
+    waitHealthFn: async () => { throw new Error('状态口已给出 health 时不该再探外网'); },
+  });
+
+  assert.ok(postSignal instanceof AbortSignal, '写回仍走带超时的 fetch');
+  assert.deepEqual(linkedArgs, ['127.0.0.1', 58782, '192.0.2.10'], '超时后接着轮询链路');
+  assert.equal(result.remote, '192.0.2.10:51887');
+  assert.equal(result.health.apiVersion, '1.2.3');
+  const state = JSON.parse(fs.readFileSync(path.join(HOME, 'mobile-setup-state.json'), 'utf8'));
+  assert.equal(state.frpRunning, true);
+  assert.equal(state.frpRemoteAddress, '192.0.2.10:51887');
+});
+
+test('写回超时按首次下载预算放宽，不再是 60 秒', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy-server.js'), 'utf8');
+  assert.match(source, /const WRITEBACK_TIMEOUT = 10 \* 60_000/, '按单源硬上限 max(空闲 120s×5, 60s) 放宽');
+  assert.match(source, /signal: AbortSignal\.timeout\(WRITEBACK_TIMEOUT\)/);
+  assert.doesNotMatch(source, /AbortSignal\.timeout\(60_000\)/, '60 秒短于首次下载预算，必然误报');
+});
+
+test('写回真失败（HTTP 非 2xx）仍当场报错，不拿等待掩盖', async () => {
+  seedWriteback();
+  const { stepWriteback } = await serverPromise;
+  let waited = 0;
+  await assert.rejects(stepWriteback({
+    fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({ ok: false, error: 'boom' }) }),
+    endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
+    waitLinked: async () => { waited += 1; return { remote: 'x' }; },
+    waitHealthFn: async () => ({}),
+  }), /写回插件失败（HTTP 500）/);
+  assert.equal(waited, 0, '真失败不该再等链路');
+});
+
+test('超时后链路到上限仍不通，才报 frpc 没接上', async () => {
+  seedWriteback();
+  const { stepWriteback } = await serverPromise;
+  await assert.rejects(stepWriteback({
+    fetchImpl: async () => { throw timeoutError(); },
+    endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
+    waitLinked: async () => { throw new Error('frpc 没接上 192.0.2.10:51887'); },
+    waitHealthFn: async () => ({}),
+  }), /frpc 没接上 192\.0\.2\.10:51887/);
 });

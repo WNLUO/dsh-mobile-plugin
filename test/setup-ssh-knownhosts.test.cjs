@@ -1,5 +1,6 @@
 // 2026-12-18：known_hosts 路径含单引号会让 OpenSSH 解析失败；残留清理被占用不能中断已校验的安装。
 // 2026-12-18：把参数构造与 EPERM 容错钉在真实函数行为上，变异掉就红。
+// 2026-12-18：frps 下载改走 provision 多源后，清理用例改用注入的 fetch/asset，不再依赖 curl 假体。
 'use strict';
 
 const test = require('node:test');
@@ -12,7 +13,7 @@ const Module = require('node:module');
 const childProcess = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
-const { FRP_VERSION } = require('../lib/frpc/provision.cjs');
+const { FRP_VERSION, ASSETS } = require('../lib/frpc/provision.cjs');
 const REAL_RM_SYNC = fs.rmSync;
 const TEMP_DIRS = [];
 const QUOTE_MARK = "o'brien";
@@ -137,12 +138,8 @@ test('变异 A：setup-frpc 改回裸拼路径，sshLogin 新断言转红', asyn
 const FAKE_ARCHIVE = Buffer.from('fake-frps-archive-for-cleanup-guard');
 const FAKE_HASH = crypto.createHash('sha256').update(FAKE_ARCHIVE).digest('hex');
 
-/** 这一轮只盯清理，传一份同哈希的假包给真正的 verifyArchive，不碰公网、也不绕过校验函数。 */
-const KEEP_VERIFY = (src) => {
-  const needle = 'verifyArchive(archive, FRP_LINUX_ASSET.sha256);';
-  assert.ok(src.includes(needle), '校验调用必须在当前实现里');
-  return src.replace(needle, `verifyArchive(archive, '${FAKE_HASH}');`);
-};
+/** 这一轮只盯清理：注入一份同哈希的假包给真正的下载与 verifyArchive，不碰公网、也不绕过校验函数。 */
+const FAKE_ASSET = { ...ASSETS['linux-x64'], sha256: FAKE_HASH };
 const REVERT_CLEANUP = (src) => {
   const first = 'try { fs.rmSync(archive, { force: true }); } catch { /* 占着就下次再清 */ }';
   const second = 'try { fs.rmSync(path.join(dir, `frp_${FRP_VERSION}_linux_amd64`), { recursive: true, force: true }); } catch { /* 同上 */ }';
@@ -158,7 +155,6 @@ async function prepareWithCleanupError(transform) {
   process.env.DSH_HOME = home;
   const work = path.join(home, 'mobile-deploy-frp');
   fs.mkdirSync(work, { recursive: true });
-  fs.writeFileSync(path.join(work, 'frp.tar.gz'), FAKE_ARCHIVE);
 
   const onExec = (bin, args, cb) => {
     if (bin !== 'tar') return false;
@@ -168,8 +164,7 @@ async function prepareWithCleanupError(transform) {
     cb(null, '', '');
     return true;
   };
-  const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js',
-    (src) => KEEP_VERIFY(transform(src)), ['prepareFiles'], onExec);
+  const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', transform, ['prepareFiles'], onExec);
 
   const rmTargets = [];
   const originalRmSync = fs.rmSync;
@@ -180,7 +175,10 @@ async function prepareWithCleanupError(transform) {
     throw error;
   };
   try {
-    const secret = await loaded.exports.prepareFiles();
+    const secret = await loaded.exports.prepareFiles({
+      asset: FAKE_ASSET,
+      fetchImpl: async () => ({ ok: true, status: 200, arrayBuffer: async () => FAKE_ARCHIVE }),
+    });
     return { secret, rmTargets, work };
   } finally {
     fs.rmSync = originalRmSync;
