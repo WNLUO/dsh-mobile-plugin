@@ -6,6 +6,7 @@
 // 2026-12-18：frps 先等 SSH 就绪再解包，scp 前逐个确认文件还在；被安全软件删掉时给人话，不直出原始 stat 错误。
 // 2026-12-18：SSH 等就绪到上限的报错同时提示本机出站 22 可能被拦与换网络/备用端口。
 // 2026-12-18：反馈 5082/5113 —— 校验读包先短重试，仍失败给人话；校验值不符仍按坏包报。
+// 2026-12-19：反馈 5486:16448 —— 7000 探不通改为并列提示安全组与本机出站被拦，断言跟着需求变更。
 'use strict';
 
 const test = require('node:test');
@@ -69,7 +70,7 @@ test('端口晚几秒才通：前两次失败后第三次成功，stepFrps 不�
   assert.equal(state.frpVersion, '0.72.0');
 });
 
-test('端口始终连不通：到重试上限就停，报「检查安全组」而不是无限等', async () => {
+test('端口始终连不通：到重试上限就停，安全组与本机出站 7000 被拦并列提示', async () => {
   seedSetup();
   const { stepFrps, waitTcpOpen } = await serverPromise;
   let singleCalls = 0;
@@ -82,16 +83,25 @@ test('端口始终连不通：到重试上限就停，报「检查安全组」�
   });
   const { sshFn, scpFn } = fakeDeps();
 
-  await assert.rejects(stepFrps({ sshFn, scpFn, probe }), /检查安全组/);
+  // 需求变更：本机按目的端口拦出站 7000 时服务器侧一切正常，固定提示检查安全组会把排查引错方向。
+  await assert.rejects(stepFrps({ sshFn, scpFn, probe }), (error) => {
+    assert.match(error.message, /安全组未放行/, '仍要保留安全组这个可能');
+    assert.match(error.message, /本机\/当前网络按目的端口拦截出站 7000/, '并列给出本机出站被拦的可能');
+    assert.match(error.message, /换网络/, '给出换网络的动作');
+    assert.match(error.message, /bindPort.*443/, '给出换可达端口并重配写回的做法');
+    return true;
+  });
 
   assert.equal(singleCalls, 3, '探到上限就收手，不能一直重试');
   assert.equal(pauses.length, 2, '最后一次失败后不再多睡一轮');
 });
 
-test('frps 那步接的是有界探活，仍保留原来的安全组报错语义', () => {
+test('frps 那步接的是有界探活，安全组与本机出站报错语义并列', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy-server.js'), 'utf8');
   assert.match(source, /async function waitTcpOpen/, '要有有界轮询助手');
-  assert.match(source, /if \(!await probe\(ip, FRP_CONTROL_PORT\)\) throw new Error\('frps 已启动，但公网 7000 端口连不通，检查安全组'\)/);
+  assert.match(source, /安全组未放行，也可能是本机\/当前网络按目的端口拦截出站 7000/, '报错要并列两种可能');
+  assert.match(source, /bindPort.*443/, '给出换可达端口的做法');
+  assert.doesNotMatch(source, /frps 已启动，但公网 7000 端口连不通，检查安全组/, '不能再只指向安全组');
   assert.doesNotMatch(source, /if \(!await tcpOpen\(ip, FRP_CONTROL_PORT\)\)/, '不能退回单次探测');
 });
 
