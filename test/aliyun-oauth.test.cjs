@@ -222,7 +222,9 @@ test('授权链接只由 CLI 默认浏览器模式打开，后端不再代开第
   assert.match(page, /重新打开授权页/, '浏览器没弹出来时页面仍有手动入口');
 });
 
-test('已无 callback action：默认模式用户不贴回调链接', async () => {
+// 需求变更（2026-12-19，反馈 5537）：默认浏览器模式仍不要求用户贴链接；但无浏览器宿主
+// 必须能贴回回调地址，所以重新提供 submitCallback 接口，且 CLI 的 stdin 仍不需要喂链接。
+test('默认模式不喂回调链接；无浏览器宿主的贴回接口单独提供', async () => {
   const m = await load();
   m.cancel();
   const child = fakeChild();
@@ -232,7 +234,7 @@ test('已无 callback action：默认模式用户不贴回调链接', async () =
   await m.start({ spawnFn: () => child, execFn: exec, openFn: () => {} });
   child.stdout.emit('data', `Please open: ${SIGNIN}\n`);
   await new Promise((r) => setImmediate(r));
-  assert.ok(!('submitCallback' in m), '不该再导出贴回调链接的接口');
+  assert.equal(typeof m.submitCallback, 'function', '无浏览器宿主靠贴回回调地址完成授权');
   assert.equal(written, '', '不需要把回调链接喂给 CLI');
   m.cancel();
 });
@@ -439,4 +441,98 @@ test('需求变更：前端不再建子账号/抄 AK，改用浏览器授权；�
     // 两份 guide 正文必须一致（docs 版只多一行读者说明）。
     assert.ok(copy.includes(guide.trim()), 'docs 副本正文要与随包版逐字一致');
   }
+});
+
+// 2026-12-19：反馈 5537 —— 无浏览器宿主靠「贴回回调地址」完成授权。
+const CALLBACK_URL = 'http://127.0.0.1:12345/cli/callback?code=secret-code&state=s1';
+
+test('回调地址只认本机回环 12345 端口，其它地址一律不收', async () => {
+  const m = await load();
+  assert.equal(m.callbackTarget(CALLBACK_URL), CALLBACK_URL);
+  assert.equal(m.callbackTarget('http://localhost:12345/x?code=1'), 'http://localhost:12345/x?code=1');
+  assert.equal(m.callbackTarget('http://[::1]:12345/x?code=1'), 'http://[::1]:12345/x?code=1');
+  assert.equal(m.callbackTarget(`${CALLBACK_URL}#frag`), CALLBACK_URL, '片段不影响转交');
+  for (const bad of [
+    'https://127.0.0.1:12345/x',
+    'http://127.0.0.1:8080/x',
+    'http://evil.example:12345/x',
+    'http://user:pass@127.0.0.1:12345/x',
+    'http://0.0.0.0:12345/x',
+    'not a url',
+    '',
+  ]) assert.equal(m.callbackTarget(bad), null, `不该接受：${bad}`);
+});
+
+test('没在等授权时拒绝回调，已收回调后会交给本机并等状态推进', async () => {
+  const m = await load();
+  m.cancel();
+  const idle = await m.submitCallback(CALLBACK_URL, { fetchFn: async () => ({ ok: true, status: 200 }), waitMs: 0 });
+  assert.equal(idle.ok, false);
+  assert.match(idle.message, /没有在等授权/);
+
+  const child = fakeChild();
+  const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
+  await m.start({ spawnFn: () => child, execFn: exec, openFn: () => {} });
+  child.stdout.emit('data', `Open: ${SIGNIN}\n`);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(m.oauthState().status, 'awaiting-auth');
+
+  let fetched = '';
+  const done = await m.submitCallback(CALLBACK_URL, {
+    fetchFn: async (url) => { fetched = url; return { ok: true, status: 200 }; },
+    waitMs: 0,
+  });
+  assert.equal(done.ok, true);
+  assert.equal(fetched, CALLBACK_URL, '只能请求校验过的本机回调地址');
+  const stateText = fs.readFileSync(path.join(HOME, 'mobile-oauth-state.json'), 'utf8');
+  assert.ok(!stateText.includes('secret-code'), '授权码只转交，不写进状态文件');
+  m.cancel();
+});
+
+test('本机授权服务报错时如实回给页面，不假装成功', async () => {
+  const m = await load();
+  m.cancel();
+  const child = fakeChild();
+  const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
+  await m.start({ spawnFn: () => child, execFn: exec, openFn: () => {} });
+  child.stdout.emit('data', `Open: ${SIGNIN}\n`);
+  await new Promise((r) => setImmediate(r));
+  const failed = await m.submitCallback(CALLBACK_URL, {
+    fetchFn: async () => ({ ok: false, status: 502 }),
+    waitMs: 0,
+  });
+  assert.equal(failed.ok, false);
+  assert.match(failed.message, /HTTP 502/);
+  m.cancel();
+});
+
+test('授权口接 callback 动作，坏地址 400、不认识的 action 仍 400', async () => {
+  const m = await load();
+  m.cancel();
+  let handler = null;
+  m.registerAgentOAuthRoutes({
+    registerRoute: (route) => { handler = route.handler; },
+    localOnly: (methods, fn) => fn,
+    sendJson: (res, status, payload) => { res.status = status; res.payload = payload; },
+    readJson: async () => ({}),
+  });
+  const call = async (body) => {
+    const res = {};
+    await handler({ method: 'POST', body }, res);
+    return res;
+  };
+  const bad = await call({ action: 'callback', callbackUrl: 'http://example.com:12345/x' });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.payload.error.code, 'bad-callback');
+  const unknown = await call({ action: 'explode' });
+  assert.equal(unknown.status, 400);
+  assert.equal(unknown.payload.error.code, 'bad-request');
+});
+
+test('页面给无浏览器宿主留了贴回调地址的入口，文案不承诺自动打开', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.match(page, /action: 'callback'/, '第 4 步能提交回调地址');
+  assert.match(page, /callbackUrl/, '输入框绑定回调地址');
+  assert.match(page, /http:\/\/127\.0\.0\.1:12345/, '提示要贴本机回调地址');
+  assert.doesNotMatch(page, /完成后这台电脑会自动拿到凭证，不用你复制任何链接/, '无浏览器场景要如实说明');
 });

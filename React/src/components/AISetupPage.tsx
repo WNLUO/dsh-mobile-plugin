@@ -257,6 +257,9 @@ export function AISetupPage() {
   const [zoom, setZoom] = useState<string | null>(null)
   const [oauth, setOauth] = useState<OAuthReply | null>(null)
   const [oauthBusy, setOauthBusy] = useState(false)
+  const [callbackUrl, setCallbackUrl] = useState('')
+  const [callbackBusy, setCallbackBusy] = useState(false)
+  const [callbackError, setCallbackError] = useState('')
   const oauthStarted = useRef(false)
   const [credStatus, setCredStatus] = useState('')
   const [credTone, setCredTone] = useState<'info' | 'success' | 'error'>('info')
@@ -1175,6 +1178,27 @@ export function AISetupPage() {
     await startOAuth()
   }
 
+  /** 没有图形浏览器的机器（NAS、远程主机）：在别的设备完成授权后，把回调地址贴回来交给本机 CLI。 */
+  const submitCallbackUrl = async () => {
+    const value = callbackUrl.trim()
+    if (!value || callbackBusy) return
+    setCallbackBusy(true)
+    setCallbackError('')
+    try {
+      const reply = await apiPost<{ ok: boolean; state?: OAuthReply; error?: { message?: string } }>(
+        '/api/relay/agent/aliyun-oauth', { action: 'callback', callbackUrl: value }, { timeoutMs: 20_000 },
+      )
+      if (!reply.ok || !reply.state) throw new Error(reply.error?.message || '这条地址没能交上去')
+      applyOAuthState(reply.state)
+      if (reply.state.status === 'done') setCallbackUrl('')
+      else setCallbackError('地址已交给本机，但还没确认授权成功；确认粘贴的链接带着 code 和 state，稍等几秒看状态，或重新点开始授权再来一次。')
+    } catch (error) {
+      setCallbackError(errorText(error))
+    } finally {
+      setCallbackBusy(false)
+    }
+  }
+
   /** 刷新页面或从后面步骤回退到授权页时，oauth 内存态丢了，先从后端读回来，
    *  否则明明已授权完成却显示「开始授权」、下一步又被 next() 拦住，用户卡死。 */
   useEffect(() => {
@@ -1463,11 +1487,32 @@ export function AISetupPage() {
                     ) : null}
                     {oauth?.status === 'awaiting-auth' ? (
                       <div className="mt-3 space-y-2 text-xs text-foreground-muted">
-                        <p>授权页已打开，用你的主账号登录并点同意就行，完成后这台电脑会自动拿到凭证，不用你复制任何链接。若授权页没弹出，点下面的按钮重新打开。</p>
+                        <p>授权页已打开，用你的主账号登录并点同意，浏览器能在这台机器上打开时，它会把回调自动交给本机。若授权页没弹出，点下面的按钮重新打开。</p>
                         {oauth.signInUrl ? (
                           <button type="button" className="rounded-lg bg-primary px-4 py-2 text-xs text-primary-foreground" onClick={openAuthUrl}>重新打开授权页</button>
                         ) : null}
                         <button type="button" className="ml-2 rounded-lg border border-border px-3 py-2 text-xs" onClick={() => { void retryOAuth() }}>等太久、没反应？重新授权</button>
+                        <div className="mt-3 border-t border-border pt-3">
+                          <p>这台机器没有浏览器、或者你是从别的电脑上点开的授权页：同意完之后，把浏览器地址栏里那条以 http://127.0.0.1:12345/ 开头的链接复制下来，贴到这里。</p>
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <input
+                              className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground-strong"
+                              placeholder="http://127.0.0.1:12345/cli/callback?code=..."
+                              value={callbackUrl}
+                              onChange={(event) => { setCallbackUrl(event.target.value); setCallbackError('') }}
+                              disabled={callbackBusy}
+                            />
+                            <button
+                              type="button"
+                              className="rounded-lg border border-border px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+                              onClick={() => { void submitCallbackUrl() }}
+                              disabled={callbackBusy || !callbackUrl.trim()}
+                            >
+                              {callbackBusy ? '提交中…' : '用这条地址完成授权'}
+                            </button>
+                          </div>
+                          {callbackError ? <p className="mt-2 text-xs text-error">{callbackError}</p> : null}
+                        </div>
                       </div>
                     ) : null}
                   </div>
