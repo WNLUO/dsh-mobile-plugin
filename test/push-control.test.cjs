@@ -1,3 +1,4 @@
+// 2026-12-19：补授权卡的载荷上限断言（多语言题面与图标不进 APNs）。
 // 2026-12-17：离线推送出口的守卫——触发点、请求形状、失败退避、无令牌静默跳过。
 'use strict';
 
@@ -67,6 +68,49 @@ test('完成 / 失败 / 审批 / 提问都打 /push/send，且带设备令牌', 
   assert.equal(posts[0].payload.interaction.approvalId, 'a-1');
   assert.equal(posts[1].payload.interaction.questions[0].question, 'Choose one');
   assert.deepEqual(posts.slice(2).map(p => p.payload.body), ['✓', '✗']);
+});
+
+test('Computer Use 授权卡的推送不带宽图标与多语言题面（APNs 一条只有 4KB）', async (t) => {
+  const { posts, notifier } = fixture(t);
+  const card = {
+    type: 'question/requested',
+    rpcId: 'rpc-cua',
+    questions: [{
+      id: 'cua-app-access',
+      question: 'Allow computer use to launch if needed, read, capture, and control Microsoft Edge?',
+      detail: 'Once allowed, the agent can view and operate this app.',
+      options: [
+        { label: 'Allow for this session' },
+        { label: 'Deny' },
+        { label: 'Always allow' },
+        { label: 'Always deny' },
+      ],
+      intent: {
+        kind: 'approval',
+        approve: 'Allow for this session',
+        reject: 'Deny',
+        remember: { approve: 'Always allow', reject: 'Always deny' },
+        subject: { name: 'Microsoft Edge', icon: `data:image/png;base64,${'A'.repeat(64 * 1024)}` },
+        display: {
+          question: { en: 'Allow computer use to operate this app?', zh: '允许智能体自动操作此应用吗？' },
+          detail: { en: 'Once allowed, the agent can view and operate this app.', zh: '允许后，智能体将能够查看并操作此应用。' },
+        },
+      },
+    }],
+  };
+  await notifier.notifyInteraction('session-1', card);
+  await drain();
+
+  assert.equal(posts.length, 1);
+  const { interaction } = posts[0].payload;
+  // 授权卡仍走提问通道（工具审批那条通道回的是另一个接口），但载荷里只留能回传的标签。
+  assert.equal(interaction.kind, 'question');
+  assert.equal(interaction.questions[0].intent.approve, 'Allow for this session');
+  assert.deepEqual(interaction.questions[0].intent.remember, { approve: 'Always allow', reject: 'Always deny' });
+  assert.equal('display' in interaction.questions[0].intent, false, '八门语言的题面不进 APNs 载荷');
+  assert.equal('subject' in interaction.questions[0].intent, false, '64KB 的应用图标会挤掉整条通知');
+  const size = JSON.stringify(posts[0].payload).length;
+  assert.ok(size < 4096, `推送载荷必须能过 APNs 的 4KB：实际 ${size} 字节`);
 });
 
 test('没有令牌就一发都不发；补上令牌后同一事件照常送', async (t) => {

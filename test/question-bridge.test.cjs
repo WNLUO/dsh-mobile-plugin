@@ -132,6 +132,35 @@ const planReview = () => ({
   agent: { session: { id: 's-1' } },
 });
 
+const cuaApproval = () => ({
+  questions: [{
+    id: 'cua-app-access',
+    question: 'Allow computer use to launch if needed, read, capture, and control Microsoft Edge?',
+    detail: 'Once allowed, the agent can view and operate this app.',
+    options: [
+      { label: 'Allow for this session' },
+      { label: 'Deny' },
+      { label: 'Always allow' },
+      { label: 'Always deny' },
+    ],
+    intent: {
+      kind: 'approval',
+      approve: 'Allow for this session',
+      reject: 'Deny',
+      remember: { approve: 'Always allow', reject: 'Always deny' },
+      // 宿主真实的 subject 还带 iconPath 这类本机路径；手机取不到，也不该跟着走。
+      subject: { name: 'Microsoft Edge', icon: 'data:image/png;base64,iVBORw0KGgo=', iconPath: '/Applications/Edge.app' },
+      display: {
+        question: { en: 'Allow computer use to launch this app?', zh: '允许智能体自动操作此应用吗？' },
+        detail: { en: 'Once allowed, the agent can view this app.', zh: '允许后，智能体将能查看并操作此应用。' },
+        approve: { en: 'Allow for this session', zh: '本会话允许' },
+      },
+      callId: 'call-cua',
+    },
+  }],
+  agent: { session: { id: 's-1' } },
+});
+
 // ── 注册姿势 ────────────────────────────────────────────────────────────────
 
 test('钩子必须 prepend + global（否则桌面开着时永远轮不到手机）', () => {
@@ -188,6 +217,38 @@ test('计划评审走同一条桥：detail（计划正文）与两个选项都�
   assert.deepEqual(Object.keys(card.questions[0].intent).sort(), ['approve', 'kind'], 'intent 只带这两格');
   assert.equal(JSON.stringify(card).includes('call-9f3c'), false, 'callId 是宿主内部句柄，绝不能进帧');
   assert.equal(questions.pendingKind('s-1'), 'plan-review', '列表页该显示「计划评审」而不是「提问」');
+});
+
+test('Computer Use 授权：题面/说明的多语言、拒绝、记住与应用名随 intent 一起下发', async () => {
+  const { ctx, frames, watch } = setup();
+  watch('s-1');
+  void runHook(ctx, cuaApproval(), HOLD);
+  await flush();
+  const card = frames.find((frame) => frame.type === 'question/requested');
+  assert.ok(card);
+  const { intent } = card.questions[0];
+  assert.equal(intent.kind, 'approval');
+  assert.equal(intent.approve, 'Allow for this session', '手机写回宿主时要用原来的标签');
+  assert.equal(intent.reject, 'Deny');
+  assert.deepEqual(intent.remember, { approve: 'Always allow', reject: 'Always deny' });
+  assert.deepEqual(intent.subject, { name: 'Microsoft Edge', icon: 'data:image/png;base64,iVBORw0KGgo=' });
+  assert.equal(intent.display.question.zh, '允许智能体自动操作此应用吗？', '手机上要按当前语言显示，不能只给英文');
+  assert.equal(intent.display.detail.zh, '允许后，智能体将能查看并操作此应用。');
+  assert.equal('approve' in intent.display, false, '按钮文案由手机自己的译文给，不用宿主这份');
+  assert.equal(JSON.stringify(card).includes('/Applications/Edge.app'), false, '本机图标路径不外泄');
+  assert.equal(JSON.stringify(card).includes('call-cua'), false, 'host 内部 callId 不外泄');
+  assert.equal(questions.pendingKind('s-1'), 'approval', '列表页该显示「等待审批」而不是「提问」');
+});
+
+test('授权卡不带记住/应用名时也不硬编：只转宿主真给了的那几格', async () => {
+  const { ctx, frames, watch } = setup();
+  watch('s-1');
+  const request = cuaApproval();
+  request.questions[0].intent = { kind: 'approval', approve: 'Allow for this session', reject: 'Deny' };
+  void runHook(ctx, request, HOLD);
+  await flush();
+  const card = frames.find((frame) => frame.type === 'question/requested');
+  assert.deepEqual(card.questions[0].intent, { kind: 'approval', approve: 'Allow for this session', reject: 'Deny' });
 });
 
 // ── 回答 ────────────────────────────────────────────────────────────────────
