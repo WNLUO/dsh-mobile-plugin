@@ -449,8 +449,9 @@ const CALLBACK_URL = 'http://127.0.0.1:12345/cli/callback?code=secret-code&state
 test('回调地址只认本机回环 12345 端口，其它地址一律不收', async () => {
   const m = await load();
   assert.equal(m.callbackTarget(CALLBACK_URL), CALLBACK_URL);
-  assert.equal(m.callbackTarget('http://localhost:12345/x?code=1'), 'http://localhost:12345/x?code=1');
-  assert.equal(m.callbackTarget('http://[::1]:12345/x?code=1'), 'http://[::1]:12345/x?code=1');
+  assert.equal(m.callbackTarget('http://localhost:12345/x?code=1'), 'http://127.0.0.1:12345/x?code=1', 'CLI 只听 IPv4，localhost 统一改写');
+  assert.equal(m.callbackTarget('http://[::1]:12345/x?code=1'), 'http://127.0.0.1:12345/x?code=1', 'IPv6 回环也归一到 CLI 实际监听的地址');
+  assert.equal(m.callbackTarget(`http://127.0.0.1:12345/${'x'.repeat(5000)}`), null, '超长地址不收');
   assert.equal(m.callbackTarget(`${CALLBACK_URL}#frag`), CALLBACK_URL, '片段不影响转交');
   for (const bad of [
     'https://127.0.0.1:12345/x',

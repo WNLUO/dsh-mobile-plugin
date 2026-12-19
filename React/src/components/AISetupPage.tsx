@@ -1,3 +1,4 @@
+// 2026-12-19：无浏览器宿主可在第 4 步贴回授权回调地址完成主账号授权。
 // 2026-12-19：权限自检失败先按网络类提示重试，不再把本机 CLI 抢网导致的超时报成 CDT 未开通。
 // 2026-12-15：一键搭建网络引导页：逐步引导布局，状态读写本机接口，截图点击放大。
 // 2026-12-15：失败通知正文固定取 state.notice，重试时状态字样变化不再换错误正文、不再重投。
@@ -1098,6 +1099,8 @@ export function AISetupPage() {
     try { await apiPost('/api/relay/agent/setup-session-archive', {}, { timeoutMs: 5000 }) } catch { /* 尽力而为 */ }
     try { await apiPost('/api/relay/agent/aliyun-oauth', { action: 'reset' }, { timeoutMs: 5000 }) } catch { /* 尽力而为 */ }
     setOauth(null)
+    setCallbackUrl('')
+    setCallbackError('')
     oauthStarted.current = false
     setCredStatus('')
     setCredTone('info')
@@ -1175,6 +1178,8 @@ export function AISetupPage() {
   const retryOAuth = async () => {
     try { await apiPost('/api/relay/agent/aliyun-oauth', { action: 'reset' }, { timeoutMs: 5000 }) } catch { /* 尽力而为 */ }
     setOauth(null)
+    setCallbackUrl('')
+    setCallbackError('')
     await startOAuth()
   }
 
@@ -1188,8 +1193,8 @@ export function AISetupPage() {
       const reply = await apiPost<{ ok: boolean; state?: OAuthReply; error?: { message?: string } }>(
         '/api/relay/agent/aliyun-oauth', { action: 'callback', callbackUrl: value }, { timeoutMs: 20_000 },
       )
+      if (reply.state) applyOAuthState(reply.state)
       if (!reply.ok || !reply.state) throw new Error(reply.error?.message || '这条地址没能交上去')
-      applyOAuthState(reply.state)
       if (reply.state.status === 'done') setCallbackUrl('')
       else setCallbackError('地址已交给本机，但还没确认授权成功；确认粘贴的链接带着 code 和 state，稍等几秒看状态，或重新点开始授权再来一次。')
     } catch (error) {
@@ -1493,13 +1498,19 @@ export function AISetupPage() {
                         ) : null}
                         <button type="button" className="ml-2 rounded-lg border border-border px-3 py-2 text-xs" onClick={() => { void retryOAuth() }}>等太久、没反应？重新授权</button>
                         <div className="mt-3 border-t border-border pt-3">
-                          <p>这台机器没有浏览器、或者你是从别的电脑上点开的授权页：同意完之后，把浏览器地址栏里那条以 http://127.0.0.1:12345/ 开头的链接复制下来，贴到这里。</p>
+                          <p>这台机器没有浏览器、或者你是从别的电脑上点开的授权页：同意完之后，把浏览器地址栏里那条以 http://127.0.0.1:12345/ 开头的链接复制下来，贴到这里。链接里要带着 code 和 state 才能用。</p>
                           <div className="mt-2 flex flex-wrap items-center gap-2">
                             <input
+                              type="url"
+                              inputMode="url"
+                              aria-label="粘贴授权回调地址"
+                              spellCheck={false}
+                              autoComplete="off"
                               className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground-strong"
                               placeholder="http://127.0.0.1:12345/cli/callback?code=..."
                               value={callbackUrl}
                               onChange={(event) => { setCallbackUrl(event.target.value); setCallbackError('') }}
+                              onKeyDown={(event) => { if (event.key === 'Enter' && callbackUrl.trim() && !callbackBusy) { event.preventDefault(); void submitCallbackUrl() } }}
                               disabled={callbackBusy}
                             />
                             <button
