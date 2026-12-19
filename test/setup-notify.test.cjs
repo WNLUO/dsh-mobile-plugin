@@ -75,7 +75,6 @@ async function mountDeploy(t) {
   registerAgentDeployRoutes({
     registerRoute: (entry) => { handler = entry.handler; },
     localOnly: (_methods, fn) => fn,
-    readJson: async () => body,
     sendJson: (_res, status, payload) => { sent = { status, payload }; },
     ctx: {},
   });
@@ -90,7 +89,8 @@ async function mountDeploy(t) {
     post: async (next) => {
       body = next;
       sent = null;
-      await handler({ method: 'POST' }, {});
+      // 协议 v2 已解好信封的那条路径：路由直接读 req.body，不再碰请求流。
+      await handler({ method: 'POST', body }, {});
       return sent;
     },
     setup,
