@@ -417,7 +417,9 @@ test('投影派生响应的 generatedAt 是内容变化时间：未变化不变�
   } finally { Date.now = realNow; }
 });
 
-test('持续摘要帧不替宿主整份重建续期：5 分钟老化仍会回源', async () => {
+// 2026-12-19：需求变更为「投影 30 秒可信窗口」——摘要帧维护的投影最多撑 30 秒，超过就回源
+// 整份重建，避免漏帧时手机带旧 rev 被 unchanged 钉住；5 分钟老化改为约束重建后的新投影。
+test('摘要帧最多撑 30 秒可信窗口，过期回源重建；5 分钟老化按重建时刻另算', async () => {
   const ctx = makeCtx([mkSession('s-1', '旧标题', '/ws/a', 1000)]);
   const realNow = Date.now;
   let clock = 1_000_000_000_000;
@@ -425,17 +427,20 @@ test('持续摘要帧不替宿主整份重建续期：5 分钟老化仍会回源
   try {
     await readSessions(ctx);
     assert.equal(ctx.state.listCalls, 1);
-    clock += 4 * 60 * 1000;
+    clock += 29_000;
     applySessionListEvent(ctx, {
       type: 'session/summary',
       summary: { sessionId: 's-1', updatedAt: 2000, running: true, projections: { values: { title: '摘要帧标题' } } },
     });
     const hit = await readSessions(ctx);
-    assert.equal(ctx.state.listCalls, 1, '内容变化只更新投影，不触发宿主整份重建');
+    assert.equal(ctx.state.listCalls, 1, '30 秒内摘要帧维护的投影仍可命中');
     assert.equal(hit.items[0].title, '摘要帧标题');
-    clock += 60_000 + 1;
+    clock += 2_000;
     await readSessions(ctx);
-    assert.equal(ctx.state.listCalls, 2, '摘要帧不能把宿主重建时间前移，5 分钟老化仍须回源');
+    assert.equal(ctx.state.listCalls, 2, '超过 30 秒可信窗口，漏帧投影必须回源整份重建');
+    clock += 5 * 60 * 1000 + 1;
+    await readSessions(ctx);
+    assert.equal(ctx.state.listCalls, 3, '重建后的投影继续守 5 分钟老化');
   } finally { Date.now = realNow; }
 });
 
