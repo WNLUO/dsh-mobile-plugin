@@ -227,3 +227,32 @@ test('sessions：只改上一轮完成态也要换 revision，旧 rev 不再命�
   assert.equal(after.items.length, 2);
   assert.equal(after.items.find((item) => item.sessionId === 's1').lastTurn.status, 'completed');
 });
+
+test('sessions：投影超过可信窗口后，带同一个 rev 也回完整清单并回源一次', async () => {
+  // 没有中继、没有设备级 SSE 时，镜像推送调度器不会重建投影，投影只能等宿主摘要帧。
+  // 漏一帧，投影就停在旧内容上；这时手机带着旧 rev 来问，不能再被一句 unchanged 打发。
+  const ctx = makeCtx();
+  const full = await get(handleSessions, ctx, SESSIONS);
+  const callsAfterFirstRead = ctx.state.listCalls;
+
+  const { sessionListProjectionOf } = require('../lib/mobile/session-cache.js');
+  const projection = sessionListProjectionOf(ctx);
+  assert.ok(projection.rows, '先取一份清单，投影里才有行');
+  projection.hostRebuiltAt = Date.now() - 60_000;
+
+  const body = await get(handleSessions, ctx, `${SESSIONS}?rev=${encodeURIComponent(full.revision)}`);
+  assert.equal(body.unchanged, undefined, '投影不可信时不许再回 unchanged');
+  assert.ok(Array.isArray(body.items) && body.items.length === 2, '回完整清单');
+  assert.equal(ctx.state.listCalls, callsAfterFirstRead + 1, '这次请求真的多打了一次宿主 sessions.list');
+});
+
+test('sessions：投影刚重建过时，rev 命中仍然回 unchanged', async () => {
+  const ctx = makeCtx();
+  const full = await get(handleSessions, ctx, SESSIONS);
+  const callsAfterFirstRead = ctx.state.listCalls;
+
+  const trimmed = await get(handleSessions, ctx, `${SESSIONS}?rev=${encodeURIComponent(full.revision)}`);
+  assert.equal(trimmed.unchanged, true, '可信窗口内的快路径不能被关掉');
+  assert.equal(Object.hasOwn(trimmed, 'items'), false);
+  assert.equal(ctx.state.listCalls, callsAfterFirstRead, '命投影不该再打宿主');
+});
