@@ -4,6 +4,7 @@
 // 2026-12-18：续跑文案必须写清 POST 带 Content-Type: application/json 与 body {}，不再只说「空 body」。
 // 2026-12-18：CLI 预取的暂存名保留可执行扩展名（Windows 上 `.tmp` 结尾 spawn 会 EPERM）。
 // 2026-12-19：付款超时文案断言跟 12-18 的「保留订单、重进先核实」改动对齐。
+// 2026-12-19：请求体语法错直接 400，不把 PowerShell 掉引号的空 action 误当续跑。
 'use strict';
 
 const test = require('node:test');
@@ -11,6 +12,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const Module = require('node:module');
 
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-revision-'));
 process.env.DSH_HOME = HOME;
@@ -577,6 +580,109 @@ test('本机部署状态被清理后不再自动开跑，点「继续配置」�
   assert.match(restart, /deployCleanedRef\.current = false/, '重新走一遍复位清理标记');
   // 停下来要给用户一句能照着做的说明。
   assert.match(page, /本机状态已被清理，点「继续配置」才会重新开始。/);
+});
+
+/** 路由测试专用：编译独立模块；续跑入口只走到陈旧 done 清态，不碰 CLI / 云资源。 */
+function loadDeployForRoute() {
+  const filename = path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js');
+  const mod = new Module(filename, module);
+  mod.filename = filename;
+  mod.paths = Module._nodeModulePaths(path.dirname(filename));
+  mod._compile(fs.readFileSync(filename, 'utf8'), filename);
+  return mod.exports;
+}
+
+function writeStaleDoneState() {
+  fs.writeFileSync(DEPLOY_FILE, JSON.stringify({
+    status: 'done', step: 8,
+    steps: STEP_IDS.map((id) => ({ id, label: id, status: 'done' })),
+    error: '', notice: '', updatedAt: 1, generation: 7,
+  }));
+  fs.writeFileSync(path.join(HOME, 'mobile-setup-state.json'), JSON.stringify({ step: 0 }));
+}
+
+function routeRequest(raw) {
+  const req = new EventEmitter();
+  req.method = 'POST';
+  process.nextTick(() => {
+    req.emit('data', Buffer.from(raw));
+    req.emit('end');
+  });
+  return req;
+}
+
+function routeResponse() {
+  return {
+    status: 0,
+    payload: null,
+    writeHead(status) { this.status = status; },
+    end(raw) { this.payload = JSON.parse(String(raw)); },
+  };
+}
+
+function mountDeployForRoute(mod) {
+  let handler = null;
+  const sent = [];
+  mod.registerAgentDeployRoutes({
+    registerRoute: (entry) => { handler = entry.handler; },
+    localOnly: (_methods, fn) => fn,
+    readJson: async () => { throw new Error('路由不该再读已解开的请求体'); },
+    sendJson: (_res, status, payload) => { sent.push({ status, payload }); },
+    ctx: {},
+  });
+  return { handler, sent };
+}
+
+test('部署口：请求体语法错回 400，不触发 driveToCompletion', async () => {
+  writeStaleDoneState();
+  const before = fs.readFileSync(DEPLOY_FILE, 'utf8');
+  const { handler, sent } = mountDeployForRoute(loadDeployForRoute());
+
+  await handler(routeRequest('{"action" "order"}'), routeResponse());
+
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].status, 400);
+  assert.equal(sent[0].payload.ok, false);
+  assert.match(sent[0].payload.error.message, /合法 JSON/);
+  assert.equal(fs.readFileSync(DEPLOY_FILE, 'utf8'), before, '语法错不能把 done 重置成 idle');
+});
+
+test('部署口：信封守卫解出的 rawBody 语法错同样回 400', async () => {
+  writeStaleDoneState();
+  const before = fs.readFileSync(DEPLOY_FILE, 'utf8');
+  const { handler, sent } = mountDeployForRoute(loadDeployForRoute());
+
+  await handler({ method: 'POST', rawBody: Buffer.from('{"action" cancel}') }, routeResponse());
+
+  assert.equal(sent[0].status, 400);
+  assert.equal(sent[0].payload.ok, false);
+  assert.equal(fs.readFileSync(DEPLOY_FILE, 'utf8'), before, 'rawBody 语法错也不能触发续跑');
+});
+
+test('部署口：合法空对象与空体仍走 driveToCompletion', async () => {
+  for (const raw of ['{}', '']) {
+    writeStaleDoneState();
+    const { handler, sent } = mountDeployForRoute(loadDeployForRoute());
+    await handler(routeRequest(raw), routeResponse());
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].status, 200, `请求体 ${JSON.stringify(raw)} 应走续跑`);
+    assert.equal(sent[0].payload.ok, true);
+    assert.equal(sent[0].payload.state.status, 'idle', '陈旧 done 应被清成新一轮 idle');
+    assert.match(sent[0].payload.state.notice, /页面还没走到付款这一步/, '续跑返回的页面门槛提示');
+  }
+});
+
+test('部署口：协议 v2 已解开的 req.body 对象照旧生效，不再读流', async () => {
+  writeStaleDoneState();
+  const { handler, sent } = mountDeployForRoute(loadDeployForRoute());
+
+  await handler({ method: 'POST', body: { action: 'reset' } }, routeResponse());
+
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].status, 200);
+  assert.equal(sent[0].payload.ok, true);
+  assert.equal(sent[0].payload.state.status, 'idle');
+  assert.ok(sent[0].payload.state.generation > 7, 'req.body 的 reset 必须真生效');
 });
 
 test.after(() => {

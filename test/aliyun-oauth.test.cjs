@@ -2,6 +2,7 @@
 // 钉住：授权链接只从 CLI 输出抓、状态机推进、错误脱敏、版本门槛、取消清状态、白名单放行。
 // 2026-12-18：错误串超长时保尾、脱敏不松，末尾真正报错不被开头日志截掉。
 // 2026-12-19：版本探测超时 kill 与真没装分开，冷启动慢不再误判成未安装。
+// 2026-12-19：请求体语法错直接 400，不把 PowerShell 掉引号的空 action 误当 start。
 'use strict';
 
 const test = require('node:test');
@@ -10,6 +11,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const Module = require('node:module');
+const childProcess = require('node:child_process');
 
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-oauth-'));
 process.env.DSH_HOME = HOME;
@@ -298,6 +301,113 @@ test('CLI 版本太低回错误态、不拉起进程', async () => {
   assert.equal(start.status, 'error');
   assert.match(start.detail, /3\.1\.0/);
   assert.equal(spawns, 0, '版本不够不该起进程');
+});
+
+/** 路由测试专用：编译独立模块，版本探测固定回没装，绝不让坏请求真拉起 CLI。 */
+function loadOAuthForRoute() {
+  const originalExec = childProcess.execFile;
+  const originalSpawn = childProcess.spawn;
+  childProcess.execFile = (_bin, _args, _opts, cb) => cb(Object.assign(new Error('no aliyun cli'), { code: 'ENOENT' }), '', '');
+  childProcess.spawn = () => { throw new Error('不该拉起 CLI'); };
+  try {
+    const filename = path.join(__dirname, '..', 'lib', 'agent', 'aliyun-oauth.js');
+    const mod = new Module(filename, module);
+    mod.filename = filename;
+    mod.paths = Module._nodeModulePaths(path.dirname(filename));
+    mod._compile(fs.readFileSync(filename, 'utf8'), filename);
+    return mod.exports;
+  } finally {
+    childProcess.execFile = originalExec;
+    childProcess.spawn = originalSpawn;
+  }
+}
+
+function jsonRequest(raw) {
+  const req = new EventEmitter();
+  req.method = 'POST';
+  process.nextTick(() => {
+    req.emit('data', Buffer.from(raw));
+    req.emit('end');
+  });
+  return req;
+}
+
+function response() {
+  return {
+    status: 0,
+    payload: null,
+    writeHead(status) { this.status = status; },
+    end(raw) { this.payload = JSON.parse(String(raw)); },
+  };
+}
+
+function mountOAuth(mod) {
+  let handler = null;
+  const sent = [];
+  mod.registerAgentOAuthRoutes({
+    registerRoute: (entry) => { handler = entry.handler; },
+    localOnly: (_methods, fn) => fn,
+    readJson: async () => { throw new Error('路由不该再读已解开的请求体'); },
+    sendJson: (_res, status, payload) => { sent.push({ status, payload }); },
+  });
+  return { handler, sent };
+}
+
+test('授权口：请求体语法错回 400，不把掉引号的请求当 start', async () => {
+  const mod = loadOAuthForRoute();
+  mod.cancel();
+  const statePath = path.join(HOME, 'mobile-oauth-state.json');
+  const before = fs.readFileSync(statePath, 'utf8');
+  const { handler, sent } = mountOAuth(mod);
+
+  await handler(jsonRequest('{"action" start}'), response());
+
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].status, 400);
+  assert.equal(sent[0].payload.ok, false);
+  assert.match(sent[0].payload.error.message, /合法 JSON/);
+  assert.equal(fs.readFileSync(statePath, 'utf8'), before, '语法错不能拉起 OAuth 改状态');
+});
+
+test('授权口：信封守卫解出的 rawBody 语法错同样回 400', async () => {
+  const mod = loadOAuthForRoute();
+  mod.cancel();
+  const statePath = path.join(HOME, 'mobile-oauth-state.json');
+  const before = fs.readFileSync(statePath, 'utf8');
+  const { handler, sent } = mountOAuth(mod);
+
+  await handler({ method: 'POST', rawBody: Buffer.from('{"action" cancel}') }, response());
+
+  assert.equal(sent[0].status, 400);
+  assert.equal(sent[0].payload.ok, false);
+  assert.equal(fs.readFileSync(statePath, 'utf8'), before, 'rawBody 语法错也不能改状态');
+});
+
+test('授权口：合法空对象与空体仍走 start，不当坏请求', async () => {
+  const mod = loadOAuthForRoute();
+  for (const raw of ['{}', '']) {
+    mod.cancel();
+    const { handler, sent } = mountOAuth(mod);
+    await handler(jsonRequest(raw), response());
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].status, 200, `请求体 ${JSON.stringify(raw)} 应走 start`);
+    assert.equal(sent[0].payload.ok, true);
+    assert.equal(sent[0].payload.state.status, 'error', '版本探测固定回没装，start 才会落这个状态');
+    assert.match(sent[0].payload.state.detail, /还没装好阿里云 CLI/);
+  }
+});
+
+test('授权口：协议 v2 已解开的 req.body 对象照旧生效，不再读流', async () => {
+  const mod = loadOAuthForRoute();
+  const before = mod.oauthState();
+  const { handler, sent } = mountOAuth(mod);
+
+  await handler({ method: 'POST', body: { action: 'cancel' } }, response());
+
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].status, 200);
+  assert.equal(sent[0].payload.state.status, 'idle');
+  assert.ok(sent[0].payload.state.generation > before.generation, 'req.body 的 cancel 必须真生效');
 });
 
 test('本机路由匿名 + localOnly，白名单口含新路径', () => {
