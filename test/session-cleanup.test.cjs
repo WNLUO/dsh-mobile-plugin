@@ -425,6 +425,108 @@ test('启动收尾：队里的日志先删掉，宿主的 workspace 还没就绪
   assert.match(logs[1], /宿主不在/);
 }));
 
+test('delete：主会话被删时连带它派出的子代理会话（含多层）一起入队', withHome(async (home) => {
+  // 列表不显示子会话，所以主会话一旦永久删除，它们再没有任何入口；不级联就会变成孤儿。
+  for (const id of ['session-parent', 'session-child', 'session-grandchild', 'session-unrelated']) {
+    writeSession(home, id);
+  }
+  const ctx = {
+    apiProxy: {
+      sessions: {
+        list: async () => envelope({ items: [
+          { sessionId: 'session-parent' },
+          { sessionId: 'session-child', origin: 'subagent', parentSessionId: 'session-parent' },
+          { sessionId: 'session-grandchild', origin: 'subagent', parentSessionId: 'session-child' },
+          { sessionId: 'session-unrelated', origin: 'subagent', parentSessionId: 'session-elsewhere' },
+        ] }),
+      },
+      workspace: {
+        list: async () => envelope({ archivedSessionIds: ['session-parent'] }),
+        archiveSession: async () => envelope({}),
+      },
+    },
+  };
+
+  const outcome = await cleanupSessions(ctx, { action: 'delete', confirm: true, sessionIds: ['session-parent'] });
+
+  assert.equal(outcome.deleted, 3, '回执报的是这次排进队列的条数');
+  assert.deepEqual(
+    readPendingArchivedClearIds().sort(),
+    ['session-child', 'session-grandchild', 'session-parent'],
+    '子会话与孙会话都跟着主会话入队，不相干的子代理不动',
+  );
+  assert.deepEqual(outcome.sessionIds.sort(), ['session-child', 'session-grandchild', 'session-parent']);
+}));
+
+test('启动清扫：父会话已经不在的子代理入队删除，父还在的不动', withHome(async (home) => {
+  delete globalThis[Symbol.for('dsh-mobile-plugin.archived-prune')];
+  const orphan = writeSession(home, 'session-orphan');
+  const liveChild = writeSession(home, 'session-live-child');
+  const liveParent = writeSession(home, 'session-live-parent');
+  // 清单里没列、但盘上还有目录的父会话：宁可不清，也不能靠一份不完整的清单删数据。
+  writeSession(home, 'session-unlisted-parent');
+  const logs = [];
+  const ctx = {
+    apiProxy: {
+      sessions: {
+        list: async () => envelope({ items: [
+          { sessionId: 'session-live-parent', updatedAt: Date.now() - 60 * 60 * 1000 },
+          { sessionId: 'session-live-child', origin: 'subagent', parentSessionId: 'session-live-parent', updatedAt: Date.now() - 60 * 60 * 1000 },
+          { sessionId: 'session-orphan', origin: 'subagent', parentSessionId: 'session-gone', updatedAt: Date.now() - 60 * 60 * 1000 },
+          // 宿主清单漏了父会话、但盘上目录还在：不许当成孤儿。
+          { sessionId: 'session-missing-parent-child', origin: 'subagent', parentSessionId: 'session-unlisted-parent', updatedAt: Date.now() - 60 * 60 * 1000 },
+        ] }),
+      },
+      workspace: {
+        list: async () => envelope({ archivedSessionIds: [] }),
+        unarchiveSession: async () => envelope({}),
+      },
+    },
+  };
+  try {
+    await pruneOrphanedArchivedSessionsOnce(ctx, (message) => logs.push(message));
+
+    assert.equal(fs.existsSync(orphan), false, '父会话已不存在的子代理这次启动就删掉');
+    assert.equal(fs.existsSync(liveChild), true, '父会话还在的子代理一条都不许动');
+    assert.equal(fs.existsSync(liveParent), true);
+    assert.deepEqual(readPendingArchivedClearIds(), [], '删成的不留在队里');
+    assert.ok(logs.some((line) => /subagent orphans: queued 1 session logs/.test(line)));
+  } finally {
+    delete globalThis[Symbol.for('dsh-mobile-plugin.archived-prune')];
+  }
+}));
+
+test('启动清扫：会话清单还没挂好时重试，不把「拿不到」当成没有孤儿', withHome(async (home) => {
+  delete globalThis[Symbol.for('dsh-mobile-plugin.archived-prune')];
+  const orphan = writeSession(home, 'session-orphan');
+  let calls = 0;
+  const ctx = {
+    apiProxy: {
+      sessions: {
+        list: async () => {
+          calls += 1;
+          if (calls === 1) throw new Error('服务还没就绪');
+          return envelope({ items: [
+            { sessionId: 'session-orphan', origin: 'subagent', parentSessionId: 'session-gone', updatedAt: Date.now() - 60 * 60 * 1000 },
+          ] });
+        },
+      },
+      workspace: {
+        list: async () => envelope({ archivedSessionIds: [] }),
+        unarchiveSession: async () => envelope({}),
+      },
+    },
+  };
+  try {
+    await pruneOrphanedArchivedSessionsOnce(ctx, () => {});
+
+    assert.ok(calls >= 2, '第一次拿不到清单要重试，不能直接跳过这一轮');
+    assert.equal(fs.existsSync(orphan), false, '重试拿到清单后照样把孤儿删掉');
+  } finally {
+    delete globalThis[Symbol.for('dsh-mobile-plugin.archived-prune')];
+  }
+}));
+
 function sqliteCtx(sessionIds) {
   const ctx = cleanupCtx(sessionIds);
   ctx.sessionPersistence = {

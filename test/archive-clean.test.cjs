@@ -163,6 +163,43 @@ test('清理会话集合中的所有归档 ID，不受 running / blank 摘要标
   }
 });
 
+test('清理归档对话时连带它的子代理会话一起排队，回执仍按归档对话条数', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-archive-clean-'));
+  const previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  try {
+    writeSession(home, 'session-parent');
+    writeSession(home, 'session-child');
+    const ctx = {
+      state: {},
+      apiProxy: {
+        sessions: {
+          list: async () => ({ result: { ok: true, value: { items: [
+            { sessionId: 'session-parent', running: false, blank: false },
+            { sessionId: 'session-child', origin: 'subagent', parentSessionId: 'session-parent', running: false, blank: false },
+          ] } } }),
+        },
+        workspace: {
+          list: async () => ({ result: { ok: true, value: { archivedSessionIds: ['session-parent'] } } }),
+        },
+      },
+    };
+    const req = makeReq({ confirm: true });
+    req.headers = {};
+    const res = makeRes();
+
+    await handleClearArchived(ctx, req, res);
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { ok: true, deleted: 1 }, '手机上只消失了一条归档对话，回执照它算');
+    assert.deepEqual(readPendingArchivedClearIds().sort(), ['session-child', 'session-parent'], '子代理会话跟着主会话入队');
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('更早一次删到一半留下的空归档：再清一次要按已删记账，宿主的旧清单也得被压住', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-archive-clean-'));
   const previousHome = process.env.DSH_HOME;
@@ -525,7 +562,7 @@ test('补采首次导入SQLite后，手机清理仍明确失败、不入队', ()
 test('变异证明：移除手机SQLite拒绝会被明确失败断言抓住', async () => {
   const file = require.resolve('../lib/mobile/archive-clean.js');
   const source = fs.readFileSync(file, 'utf8');
-  const from = 'try { await assertSessionCleanupSupported(ctx, selected); } catch (error) { return storageFailure(error); }';
+  const from = 'try { await assertSessionCleanupSupported(ctx, queued); } catch (error) { return storageFailure(error); }';
   assert.ok(source.includes(from), '变异必须命中入口保护');
   const mutant = new Module(file, module);
   mutant.filename = file;
