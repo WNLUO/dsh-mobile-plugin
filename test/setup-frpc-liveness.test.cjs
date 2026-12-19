@@ -1,6 +1,7 @@
 // 2026-12-17：给其他设备生成配置前必须真正确认服务器还在。
 // 裸 TCP 会被本机代理接住假成功；改用私钥 SSH 握手，服务器释放后不再发出永远连不通的配置。
 // 2026-12-18：探活失败按原因分流提示：超时先提本机出站 22 被拦，密钥失败仍报服务器侧。
+// 2026-12-19：反馈 5553 —— 瞬时握手超时不再一次就判连不上：只对连接超时重探一次，其余失败照旧不重试。
 'use strict';
 
 /**
@@ -40,23 +41,29 @@ function seedSetup(extra = {}) {
   }));
 }
 
-/** 把真实 handler 装进假路由表；sshResult 控制这次 SSH 握手的结果。 */
-async function handlerWith(sshResult) {
-  const { registerAgentFrpcRoutes } = await import('../lib/agent/setup-frpc.js');
+/** 把真实 handler 装进假路由表；sshResults 按顺序喂给每次 SSH 握手（单个结果表示每次都一样）。 */
+async function handlerFrom(modulePath, sshResults, pause = async () => {}) {
+  const { registerAgentFrpcRoutes } = await import(modulePath);
+  const queue = Array.isArray(sshResults) ? [...sshResults] : [sshResults];
   const routes = new Map();
   registerAgentFrpcRoutes({
     registerRoute: (route) => routes.set(route.path, route.handler),
     localOnly: (_method, handler) => handler,
     readJson: async () => ({}),
     sendJson: (res, _status, payload) => { res.body = payload; },
-    sshLogin: async () => sshResult,
+    sshLogin: async () => (queue.length > 1 ? queue.shift() : queue[0]),
+    pause,
   });
   return routes.get('/api/relay/agent/setup-frpc');
 }
 
-async function post(sshResult) {
+async function handlerWith(sshResults, pause) {
+  return handlerFrom('../lib/agent/setup-frpc.js', sshResults, pause);
+}
+
+async function post(sshResults, pause) {
   seedSetup();
-  const handler = await handlerWith(sshResult);
+  const handler = await handlerWith(sshResults, pause);
   const res = {};
   await handler({ method: 'POST', url: '/api/relay/agent/setup-frpc' }, res);
   return { body: res.body, state: JSON.parse(fs.readFileSync(SETUP_FILE, 'utf8')) };
@@ -87,6 +94,43 @@ test('连不上是密钥/主机密钥失败：仍报服务器侧，不提本机�
   assert.doesNotMatch(body.error.message, /本机网络|出站 22/);
 });
 
+test('首次握手瞬时超时、重探成功：配置照常生成，不推设备异常', async () => {
+  let waited = 0;
+  const { body, state } = await post(
+    [{ ok: false, detail: 'SSH 连接超时' }, { ok: true }],
+    async (ms) => { waited = ms; },
+  );
+  assert.equal(body.ok, true);
+  assert.match(body.content, /remotePort = 51888/);
+  assert.deepEqual(state.frpPorts, [7000, 51887, 51888]);
+  assert.equal(state.lastDeviceCheck.ok, true);
+  assert.equal(state.notice, undefined, '首次超时重探成功不能落异常通知');
+  assert.ok(waited >= 2000 && waited <= 3000, `重探前应等两三秒，实际 ${waited}ms`);
+});
+
+test('两次握手都超时才报错：不发配置、不占端口，异常仍只落一条', async () => {
+  const { body, state } = await post(
+    [{ ok: false, detail: 'SSH 连接超时' }, { ok: false, detail: 'SSH 连接超时' }],
+    async () => {},
+  );
+  assert.equal(body.ok, false);
+  assert.equal(body.code, 'server-unreachable');
+  assert.equal(body.content, undefined, '两次都失败时绝不能发出配置文本');
+  assert.match(body.error.message, /本机网络拦了出站 22/);
+  assert.deepEqual(state.frpPorts, [7000, 51887], '失败不能往状态里加端口');
+  assert.match(String(state.notice), /设备接入/, '第二次仍失败才按原逻辑落异常通知');
+});
+
+test('认证失败不重试：第二次就算能登也不该发配置', async () => {
+  const { body, state } = await post(
+    [{ ok: false, detail: 'SSH 登录失败：Permission denied (publickey).' }, { ok: true }],
+    async () => {},
+  );
+  assert.equal(body.code, 'server-unreachable');
+  assert.equal(body.content, undefined);
+  assert.deepEqual(state.frpPorts, [7000, 51887]);
+});
+
 test('服务器还在（SSH 登得上）：正常发配置、端口往后顺延', async () => {
   const { body, state } = await post({ ok: true });
   assert.equal(body.ok, true);
@@ -98,7 +142,7 @@ test('服务器还在（SSH 登得上）：正常发配置、端口往后顺延'
 
 test('变异：把 SSH 判据改回裸 TCP，守卫必须红', async () => {
   const source = fs.readFileSync(SOURCE, 'utf8');
-  const mutant = source.replace('const alive = await ssh(serverIp);', 'const alive = { ok: true };');
+  const mutant = source.replace('let alive = await ssh(serverIp);', 'let alive = { ok: true };');
   assert.notEqual(mutant, source, '变异点必须存在，否则这条守卫是摆设');
 
   // 变异副本必须和源码同目录，相对 import 才解析得到；跑完立刻删掉，只清这一轮生成的文件。
@@ -118,6 +162,31 @@ test('变异：把 SSH 判据改回裸 TCP，守卫必须红', async () => {
     const res = {};
     await routes.get('/api/relay/agent/setup-frpc')({ method: 'POST', url: '/api/relay/agent/setup-frpc' }, res);
     assert.equal(res.body.ok, true, '变异后 SSH 失败仍发了配置，说明守卫依赖的正是这道判据');
+  } finally {
+    fs.rmSync(copy, { force: true });
+  }
+});
+
+test('变异：去掉首次超时后的重探，守卫必须红', async () => {
+  const source = fs.readFileSync(SOURCE, 'utf8');
+  const mutant = source.replace(
+    /if \(!alive\.ok && isHandshakeTimeout\(alive\.detail\)\) \{[\s\S]*?\n        \}/,
+    '',
+  );
+  assert.notEqual(mutant, source, '变异点必须存在，否则这条守卫是摆设');
+
+  const copy = path.join(path.dirname(SOURCE), `__setup-frpc-retry-mutant-${process.pid}.cjs`);
+  fs.writeFileSync(copy, mutant);
+  try {
+    seedSetup();
+    const handler = await handlerFrom(
+      `${copy}?t=${Date.now()}`,
+      [{ ok: false, detail: 'SSH 连接超时' }, { ok: true }],
+    );
+    const res = {};
+    await handler({ method: 'POST', url: '/api/relay/agent/setup-frpc' }, res);
+    assert.equal(res.body.ok, false, '去掉重探后首次超时仍发配置，说明守卫依赖的正是这次重探');
+    assert.equal(res.body.code, 'server-unreachable');
   } finally {
     fs.rmSync(copy, { force: true });
   }
