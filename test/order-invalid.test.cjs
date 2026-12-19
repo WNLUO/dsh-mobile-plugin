@@ -5,6 +5,8 @@
 // 补「重进时先核实、确认真没有机器才清并重新下单」的回归守卫。
 // 2026-12-18：补时间窗回归——老订单超出默认 1 小时窗口也要能判成已付，缺实例创建时间时保持旧行为。
 // 2026-12-18：重进实例步骤先向云端核实，连续几次查不到才清 ID 重新下单；机器还在就报清楚、不重复下单。
+// 2026-12-20：反馈 5566 —— 等付款超时后点「我已付款，重新检查」也必须查单；已付续跑，
+// 失效保留订单/实例 ID 并提示去账单页核对，不让按钮空点。
 'use strict';
 
 const test = require('node:test');
@@ -110,6 +112,30 @@ function writeSetup(extra = {}) {
 
 function readSetup() { return JSON.parse(fs.readFileSync(SETUP_FILE, 'utf8')); }
 function cliCalls() { return fs.existsSync(CALLS) ? fs.readFileSync(CALLS, 'utf8') : ''; }
+function writeTimeoutDeploy(updatedAt = Date.now()) {
+  writeDeploy(updatedAt, 'error');
+  const current = JSON.parse(fs.readFileSync(DEPLOY_FILE, 'utf8'));
+  current.error = '等待付款超时';
+  current.notice = '等待付款超时：已停止自动检测；已付款请点『我已付款，重新检查』；未付款可以重试，重试时会先核实这笔订单。';
+  current.updatedAt = updatedAt;
+  fs.writeFileSync(DEPLOY_FILE, JSON.stringify(current));
+}
+async function waitForCli(match, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (match.test(cliCalls())) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(`等待云命令超时：${match}\n${cliCalls()}`);
+}
+async function waitForDriveStop(timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const current = JSON.parse(fs.readFileSync(DEPLOY_FILE, 'utf8'));
+    if (current.status !== 'running') return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
 
 test('订单取消后清掉实例与订单 ID、保留镜像，重试重新下单', async () => {
   const mod = await import('../lib/agent/setup-deploy.js');
@@ -322,6 +348,62 @@ test('超过默认 1 小时窗口的已付订单仍能判成已付并继续部�
   const after = await mod.resumeAfterPayment();
 
   assert.notEqual(after.status, 'awaiting-payment', '老订单已付应被识别，不再卡在等付款');
+});
+
+test('等付款超时后点重新检查：查到已付就离开 error 自动推进，不重复下单', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  mod.resetState();
+  writeTimeoutDeploy();
+  writeSetup({
+    step: 6, orderChargeType: 'PrePaid', orderRegion: 'cn-chengdu',
+    instanceCreatedAt: Date.now() - 31 * 60_000,
+  });
+  fs.rmSync(CALLS, { force: true });
+  process.env.FAKE_PAYMENT_STATUS = 'Paid';
+  delete process.env.FAKE_ENFORCE_WINDOW;
+  delete process.env.FAKE_ORDER_CREATE_TIME;
+  delete process.env.FAKE_ONE_HOUR_AGO;
+  try {
+    const after = await mod.resumeAfterPayment();
+
+    assert.notEqual(after.status, 'error', '超时后查到已付应离开 error 继续部署');
+    assert.match(after.notice, /已检测到付款/, '已付应走原有续跑路径');
+    assert.ok(orderQueryLine(), '超时后点按钮必须真的查单');
+    assert.ok(!cliCalls().includes('RunInstances'), '实例仍在云端，不能重复下单');
+
+    await waitForCli(/ecs DescribeImages/);
+    assert.ok(!cliCalls().includes('RunInstances'), '自动推进到实例步骤也不能重复下单');
+  } finally {
+    await waitForDriveStop();
+  }
+});
+
+test('等付款超时后点重新检查：订单失效仍保留 ID、保持 error 并提示去账单页', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  mod.resetState();
+  writeTimeoutDeploy();
+  writeSetup({
+    step: 6, orderChargeType: 'PrePaid', orderRegion: 'cn-chengdu',
+    instanceCreatedAt: Date.now() - 31 * 60_000,
+  });
+  fs.rmSync(CALLS, { force: true });
+  process.env.FAKE_PAYMENT_STATUS = 'Canceled';
+  delete process.env.FAKE_ENFORCE_WINDOW;
+  delete process.env.FAKE_ORDER_CREATE_TIME;
+  delete process.env.FAKE_ONE_HOUR_AGO;
+
+  const after = await mod.resumeAfterPayment();
+
+  assert.equal(after.status, 'error', '订单失效仍保持 error');
+  assert.match(after.error, /等待付款超时/, '保留超时标识，用户稍后再点仍能继续复核');
+  assert.match(after.notice, /账单页/, '要让人去账单页核对付款状态');
+  assert.match(after.notice, /我已付款，重新检查/, '刚付款状态未同步时仍走复核入口');
+  assert.ok(orderQueryLine(), '超时后点按钮必须真的查单');
+  assert.ok(!cliCalls().includes('RunInstances'), '不能因为查单失效就重新下单');
+  const kept = readSetup();
+  assert.equal(kept.instanceId, 'i-dead', '超时取舍：实例 ID 必须保留');
+  assert.equal(kept.orderId, 'order-1', '超时取舍：订单 ID 必须保留');
+  assert.ok(kept.instanceCreatedAt, '下单时间快照也要保留');
 });
 
 test.after(() => {
