@@ -207,3 +207,26 @@ test('上游 SSE 有失控闸：挡住超限长流、不误伤普通请求、手
     upstream.server.close();
   }
 });
+
+test('手机在等待上游响应时断开：拆除上游不记 proxy error', async () => {
+  const logs = [];
+  const server = http.createServer(() => {});
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const proxy = mkProxy(server.address().port, 0, { onLog: (...args) => logs.push(args.join(' ')) });
+  await proxy.start();
+  try {
+    const req = http.request({
+      host: '127.0.0.1', port: proxy.port(), method: 'GET', path: '/api/mobile/v1/sessions', headers: auth(),
+    });
+    req.on('error', () => {});
+    req.end();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    req.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(logs.some((line) => line.includes('proxy error:')), false,
+      `手机断开导致的上游 socket hang up 不该记 proxy error：${JSON.stringify(logs)}`);
+  } finally {
+    proxy.stop();
+    server.close();
+  }
+});
