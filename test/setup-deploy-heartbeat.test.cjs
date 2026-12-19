@@ -2,6 +2,7 @@
 // 2026-12-15：重置把订单/实例等云侧状态一并清掉；镜像 sha512 校验不再依赖 Windows 没有的 shasum。
 // 2026-12-15：写回不再调用发布包里没有的 scripts/agent-network.mjs，改在 lib 内联走本机匿名口。
 // 2026-12-19：预检认 profile 容忍 aliyun CLI 给当前行加的尾星标，带星/不带星都能识别为已写入。
+// 2026-12-19：写回等 frp 首下时 headersTimeout 触发的 fetch failed 也按续等处理，真网络错误仍当场失败。
 'use strict';
 
 const test = require('node:test');
@@ -188,4 +189,96 @@ test('预检认 profile：当前行的尾星标不影响，带星与不带星都
     'opc-test | test-ak | cn-chengdu',
   ].join('\n'));
   assert.equal(await plain(), true, '不带星的原样也要识别为已写入');
+});
+
+/** 写回用例前置：HOME 里要有 serverIp 和 48 位 token；fetch / waitLinked 全用桩，不碰真网络。 */
+function writebackFixture() {
+  fs.mkdirSync(path.join(HOME, 'mobile-deploy-frp'), { recursive: true });
+  fs.writeFileSync(path.join(HOME, 'mobile-setup-state.json'), JSON.stringify({ serverIp: '1.2.3.4' }));
+  fs.writeFileSync(path.join(HOME, 'mobile-deploy-frp', 'frp-token'), 'a'.repeat(48));
+  return require('../lib/agent/setup-deploy-server.js');
+}
+
+function writebackDeps(postImpl, waitLinkedImpl) {
+  const fetchImpl = async (url, opts) => {
+    if (opts?.method === 'POST') return postImpl(url, opts);
+    return { ok: true, status: 200, json: async () => ({ enabled: true, ok: true }) };
+  };
+  return {
+    fetchImpl,
+    endpoint: async () => ({ host: '127.0.0.1', port: 51887 }),
+    waitLinked: waitLinkedImpl || (async (host, port, ip) => ({
+      remote: `${ip}:51887`, health: { apiVersion: '1.0.0' },
+    })),
+    waitHealthFn: async () => ({ apiVersion: '1.0.0' }),
+  };
+}
+
+test('写回撞上 headersTimeout 的 fetch failed 也走续等，不当场失败', async () => {
+  const server = writebackFixture();
+  let posted = 0;
+  let waited = 0;
+  let laterStatus = 0;
+  const deps = writebackDeps(
+    () => {
+      posted += 1;
+      if (posted === 1) throw new TypeError('fetch failed');
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+    async (host, port, ip) => {
+      waited += 1;
+      // 续等时再读一次状态口，这时链路已经恢复（第二次返回正常响应）。
+      const res = await deps.fetchImpl(`http://${host}:${port}/api/relay/status`);
+      assert.equal(res.ok, true);
+      laterStatus += 1;
+      return { remote: `${ip}:51887`, health: { apiVersion: '1.0.0' } };
+    },
+  );
+  const result = await server.stepWriteback(deps);
+  assert.equal(posted, 1, '写回只 POST 一次');
+  assert.equal(waited, 1, 'fetch failed 必须走 waitLinked 续等，不能当场失败');
+  assert.equal(laterStatus, 1, '续等时状态口恢复');
+  assert.equal(result.remote, '1.2.3.4:51887');
+});
+
+test('写回 HTTP 非 2xx 与 ok:false 仍当场失败，不吞成续等', async () => {
+  const server = writebackFixture();
+  for (const reply of [
+    { ok: false, status: 500, body: { ok: false } },
+    { ok: true, status: 200, body: { ok: false } },
+  ]) {
+    let waited = 0;
+    const deps = writebackDeps(
+      () => ({ ok: reply.ok, status: reply.status, json: async () => reply.body }),
+      async () => { waited += 1; return {}; },
+    );
+    await assert.rejects(server.stepWriteback(deps), /写回插件失败/);
+    assert.equal(waited, 0, '非 2xx / ok:false 不能走续等');
+  }
+});
+
+test('写回真网络错误（DNS）仍当场失败，不吞成续等', async () => {
+  const server = writebackFixture();
+  let waited = 0;
+  const deps = writebackDeps(
+    () => { throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }); },
+    async () => { waited += 1; return {}; },
+  );
+  await assert.rejects(server.stepWriteback(deps), /ENOTFOUND/);
+  assert.equal(waited, 0, 'DNS 失败不能走续等');
+});
+
+test('写回 AbortSignal 超时仍走续等，老行为不回归', async () => {
+  const server = writebackFixture();
+  let waited = 0;
+  const deps = writebackDeps(
+    () => { throw Object.assign(new Error('timeout'), { name: 'TimeoutError' }); },
+    async (host, port, ip) => {
+      waited += 1;
+      return { remote: `${ip}:51887`, health: { apiVersion: '1.0.0' } };
+    },
+  );
+  const result = await server.stepWriteback(deps);
+  assert.equal(waited, 1, 'AbortSignal 超时仍要走续等');
+  assert.equal(result.remote, '1.2.3.4:51887');
 });
