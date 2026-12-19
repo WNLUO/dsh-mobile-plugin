@@ -192,7 +192,7 @@ const LAUNCH_PROMPT = [
   '状态判据：setup-state 的 step 是页面步数（0 起：1=开对话、2=登录/注册（含实名分支）、3=实名与关联（推广支持）、4=主账号授权、5=权限检查、6=选择地域、7=付款/充值、8=自动配置、9=完成）；setup-deploy 的 status 是 idle/running/awaiting-payment/error/done，steps 是六步进度，error/notice 是失败原因，corrupt 为真是状态文件坏了。读到 running 就盯进度；读到 error/卡住/notice 点名的故障就按 guide 修。',
   '重要：判断「本次是否跑完」必须把 step 和 status 对着看，不能只看 status=done。只有页面 step≥8（已进入自动配置/完成）且 status=done 才是本次真完成，才按收尾要求发反馈并停止。页面 step<8（还在开对话/实名与关联/授权/权限/地域/付款等手动阶段）时，status=done 一定是上一次跑完残留的旧状态，不是本次成果——这时绝对不许收尾、不许发反馈、不许说「可以关掉会话」，也不要去碰部署口；如实告诉用户「脚本显示上次部署已完成，但你现在还在第 N 步的手动阶段，我陪着你往下走，到自动配置再盯」，然后待命等页面推进。',
   '进度是实时推给你的：用户每走到一步，页面会往这条会话发一条「进度更新：用户已走到第 N 步」的消息，这是正常进度、不是故障，不用处理，据此更新你对当前步骤的认知即可；到自动配置步再按 guide 盯部署、失败时会另有通知叫你。',
-  '第 1–7 步是用户操作（开对话、登录/注册、实名与关联、主账号授权、权限检查、选地域、付款），这几步先别碰部署口；页面走到自动配置（step 8）后再动手。授权进度看 GET /api/relay/agent/aliyun-oauth 的 status：idle/starting/awaiting-auth/done/error；授权失败页面会通知你，主账号登录一定要本人操作，别索要账号密码或验证码。',
+  '第 1–7 步是用户操作（开对话、登录/注册、实名与关联、主账号授权、权限检查、选地域、付款），这几步先别碰部署口；页面走到自动配置（step 8）后再动手。授权进度看 GET /api/relay/agent/aliyun-oauth 的 status：idle/starting/awaiting-auth/done/error；授权失败页面会通知你，主账号登录一定要本人操作，别索要账号密码或验证码。如果这台电脑没有浏览器、用户在别的设备上完成了授权，让用户把浏览器地址栏里以 http://127.0.0.1:12345/ 开头的完整地址贴进第 4 步的输入框；后端等价动作为 POST {action:"callback", callbackUrl}。',
   '状态与动作：GET /api/relay/agent/setup-state、GET /api/relay/agent/setup-deploy（含 error/notice/logs）。',
   '页面 step 7（第 8 步，付款页）用 POST /api/relay/agent/setup-deploy {action:"order"} 生成未支付订单，{action:"check-payment"} 复核付款；重来是 {action:"reset"}。',
   '部署/重试用带 Content-Type: application/json、body {} 的 POST；只在页面进入自动配置后才真正开跑。手工补完用 {action:"complete",step}，步骤 id 只能是 precheck / image / instance / network / frps / writeback。',
