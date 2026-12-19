@@ -1,3 +1,4 @@
+// 2026-12-19：权限自检失败先按网络类提示重试，不再把本机 CLI 抢网导致的超时报成 CDT 未开通。
 // 2026-12-15：一键搭建网络引导页：逐步引导布局，状态读写本机接口，截图点击放大。
 // 2026-12-15：失败通知正文固定取 state.notice，重试时状态字样变化不再换错误正文、不再重投。
 // 2026-12-15：网络审计修订：序号只回退、截图与走过的步留本机、凭证必填与只读验证、地域失败拦截、正向通知清理、重来二次确认。
@@ -1227,15 +1228,19 @@ export function AISetupPage() {
       const oss = missing.filter((check) => check.code === 'oss-disabled')
       const cdt = missing.filter((check) => check.code === 'cdt-disabled')
       const cliMissing = missing.filter((check) => check.code === 'cli-missing')
-      const reason = cdt.length
-        ? 'CDT 还没开通或还没升级：去 CDT 控制台把所有子项升级，回来点「我已开通，重新检查」'
-        : oss.length
-          ? 'OSS 服务还没开通：用主账号到 OSS 控制台开通，回来点「我已开通，重新检查」'
-          : cliMissing.length
-            ? '本机 CLI 还没装好，正在后台准备，稍等再点下一步'
-            : denied.length
-              ? `当前授权账号缺权限：${denied.map((check) => check.label).join('、')}，换有权限的主账号重新授权`
-              : '网络不通，先重试一次'
+      const network = missing.filter((check) => check.code === 'network')
+      // 网络类优先：本机七条 CLI 并发时很容易超时 / DNS 失败，先让人重试，别误报成 CDT 没开通。
+      const reason = network.length
+        ? '网络不通，先重试一次'
+        : cdt.length
+          ? 'CDT 还没开通或还没升级：去 CDT 控制台把所有子项升级，回来点「我已开通，重新检查」'
+          : oss.length
+            ? 'OSS 服务还没开通：用主账号到 OSS 控制台开通，回来点「我已开通，重新检查」'
+            : cliMissing.length
+              ? '本机 CLI 还没装好，正在后台准备，稍等再点下一步'
+              : denied.length
+                ? `当前授权账号缺权限：${denied.map((check) => check.label).join('、')}，换有权限的主账号重新授权`
+                : '网络不通，先重试一次'
       void notifyFailure(`权限检查页没通过（${reason}）。`, true)
     } catch {
       setPermChecks([{ id: 'network', label: '权限检查', ok: false, detail: '连不上本机检查口，稍后重试' }])
@@ -1492,7 +1497,8 @@ export function AISetupPage() {
                   ) : (
                     <div className="space-y-3 text-sm">
                       {permChecks.map((check) => {
-                        const action = !check.ok ? CONSOLE_ACTIONS[check.id] : undefined
+                        // 网络类失败只是没查成，先让人重试，别把人引去产品控制台开通。
+                        const action = !check.ok && check.code !== 'network' ? CONSOLE_ACTIONS[check.id] : undefined
                         const guide = !check.ok && check.code !== 'network' && check.code !== 'cli-missing'
                           ? PERMISSION_GUIDES[check.id]
                           : undefined

@@ -1,9 +1,14 @@
+// 2026-12-19：权限自检的网络类失败不再产出 cdt-disabled，三条一批跑，网络失败重试一次。
 // 2026-12-17：权限自检的 OSS ls 必须显式 V4 签名，新账号禁 V1 时不再 403「V1 signature is forbidden」。
 // 守卫钉死 OSS check 的参数、V4 在末尾、原参数不变，且其余六条 check 不多加签名版本。
 'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const Module = require('node:module');
+const childProcess = require('node:child_process');
 
 // 2026-12-17 需求变更：权限自检增加 CDT 公网流量开通状态，仍保持产品顺序。
 const ALL_IDS = ['ecs', 'vpc', 'eip', 'cdt', 'oss', 'ram', 'bss'];
@@ -11,6 +16,45 @@ const ALL_IDS = ['ecs', 'vpc', 'eip', 'cdt', 'oss', 'ram', 'bss'];
 async function checks() {
   const { CHECKS } = await import('../lib/agent/setup-permissions.js');
   return CHECKS;
+}
+
+/**
+ * 带假 CLI 的独立模块：模块在加载时解构 `execFile`，所以要在编译前替换掉它，
+ * 替换完立刻还原，别影响同进程里别的用例。
+ */
+function loadWithExec(execFile) {
+  const original = childProcess.execFile;
+  childProcess.execFile = execFile;
+  try {
+    const filename = path.join(__dirname, '..', 'lib', 'agent', 'setup-permissions.js');
+    const mod = new Module(filename, module);
+    mod.filename = filename;
+    mod.paths = Module._nodeModulePaths(path.dirname(filename));
+    mod._compile(fs.readFileSync(filename, 'utf8'), filename);
+    return mod.exports;
+  } finally {
+    childProcess.execFile = original;
+  }
+}
+
+/** 假 CLI：记下每次调用的参数，回调交给用例决定。 */
+function fakeExec(handler) {
+  const calls = [];
+  const exec = (_bin, args, _opts, cb) => {
+    calls.push(args);
+    handler(args, cb);
+  };
+  exec.calls = calls;
+  return exec;
+}
+
+/** 从参数认出这是哪条 check：CDT 靠固定子命令，其余靠产品名。 */
+function checkId(args) {
+  return args.includes('GetCdtInternetServiceStatus') ? 'cdt' : args[0];
+}
+
+function callsOf(exec, id) {
+  return exec.calls.filter((args) => checkId(args) === id).length;
 }
 
 test('权限自检七条 check 齐全，OSS check 带 V4 签名', async () => {
@@ -37,4 +81,60 @@ test('其余六条 check 不追加签名版本', async () => {
     assert.ok(!args.includes('--sign-version'), `${check.id} 不带 --sign-version`);
     assert.ok(!args.includes('v4'), `${check.id} 不带 v4`);
   }
+});
+
+test('CDT 明确回 Enabled=false 仍判 cdt-disabled，不按网络类重试', async () => {
+  const exec = fakeExec((args, cb) => {
+    cb(null, args.includes('GetCdtInternetServiceStatus') ? '{"Enabled":false}' : '', '');
+  });
+  const { runAllChecks } = loadWithExec(exec);
+  const list = await runAllChecks('cn-chengdu');
+  const cdt = list.find((check) => check.id === 'cdt');
+  assert.equal(cdt.code, 'cdt-disabled', '明确没开通要保留可识别的失败');
+  assert.equal(callsOf(exec, 'cdt'), 1, '明确没开通不是网络抖动，不该重试');
+});
+
+test('CDT 的超时 / DNS 失败算网络类，不产出 cdt-disabled，且重试一次', async () => {
+  const exec = fakeExec((_args, cb) => {
+    cb(Object.assign(new Error('Command failed: getaddrinfo ENOTFOUND cdt.aliyuncs.com'), { code: 'ENOTFOUND' }), '', 'getaddrinfo ENOTFOUND cdt.aliyuncs.com');
+  });
+  const { runAllChecks } = loadWithExec(exec);
+  const list = await runAllChecks('cn-chengdu');
+  const cdt = list.find((check) => check.id === 'cdt');
+  assert.equal(cdt.ok, false);
+  assert.equal(cdt.code, 'network', 'DNS 失败要归网络类');
+  assert.notEqual(cdt.code, 'cdt-disabled', '网络类失败不能再报 CDT 未开通');
+  assert.equal(callsOf(exec, 'cdt'), 2, '网络类失败只重试一次');
+  assert.equal(exec.calls.length, 14, '七条 check 各跑两次');
+});
+
+test('权限自检三条一批跑，同时在场的 CLI 不超过三条', async () => {
+  let active = 0;
+  let peak = 0;
+  const exec = fakeExec((_args, cb) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    setTimeout(() => {
+      active -= 1;
+      cb(Object.assign(new Error('Command failed: timed out'), { code: 'ETIMEDOUT' }), '', 'timed out');
+    }, 5);
+  });
+  const { runAllChecks } = loadWithExec(exec);
+  await runAllChecks('cn-chengdu');
+  assert.ok(peak <= 3, `同时跑了 ${peak} 条 CLI，超过三条一批`);
+  assert.ok(peak > 1, '还是要有一点并发，别退回一条一条串行');
+});
+
+test('CDT 回 Forbidden / NoPermission 仍算缺权限，不重试也不报网络', async () => {
+  const exec = fakeExec((args, cb) => {
+    if (args.includes('GetCdtInternetServiceStatus')) {
+      cb(Object.assign(new Error('Forbidden.RAM'), { code: 'Forbidden' }), '', 'Forbidden.RAM: user not authorized');
+      return;
+    }
+    cb(null, '', '');
+  });
+  const { runAllChecks } = loadWithExec(exec);
+  const cdt = (await runAllChecks('cn-chengdu')).find((check) => check.id === 'cdt');
+  assert.equal(cdt.code, 'denied');
+  assert.equal(callsOf(exec, 'cdt'), 1, '权限类失败不重试');
 });

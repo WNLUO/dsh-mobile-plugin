@@ -1,3 +1,5 @@
+// 2026-12-19：反馈 5520/5521 —— 缺落盘记录的旧缓存按钉死 sha256 复核，对得上就补记录继续用；
+// 换缓存目录被占用单独报「先关掉兜底隧道」，不再混进「N 个源均失败」。
 // 2026-12-18：缓存命中先复核落盘时记下的尺寸与 sha256，截断/内容不符/无记录都要删掉重下。
 // CLOUDFLARED 镜像坏响应逐源隔离，首源与响应体超时不能吃掉后源预算。
 'use strict';
@@ -116,6 +118,11 @@ test('资产表：四平台产物名、解包方式与真实 sha256 都填全', 
     assert.match(asset.sha256, /^[0-9a-f]{64}$/, `${id} 的 sha256 不是合法值`);
     assert.equal(seen.has(asset.sha256), false, `${id} 的 sha256 与别的平台重复`);
     seen.add(asset.sha256);
+    // .tgz 的资产 sha256 校验的是压缩包，落盘的是解包后的二进制；缺记录复核要用后者，必须一起填。
+    if (asset.archive === 'tar.gz') {
+      assert.match(asset.binSha256 || '', /^[0-9a-f]{64}$/, `${id} 缺解包后二进制的 sha256`);
+      assert.notEqual(asset.binSha256, asset.sha256, `${id} 的解包 sha256 不该等于压缩包的`);
+    }
   }
 });
 
@@ -220,19 +227,59 @@ for (const [label, corrupt] of [
   });
 }
 
-test('缓存没有落盘记录：不复用，按缺失重新下载', async () => {
+// 反馈 5520/5521：老版本落盘的缓存没有 cloudflared.json，判坏等于让每台升级上来的机器重下整包。
+async function recordlessCacheKept({ ensure = ensureCloudflared } = {}) {
   const root = tempDir();
   const cachedDir = path.join(root, CLOUDFLARED_VERSION, 'linux-x64');
   fs.mkdirSync(cachedDir, { recursive: true });
-  fs.writeFileSync(path.join(cachedDir, 'cloudflared'), 'UNKNOWN-ORIGIN');
-  const archive = makeTarGz([{ name: 'cloudflared', content: 'FRESH-BIN' }]);
-  const asset = { file: 'x.tgz', archive: 'tar.gz', bin: 'cloudflared', sha256: sha256(archive) };
+  const body = Buffer.from('RECORDLESS-CACHED-BIN');
+  const cached = path.join(cachedDir, 'cloudflared');
+  fs.writeFileSync(cached, body);
+  const asset = { file: 'cloudflared-linux-amd64', archive: 'binary', bin: 'cloudflared', sha256: sha256(body) };
   let called = 0;
-  const fetchImpl = async () => { called += 1; return { ok: true, status: 200, arrayBuffer: async () => archive }; };
+  const fetchImpl = async () => { called += 1; return { ok: true, status: 200, arrayBuffer: async () => body }; };
+  const r = await ensure({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, fetchImpl });
+  assert.equal(called, 0, '缺记录但内容对得上钉死 sha256 时不该重下');
+  assert.equal(r.source, 'cache');
+  assert.equal(r.path, cached);
+  const meta = JSON.parse(fs.readFileSync(path.join(cachedDir, 'cloudflared.json'), 'utf8'));
+  assert.deepEqual(meta, { bytes: body.length, sha256: sha256(body) }, '复核通过要补写记录，下次不用再读整份');
+}
+
+test('缓存缺落盘记录但内容匹配钉死 sha256：补写记录继续用，不重下', () => recordlessCacheKept());
+
+test('缓存缺落盘记录且内容对不上钉死 sha256：删掉重新下载', async () => {
+  const root = tempDir();
+  const cachedDir = path.join(root, CLOUDFLARED_VERSION, 'linux-x64');
+  fs.mkdirSync(cachedDir, { recursive: true });
+  fs.writeFileSync(path.join(cachedDir, 'cloudflared'), 'TAMPERED-OLD-BIN');
+  const fresh = Buffer.from('FRESH-BIN');
+  const asset = { file: 'cloudflared-linux-amd64', archive: 'binary', bin: 'cloudflared', sha256: sha256(fresh) };
+  let called = 0;
+  const fetchImpl = async () => { called += 1; return { ok: true, status: 200, arrayBuffer: async () => fresh }; };
   const r = await ensureCloudflared({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, baseUrl: 'https://example.invalid/v', fetchImpl });
-  assert.equal(called, 1, '无法确认来路的缓存不能当成品');
+  assert.equal(called, 1, '内容确实不符才该重下');
   assert.equal(r.source, 'download');
   assert.equal(fs.readFileSync(r.path, 'utf8'), 'FRESH-BIN');
+});
+
+test('缓存缺落盘记录 + .tgz 资产：按解包后二进制的钉死 sha256 复核，不重下', async () => {
+  const root = tempDir();
+  const cachedDir = path.join(root, CLOUDFLARED_VERSION, 'darwin-arm64');
+  fs.mkdirSync(cachedDir, { recursive: true });
+  const binary = Buffer.from('MAC-CACHED-BIN');
+  fs.writeFileSync(path.join(cachedDir, 'cloudflared'), binary);
+  // .tgz 的 asset.sha256 是压缩包的，跟落盘的二进制对不上；缺记录时只能按 binSha256 复核。
+  const asset = {
+    file: 'cloudflared-darwin-arm64.tgz', archive: 'tar.gz', bin: 'cloudflared',
+    sha256: 'b'.repeat(64), binSha256: sha256(binary),
+  };
+  let called = 0;
+  const fetchImpl = async () => { called += 1; return { ok: true, status: 200, arrayBuffer: async () => Buffer.alloc(0) }; };
+  const r = await ensureCloudflared({ platformId: 'darwin-arm64', env: noPath, cacheRoot: root, asset, fetchImpl });
+  assert.equal(called, 0);
+  assert.equal(r.source, 'cache');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(cachedDir, 'cloudflared.json'), 'utf8')).sha256, sha256(binary));
 });
 
 test('下载成功（.tgz）：校验 + 解包 + 落盘 + 可执行位', async () => {
@@ -459,16 +506,58 @@ async function crossEnsureResume({ ensure = ensureCloudflared } = {}) {
 
 test('跨 ensure 续传：超时失败保留半截，下一次从断点接上', () => crossEnsureResume());
 
-function loadCloudflaredProvision(mutate = (source) => source) {
+function loadCloudflaredProvision(mutate = (source) => source, modules = {}) {
   const vm = require('node:vm');
   const { createRequire } = require('node:module');
   const file = path.join(__dirname, '../lib/cloudflared/provision.cjs');
+  const realRequire = createRequire(file);
   const module = { exports: {} };
   vm.runInNewContext(mutate(fs.readFileSync(file, 'utf8')), {
-    module, exports: module.exports, require: createRequire(file), process, Buffer, AbortController, setTimeout, clearTimeout,
+    module,
+    exports: module.exports,
+    require: (id) => (Object.prototype.hasOwnProperty.call(modules, id) ? modules[id] : realRequire(id)),
+    process,
+    Buffer,
+    AbortController,
+    setTimeout,
+    clearTimeout,
   });
   return module.exports;
 }
+
+test('变异：缺记录直接判坏时，缺记录缓存复用的断言必须红', async () => {
+  const mutated = loadCloudflaredProvision((source) => source.replace(
+    'const pinned = pinnedBinarySha(asset);',
+    "const pinned = '';",
+  ));
+  await assert.rejects(recordlessCacheKept({ ensure: mutated.ensureCloudflared }), assert.AssertionError);
+});
+
+// 反馈 5521：换缓存目录被占用（EPERM/EXDEV 一类）是本地问题，换哪条镜像都一样，不能算「源失败」。
+async function cacheDirBusyFails({ ensure = ensureCloudflared } = {}) {
+  const root = tempDir();
+  const raw = Buffer.from('BUSY-CLOUDFLARED');
+  const asset = { file: 'cloudflared-linux-amd64', archive: 'binary', bin: 'cloudflared', sha256: sha256(raw) };
+  let called = 0;
+  const fetchImpl = async () => { called += 1; return { ok: true, status: 200, arrayBuffer: async () => raw }; };
+  await assert.rejects(
+    () => ensure({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, fetchImpl }),
+    (error) => {
+      assert.equal(error.code, 'cache-busy');
+      assert.match(error.message, /先关掉兜底隧道再重试/);
+      assert.doesNotMatch(error.message, /个源均失败/);
+      assert.equal(called, 1, '换目录失败就别再白试后面的源');
+      return true;
+    },
+  );
+}
+
+test('缓存目录被占用（EPERM）：报「先关掉兜底隧道」并终止，不再试后面的源', async () => {
+  const busy = () => { throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); };
+  const fakeFs = { ...fs, renameSync: busy, cpSync: busy };
+  const mutated = loadCloudflaredProvision(undefined, { 'node:fs': fakeFs });
+  await cacheDirBusyFails({ ensure: mutated.ensureCloudflared });
+});
 
 test('变异：暂存目录每次随机时，跨 ensure 续传的断言必须红', async () => {
   const mutated = loadCloudflaredProvision((source) => source.replace(
