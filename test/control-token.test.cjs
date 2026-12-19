@@ -213,6 +213,17 @@ test('没有实例号就不拨号；没有令牌时三格与推送目标都为�
   assert.equal(controlPushTargetOf({ instanceId: 'inst-1' }, control.base), null);
 });
 
+test('当 controlReportEnabled 为 false 时关闭总控连接，不拨号', async (t) => {
+  const control = await startControl();
+  t.after(() => control.close());
+  const state = { instanceId: 'inst-1', controlReportEnabled: false };
+  const client = clientFor(state, control);
+  t.after(() => client.stop());
+  client.start();
+  await wait(120);
+  assert.equal(control.urls.length, 0, 'controlReportEnabled 为 false 时不该拨号');
+});
+
 test('不恢复地址上报：注册帧载荷为空，收到 ask 不回应、不发 update', async (t) => {
   const control = await startControl();
   t.after(() => control.close());
