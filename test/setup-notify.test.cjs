@@ -1,5 +1,6 @@
 // 2026-12-15：一键搭建同一失败的状态字样变化不得换 requestId，否则宿主去重失效、重复打扰。
 // 2026-12-18：进度通知不占 setup 的 notice 格；真失败仍然写，避免退回上一步后旧文案留在那一格。
+// 2026-12-19：六步全 done 的成功收尾要清掉 setup 里上一轮失败留下的 notice/noticeAt，done 不再带失败文案。
 'use strict';
 
 const test = require('node:test');
@@ -111,4 +112,28 @@ test('真失败仍写 setup 的 notice 格，退回上一步的清理不会把�
   const res = await post({ action: 'notify', notice, manual: true });
   assert.equal(res.status, 200);
   assert.equal(setup().notice, notice, '失败原因必须落盘给 AI 读');
+});
+
+test('六步全 done 的成功收尾清掉失败留下的 setup notice/noticeAt，done 与其余字段保留', async (t) => {
+  await mountDeploy(t);
+  const mod = await import('../lib/agent/setup-deploy.js');
+  const home = process.env.DSH_HOME;
+  fs.writeFileSync(path.join(home, 'mobile-setup-state.json'), JSON.stringify({
+    step: 8, region: 'cn-chengdu', billing: 'subscription', serverIp: '1.2.3.4',
+    notice: '写回 fetch failed', noticeAt: 1700000000000,
+  }));
+  fs.writeFileSync(path.join(home, 'mobile-deploy-state.json'), JSON.stringify({
+    status: 'idle', step: 5,
+    steps: mod.STEPS.map((s) => ({ id: s.id, label: s.label, status: 'done' })),
+    error: '', notice: '', updatedAt: Date.now(), generation: 1,
+  }));
+
+  await mod.runNext();
+
+  const saved = JSON.parse(fs.readFileSync(path.join(home, 'mobile-setup-state.json'), 'utf8'));
+  assert.equal(saved.done, true, '成功收尾必须置 done');
+  assert.equal(saved.notice, undefined, '失败文案不能留在 done 状态里');
+  assert.equal(saved.noticeAt, undefined);
+  assert.equal(saved.serverIp, '1.2.3.4', '其余字段照旧保留');
+  assert.equal(saved.region, 'cn-chengdu');
 });
