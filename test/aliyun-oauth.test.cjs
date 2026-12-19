@@ -1,6 +1,7 @@
 // 2026-12-17：主账号浏览器授权替换建子账号 + 抄 AccessKey 的回归守卫。
 // 钉住：授权链接只从 CLI 输出抓、状态机推进、错误脱敏、版本门槛、取消清状态、白名单放行。
 // 2026-12-18：错误串超长时保尾、脱敏不松，末尾真正报错不被开头日志截掉。
+// 2026-12-19：版本探测超时 kill 与真没装分开，冷启动慢不再误判成未安装。
 'use strict';
 
 const test = require('node:test');
@@ -75,6 +76,73 @@ test('版本门槛 3.3.0，低于就拒、高于就过', async () => {
   assert.equal(m.versionAtLeast('3.6.4'), true);
   assert.equal(m.versionAtLeast('garbage'), false);
   assert.deepEqual(m.MIN_VERSION, [3, 3, 0]);
+});
+
+test('版本探测超时被 kill 会重试，后续拿到版本就正常授权', async () => {
+  const m = await load();
+  m.cancel();
+  const child = fakeChild();
+  let spawns = 0;
+  const calls = [];
+  const exec = (bin, args, opts, cb) => {
+    calls.push({ bin, args, opts });
+    if (calls.length === 1) {
+      return cb(Object.assign(new Error('Command timed out'), { killed: true, code: 'ETIMEDOUT' }), '', '');
+    }
+    cb(null, 'Alibaba Cloud CLI 3.7.0\n', '');
+  };
+  const started = await m.start({ spawnFn: () => { spawns += 1; return child; }, execFn: exec, openFn: () => {} });
+  assert.equal(calls.length, 2, '第一次超时后必须重试一次，不能直接判没装');
+  assert.ok(calls.every((call) => call.args[0] === 'version' && call.opts.timeout > 8000), '探测仍是 version，且超时上限已放宽');
+  assert.equal(spawns, 1, '重试拿到版本后正常拉起授权进程');
+  assert.equal(started.status, 'starting');
+  m.cancel();
+});
+
+test('版本探测连续超时只给可重试提示，不判未安装', async () => {
+  const m = await load();
+  m.cancel();
+  let spawns = 0;
+  let calls = 0;
+  const exec = (bin, args, opts, cb) => {
+    calls += 1;
+    cb(Object.assign(new Error('Command timed out'), { killed: true }), '', '');
+  };
+  const state = await m.start({ spawnFn: () => { spawns += 1; return fakeChild(); }, execFn: exec, openFn: () => {} });
+  assert.equal(calls, 2, '只重试一次，不无限探测');
+  assert.equal(state.status, 'idle', '超时不是没装，状态要能重试');
+  assert.match(state.detail, /启动较慢/);
+  assert.equal(spawns, 0, '读不到版本不该拉起授权进程');
+  m.cancel();
+});
+
+test('CLI 真没装（ENOENT）仍报没装好，不被超时分支吞掉', async () => {
+  const m = await load();
+  m.cancel();
+  let spawns = 0;
+  let calls = 0;
+  const exec = (bin, args, opts, cb) => {
+    calls += 1;
+    cb(Object.assign(new Error('spawn aliyun ENOENT'), { code: 'ENOENT' }), '', '');
+  };
+  const state = await m.start({ spawnFn: () => { spawns += 1; return fakeChild(); }, execFn: exec, openFn: () => {} });
+  assert.equal(calls, 1, '真没装不该重试猜版本');
+  assert.equal(state.status, 'error');
+  assert.match(state.detail, /还没装好阿里云 CLI/);
+  assert.equal(spawns, 0);
+});
+
+test('CLI 一次返回版本号就识别，不额外重试', async () => {
+  const m = await load();
+  m.cancel();
+  let calls = 0;
+  let spawns = 0;
+  const exec = (bin, args, opts, cb) => { calls += 1; cb(null, '3.7.0', ''); };
+  const started = await m.start({ spawnFn: () => { spawns += 1; return fakeChild(); }, execFn: exec, openFn: () => {} });
+  assert.equal(calls, 1, '直接拿到版本就不该重试');
+  assert.equal(spawns, 1);
+  assert.equal(started.status, 'starting');
+  m.cancel();
 });
 
 test('start 抓到链接后进入 awaiting-auth，CLI 成功退出转 done', async () => {
