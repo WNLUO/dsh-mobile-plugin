@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://ai-hub.wnluo.com/android/"><img alt="Android download" src="https://img.shields.io/badge/Android-Download-3DDC84?style=for-the-badge&logo=android&logoColor=white"></a>
   <a href="https://ai-hub.wnluo.com/ios"><img alt="App Store" src="https://img.shields.io/badge/App_Store-Download-black?style=for-the-badge&logo=appstore&logoColor=white"></a>
-  <a href="https://app.wnluo.com/api/public/harmony/download-latest"><img alt="HarmonyOS beta" src="https://img.shields.io/badge/HarmonyOS_Beta-Download-C7000B?style=for-the-badge&logo=huawei&logoColor=white"></a>
+  <a href="https://appgallery.huawei.com/link/invite-test-wap?taskId=228aa1b53fec105702e4755965526891&invitationCode=4ZQHYpe13dG"><img alt="HarmonyOS beta" src="https://img.shields.io/badge/HarmonyOS_Beta-Download-C7000B?style=for-the-badge&logo=huawei&logoColor=white"></a>
 </p>
 
 <p align="center">

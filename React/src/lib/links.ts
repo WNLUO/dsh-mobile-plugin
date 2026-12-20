@@ -38,12 +38,16 @@ export const PLUGIN_REPO_URL = 'https://github.com/WNLUO/dsh-mobile-plugin'
 export const MODELGO_SIGNUP_URL = 'https://modelgo.ai/?utm_source=dsh-mobile-plugin&utm_medium=sponsorship&utm_content=appcard&campaign_id=dsh-mobile-plugin&ad_group_id=appcard'
 
 /**
- * 鸿蒙下载入口（分发平台的固定跳转，指向华为应用市场当前正在测试的邀请测试版本）。
+ * 鸿蒙下载入口（华为应用市场的邀请测试页）。
  *
- * 唯一消费：下载渠道弹窗里的「HarmonyOS」那条。别换成 AGC 的版本分享链接——那条一个
- * 测试版本一个 taskId，写死就会永远停在旧版本；固定入口每次点开现查在架版本。
+ * 唯一消费：下载渠道弹窗里的「HarmonyOS」那条。2026-12-20 从分发平台的固定入口换回这条
+ * `invite-test-wap` 老页面：固定入口 302 到 `/apptest/join/…`，那条要先装 AppTest 客户端，
+ * 外部用户常停在「看不到应用」；老页面直接显示应用名与版本，点「开始测试」就能装。
+ *
+ * 换鸿蒙测试版本时同步换 `taskId`；邀请码 30 天有效，到期换 `invitationCode`。官网与 README
+ * 用的是同一条地址，改这里要三处一起改。
  */
-export const HARMONY_URL = 'https://app.wnluo.com/api/public/harmony/download-latest'
+export const HARMONY_URL = 'https://appgallery.huawei.com/link/invite-test-wap?taskId=228aa1b53fec105702e4755965526891&invitationCode=4ZQHYpe13dG'
 
 /**
  * 安卓的官网下载页（分发平台固定入口之上的那层静态页）。
