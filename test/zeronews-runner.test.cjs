@@ -1,3 +1,4 @@
+// 2026-12-20：连上后固定 .active-binary 的守卫——缓存副本连上要 pin、重连读 marker 不选 /Applications、未登录副本不 pin（5642:16901）。
 // 2026-12-18：resetConfigured() 复位「已配置」，断线（stop）不复位（5008:14985）。
 // 2026-12-11：等云端超时守卫——文案要点明端口可能被另一份 ZeroNews 占用、透出 CLI 失败原文，retryable 仍为真（3360 问题一）。
 // 2026-12-10：起客户端后先有界等云端 connected 再建隧道，没连上不建、报非终态交接线层退避；限额拒回读为空时分「未连=可重试 / 已连=终态」两档（3186d 原语义保留，新增 3186e）。
@@ -26,11 +27,12 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const {
-  platformId, downloadUrlOf, runDir, ensureZeroNews, withWorkDir,
+  platformId, downloadUrlOf, runDir, ensureZeroNews, locateZeroNews, withWorkDir,
 } = require('../lib/zeronews/provision.cjs');
 const {
   endpointUrl, pickEndpoint, parseConfigIdentity, createZeroNewsRunner,
 } = require('../lib/zeronews/runner.cjs');
+const { mountZeroNews } = require('../lib/zeronews/wiring.cjs');
 
 /** 运行中客户端与当前配置共用的身份：status --json 的 client_id / cloud_server_addr（account.cjs 同名字段）。 */
 const OWN_IDENTITY = { clientId: 'cid-own', node: 'zns1012.fzv2.zeronews.cc:7000' };
@@ -1543,4 +1545,114 @@ test('3186/3180 成功路径不受影响：add 带回 public_url 就直接用，
   assert.equal(s.url, 'https://new.example.com');
   assert.equal(h.counts.add, 1);
   assert.ok(!h.sleeps.includes(1500), '拿到地址不用再等 endpoints');
+});
+
+// ── 连上后固定客户端：.active-binary 挡住 /Applications 未登录副本（5642:16901）──
+
+/**
+ * 真 runner + 真 provision + 接线层：root 下放插件缓存副本（带 config.yml），
+ * /Applications 那份用注入的 fsImpl 模拟；标记文件走真实 fs，与接线层写盘一致。
+ */
+function pinHarness(t, { systemInstalled = false, cacheInstalled = true } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zeronews-pin-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cached = path.join(root, 'zeronews');
+  if (cacheInstalled) {
+    fs.writeFileSync(cached, '#!/bin/sh\n');
+    fs.writeFileSync(path.join(root, 'config.yml'),
+      `client_id: ${OWN_IDENTITY.clientId}\ncloud_server_addr: ${OWN_IDENTITY.node}\n`);
+  }
+  const systemBinary = '/Applications/zeronews/zeronews';
+  const installed = { system: systemInstalled };
+  const fsImpl = {
+    statSync(p) {
+      // 这台开发机上可能真有 /Applications 副本：不管真实磁盘，按用例开关模拟它在不在。
+      if (p === systemBinary) {
+        if (installed.system) return { isFile: () => true };
+        throw new Error('no system copy');
+      }
+      return fs.statSync(p);
+    },
+    readFileSync: (p, enc) => fs.readFileSync(p, enc),
+    mkdirSync: (p, o) => fs.mkdirSync(p, o),
+    writeFileSync: (p, d, o) => fs.writeFileSync(p, d, o),
+    rmSync: (p, o) => fs.rmSync(p, o),
+    renameSync: (a, b) => fs.renameSync(a, b),
+  };
+  const provisionOptions = { env: () => '', fsImpl, platform: { platform: 'darwin', arch: 'arm64' }, root };
+  const ensure = () => ensureZeroNews(provisionOptions);
+  // /Applications 那份没有 config.yml：CLI 报未登录，runner 停在 login 档，永远到不了 connected。
+  const runImpl = async (bin, args) => {
+    if (args[0] === 'status') {
+      const loggedIn = bin !== systemBinary;
+      return { code: 0, stdout: JSON.stringify({
+        login: loggedIn, connected: loggedIn,
+        client_id: OWN_IDENTITY.clientId, cloud_server_addr: OWN_IDENTITY.node,
+      }), stderr: '' };
+    }
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const fetchImpl = async (url) => {
+    const key = url.replace(/^https?:\/\/[^/]+/, '');
+    if (key === '/healthz') return { ok: true, json: async () => ({ ok: true }) };
+    if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [
+      { type: 'HTTPS', domain: 'https://pin.example.com', status: 'active', local_port: 18787 },
+    ] } }) };
+    return { ok: false };
+  };
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: '' };
+  const facade = mountZeroNews({
+    mount: (_name, run) => run(),
+    settings: { update: async (patch) => { Object.assign(state, patch); } },
+    getState: () => state,
+    control: {}, warn: () => {},
+    ctx: { effect: () => () => {} }, // 手动 start，时序可控
+    name: 'test-pin',
+    portOf: () => 18787,
+    retryBaseMs: 5,
+    runnerFactory: (opts) => createZeroNewsRunner({ ...opts, fetchImpl, runImpl,
+      spawnImpl: () => ({ on() {}, unref() {}, kill() {} }), sleepImpl: () => Promise.resolve() }),
+    ensure,
+    root,
+  });
+  return {
+    facade, root, cached, systemBinary, installed,
+    marker: path.join(root, '.active-binary'),
+    locate: () => locateZeroNews(provisionOptions),
+  };
+}
+
+test('连上缓存副本后写 .active-binary，固定的是这次真正连上的那份', async (t) => {
+  const env = pinHarness(t, { systemInstalled: false });
+  assert.equal(fs.existsSync(env.marker), false, '开始前没有标记');
+  const s = await env.facade.start();
+  assert.equal(s.phase, 'connected');
+  assert.equal(s.url, 'https://pin.example.com');
+  assert.equal(s.configured, true, 'runner 认下这份的身份');
+  assert.equal(fs.readFileSync(env.marker, 'utf8'), env.cached, '标记指向真正连上的缓存副本');
+});
+
+test('客户端退出后重连：标记让 locateZeroNews 固定选缓存副本，不选 /Applications、不落 needs-login', async (t) => {
+  const env = pinHarness(t, { systemInstalled: false });
+  assert.equal((await env.facade.start()).phase, 'connected');
+
+  // 模拟客户端意外退出后系统里又多了一份没有 config.yml 的 /Applications 副本。
+  env.installed.system = true;
+  const located = env.locate();
+  assert.equal(located.source, 'active', '标记优先于 /Applications');
+  assert.equal(located.path, env.cached);
+
+  const again = await env.facade.start();
+  assert.equal(again.phase, 'connected', '重连仍用缓存副本，不落 needs-login');
+  assert.equal(again.url, 'https://pin.example.com');
+  assert.equal(fs.readFileSync(env.marker, 'utf8'), env.cached, '标记没被改成 /Applications 那份');
+});
+
+test('用的是 /Applications 未登录副本（到不了 connected）时不写标记，避免 pin 错', async (t) => {
+  const env = pinHarness(t, { systemInstalled: true, cacheInstalled: false });
+  assert.equal(env.locate().source, 'system', '没有标记时确实会先选到系统副本');
+  const s = await env.facade.start();
+  assert.equal(s.phase, 'login', '这份没登录，停在待登录，到不了 connected');
+  assert.match(s.error, /开始接入|登录/);
+  assert.equal(fs.existsSync(env.marker), false, '连不上就不写标记，别把未登录副本钉死');
 });
