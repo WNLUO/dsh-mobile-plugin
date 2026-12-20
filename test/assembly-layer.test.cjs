@@ -1,3 +1,4 @@
+// 本次改动：装配层解构名必须真被目标模块导出——语音流断开错名解构（反馈 5723:17256）钉在装配守卫里。
 // 装配层边界：实现不许搬回 apply()，行数上限只作兜底（2026-11-23 随 FRP 独立线路抬到 496）。
 // 公用中转正式退役：配置写入点的三连调用撤掉，行数上限按 impl.js 实际收口。
 'use strict';
@@ -123,6 +124,63 @@ test('sidecar 生命周期与镜像推送的实现没有回到装配层', () => 
       `${name} 出现在 lib/impl.js 里，它住在 ${path.relative(LIB, home)}`,
     );
   }
+});
+
+/**
+ * `impl.js` 里每条 `const { a, b } = require('./x')` 的解构名，必须真的在目标模块的导出面上。
+ *
+ * 装配层是唯一「按名字取实现」的地方：名字对不上时 require 不报错，拿到的是 undefined，
+ * 直到那条路径真正跑到才炸。语音流断开就是这么丢的——吊销已经落地，收流那一步
+ * TypeError，手机看到的是 500（反馈 5723:17256）。
+ */
+function destructuredRequires(source) {
+  const entries = [];
+  for (const match of source.matchAll(/const\s*\{([^}]+)\}\s*=\s*require\(['"](\.[^'"]+)['"]\)/g)) {
+    for (const raw of match[1].split(',')) {
+      const name = raw.split(':')[0].trim();
+      if (!name) continue;
+      entries.push({ name, spec: match[2], target: path.resolve(path.dirname(INDEX), match[2]) });
+    }
+  }
+  return entries;
+}
+
+/** 解构名在目标模块的导出面上吗（只认自己的导出，不认原型链）。 */
+function exportedBy(entry) {
+  const mod = require(entry.target);
+  return Boolean(mod) && Object.prototype.hasOwnProperty.call(mod, entry.name);
+}
+
+test('装配层解构的每个名字都被目标模块导出', () => {
+  const entries = destructuredRequires(read(INDEX));
+  assert.ok(entries.length >= 60, `只解析到 ${entries.length} 条解构，正则可能失效了`);
+  const missing = entries.filter((entry) => !exportedBy(entry));
+  assert.deepEqual(
+    missing.map((entry) => `${entry.name} ← ${entry.spec}`),
+    [],
+    'lib/impl.js 解构了目标模块没导出的名字：装配层拿到的是 undefined，跑到那条路径才炸',
+  );
+  // 语音流断开只住 voice 网关；移动端路由表不再转手导出（同一条路径两个名字迟早漂移）。
+  const voice = require(path.join(LIB, 'mobile', 'voice', 'routes.js'));
+  const mobileApi = require(path.join(LIB, 'routes', 'mobile-api.js'));
+  assert.equal(typeof voice.dropVoiceDeviceStreams, 'function', '语音流断开应由 voice/routes.js 导出');
+  assert.ok(
+    !Object.prototype.hasOwnProperty.call(mobileApi, 'dropVoiceDeviceStreams'),
+    'mobile-api.js 不该再转手导出语音流断开：装配层直接从 voice/routes.js 取',
+  );
+});
+
+test('变异：把语音流断开解构回移动端路由表会被导出面守卫拒绝', () => {
+  const src = read(INDEX);
+  const mutated = src
+    .replace(
+      "const { registerMobileRoutes } = require('./routes/mobile-api.js')",
+      "const { registerMobileRoutes, dropVoiceDeviceStreams } = require('./routes/mobile-api.js')",
+    )
+    .replace("const { dropVoiceDeviceStreams } = require('./mobile/voice/routes.js')", '');
+  assert.notEqual(mutated, src, '变异必须命中源码');
+  const missing = destructuredRequires(mutated).filter((entry) => !exportedBy(entry));
+  assert.deepEqual(missing.map((entry) => entry.name), ['dropVoiceDeviceStreams']);
 });
 
 test('下发配置的闭包不读失效的 ctx.webServer，父端口在挂载时缓存', () => {
