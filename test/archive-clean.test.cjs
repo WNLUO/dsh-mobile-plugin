@@ -1,4 +1,5 @@
 // 手机归档清理保留 JSONL 排队，并以既有错误响应拒绝 SQLite 永久删除。
+// 本次改动：补旧一代 ctx 已被 dispose 时的守卫 —— 清单读不到、收尾立即收工、不产生未处理的拒绝。
 'use strict';
 
 /**
@@ -29,6 +30,8 @@ const {
   restoreQueuedArchivedClearIds,
   deleteQueuedArchivedSessions,
   waitForSessionScanSettled,
+  sessionItemsOf,
+  installSessionCleanup,
 } = require('../lib/session-cleanup.cjs');
 
 function makeReq(body, { chunkSize = 0, delayMs = 0 } = {}) {
@@ -455,6 +458,57 @@ test('清单一直读不到时到上限就放行，不无限等', async () => {
   const ctx = { apiProxy: { sessions: { list: async () => { throw new Error('not ready') } } } }
   const settled = await waitForSessionScanSettled(ctx, { settleMs: 10, pollMs: 5, maxMs: 80 })
   assert.equal(settled, false)
+})
+
+/** 插件换代后被 dispose 的 ctx：读 apiProxy 的 getter 直接抛，与 cordis 缺注入同一句话。 */
+function deadCtx() {
+  return {
+    logger: { info() {} },
+    tools: { register() {} },
+    get apiProxy() { throw new Error('cannot get property "apiProxy" without inject') },
+  }
+}
+
+test('旧一代 ctx 已被 dispose：会话清单取不到时返 null，不往 process 抛', async () => {
+  // 反馈 5728:17266：插件自动更新后，上一代的启动收尾定时器仍然到点运行，回调里读已 dispose
+  // 的 ctx.apiProxy 抛错；async 体没有 catch，未处理的拒绝把桌面宿主带崩。
+  assert.equal(await sessionItemsOf(deadCtx(), 'guard'), null, '取不到 apiProxy 只能当「清单读不到」')
+})
+
+test('旧一代 ctx 已被 dispose：等扫描的入口立刻返回，不轮询到上限', async () => {
+  const started = Date.now()
+  const settled = await waitForSessionScanSettled(deadCtx(), { settleMs: 10, pollMs: 500, maxMs: 2000 })
+  assert.equal(settled, false)
+  assert.ok(Date.now() - started < 500, 'ctx 已失效要当场返回，不能按「清单读不到」等满两分钟')
+})
+
+test('旧一代 ctx 已被 dispose：启动收尾定时器到点安静收工，不产生未处理的拒绝', async (t) => {
+  const originalSetTimeout = globalThis.setTimeout
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(process, 'uptime', () => 1)
+  // 数一拍：确认收尾定时器真的挂上了，否则这条守卫什么都测不到。
+  const mockSetTimeout = globalThis.setTimeout
+  const scheduled = []
+  globalThis.setTimeout = (...args) => {
+    const id = mockSetTimeout(...args)
+    scheduled.push(id)
+    return id
+  }
+  t.after(() => { globalThis.setTimeout = originalSetTimeout })
+  const rejections = []
+  const onRejection = (reason) => rejections.push(reason)
+  process.on('unhandledRejection', onRejection)
+  t.after(() => process.removeListener('unhandledRejection', onRejection))
+  try {
+    installSessionCleanup(deadCtx())
+  } catch {
+    // 注册工具要用宿主侧的 dsh-tools；本机这份对 session_cleanup 的 schema 更严。
+    // 定时器在注册之前就挂好了，这条守卫只验到点之后的收尾。
+  }
+  assert.ok(scheduled.length > 0, '启动收尾定时器必须挂上')
+  t.mock.timers.tick(130000) // 越过两分钟的启动延迟，定时器到点
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(rejections, [], '旧 ctx 死了要安静退出；漏出拒绝就是宿主整进程退出')
 })
 
 test('清理前补采：归档会话的用量在排队删除前全部入账，且不读最后一句', async () => {
