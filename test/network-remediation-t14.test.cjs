@@ -1,3 +1,4 @@
+// 本次改动：失败重启出口移到 spawnBinary，变异点改为命中 close 里的那处调用。
 // 2026-12-18：补换代蓝绿回归——旧代卸载不得摘掉新代的 FRP 地址监听，否则一键搭建写的 `frpUrl` 会丢。
 // 2026-12-09 修正：下载调用换行后，1ms 变异改掐声明处的 idleMs，别再匹配已不存在的参数片段。
 // 2026-11-26 需求变更：公用中转面板与内置清单已退役，相关 mock 和探测守卫撤掉，自建中转检测保留。
@@ -417,7 +418,10 @@ async function restartContract(mutate = (source) => source) {
 }
 test('变异：移除失败重启会被实际 spawn 次数与定时器识别', async () => {
   await restartContract();
-  await assert.rejects(restartContract((source) => source.replace('          scheduleRestart();', '')), assert.AssertionError);
+  await assert.rejects(restartContract((source) => source.replace(
+    '      if (alternateBinary) log(error);\n      scheduleRestart();',
+    '      if (alternateBinary) log(error);',
+  )), assert.AssertionError);
 });
 
 async function provisionContract(mode, mutate = (source) => source) {

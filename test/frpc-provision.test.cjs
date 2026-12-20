@@ -1,3 +1,4 @@
+// 本次改动：钉住备用名只在同目录落一个固定名字、只复制已落盘字节。
 // FRP 镜像坏响应逐源隔离，首源与响应体超时不能吃掉后源预算。
 'use strict';
 
@@ -27,6 +28,8 @@ const {
   resolveInstalled,
   extractTarGzEntry,
   extractZipEntry,
+  alternateBinaryPath,
+  prepareAlternateBinary,
   ensureFrpc,
   inspectFrpc,
 } = require('../lib/frpc/provision.cjs');
@@ -201,6 +204,21 @@ test('缓存命中：不联网，直接给路径', async () => {
   assert.equal(r.source, 'cache');
   assert.equal(r.path, cached);
   assert.equal(called, 0);
+});
+
+test('备用名固定在同目录且只复制已落盘字节：不新增文件、不重新下载', () => {
+  const root = tempDir();
+  const bin = path.join(root, 'frpc');
+  fs.writeFileSync(bin, 'VERIFIED-BYTES');
+  assert.equal(alternateBinaryPath(bin), path.join(root, 'frpc-alt'));
+  assert.equal(alternateBinaryPath(path.join(root, 'frpc.exe')), path.join(root, 'frpc-alt.exe'));
+  const alt = prepareAlternateBinary(bin);
+  assert.equal(alt, path.join(root, 'frpc-alt'));
+  assert.equal(fs.readFileSync(alt, 'utf8'), 'VERIFIED-BYTES', '备用名必须是同一份字节');
+  // 同一路径再次自愈只覆盖这个固定名字，不按失败次数堆新文件。
+  assert.equal(prepareAlternateBinary(bin), alt);
+  assert.deepEqual(fs.readdirSync(root).sort(), ['frpc', 'frpc-alt']);
+  assert.equal(prepareAlternateBinary(path.join(root, 'missing')), '', '没有已落盘字节就不造备用名');
 });
 
 test('下载 + 校验 + 解包 + 落盘：拿到可执行文件', async () => {

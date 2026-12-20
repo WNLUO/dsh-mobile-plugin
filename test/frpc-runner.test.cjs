@@ -1,3 +1,4 @@
+// 本次改动：钉住 frpc 启动即退且无输出时只换一次同目录备用名，不重新下载、不无限复制。
 // 2026-11-30：需求变为不接外部组件老形状，老 INI / 下划线字段改断言为拒绝并提示换格式。
 // FRP 真实端口等待与运行跟随、JSON 配置、有限重试及主动停止取消回归。
 // 2026-12-04：反馈 #72 —— 钉住域名型代理上报地址转 https 域名，且 TCP 线路不受影响。
@@ -26,6 +27,7 @@ const vm = require('node:vm');
 const { createRequire } = require('node:module');
 
 const { createFrpcRunner, alignLocalPort, withAdminPort, ownProxyOf, pickRemote } = require('../lib/frpc/runner.cjs');
+const { alternateBinaryPath } = require('../lib/frpc/provision.cjs');
 
 function tempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'frpc-runner-'));
@@ -308,6 +310,102 @@ test('变异：去掉被杀特征码映射后，close 提示断言必须红', as
       assert.match(error, /安全软件|信任|排除/, `${code}：去掉映射后不该再带提示`);
     }
   })(), (err) => err instanceof assert.AssertionError);
+});
+
+/**
+ * 缓存里的 frpc 一启动就退、两路都没有输出：应复制成同目录备用名再试一次，
+ * 仍失败时把退出码、两路输出与两条路径写进状态，并按原退避继续；全程不重新下载。
+ */
+async function healContract(create = createFrpcRunner) {
+  const root = tempDir();
+  const cacheDir = path.join(root, 'cache');
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const bin = path.join(cacheDir, 'frpc');
+  fs.writeFileSync(bin, 'FRPC-BYTES');
+  const alt = alternateBinaryPath(bin);
+  const clock = retryClock();
+  const spawns = [];
+  const logs = [];
+  let ensures = 0;
+  const runner = create({ root: tempDir(), portOf: () => 18787, ...clock,
+    log: (...args) => logs.push(args.join(' ')),
+    ensure: async () => { ensures += 1; return { ok: true, path: bin, source: 'cache' }; },
+    spawnImpl: (binPath) => { const child = fakeChild(); spawns.push({ path: binPath, child }); return child; },
+  });
+  runner.saveConfig(CONFIG);
+  await runner.start();
+  assert.equal(spawns.length, 1, '正常缓存命中只起原路径');
+  assert.equal(spawns[0].path, bin);
+  assert.equal(fs.existsSync(alt), false, '没失败就不该生成备用名');
+  // 启动即退：frpc 既没写 stdout 也没写 stderr，code=-1（反馈 5752）。
+  spawns[0].child.emit('close', -1, null);
+  assert.equal(spawns.length, 2, '启动即退要换备用路径重试一次');
+  assert.equal(spawns[1].path, alt);
+  assert.equal(fs.readFileSync(alt, 'utf8'), 'FRPC-BYTES', '备用名必须是同一份已落盘字节');
+  assert.equal(ensures, 1, '自愈只复制，不重新下载');
+  assert.equal(runner.status().running, true);
+  // 备用名也失败：不再复制、不再起第三个进程，状态与日志写清两条路径。
+  spawns[1].child.emit('close', -1, null);
+  assert.equal(spawns.length, 2, '备用名也失败时不许无限复制');
+  const st = runner.status();
+  assert.equal(st.running, false);
+  assert.equal(st.exitCode, -1);
+  assert.match(st.error, /code=-1/);
+  assert.ok(st.error.includes(bin) && st.error.includes(alt), '状态要写清两条路径');
+  assert.equal(st.alternateBinaryPath, alt);
+  assert.ok(logs.some((line) => line.includes(bin) && line.includes(alt)), '换路径与最终失败要留日志');
+  assert.equal([...clock.timers.values()][0].ms, 1000, '按原退避继续');
+  await clock.tick();
+  assert.equal(spawns.length, 3, '退避到点照旧走原路径');
+  spawns[2].child.emit('close', -1, null);
+  assert.equal(spawns.length, 3, '同一失败只换一次，不再复制第二份');
+  assert.equal(fs.existsSync(alternateBinaryPath(alt)), false, '不允许叠出 frpc-alt-alt');
+  await runner.clear();
+  assert.deepEqual(fs.readdirSync(cacheDir).sort(), ['frpc', 'frpc-alt'], '缓存目录只多一个固定备用名');
+}
+
+test('反馈 5752：缓存 frpc 启动即退且无输出，换同目录备用名重试一次，失败如实报两条路径', async () => {
+  await healContract();
+});
+
+test('frpc 自己说了原因或正常退出：不当作按映像名拦截，不换路径', async () => {
+  for (const [label, fire] of [
+    ['stdout 有原因', (child) => { child.stdout.emit('data', 'token in login does not match\n'); child.emit('close', 1, null); }],
+    ['stderr 有原因', (child) => { child.stderr.emit('data', 'dial tcp: connection refused\n'); child.emit('close', -1, null); }],
+    ['正常退出', (child) => { child.emit('close', 0, null); }],
+  ]) {
+    const root = tempDir();
+    const bin = path.join(root, 'frpc');
+    fs.writeFileSync(bin, 'FRPC-BYTES');
+    const spawns = [];
+    const runner = createFrpcRunner({ root: tempDir(), portOf: () => 18787, log: () => {},
+      ensure: async () => ({ ok: true, path: bin }),
+      spawnImpl: (binPath) => { const child = fakeChild(); spawns.push({ path: binPath, child }); return child; },
+    });
+    runner.saveConfig(CONFIG);
+    await runner.start();
+    fire(spawns[0].child);
+    assert.equal(spawns.length, 1, `${label}：不该换备用路径`);
+    assert.equal(fs.existsSync(alternateBinaryPath(bin)), false, `${label}：不该复制备用名`);
+    await runner.clear();
+  }
+});
+
+test('变异：去掉启动即退自愈后，换备用名断言必须红', async () => {
+  const broken = runnerFactory((source) => source.replace(
+    'if (shouldSwapBinary(code, tail, binPath)) {',
+    'if (false && shouldSwapBinary(code, tail, binPath)) {',
+  ));
+  await assert.rejects(healContract(broken), (err) => err instanceof assert.AssertionError);
+});
+
+test('变异：去掉「备用名不再换」判据后，无限复制断言必须红', async () => {
+  const needle = 'if (!binPath || binPath === alternateBinary) return false;';
+  const broken = runnerFactory((source) => {
+    assert.ok(source.includes(needle), '变异点必须命中当前实现');
+    return source.replace(needle, '');
+  });
+  await assert.rejects(healContract(broken), (err) => err instanceof assert.AssertionError);
 });
 
 test('退出原因取自 stdout：只收 stderr 或太早拼文案都会让这条变红', async () => {
