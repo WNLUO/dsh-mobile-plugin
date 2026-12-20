@@ -1,4 +1,5 @@
 // 本次改动：钉住备用名只在同目录落一个固定名字、只复制已落盘字节。
+// 本次改动：换入缓存被安全软件/索引占着（EACCES 等）时短重试、不换源重下，仍失败报「缓存装不进去」。
 // 本次改动：硬上限触发时报硬上限时长；把文案改回空闲时长必须转红。
 // FRP 镜像坏响应逐源隔离，首源与响应体超时不能吃掉后源预算。
 'use strict';
@@ -658,13 +659,17 @@ async function crossEnsureResume({ ensure = ensureFrpc } = {}) {
 
 test('跨 ensure 续传：超时失败保留半截，下一次从断点接上', () => crossEnsureResume());
 
-function loadFrpcProvision(mutate = (source) => source) {
+function loadFrpcProvision(mutate = (source) => source, modules = {}) {
   const vm = require('node:vm');
   const { createRequire } = require('node:module');
   const file = path.join(__dirname, '../lib/frpc/provision.cjs');
+  const realRequire = createRequire(file);
   const module = { exports: {} };
   vm.runInNewContext(mutate(fs.readFileSync(file, 'utf8')), {
-    module, exports: module.exports, require: createRequire(file), process, Buffer, AbortController, setTimeout, clearTimeout,
+    module,
+    exports: module.exports,
+    require: (id) => (Object.prototype.hasOwnProperty.call(modules, id) ? modules[id] : realRequire(id)),
+    process, Buffer, AbortController, setTimeout, clearTimeout,
   });
   return module.exports;
 }
@@ -716,6 +721,100 @@ test('资产变了就丢弃旧半截，不把别的资产当成本次的', () =>
 test('变异：资产身份不校验 sha256 时，资产变更的断言必须红', async () => {
   const mutated = loadFrpcProvision((source) => source.replace('`${asset.file}:${asset.sha256}`', 'asset.file'));
   await assert.rejects(assetChangeDropsPartial({ ensure: mutated.ensureFrpc }), assert.AssertionError);
+});
+
+// 反馈 5866：换入缓存被安全软件/索引占着是本地问题，换哪条镜像都一样，不能算「该源下载失败」。
+/** 让换入目录时 rename/cpSync 先失败指定次数（Infinity = 一直失败）；成功时走真实文件系统。 */
+function installFailsOnMove(failures) {
+  const state = { left: failures };
+  const failIfNeeded = () => {
+    if (state.left <= 0) return;
+    state.left -= 1;
+    throw Object.assign(new Error('EACCES: permission denied, rename'), { code: 'EACCES' });
+  };
+  const fakeFs = {
+    ...fs,
+    renameSync: (from, to) => { failIfNeeded(); fs.renameSync(from, to); },
+    cpSync: (from, to, options) => { failIfNeeded(); fs.cpSync(from, to, options); },
+  };
+  return { fakeFs, state };
+}
+
+function installFixture(content) {
+  const root = tempDir();
+  const archive = makeTarGz([{ name: 'frp/frpc', content }]);
+  const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: sha256(archive) };
+  const calls = { count: 0 };
+  const fetchImpl = async () => {
+    calls.count += 1;
+    return { ok: true, status: 200, arrayBuffer: async () => archive };
+  };
+  return { root, asset, calls, fetchImpl, staging: path.join(root, '.partial', FRP_VERSION, 'linux-x64') };
+}
+
+async function cacheInstallRetriesThenSucceeds() {
+  const { root, asset, calls, fetchImpl, staging } = installFixture('RETRY-INSTALL-FRPC');
+  const { fakeFs, state } = installFailsOnMove(2);
+  const mutated = loadFrpcProvision(undefined, { 'node:fs': fakeFs });
+  const r = await mutated.ensureFrpc({
+    platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, fetchImpl, cacheRetryDelaysMs: [0, 0],
+  });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(state.left, 0, '前两次落盘失败后应当重试到成功');
+  assert.equal(calls.count, 1, '落盘重试期间不能换源再下一整包');
+  assert.equal(fs.readFileSync(r.path, 'utf8'), 'RETRY-INSTALL-FRPC');
+  assert.equal(fs.existsSync(staging), false, '装好后暂存目录应当已经换走');
+}
+
+test('换入缓存报 EACCES：短重试成功后照样装上，不换源也不重下', () => cacheInstallRetriesThenSucceeds());
+
+async function cacheInstallAlwaysFails({ ensure = ensureFrpc } = {}) {
+  const { root, asset, calls, fetchImpl, staging } = installFixture('KEEP-VERIFIED-FRPC');
+  const r = await ensure({
+    platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, fetchImpl, cacheRetryDelaysMs: [0, 0],
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'cache-busy');
+  assert.match(r.message, /frpc 缓存装不进去/);
+  assert.match(r.message, /EACCES/);
+  assert.match(r.message, /安全软件|索引/);
+  assert.doesNotMatch(r.message, /个源均失败/);
+  assert.equal(calls.count, 1, '落盘失败不能换源重下');
+  assert.equal(fs.readFileSync(path.join(staging, 'frpc'), 'utf8'), 'KEEP-VERIFIED-FRPC', '已校验的字节要留在暂存里');
+}
+
+test('换入缓存一直报 EACCES：报「缓存装不进去」的人话，不出现「N 个源均失败」也不重下', async () => {
+  const { fakeFs } = installFailsOnMove(Infinity);
+  const mutated = loadFrpcProvision(undefined, { 'node:fs': fakeFs });
+  await cacheInstallAlwaysFails({ ensure: mutated.ensureFrpc });
+});
+
+test('变异：把换入缓存失败并回下载失败，这条守卫必须红', async () => {
+  const { fakeFs } = installFailsOnMove(Infinity);
+  const mutated = loadFrpcProvision((source) => source.replace(
+    "return fail(error && error.code ? error.code : 'download-failed', error && error.message ? error.message : String(error));",
+    "return fail('download-failed', error && error.message ? error.message : String(error));",
+  ), { 'node:fs': fakeFs });
+  await assert.rejects(cacheInstallAlwaysFails({ ensure: mutated.ensureFrpc }), assert.AssertionError);
+});
+
+test('网络失败仍按原语义换源重下：落盘分类没有吞掉源回退', async () => {
+  const { root, asset, calls, fetchImpl } = installFixture('SOURCE-FALLBACK-FRPC');
+  const firstFetch = fetchImpl;
+  const r = await ensureFrpc({
+    platformId: 'linux-x64', env: noPath, cacheRoot: root, asset,
+    fetchImpl: async (url, init) => {
+      if (calls.count === 0) {
+        calls.count += 1;
+        throw Object.assign(new Error('fetch failed'), { cause: new Error('connect ENOTFOUND') });
+      }
+      return firstFetch(url, init);
+    },
+  });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.source, 'downloaded');
+  assert.equal(calls.count, 2, '首源网络失败要换第二条源重下');
+  assert.equal(fs.readFileSync(r.path, 'utf8'), 'SOURCE-FALLBACK-FRPC');
 });
 
 test('版本变了：旧版本半截不被本次使用，成功后被清掉', async () => {
