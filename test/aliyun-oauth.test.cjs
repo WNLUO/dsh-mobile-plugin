@@ -453,6 +453,7 @@ test('回调地址只认本机回环 12345 端口，其它地址一律不收', a
   assert.equal(m.callbackTarget('http://[::1]:12345/x?code=1'), 'http://127.0.0.1:12345/x?code=1', 'IPv6 回环也归一到 CLI 实际监听的地址');
   assert.equal(m.callbackTarget(`http://127.0.0.1:12345/${'x'.repeat(5000)}`), null, '超长地址不收');
   assert.equal(m.callbackTarget(`${CALLBACK_URL}#frag`), CALLBACK_URL, '片段不影响转交');
+  assert.equal(m.callbackTarget(`${CALLBACK_URL}\nhttp://evil.example/`), null, '带换行不能多喂一行给 CLI');
   for (const bad of [
     'https://127.0.0.1:12345/x',
     'http://127.0.0.1:8080/x',
@@ -487,6 +488,35 @@ test('没在等授权时拒绝回调，已收回调后会交给本机并等状�
   assert.equal(fetched, CALLBACK_URL, '只能请求校验过的本机回调地址');
   const stateText = fs.readFileSync(path.join(HOME, 'mobile-oauth-state.json'), 'utf8');
   assert.ok(!stateText.includes('secret-code'), '授权码只转交，不写进状态文件');
+  m.cancel();
+});
+
+test('手机授权用 --no-browser：电脑不弹浏览器，回调直接喂给 CLI', async () => {
+  const m = await load();
+  m.cancel();
+  let spawnArgs = [];
+  let written = '';
+  const child = fakeChild();
+  child.stdin = { write(text) { written += text; } };
+  const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
+  await m.start({
+    spawnFn: (bin, args) => { spawnArgs = args; return child; },
+    execFn: exec,
+    noBrowser: true,
+  });
+  assert.ok(spawnArgs.includes('--no-browser'), '手机自己打开授权页，CLI 不再开电脑浏览器');
+  child.stdout.emit('data', `Open: ${SIGNIN}\n`);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(m.oauthState().status, 'awaiting-auth');
+
+  let fetched = false;
+  const result = await m.submitCallback(CALLBACK_URL, {
+    fetchFn: async () => { fetched = true; return { ok: true, status: 200 }; },
+    waitMs: 0,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(fetched, false, '--no-browser 模式没有本机回调口，不该再去请求');
+  assert.equal(written, `${CALLBACK_URL}\n`, '回调地址要整行喂给 CLI 的 stdin');
   m.cancel();
 });
 

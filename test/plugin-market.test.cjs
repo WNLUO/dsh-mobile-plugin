@@ -145,6 +145,28 @@ test('清单按宿主给出的行投影：显示名 / 来源 / 行数 / 官方�
   assert.equal(official.installed, false);
 });
 
+// 2026-12-20：列表页只要名字与是否已装；brief=1 不再搬图标（data URL 上限 40KB）与描述。
+test('brief=1 不带图标 / 标题 / 描述，名字与已装状态照旧', async () => {
+  const gateway = makeGateway({
+    'pluginManager/listBundles': () => ([
+      bundle({
+        name: 'with-icon',
+        meta: { icon: 'data:image/png;base64,AAAA', title: { en: 'With icon' }, description: '一整段描述' },
+        installed: true,
+      }),
+    ]),
+  });
+  const res = makeRes();
+  await handlePluginMarket(makeCtx(gateway), makeReq(undefined, '/api/mobile/v1/plugin/market?brief=1'), res);
+  assert.equal(res.status, 200);
+  const [item] = res.body.bundles;
+  assert.equal(item.name, 'with-icon');
+  assert.equal(item.installed, true, '已装状态必须保留：列表按它标「已装」');
+  assert.equal(item.icon, null);
+  assert.equal(item.title, null);
+  assert.equal(item.description, null);
+});
+
 test('宿主没有插件管理器时回 503 + plugin-market-unavailable（老版本不该被说成加载失败）', async () => {
   const res = makeRes();
   await handlePluginMarket({ get: () => null }, makeReq(undefined), res);

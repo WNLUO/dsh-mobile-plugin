@@ -746,7 +746,9 @@ test('路由：range 归一化，返回 { ok, overview }', async () => {
   assert.equal(normalizeRange('3d'), '3d');
 });
 
-test('路由：一发请求把六档全带回去（切标签不再发请求）', async () => {
+// 2026-12-20 需求变更：六档里当前档已经在 overview，ranges 再放一份等于把同一对象
+// 序列化两遍（热力图一等一大），这里省掉；不认识 heat=once 的老 App 照旧每档各带一份。
+test('路由：默认一发带其余五档，当前档不重复进 ranges', async () => {
   await withHome(async () => {
     const now = Date.now();
     const ctx = fakeCtx({ items: [{ sessionId: 's1', title: 'x', cwd: '/tmp/p', updatedAt: now }], projectionsById: { s1: tokenProjection(6, 3) } });
@@ -759,17 +761,36 @@ test('路由：一发请求把六档全带回去（切标签不再发请求）',
     assert.ok(res.body.ranges && typeof res.body.ranges === 'object', '必须带上 ranges');
     assert.deepEqual(
       Object.keys(res.body.ranges).sort(),
-      ['30d', '3d', '7d', 'all', 'today', 'yesterday'],
-      '六档一档都不许少：少一档，App 切到它就还得再发一次请求',
+      ['30d', '3d', '7d', 'all', 'yesterday'],
+      '当前档在 overview 里，ranges 只补其余五档',
     );
-    // 请求那一档与顶层 overview 是同一份（经过序列化后比内容，不是比引用）。
-    assert.deepEqual(res.body.ranges.today, res.body.overview, 'ranges 里那一档就是顶层那份，不另折一遍');
+    assert.equal(res.body.ranges.today, undefined, '当前档不重复：多一份就是多一整份热力图');
     for (const key of Object.keys(res.body.ranges)) {
       assert.equal(res.body.ranges[key].range, key, `${key} 那一份自己的 range 要对得上`);
     }
     // 窗口确实不一样：今天一天，近 30 天是三十天。
-    assert.equal(res.body.ranges.today.days.length, 1);
+    assert.equal(res.body.overview.days.length, 1);
     assert.equal(res.body.ranges['30d'].days.length, 30);
+    // 不带 heat=once 的老 App 照旧每档各带一份热力图。
+    assert.ok(Array.isArray(res.body.ranges['30d'].heatmap), '默认回包给老 App 保留各档热力图');
+    await settleWake();
+  });
+});
+
+// 2026-12-20：热力图与 range 无关（固定 364 天），六档本来是同一份数组序列化六遍。
+test('路由：heat=once 时热力图只随当前档给一份', async () => {
+  await withHome(async () => {
+    const now = Date.now();
+    const ctx = fakeCtx({ items: [{ sessionId: 's1', title: 'x', cwd: '/tmp/p', updatedAt: now }], projectionsById: { s1: tokenProjection(6, 3) } });
+    await collectStats(ctx, { force: true });
+    const req = { url: '/api/mobile/v1/stats/overview?range=7d&heat=once' };
+    const res = { status: null, body: null, writeHead(status) { this.status = status; }, end(payload) { this.body = JSON.parse(payload); } };
+    await handleStatsOverview(ctx, req, res);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.overview.range, '7d');
+    assert.ok(Array.isArray(res.body.overview.heatmap), '当前档仍带一份热力图');
+    assert.equal(res.body.ranges['30d'].heatmap, undefined, '其余档不再各带一份');
+    assert.equal(res.body.ranges['30d'].days.length, 30, '其余档的数字照旧齐全');
     await settleWake();
   });
 });
