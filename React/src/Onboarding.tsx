@@ -1,3 +1,4 @@
+// 本次改动：进页地址清单拉取失败会重试并补触发自动开直连；自检接口没通时如实说「自检没做成」，不再冒充「读不到防火墙状态」。
 // 2026-12-15：引导页自适应：内容只在有富余空间时垂直居中，二维码与放大图按可用宽度保持方形。
 // 2026-12-15：整页不显示右侧赞助合作入口；第一页标题/提示换成「下载APP」与「你得先下载APP然后才可以绑定设备」，下载区换成官网三端链接。
 // 2026-12-07：回环被宿主 403 拒绝时单独说「电脑端没允许浏览器访问」，不再显示端口被抢占。
@@ -117,6 +118,8 @@ export function Onboarding({ onDone }: Props) {
   const [connecting, setConnecting] = useState(false)
   const [connectionAttemptSettled, setConnectionAttemptSettled] = useState(false)
   const [addresses, setAddresses] = useState<AddressBook | null>(null)
+  /** 地址清单拉取已经结束（成功，或重试后仍失败）：自动开直连不必再等它。 */
+  const [addressesSettled, setAddressesSettled] = useState(false)
   const [pairing, setPairing] = useState<PairingInfo | null>(null)
   const [pairingError, setPairingError] = useState('')
   const [preferred, setPreferred] = useState('')
@@ -191,16 +194,31 @@ export function Onboarding({ onDone }: Props) {
 
   /** 地址清单：决定二维码里哪条局域网排最前，所以它先到、并且取不到不挡路。 */
   useEffect(() => {
-    void (async () => {
+    let cancelled = false
+    let timer: number | undefined
+    const load = async (attempt: number) => {
       try {
         const book = await apiGet<AddressBook>('/api/relay/addresses')
+        if (cancelled) return
         setAddresses(book)
         setPreferred(defaultPreferred(book))
+        setAddressesSettled(true)
       } catch {
-        setAddresses(null)
+        if (cancelled) return
+        // 进页这一发可能只是暂时没通（网关抖动、宿主刚起来）：先重试，别把自动开直连一起钉死。
+        if (attempt < 3) {
+          timer = window.setTimeout(() => void load(attempt + 1), 2000)
+          return
+        }
+        setAddressesSettled(true)
         setConnectionAttemptSettled(true)
       }
-    })()
+    }
+    void load(1)
+    return () => {
+      cancelled = true
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
   }, [])
 
   /** 宿主状态：进页就取。 */
@@ -222,12 +240,12 @@ export function Onboarding({ onDone }: Props) {
   const openedRef = useRef(false)
   useEffect(() => {
     if (openedRef.current) return
-    if (addresses === null || status === null) return
+    if (!addressesSettled || status === null) return
     openedRef.current = true
     if (status.enabled) return
     void connect()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只要第一次那一轮
-  }, [addresses, status])
+  }, [addressesSettled, status])
 
   /**
    * 国际：Cloudflare 快隧道自动开（用户点进引导页就该能扫）。
@@ -348,11 +366,14 @@ export function Onboarding({ onDone }: Props) {
   }, [step, status?.enabled])
 
   const showSelfcheckVerdict =
+    selfcheck.data !== null &&
     status !== null &&
     connectionAttemptSettled &&
     !selfcheck.checking &&
     selfcheckVerdict !== 'ok' &&
     !(selfcheckVerdict === 'not-listening' && anyReady)
+  /** 自检接口本身没通（不是宿主说「查不到防火墙」）：如实报接口失败，别落到 unknown 那句话。 */
+  const selfcheckFailed = selfcheck.data === null && !selfcheck.checking && selfcheck.error !== ''
 
   async function applyAuto(toggle: boolean) {
     if (busy || connecting) return
@@ -863,6 +884,13 @@ export function Onboarding({ onDone }: Props) {
               {loopbackInfo ? (
                 <p className={`mt-2 text-sm leading-relaxed break-words ${toneText[loopbackInfo.state === 'ok' ? 'ok' : loopbackInfo.state === 'blocked' ? 'error' : 'warn']}`}>
                   {t('panel.onboarding.check.loopback')}：{t(loopbackInfo.state === 'ok' ? 'panel.onboarding.check.reachable' : loopbackInfo.state === 'blocked' ? 'panel.onboarding.check.unreachable' : loopbackInfo.state === 'browser-disabled' ? 'panel.onboarding.check.browserDisabled' : 'panel.selfcheck.notChecked')}{loopbackInfo.state === 'browser-disabled' || !loopbackInfo.reason ? '' : ` · ${loopbackInfo.reason}`}
+                </p>
+              ) : null}
+
+              {selfcheckFailed ? (
+                <p className={`mt-2 text-sm leading-relaxed break-words ${toneText.warn}`}>
+                  {t(selfcheck.missing ? 'panel.selfcheck.unavailable' : 'panel.selfcheck.failed')}
+                  {selfcheck.missing || !selfcheck.error ? '' : ` · ${selfcheck.error}`}
                 </p>
               ) : null}
 
