@@ -1,3 +1,4 @@
+// 本次改动：CLI 预取改成纯 Node 解包，补 store / deflate 两种 zip 的回归，钉住不再依赖系统 tar。
 // 本次改动：CLI 与镜像预取失败都只通知不落部署 notice；换正式名短重试并给人话；守卫补对应断言。
 // 2026-12-15：一键搭建网络审计修订的回归守卫。
 // 钉住：状态损坏不静默重来、心跳过期立刻自愈、reset 代次、安全组与交换机同 VPC、
@@ -372,6 +373,49 @@ test('CLI 暂存名保留可执行扩展名，Windows 语义下不以 .tmp 收�
   assert.notEqual(path.basename(winStaging), 'aliyun.exe', '不能先落到正式名上，验过跑得起来才换名');
   const posixStaging = stagingCliPath(path.join(HOME, 'tools', 'aliyun', 'aliyun'));
   assert.doesNotMatch(posixStaging, /\.tmp$/, '其他平台也不再用 .tmp 收尾');
+});
+
+/** 最小可解析 zip：一个文件条目，method 0（store）或 8（deflate）。 */
+function zipWithEntry(name, content, method) {
+  const zlib = require('node:zlib');
+  const data = Buffer.from(content);
+  const payload = method === 8 ? zlib.deflateRawSync(data) : data;
+  const nameBytes = Buffer.from(name, 'utf8');
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(method, 8);
+  local.writeUInt32LE(payload.length, 18);
+  local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(nameBytes.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(method, 10);
+  central.writeUInt32LE(payload.length, 20);
+  central.writeUInt32LE(data.length, 24);
+  central.writeUInt16LE(nameBytes.length, 28);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(central.length + nameBytes.length, 12);
+  eocd.writeUInt32LE(local.length + nameBytes.length + payload.length, 16);
+  return Buffer.concat([local, nameBytes, payload, central, nameBytes, eocd]);
+}
+
+test('CLI 解包走纯 Node：store 与 deflate 的 zip 都能取出可执行文件，不再调系统 tar', async () => {
+  const { extractCli } = await import('../lib/agent/setup-prepare.js');
+  for (const [label, method] of [['store', 0], ['deflate', 8]]) {
+    const expected = `#!/bin/sh\necho ${label}\n`;
+    const zip = zipWithEntry('aliyun-cli/bin/aliyun', expected, method);
+    assert.equal(extractCli(zip, 'zip').toString('utf8'), expected, `${label} 压缩方式的 zip 要能解出 aliyun`);
+  }
+  const prepare = read('lib', 'agent', 'setup-prepare.js');
+  assert.match(prepare, /const \{ extractEntry \} = require\('\.\.\/frpc\/provision\.cjs'\)/, '复用 frpc 已有的纯 Node 解包，不另写一份');
+  assert.doesNotMatch(prepare, /execFile\('tar'/, '解包不许再靠系统 tar');
+  assert.doesNotMatch(prepare, /function findBinary/, '找到可执行文件也由解包一步完成');
 });
 
 test('预取用暂存名验跑再换成正式名，失败路径清掉暂存文件', () => {
