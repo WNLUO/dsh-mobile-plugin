@@ -1,6 +1,7 @@
 // 2026-12-15：一键搭建同一失败的状态字样变化不得换 requestId，否则宿主去重失效、重复打扰。
 // 2026-12-18：进度通知不占 setup 的 notice 格；真失败仍然写，避免退回上一步后旧文案留在那一格。
 // 2026-12-19：六步全 done 的成功收尾要清掉 setup 里上一轮失败留下的 notice/noticeAt，done 不再带失败文案。
+// 2026-12-20：续跑进入 running 时也要清掉上一轮的 notice/noticeAt 与去重标记，running 期间不再露出旧失败文案。
 'use strict';
 
 const test = require('node:test');
@@ -136,4 +137,39 @@ test('六步全 done 的成功收尾清掉失败留下的 setup notice/noticeAt�
   assert.equal(saved.noticeAt, undefined);
   assert.equal(saved.serverIp, '1.2.3.4', '其余字段照旧保留');
   assert.equal(saved.region, 'cn-chengdu');
+});
+
+test('续跑进入 running 时清掉上一轮失败留下的 notice/noticeAt 与去重标记', async (t) => {
+  await mountDeploy(t);
+  const mod = await import('../lib/agent/setup-deploy.js');
+  const home = process.env.DSH_HOME;
+  const oldNotice = '第 2 步「导入镜像」失败：OSS 403 AccessDenied';
+  fs.writeFileSync(path.join(home, 'mobile-setup-state.json'), JSON.stringify({
+    step: 8, region: 'cn-chengdu', notice: oldNotice, noticeAt: 1700000000000,
+  }));
+  fs.writeFileSync(path.join(home, 'mobile-deploy-state.json'), JSON.stringify({
+    status: 'error', step: 1, error: 'OSS 403 AccessDenied', notice: oldNotice,
+    lastNotifiedNotice: oldNotice, updatedAt: Date.now(), generation: 1,
+    steps: mod.STEPS.map((s) => ({ id: s.id, label: s.label, status: 'pending' })),
+  }));
+  // 用一份必然失败的假 CLI：预检同步抛错，续跑会先落 running，再在 catch 里写新的失败原因。
+  const cliDir = path.join(home, 'tools', 'aliyun');
+  fs.mkdirSync(cliDir, { recursive: true });
+  const cli = path.join(cliDir, process.platform === 'win32' ? 'aliyun.exe' : 'aliyun');
+  fs.writeFileSync(cli, '#!/bin/sh\nexit 1\n');
+  fs.chmodSync(cli, 0o755);
+
+  const running = mod.runNext();
+  const deploy = JSON.parse(fs.readFileSync(path.join(home, 'mobile-deploy-state.json'), 'utf8'));
+  const setup = JSON.parse(fs.readFileSync(path.join(home, 'mobile-setup-state.json'), 'utf8'));
+  assert.equal(deploy.status, 'running', '续跑应已落 running');
+  assert.equal(deploy.notice, undefined, 'running 不能被上一轮失败文案占着');
+  assert.equal(deploy.lastNotifiedNotice, undefined, '通知去重标记要跟新一步一起清掉');
+  assert.equal(setup.notice, undefined, 'AI 读到的 setup 状态也不能留着旧失败文案');
+  assert.equal(setup.noticeAt, undefined);
+  await running;
+  const failed = JSON.parse(fs.readFileSync(path.join(home, 'mobile-deploy-state.json'), 'utf8'));
+  assert.equal(failed.status, 'error', '新一步的真实失败照常写进 error');
+  assert.ok(!JSON.stringify(failed).includes(oldNotice), '旧失败文案不得残留');
+  assert.ok(!JSON.stringify(JSON.parse(fs.readFileSync(path.join(home, 'mobile-setup-state.json'), 'utf8'))).includes(oldNotice), '旧失败文案不得留在 setup 状态');
 });
