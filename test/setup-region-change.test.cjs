@@ -42,7 +42,6 @@ function oldRegionSetup(overrides = {}) {
     vpcId: 'vpc-chengdu',
     vSwitchId: 'vsw-chengdu',
     securityGroupId: 'sg-chengdu',
-    securityGroupOpen: true,
     instanceId: 'i-chengdu',
     serverIp: '192.0.2.10',
     allocationId: 'eip-chengdu',
@@ -83,7 +82,7 @@ test('地域从 cn-chengdu 改成 cn-shanghai：旧地域产物全清、步骤�
 
   const setup = readJson(SETUP_FILE);
   for (const key of ['imageId', 'keyPairName', 'vpcId', 'vSwitchId',
-    'securityGroupId', 'securityGroupOpen', 'instanceId', 'serverIp', 'allocationId', 'eipAssociated',
+    'securityGroupId', 'instanceId', 'serverIp', 'allocationId', 'eipAssociated',
     'orderId', 'orderChargeType', 'orderRegion', 'instanceCreatedAt',
     'frpRunning', 'frpRemoteAddress', 'frpVersion', 'healthCheckedAt']) {
     assert.equal(setup[key], undefined, `${key} 是旧地域的产物，必须清掉`);

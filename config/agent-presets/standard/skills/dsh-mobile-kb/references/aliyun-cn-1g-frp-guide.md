@@ -58,7 +58,7 @@
 
 固定参数：规格 `ecs.t6-c4m1.large`，系统盘 `cloud_essd/PL0/1GiB`，端口 22、7000、51887，frp 0.72.0。地域、计费、时长从 setup 状态读。下面六条和 `action:complete` 的 step id 一一对应，别把安全组单列成一步。
 
-1. precheck：查库存、准备密钥、建安全组并一次放行 `1/65535/tcp`（旧服务器由设备接入时补开全端口），不按端口逐个补。
+1. precheck：查库存、准备密钥、建安全组，并按实际端口逐条放行 `22/22`、`7000/7000`、`51887/51887`，不再一次开 `1/65535`。
 2. image：只复用状态里记录过的那个镜像；账号里别的自定义镜像不要碰。没有记录就下载 Alpine 官方 cloud qcow2（`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 在脚本里），上传 OSS 后导入。若 `oss mb` 报 403 `UserDisable`，是账号还没开通 OSS 服务，让主账号到 OSS 控制台开通后再试，这是账号级服务开通，授权给的权限再大也替代不了。导入靠服务角色 `AliyunECSImageImportDefaultRole` 读 OSS，脚本会自动建并挂 `AliyunECSImageImportRolePolicy`；建角色失败就把错误码说清楚，别把权限问题当成网络问题。
 3. instance：账号在该地域还没有 VPC 时，脚本会先创建默认 VPC（自动带路由器和路由表）；默认 VPC 的 /12 网段也能派生 /24 交换机。现有交换机都不在支持该规格与 cloud_essd 的可用区时，脚本会在有货可用区新建一个，不用你去控制台。按量付费直接建；包年包月用 `AutoPay=false` 创建未支付订单，状态变 `awaiting-payment`。检测到付款后脚本自动继续往下跑，不用回来点按钮。
 4. network：申请按流量计费 EIP，绑到实例。
@@ -69,7 +69,7 @@
 
 - 页面「我的网络」里生成设备配置：`POST /api/relay/agent/setup-frpc`。读本机 `serverIp` 与 frp token，端口在已有端口后顺延。
 - 生成前会用部署私钥 SSH 登一下服务器确认它还在（裸 TCP 探测不可信：本机代理会把任意地址的 connect 都接住，服务器释放后照样"连得上"）；登不上时接口回 `code: "server-unreachable"`。连接超时先说本机网络：公司网/校园网/运营商常拦出站 22，可换网络重试，或在这台主机的 SSH 配置里指定备用端口；认证或主机密钥失败才查服务器侧（密钥、安全组），别急着去另一台设备上折腾。
-- 生成时会把安全组一次开到 `1/65535`，旧服务器顺带修好；全开失败才只放行单个端口，仍失败会回 `warning`，按提示手动放行。
+- 生成时会按这台设备的实际端口放行（如 `51888/51888`），老服务器、新服务器一视同仁；重复放行按成功处理，放行失败会回 `warning`，按提示手动放行。
 - 装好后检测：`GET /api/relay/agent/setup-frpc-check?port=<远程端口>`。端口能连上、健康接口还回 `ok:true` 才算真的通了。
 - 那台设备上的导入方式：DSH 控制台 → 网络配置 → FRP → 导入（接口 `POST /api/relay/frp/import`），插件会把 `localPort` 对齐到真实监听端口。
 - 主账号授权的凭证由阿里云 CLI 自动续期，不用手动维护、也没有临时子账号要删；先给所有设备生成配置，后面要加设备或重配直接用同一份授权。
@@ -88,7 +88,7 @@
    - 报「没有可用的 VPC」或默认 VPC 一直 Pending → 先确认脚本已走 `CreateDefaultVpc`；新账号会自动建默认 VPC（/12 也能派生 /24 交换机）。仍失败就按错误里的 RegionId 去 VPC 控制台看默认 VPC 状态，别让用户先去手动建网络。
    - 报「frps 已启动，但公网 7000 端口连不通」→ 不要只说「检查安全组」：并列排查两处，一是确认 22、7000、51887 三个端口都在本轮建的专用安全组入站规则里（脚本只动专用组，不动用户原有的组），缺哪条就按脚本写法补一条 `aliyun ecs AuthorizeSecurityGroup --RegionId <region> --SecurityGroupId <sgId> --IpProtocol tcp --PortRange <port>/<port> --SourceCidrIp 0.0.0.0/0 --profile opc-test`，port 依次是 22、7000、51887，重复报 Duplicate 当成功，再重试部署口；二是本机/当前网络可能按目的端口拦截出站 7000（外部多节点能连到 7000、同机到同一 ECS 的 443/8443/80/22 正常时尤其像这种），可换网络重试，或把 frps bindPort 换成已验证可达的端口（如 443）后重配写回，不要继续只盯着安全组。
    - `Forbidden.RAM` + EIP → 当前账号缺 `AliyunEIPFullAccess`；`NoSetRoletoECSServiceAccount` → 缺建服务角色的权限或角色没建；`OperationDenied.NoStock` → 换地域或可用区；`InvalidSystemDiskSize.ValueNotSupported` → 漏 `SystemDisk.PerformanceLevel=PL0`；SSH 登录失败 → 用户不是 `alpine` 或公钥没注入；`rc-service` 不存在 → 镜像是 systemd，不是 OpenRC。
-3. 下面这些**你自己修，不要让用户动手**：重装/补装 CLI、重新下载镜像并导入、重装 frps、放行/全开安全组、重建安全组、写回 frpc 配置、调 `POST /api/relay/frp/import`。照 `lib/agent/setup-deploy.js` 和 `setup-deploy-server.js` 里已有的 aliyun / ssh 命令做，CLI profile 固定 `opc-test`，不要发明命令；写回插件调本机控制面 `POST /api/relay/agent/frp`，不再用发布包外的独立脚本（旧教程里的 agent-network.mjs frp-import 已废弃）。修完带 `Content-Type: application/json`、body `{}` 调 `POST /api/relay/agent/setup-deploy` 继续同一脚本。需要用户去控制台处理的，只说要他做什么，不索要密码或验证码。
+3. 下面这些**你自己修，不要让用户动手**：重装/补装 CLI、重新下载镜像并导入、重装 frps、按端口放行安全组、重建安全组、写回 frpc 配置、调 `POST /api/relay/frp/import`。照 `lib/agent/setup-deploy.js` 和 `setup-deploy-server.js` 里已有的 aliyun / ssh 命令做，CLI profile 固定 `opc-test`，不要发明命令；写回插件调本机控制面 `POST /api/relay/agent/frp`，不再用发布包外的独立脚本（旧教程里的 agent-network.mjs frp-import 已废弃）。修完带 `Content-Type: application/json`、body `{}` 调 `POST /api/relay/agent/setup-deploy` 继续同一脚本。需要用户去控制台处理的，只说要他做什么，不索要密码或验证码。
 4. 只能你手工补完时，先把那一步自己验过（frps 用 `rc-service frps status` 和公网 7000 端口，写回用健康接口），再调用 `action:complete` 标记，然后继续把后面的步骤跑到健康接口通过。不要只说「已经好了」就把页面丢在那儿；也不要拿 `action:complete` 跳过没验证的步骤。
 5. 修的过程中不要把 AccessKey、Secret、token、私钥、服务器公网 IP、订单号写进对话、反馈或状态说明。错误码和现象可以说。
 

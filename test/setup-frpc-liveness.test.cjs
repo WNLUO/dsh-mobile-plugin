@@ -35,14 +35,13 @@ function seedSetup(extra = {}) {
     serverIp: '47.109.44.124',
     region: 'cn-chengdu',
     securityGroupId: 'sg-test',
-    securityGroupOpen: true,
     frpPorts: [7000, 51887],
     ...extra,
   }));
 }
 
 /** 把真实 handler 装进假路由表；sshResults 按顺序喂给每次 SSH 握手（单个结果表示每次都一样）。 */
-async function handlerFrom(modulePath, sshResults, pause = async () => {}) {
+async function handlerFrom(modulePath, sshResults, pause = async () => {}, onAuthorize = null) {
   const { registerAgentFrpcRoutes } = await import(modulePath);
   const queue = Array.isArray(sshResults) ? [...sshResults] : [sshResults];
   const routes = new Map();
@@ -52,18 +51,22 @@ async function handlerFrom(modulePath, sshResults, pause = async () => {}) {
     readJson: async () => ({}),
     sendJson: (res, _status, payload) => { res.body = payload; },
     sshLogin: async () => (queue.length > 1 ? queue.shift() : queue[0]),
+    authorize: async (region, securityGroupId, range) => {
+      if (onAuthorize) onAuthorize(range);
+      return { ok: true };
+    },
     pause,
   });
   return routes.get('/api/relay/agent/setup-frpc');
 }
 
-async function handlerWith(sshResults, pause) {
-  return handlerFrom('../lib/agent/setup-frpc.js', sshResults, pause);
+async function handlerWith(sshResults, pause, onAuthorize) {
+  return handlerFrom('../lib/agent/setup-frpc.js', sshResults, pause, onAuthorize);
 }
 
-async function post(sshResults, pause) {
-  seedSetup();
-  const handler = await handlerWith(sshResults, pause);
+async function post(sshResults, pause, onAuthorize, extra = {}) {
+  seedSetup(extra);
+  const handler = await handlerWith(sshResults, pause, onAuthorize);
   const res = {};
   await handler({ method: 'POST', url: '/api/relay/agent/setup-frpc' }, res);
   return { body: res.body, state: JSON.parse(fs.readFileSync(SETUP_FILE, 'utf8')) };
@@ -138,6 +141,15 @@ test('服务器还在（SSH 登得上）：正常发配置、端口往后顺延'
   assert.match(body.content, /serverAddr = "47\.109\.44\.124"/);
   assert.deepEqual(state.frpPorts, [7000, 51887, 51888]);
   assert.equal(state.lastDeviceCheck.ok, true);
+});
+
+test('生成设备配置时始终按该设备端口放行，旧的 securityGroupOpen=true 也不再跳过放行', async () => {
+  const ranges = [];
+  const { body, state } = await post({ ok: true }, async () => {}, (range) => ranges.push(range), { securityGroupOpen: true });
+  assert.equal(body.ok, true);
+  assert.deepEqual(ranges, ['51888/51888'], '只放行这台设备实际用的端口，不再开全端口');
+  assert.equal(body.warning, '', '重复放行按成功处理，不提示用户');
+  assert.deepEqual(state.frpPorts, [7000, 51887, 51888]);
 });
 
 test('变异：把 SSH 判据改回裸 TCP，守卫必须红', async () => {
