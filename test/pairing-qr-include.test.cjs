@@ -1,3 +1,4 @@
+// 2026-12-21：刷新后把新出现的可用项并回勾选（手动取消的不动），并钉住面板这条接线。
 // 2026-12-18：勾选扩到服务商 / Cloudflare；隧道 / P2P 都不再算配对入口。
 // 2026-11-30：放大二维码的勾选回归：默认全选逐字不变、只留手填、全不选不出空码。
 'use strict';
@@ -6,6 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const {
   pairingPayload,
@@ -137,4 +139,33 @@ test('勾选与空态提示在十一门语言里都齐', () => {
     const count = (text.match(new RegExp(`'${key.replaceAll('.', '\\.')}':`, 'g')) ?? []).length;
     assert.equal(count, 11, `${key} 要十一门语言都有`);
   }
+});
+
+test('刷新 / 可用项变化：新出现的项并进勾选，手动取消的不动', async () => {
+  const { mergeAppearedQrKeys } = await import(
+    pathToFileURL(path.join(__dirname, '..', 'React', 'src', 'lib', 'pairing-include.ts')).href
+  );
+  // 打开弹窗时 available 是这四项，勾选等于它；用户随后手动取消了 lan。
+  const opened = ['relay', 'lan', 'direct', 'ipv6'];
+  const afterCancel = ['relay', 'direct', 'ipv6'];
+  // 用户新填了 TCP 直连：刷新时宿主重取地址库，available 多出 tcp。
+  const available = ['relay', 'lan', 'direct', 'ipv6', 'tcp'];
+
+  assert.deepEqual(mergeAppearedQrKeys(afterCancel, opened, available), ['relay', 'direct', 'ipv6', 'tcp'],
+    '新出现的 TCP 并进勾选');
+  assert.ok(!mergeAppearedQrKeys(afterCancel, opened, available).includes('lan'),
+    '手动取消过的 lan 留在 offered 里，不能被补回来');
+  assert.deepEqual(mergeAppearedQrKeys(opened, opened, available), [...opened, 'tcp'],
+    '没手动改动时同样只补新项，不整份重开');
+  assert.equal(mergeAppearedQrKeys(afterCancel, available, available), null, '没有新项就不多发一次取码');
+
+  // 接线：弹窗必须真的在可用项变化后走这条合并，否则源码改了界面还是旧集合。
+  const src = path.join(__dirname, '..', 'React', 'src');
+  const card = fs.readFileSync(path.join(src, 'components', 'PairingCard.tsx'), 'utf8');
+  assert.match(card, /mergeAppearedQrKeys\(qrIncludeRef\.current, qrOfferedRef\.current, availableKeys\)/,
+    '渲染后的 effect 要把新出现的项并进勾选');
+  assert.match(card, /qrOfferedRef\.current = keys/, '打开弹窗时记下当时提供了哪些项');
+  const consoleSrc = fs.readFileSync(path.join(src, 'Console.tsx'), 'utf8');
+  assert.match(consoleSrc, /apiGet<PairingInfo>\('\/api\/relay\/pairing'\),\s*loadAddresses\(\)/,
+    '刷新二维码要与重取配对信息同拍重取地址库');
 });

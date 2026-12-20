@@ -1,3 +1,4 @@
+// 2026-12-21：刷新二维码与重取配对信息同拍重取地址库，放大弹窗能把新填的入口并回勾选。
 // 2026-12-15：一键搭建网络入口移到外壳右下角，顶栏不再放它；顶栏「语音输入」文字按钮换成话筒图标按钮，保留原 aria-label / title。
 // 2026-12-09：顶栏中间那块空区放 ModelGo 入口（合作卡的缩略版），点开直接去注册页。
 // 2026-12-03：撤掉群码入口，顶栏这一排只剩 Star 与赞助两颗。
@@ -415,7 +416,12 @@ export function Console() {
   const refreshQr = () =>
     act('pairing', async () => {
       const next = await apiPost<StatusView>('/api/relay/regenerate')
-      const info = await apiGet<PairingInfo>('/api/relay/pairing')
+      // 地址库与配对信息同拍重取：用户可能刚填好一条 TCP 直连，面板得先知道它存在，
+      // 放大弹窗才能把这条新入口并回勾选。
+      const [info] = await Promise.all([
+        apiGet<PairingInfo>('/api/relay/pairing'),
+        loadAddresses(),
+      ])
       setPairing(info)
       setPairingError('')
       setStatus(next)
