@@ -1,3 +1,4 @@
+// 本次改动：反馈 5820 —— 付款超时文案改为指向账单页并明说重试会重新下单，旧断言随之换成新文案。
 // 本次改动：CLI 预取改成纯 Node 解包，补 store / deflate 两种 zip 的回归，钉住不再依赖系统 tar。
 // 本次改动：CLI 与镜像预取失败都只通知不落部署 notice；换正式名短重试并给人话；守卫补对应断言。
 // 2026-12-15：一键搭建网络审计修订的回归守卫。
@@ -109,13 +110,15 @@ test('交换机只在规格状态与 cloud_essd 都有货时才可选', async ()
   assert.equal(pickVSwitchId(switches, zone('Available', 'cloud_essd', false)), 'vsw-a', '老接口缺可用区状态时按磁盘能力判');
 });
 
-test('付款超时文案区分已付款和未付款，不再一律叫重新下单', () => {
+test('付款超时文案指向账单页付款，并明确重试会重新下单', () => {
   const source = read('lib', 'agent', 'setup-deploy.js');
-  // 2026-12-18 需求变更：付款超时保留订单与实例 ID，重进实例步骤先向云端核实再决定重新下单。
-  // 文案随之收成一句，已付款指付款页的「我已付款，重新检查」，未付款重试会先核实订单。
-  assert.match(source, /已停止自动检测；已付款请点『我已付款，重新检查』/);
+  // 2026-12-20 需求变更（反馈 5820）：旧文案说重试「先核实订单」，实际重试会重新下单再等 30 分钟，
+  // 盯流程的 AI 照它重试白等；改为先去账单页付款，没付款别点重试，付完点「我已付款，重新检查」。
+  assert.match(source, /已停止自动检测。请到阿里云账单页付款/);
+  assert.match(source, /没付款不要点重试，重试会重新下单/, '必须写明重试会重新下单，不能只说核实');
+  assert.match(source, /付完点『我已付款，重新检查』/);
   assert.doesNotMatch(source, /点页面『重试这一步』继续/);
-  assert.match(source, /未付款可以重试，重试时会先核实这笔订单/);
+  assert.doesNotMatch(source, /未付款可以重试，重试时会先核实这笔订单/, '旧文案不许回来');
   assert.match(source, /--VpcId/, '建安全组显式指定 VPC');
   assert.match(source, /DescribeSecurityGroupAttribute/, '旧组 VPC 不一致时核验并重建');
 });
@@ -254,8 +257,9 @@ test('喂给 AI 的措辞：反馈成功失败都发、付款超时指的是付�
   const notify = read('lib', 'agent', 'setup-notify.js');
   assert.match(notify, /流程结束（跑通、修好、没修好、卡住都一样）都要用 dsh_feedback/);
   const deploy = read('lib', 'agent', 'setup-deploy.js');
-  // 2026-12-18 需求变更：付款超时文案收成一句，按钮仍指向付款页的「我已付款，重新检查」。
-  assert.match(deploy, /已停止自动检测；已付款请点『我已付款，重新检查』/);
+  // 2026-12-20 需求变更（反馈 5820）：超时先指向阿里云账单页，并说清没付款点重试会重新下单。
+  assert.match(deploy, /已停止自动检测。请到阿里云账单页付款/);
+  assert.match(deploy, /重试会重新下单/);
   // 2026-12-17 需求变更：11 张 RAM 子账号截图整段删除，授权改为浏览器主账号登录。
   assert.match(page, /主账号在浏览器里登录授权/, '授权引导要说清是主账号浏览器登录');
   assert.doesNotMatch(page, /勾选六个策略/);

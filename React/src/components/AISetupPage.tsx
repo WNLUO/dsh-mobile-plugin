@@ -1,3 +1,4 @@
+// 本次改动：反馈 5820 —— 付款超时时页面原样显示超时提示（指向账单页、别点重试），不再另劝「重试这一步」。
 // 2026-12-19：无浏览器宿主可在第 4 步贴回授权回调地址完成主账号授权。
 // 2026-12-19：权限自检失败先按网络类提示重试，不再把本机 CLI 抢网导致的超时报成 CDT 未开通。
 // 2026-12-15：一键搭建网络引导页：逐步引导布局，状态读写本机接口，截图点击放大。
@@ -184,6 +185,18 @@ function deployAction(text: string, stepLabel = '') {
     return /创建云服务器|准备系统镜像/i.test(stepLabel) ? CONSOLE_ACTIONS.ecs : { href: 'https://ram.console.aliyun.com/', label: '去 RAM 控制台' }
   }
   return null
+}
+
+/** 付款页与失败态共用的动作：去账单页付款、我已付款重新检查。 */
+function PaymentActions({ checking, onCheck }: { checking: boolean; onCheck: () => void }) {
+  return (
+    <div className="mt-3 flex flex-wrap gap-3">
+      <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={BILL_LINK} target="_blank" rel="noreferrer">去账单页付款</a>
+      <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50" onClick={onCheck} disabled={checking}>
+        {checking ? '正在检查…' : '我已付款，重新检查'}
+      </button>
+    </div>
+  )
 }
 
 const LAUNCH_PROMPT = [
@@ -546,6 +559,7 @@ export function AISetupPage() {
   const doneCount = deployState?.steps?.filter((step) => step.status === 'done').length || 0
   const stepCount = deployState?.steps?.length || DEPLOY_STEPS.length
   const failedStepLabel = deployState?.steps?.find((step) => step.status === 'error')?.label || ''
+  const paymentTimedOut = deployState?.status === 'error' && /等待付款超时/.test(deployState?.error || '')
   const failedAction = deployAction(`${deployState?.error || ''} ${deployState?.notice || ''}`, failedStepLabel)
   const priceMissing = !!selectedRegion && (state.billing === 'payg' ? hourlyPrice == null : termPrice == null)
   const planBlocked = !selectedRegion || regionsLoading || priceMissing
@@ -1832,12 +1846,7 @@ export function AISetupPage() {
                         <p className="font-medium text-foreground-strong">等待付款</p>
                         <p className="mt-1 text-foreground-muted">未支付订单已创建，去阿里云账单页付款。页面会自动检测，也可以手动检查。</p>
                         {state.orderId ? <p className="mt-2 text-foreground-strong">订单号：{state.orderId}</p> : null}
-                        <div className="mt-3 flex flex-wrap gap-3">
-                          <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={BILL_LINK} target="_blank" rel="noreferrer">去账单页付款</a>
-                          <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50" onClick={() => void checkPayment()} disabled={paymentChecking}>
-                            {paymentChecking ? '正在检查…' : '我已付款，重新检查'}
-                          </button>
-                        </div>
+                        <PaymentActions checking={paymentChecking} onCheck={() => void checkPayment()} />
                       </>
                     ) : Boolean(state.orderId) ? (
                       <p className="font-medium text-foreground-strong">订单已就绪，点「下一步」开始配置。</p>
@@ -1934,8 +1943,11 @@ export function AISetupPage() {
 
                 {deployState?.status === 'error' ? (
                   <div className="rounded-lg border border-error p-4 text-sm">
-                    <p className="text-error">流程卡在「{failedStepLabel || '某一步'}」：{deployState.error || deployState.notice || '未知原因'}</p>
-                    <p className="mt-1 text-foreground-muted">已经通知 AI。回 DSH 工作区里那条一键搭建对话看原因和处理进度，这里会自动刷新。也可以点下面「重试这一步」，或让 AI 修好后再继续。</p>
+                    <p className="text-error">流程卡在「{failedStepLabel || '某一步'}」：{paymentTimedOut ? (deployState.notice || deployState.error) : (deployState.error || deployState.notice || '未知原因')}</p>
+                    <p className="mt-1 text-foreground-muted">{paymentTimedOut ? '已经通知 AI。按上面的超时提示处理，这里会自动刷新。' : '已经通知 AI。回 DSH 工作区里那条一键搭建对话看原因和处理进度，这里会自动刷新。也可以点下面「重试这一步」，或让 AI 修好后再继续。'}</p>
+                    {paymentTimedOut ? (
+                      <PaymentActions checking={paymentChecking} onCheck={() => void checkPayment()} />
+                    ) : null}
                     <div className="mt-3 flex flex-wrap gap-2">
                       <button type="button" className="rounded-lg border border-border px-4 py-2 text-sm" onClick={() => void notifyFailure(`请 AI 看一下第八步：卡在「${failedStepLabel || '未知步骤'}」，${deployState.error || deployState.notice || ''}`, true)}>再叫一次 AI</button>
                       {failedAction ? (
@@ -1960,10 +1972,7 @@ export function AISetupPage() {
                   <div className="rounded-lg border border-border p-4 text-sm">
                     <p className="font-medium text-foreground-strong">等待付款</p>
                     <p className="mt-1 text-foreground-muted">未支付订单已创建，去阿里云账单页付款；页面会自动检测。</p>
-                    <div className="mt-3 flex flex-wrap gap-3">
-                      <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={BILL_LINK} target="_blank" rel="noreferrer">去账单页付款</a>
-                      <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50" onClick={() => void checkPayment()} disabled={paymentChecking}>{paymentChecking ? '正在检查…' : '我已付款，重新检查'}</button>
-                    </div>
+                    <PaymentActions checking={paymentChecking} onCheck={() => void checkPayment()} />
                   </div>
                 ) : (
                   <div className="flex flex-wrap justify-end gap-3">

@@ -1,3 +1,4 @@
+// 本次改动：反馈 5820 —— 付款超时文案改为指向账单页并明说重试会重新下单，测试假体与断言同步。
 // 本次改动：补海外地域回归——资源地域为 ap-southeast-1 时，账单查单仍走 cn-hangzhou，ECS 查询仍用资源地域。
 // 2026-12-15：订单取消/失效后重试不能复用已取消实例；正常待付款不受影响。
 // 假体写法照抄仓内用例：临时 DSH_HOME + 状态文件见 setup-deploy-heartbeat.test.cjs，
@@ -117,7 +118,7 @@ function writeTimeoutDeploy(updatedAt = Date.now()) {
   writeDeploy(updatedAt, 'error');
   const current = JSON.parse(fs.readFileSync(DEPLOY_FILE, 'utf8'));
   current.error = '等待付款超时';
-  current.notice = '等待付款超时：已停止自动检测；已付款请点『我已付款，重新检查』；未付款可以重试，重试时会先核实这笔订单。';
+  current.notice = '等待付款超时：已停止自动检测。请到阿里云账单页付款；没付款不要点重试，重试会重新下单；付完点『我已付款，重新检查』。';
   current.updatedAt = updatedAt;
   fs.writeFileSync(DEPLOY_FILE, JSON.stringify(current));
 }
@@ -129,6 +130,21 @@ async function waitForCli(match, timeoutMs = 5000) {
   }
   assert.fail(`等待云命令超时：${match}\n${cliCalls()}`);
 }
+/**
+ * 上一轮续跑可能还在收尾（runNext 的 finally 才清 activeStep），resetState 会抛「有步骤正在执行」。
+ * 等到那一轮真的收干净再重置，别把上一个用例的尾巴算成这个用例的失败。
+ */
+async function resetWhenIdle(mod, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try { mod.resetState(); return; } catch (err) {
+      if (!/有步骤正在执行/.test(String(err && err.message))) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  mod.resetState();
+}
+
 async function waitForDriveStop(timeoutMs = 5000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -160,9 +176,10 @@ test('订单取消后清掉实例与订单 ID、保留镜像，重试重新下�
   process.env.FAKE_PAYMENT_STATUS = 'Paid';
   const retried = await mod.runNext();
 
-  // 需求变更（2026-12-17）：空 body POST 与付款成功后一路跑到停止态，runNext 在
-  // awaiting-payment 时会自行 resumeAfterPayment 继续推进，返回的是在跑的 running。
-  assert.equal(retried.status, 'running', '重试应重新建机器并继续往下跑，不再停在等付款');
+  // 2026-12-20：续跑语义变了——空 body POST 不再交回开跑那一刻的 running，而是落盘后的最新
+  // 快照（反馈 5762）。重新下单那一刻的真实状态是等付款，不能拿开跑时的 running 冒充。
+  assert.notEqual(retried.status, 'running', '不能交回开跑时的 running 快照');
+  assert.equal(retried.status, 'awaiting-payment', '重新下单后应停在等付款，等阿里云确认');
   assert.ok(cliCalls().includes('RunInstances'), '重试必须真的重新建机器，不能沿用死实例');
   const fresh = readSetup();
   assert.equal(fresh.instanceId, 'i-fresh-1');
@@ -221,7 +238,9 @@ test('等付款超时只置 error，保留实例与订单 ID', async () => {
     assert.equal(afterTimeout.status, 'error');
     assert.match(afterTimeout.error, /等待付款超时/);
     assert.match(afterTimeout.notice, /我已付款，重新检查/, '要告诉已付款的用户点按钮复核');
-    assert.match(afterTimeout.notice, /核实这笔订单/, '要说明重试会先核实订单，不再直接说重新下单');
+    assert.match(afterTimeout.notice, /账单页/, '要告诉用户先去阿里云账单页付款');
+    assert.match(afterTimeout.notice, /没付款不要点重试，重试会重新下单/, '没付款就点重试会重新下单，必须说清楚，别让人白等一轮');
+    assert.doesNotMatch(afterTimeout.notice, /核实这笔订单/, '不再暗示重试只是核实订单');
     assert.doesNotMatch(afterTimeout.notice, /订单已作废/);
     const kept = readSetup();
     // 用户拍板（2026-12-18）：保留订单与实例 ID——用户可能已经把这笔钱付了，清掉就再也对不上那台机器。
@@ -387,7 +406,7 @@ test('等付款超时后点重新检查：查到已付就离开 error 自动推�
 
 test('等付款超时后点重新检查：订单失效仍保留 ID、保持 error 并提示去账单页', async () => {
   const mod = await import('../lib/agent/setup-deploy.js');
-  mod.resetState();
+  await resetWhenIdle(mod);
   writeTimeoutDeploy();
   writeSetup({
     step: 6, orderChargeType: 'PrePaid', orderRegion: 'cn-chengdu',
@@ -415,7 +434,7 @@ test('等付款超时后点重新检查：订单失效仍保留 ID、保持 erro
 
 test('海外地域 ap-southeast-1：查单固定走 cn-hangzhou，ECS 查询仍用资源地域', async () => {
   const mod = await import('../lib/agent/setup-deploy.js');
-  mod.resetState();
+  await resetWhenIdle(mod);
   writeDeploy(Date.now(), 'error');
   // 不带 orderId：先走 fillOrderId 的查单，再走 paymentState 的查单，两处都要锁住地域。
   writeSetup({
