@@ -1,3 +1,4 @@
+// 本次改动：钉住异步 spawn 失败的人话提示不被随后的 close 覆盖，退出码只追加；普通退出码仍按原样。
 // 本次改动：钉住 frpc 启动即退且无输出时只换一次同目录备用名，不重新下载、不无限复制。
 // 2026-11-30：需求变为不接外部组件老形状，老 INI / 下划线字段改断言为拒绝并提示换格式。
 // FRP 真实端口等待与运行跟随、JSON 配置、有限重试及主动停止取消回归。
@@ -334,6 +335,54 @@ test('变异：去掉被杀特征码映射后，close 提示断言必须红', as
       assert.match(error, /安全软件|信任|排除/, `${code}：去掉映射后不该再带提示`);
     }
   })(), (err) => err instanceof assert.AssertionError);
+});
+
+/** 进程起来后先报异步 spawn 失败（如 EACCES），再收到 close；返回最终 status.error。 */
+async function asyncSpawnFailureError(create = createFrpcRunner) {
+  const child = fakeChild();
+  const runner = create({
+    root: tempDir(),
+    portOf: () => 49906,
+    ensure: async () => ({ ok: true, path: 'C:\\Users\\x\\.dsh\\frpc\\frpc.exe' }),
+    spawnImpl: () => child,
+  });
+  runner.saveConfig(CONFIG);
+  await runner.start();
+  try {
+    const err = new Error('spawn EACCES');
+    err.code = 'EACCES';
+    child.emit('error', err);
+    child.stderr.emit('data', 'CreateProcess failed: Access is denied\n');
+    child.emit('close', 1, null);
+    return runner.status().error;
+  } finally { await runner.clear(); }
+}
+
+async function asyncSpawnFailureContract(create = createFrpcRunner) {
+  const error = await asyncSpawnFailureError(create);
+  assert.match(error, /杀软|安全软件/, '要点名可能被安全软件拦下');
+  assert.match(error, /信任|排除/, '要给出加信任/排除项的动作');
+  assert.match(error, /管理员/, '要说明加排除项需要管理员权限');
+  assert.match(error, /code=1/, '退出码要附在提示之后');
+}
+
+test('异步 spawn 失败：close 不能把加信任/排除项提示盖成一行退出码', async () => {
+  await asyncSpawnFailureContract();
+});
+
+test('普通退出码沿用原退出文案，不带安全软件提示', async () => {
+  const error = await closeExitError(1);
+  assert.match(error, /^frpc 已退出（code=1）/, '普通退出码保持原有文案');
+  assert.doesNotMatch(error, /安全软件|信任|排除/, '普通退出码不该带安全软件提示');
+});
+
+test('变异：close 直接覆盖异步 spawn 失败提示时，断言必须红', async () => {
+  const broken = runnerFactory((source) => {
+    const needle = '      if (spawnFailure) {';
+    assert.ok(source.includes(needle), '变异点必须命中当前实现');
+    return source.replace(needle, '      if (false) {');
+  });
+  await assert.rejects(asyncSpawnFailureContract(broken), (err) => err instanceof assert.AssertionError);
 });
 
 /**
