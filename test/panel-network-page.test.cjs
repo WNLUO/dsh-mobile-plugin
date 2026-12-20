@@ -1,3 +1,4 @@
+// 本次改动：钉住直连检测「面板等得比宿主久」；失败分「没答」与「答了但不是本机」两档。
 // 2026-12-15：浏览器没弹出时给的登录链接独立留住，两分钟超时只换状态文案，链接不可被一起清掉。
 // 2026-12-11：主配置页给 NetworkRegions 多传了本机 frpc/cloudflared 弹窗入口，调用拆成多行；
 // 「挂标签面板」那条断言改认组件与 prop、不再匹配整行字面，并把新增 prop 一并钉住。
@@ -78,8 +79,23 @@ test('直连地址回环检测：打回宿主自己（service=dsh-mobile-plugin 
     // 2026-11-26：新增土耳其语，界面语言数由 10 变 11，断言跟着抬。
     assert.equal(panel.split(`'${key}':`).length - 1, 11, `${key} 要十一门齐全`);
   }
-  // 2026-12-07：回环检测红字原写「检查地址端口」，无 NAT 回流时是误报；文案改为说明只是本机自查、外网以手机流量实测为准（反馈 2899）。
-  assert.match(panel, /'panel\.address\.detectLoopFail': '本机回环自检没通过[^\x27]*手机能不能连入请以断 Wi-Fi 走流量实测为准'/, '失败文案要说明只是本机自查、外网以手机实测为准');
+  // 2026-12-20：反馈 5772——超时/没回包不再断言「电脑访问不到」，只说没收到回应、外网以手机实测为准。
+  assert.match(panel, /'panel\.address\.detectLoopFail': '检测没收到回应[^\x27]*断 Wi-Fi 走流量实测'/, '「没答」文案不能断言本机访问不到');
+  const failText = /'panel\.address\.detectLoopFail': '([^']*)'/.exec(panel)?.[1] ?? '';
+  const otherText = /'panel\.address\.detectLoopOther': '([^']*)'/.exec(panel)?.[1] ?? '';
+  assert.ok(failText && otherText && failText !== otherText, '「没答」与「答了但不是本机」必须是两档文案');
+  assert.doesNotMatch(panel, /电脑自己访问不到|電腦自己存取不到/, '不再用「电脑自己访问不到」这句误导');
+});
+
+test('直连检测：面板等待必须长于宿主探测，防 6 秒对 6 秒的假阴性', () => {
+  // 宿主对 probe-direct 的单项超时是 6 秒；面板若也卡 6 秒，慢一次的响应会先被面板掐成红字。
+  // 照中转测速「宿主 6 秒、面板 12 秒」留出余量，谁把面板改回去这条就红。
+  const api = read('React', 'src', 'lib', 'api.ts');
+  const host = read('lib', 'routes', 'control-plane.js');
+  const hostMs = Number((/RELAY_PROBE_TIMEOUT_MS = (\d+)/.exec(host) ?? [])[1]);
+  const panelMs = Number(((/probeDirect[\s\S]{0,400}?timeoutMs: ([\d_]+)/.exec(api) ?? [])[1] ?? '').replaceAll('_', ''));
+  assert.equal(hostMs, 6000, '宿主探测仍是 6 秒');
+  assert.ok(Number.isFinite(panelMs) && panelMs > hostMs, `面板等待 ${panelMs}ms 必须大于宿主 ${hostMs}ms`);
 });
 
 test('局域网 / IPv6 只选不手填，且能「添加地址」', () => {

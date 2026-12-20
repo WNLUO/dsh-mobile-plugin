@@ -1,3 +1,4 @@
+// 本次改动：钉住裸 TCP 探测的 Host 头用真实目标主机名，不再写死 `probe` 答错分站反代。
 // 2026-12-07：回环探针解析状态码；宿主「禁止浏览器访问」的 403 单独一档，不再当端口被抢。
 // 2026-11-30：补回归——对端回 chunked 应答后 stall 不关连接，自动体检要判被抢而非 unknown。
 // 2026-11-25：回环 health 守卫：403 页面与异 service 都不算本插件。
@@ -39,6 +40,17 @@ test('TCP 检测：插件那种 chunked 响应也能解出 JSON（少了分帧�
     res.end(JSON.stringify(HEALTH).slice(10))
   })
   assert.deepEqual(await probeTcpHealth('127.0.0.1', port, 2000), HEALTH)
+})
+
+test('TCP 检测：Host 头用真实目标主机名，按域名分站的反代才答对站点', async (t) => {
+  let seenHost = ''
+  const port = await startServer(t, (req, res) => {
+    seenHost = req.headers.host
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(HEALTH))
+  })
+  assert.deepEqual(await probeTcpHealth('127.0.0.1', port, 2000), HEALTH)
+  assert.equal(seenHost, '127.0.0.1', 'Host 不能再写死 probe')
 })
 
 test('TCP 检测：带 content-length 的响应照旧能解', async (t) => {

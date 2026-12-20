@@ -1,3 +1,4 @@
+// 本次改动：回环探测把「没答」与「答了但不是本机」分开显示，不再共用同一句误导文案。
 // 2026-12-18：自建中转加「激活码」那一格（限制模式准入）：可填可清、只写不回显，被拒时点名先填码。
 // 2026-12-19：把已有备用提为主用时旧主用留作备用（清空这一栏才删），kept 只排除新主用。
 // 2026-12-18：中转地址保存改为「只换主用、不动备用」：整组发给宿主，面板开着时不再把旧主用顶回去。
@@ -439,11 +440,10 @@ export function RelayConfigDialog({
     setter({ state: 'checking' })
     try {
       const hit = await probeDirect(url)
-      if (hit && typeof hit.ms === 'number' && hit.service === 'dsh-mobile-plugin') {
-        setter({ state: hit.instanceId && hit.instanceId === status.instanceId ? 'ok' : 'other' })
-      } else {
-        setter({ state: 'fail' })
-      }
+      // 没回包（超时/连不上）才是「没答」；只要回了健康信息，哪怕是别人家的服务，
+      // 都算「答了但不是本机」，别让用户以为电脑压根访问不到这个地址。
+      if (!hit || typeof hit.ms !== 'number') { setter({ state: 'fail' }); return }
+      setter({ state: hit.service === 'dsh-mobile-plugin' && hit.instanceId && hit.instanceId === status.instanceId ? 'ok' : 'other' })
     } catch {
       setter({ state: 'fail' })
     }

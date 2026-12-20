@@ -1,4 +1,5 @@
-// 本次改动：失败重启出口移到 spawnBinary，变异点改为命中 close 里的那处调用。
+// 本次改动：回环探测补「没答 / 答了但不是本机」分档回归与变异。
+// 2026-12-18：失败重启出口移到 spawnBinary，变异点改为命中 close 里的那处调用。
 // 2026-12-18：补换代蓝绿回归——旧代卸载不得摘掉新代的 FRP 地址监听，否则一键搭建写的 `frpUrl` 会丢。
 // 2026-12-09 修正：下载调用换行后，1ms 变异改掐声明处的 idleMs，别再匹配已不存在的参数片段。
 // 2026-11-26 需求变更：公用中转面板与内置清单已退役，相关 mock 和探测守卫撤掉，自建中转检测保留。
@@ -524,6 +525,36 @@ async function frpSuccessContract(mutate = (source) => source) {
 test('PLUG-30 后续：FRP 导入成功要关窗并刷新状态，不能静默', runtimeOptions, () => frpSuccessContract());
 test('变异：成功静默（不关窗不刷新）会被可见反馈守卫拒绝', runtimeOptions, async () => {
   await assert.rejects(frpSuccessContract((source) => source.replace('closeFrpDialog()\n      onProviderChanged?.()', '')), assert.AssertionError);
+});
+
+async function probeTierContract(mutate = (source) => source) {
+  let reply = { ok: true, ms: null };
+  const props = frpProps({ open: true });
+  const env = component('components/RelayConfigDialog.tsx', 'RelayConfigDialog', {
+    '../lib/api.ts': frpApi({ probeDirect: async () => reply }),
+  }, {}, mutate);
+  let tree = env.render(props); env.flush(); await settle(); tree = env.render(props); env.flush(); await settle(); tree = env.render(props);
+  const input = nodes(tree, 'Input').find((item) => item.props?.inputProps?.id === 'relay-manual-lan');
+  assert.ok(input, '直连那栏要有输入框');
+  input.props.onChange({ target: { value: 'http://example.com:18787' } });
+  tree = env.render(props);
+  const field = nodes(tree, 'Field').find((item) => JSON.stringify(item).includes('relay-manual-lan'));
+  button(field, 'panel.relay.detect').props.onClick(); await settle(); tree = env.render(props);
+  assert.match(JSON.stringify(tree), /panel\.address\.detectLoopFail/, '没回包归「没答」');
+  reply = { ok: true, ms: 12, service: 'some-other-service' };
+  tree = env.render(props);
+  const sameField = nodes(tree, 'Field').find((item) => JSON.stringify(item).includes('relay-manual-lan'));
+  button(sameField, 'panel.relay.detect').props.onClick(); await settle(); tree = env.render(props);
+  const shown = JSON.stringify(tree);
+  assert.match(shown, /panel\.address\.detectLoopOther/, '答了但不是本机要单独一档');
+  assert.doesNotMatch(shown, /panel\.address\.detectLoopFail/, '不能再共用「没答」那一句');
+}
+test('回环探测失败分档：没答与答了但不是本机显示不同结论', runtimeOptions, () => probeTierContract());
+test('变异：两种失败共用一句会被分档守卫拒绝', runtimeOptions, async () => {
+  await assert.rejects(probeTierContract((source) => source.replace(
+    "      if (!hit || typeof hit.ms !== 'number') { setter({ state: 'fail' }); return }\n      setter({ state: hit.service === 'dsh-mobile-plugin' && hit.instanceId && hit.instanceId === status.instanceId ? 'ok' : 'other' })",
+    "      if (hit && typeof hit.ms === 'number' && hit.service === 'dsh-mobile-plugin') {\n        setter({ state: hit.instanceId && hit.instanceId === status.instanceId ? 'ok' : 'other' })\n      } else {\n        setter({ state: 'fail' })\n      }",
+  )), assert.AssertionError);
 });
 
 async function frpRaceContract(mutate = (source) => source) {

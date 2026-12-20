@@ -1,3 +1,4 @@
+// 本次改动：直连回环探测的等待放宽到 12 秒，比宿主自己的 6 秒探测多留一倍余量。
 // 2026-12-10：Cloudflare 状态补首次下载字节数（downloadedBytes / totalBytes），面板据此报进度。
 // 2026-12-07：回环探针契约加 browser-disabled（宿主禁止浏览器访问），与端口被抢分开。
 // 2026-12-01：中文界面优先显示宿主给的具体原因，不再一律收成「请求参数不对」。
@@ -1256,7 +1257,8 @@ export function frpConfig(): Promise<{ ok: boolean; config: string }> {
 
 /** 宿主体检直连地址是否绕回本机（`POST /api/relay/probe-direct`）：回 service + instanceId。 */
 export function probeDirect(url: string): Promise<{ ok: boolean; ms: number | null; service?: string; instanceId?: string; apiVersion?: number }> {
-  return apiPost('/api/relay/probe-direct', { url }, { timeoutMs: 6_000 })
+  // 宿主自己最多等 6 秒；面板若也等 6 秒，慢一次的响应会先被面板掐掉，误报成红。
+  return apiPost('/api/relay/probe-direct', { url }, { timeoutMs: 12_000 })
 }
 
 /**
