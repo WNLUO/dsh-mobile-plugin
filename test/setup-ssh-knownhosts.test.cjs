@@ -1,3 +1,4 @@
+// 本次改动：反馈 5843 —— prepareFiles 不再把 frps 写进本机部署目录，清理用例改成断言二进制不落盘、校验过的归档留作缓存。
 // 2026-12-20：反馈 5661:17007 —— 清理用例的假包换成真 tar.gz，跟着 prepareFiles 的内存解包走，不再造 tar 假体。
 // 2026-12-18：known_hosts 路径含单引号会让 OpenSSH 解析失败；残留清理被占用不能中断已校验的安装。
 // 2026-12-18：把参数构造与 EPERM 容错钉在真实函数行为上，变异掉就红。
@@ -349,12 +350,9 @@ const FAKE_HASH = crypto.createHash('sha256').update(FAKE_ARCHIVE).digest('hex')
 /** 这一轮只盯清理：注入一份同哈希的假包给真正的下载与 verifyArchive，不碰公网、也不绕过校验函数。 */
 const FAKE_ASSET = { ...ASSETS['linux-x64'], sha256: FAKE_HASH };
 const REVERT_CLEANUP = (src) => {
-  const first = 'try { fs.rmSync(archive, { force: true }); } catch { /* 占着就下次再清 */ }';
   const second = 'try { fs.rmSync(path.join(dir, `frp_${FRP_VERSION}_linux_amd64`), { recursive: true, force: true }); } catch { /* 同上 */ }';
-  assert.ok(src.includes(first) && src.includes(second), '变异点必须命中当前实现');
-  return src
-    .replace(first, 'fs.rmSync(archive, { force: true });')
-    .replace(second, 'fs.rmSync(path.join(dir, `frp_${FRP_VERSION}_linux_amd64`), { recursive: true, force: true });');
+  assert.ok(src.includes(second), '变异点必须命中当前实现');
+  return src.replace(second, 'fs.rmSync(path.join(dir, `frp_${FRP_VERSION}_linux_amd64`), { recursive: true, force: true });');
 };
 
 async function prepareWithCleanupError(transform) {
@@ -390,13 +388,13 @@ async function prepareWithCleanupError(transform) {
 async function assertPrepareSurvivesCleanupError(transform = (src) => src) {
   const { secret, rmTargets, work } = await prepareWithCleanupError(transform);
   assert.match(secret, /^[0-9a-f]{48}$/);
-  assert.ok(rmTargets.some((target) => target.endsWith('frp.tar.gz')), '确实走到了归档清理');
   assert.ok(rmTargets.some((target) => target.includes(`frp_${FRP_VERSION}_linux_amd64`)), '确实走到了解包目录清理');
-  assert.ok(fs.existsSync(path.join(work, 'frps')), '已落盘的二进制还在');
+  assert.ok(fs.existsSync(path.join(work, 'frp.tar.gz')), '校验过的归档留着当预取缓存');
+  assert.ok(!fs.existsSync(path.join(work, 'frps')), 'frps 只留在内存，本机部署目录没有可被删的二进制');
   assert.ok(fs.existsSync(path.join(work, 'frps.toml')), '配置照常写完');
 }
 
-test('prepareFiles：归档/解包清理抛 EPERM 仍完成安装，不中断已校验的 frps', async () => {
+test('prepareFiles：解包残留清理抛 EPERM 仍完成安装，不中断已校验的 frps', async () => {
   await assertPrepareSurvivesCleanupError();
 });
 
