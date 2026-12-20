@@ -1,4 +1,5 @@
 // 本次改动：钉住备用名只在同目录落一个固定名字、只复制已落盘字节。
+// 本次改动：硬上限触发时报硬上限时长；把文案改回空闲时长必须转红。
 // FRP 镜像坏响应逐源隔离，首源与响应体超时不能吃掉后源预算。
 'use strict';
 
@@ -577,6 +578,39 @@ test('变异：206 不按断点续写会被整包校验拒绝', async () => {
   });
   assert.equal(result.ok, false, '不续写就拼不出原包');
   assert.equal(result.code, 'checksum');
+});
+
+// 反馈 5821：硬上限与空闲时限是两回事，报错写错时长会把慢链路排查带偏。
+async function hardTimeoutResult(mutate) {
+  const { downloadAssetToFile } = loadDownloader(mutate);
+  const target = path.join(tempDir(), 'part');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const timers = [];
+  const pending = downloadAssetToFile({
+    url: 'https://example.invalid/x', targetPath: target,
+    idleMs: 120_000, hardMs: 600_000,
+    setTimeoutImpl: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeoutImpl: () => {},
+    fetchImpl: (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(new Error('halt')), { once: true });
+    }),
+  });
+  assert.equal(timers.length, 2, '应当先挂空闲计时、再挂硬上限');
+  timers[1]();
+  return pending;
+}
+
+test('硬上限触发时报硬上限时长而不是空闲时长', async () => {
+  const result = await hardTimeoutResult();
+  assert.equal(result.ok, false);
+  assert.equal(result.timedOut, true);
+  assert.match(result.message, /600 秒/, '硬上限 600 秒就得写 600 秒');
+  assert.doesNotMatch(result.message, /120 秒/, '不能把空闲时限当成硬上限写出来');
+});
+
+test('变异：硬上限报错改回空闲时长必须转红', async () => {
+  const result = await hardTimeoutResult((source) => source.replace('hardMs / 1000', 'idleMs / 1000'));
+  assert.doesNotMatch(result.message, /600 秒/, '改回 idleMs 后不该再出现硬上限时长');
 });
 
 // ── 反馈 3113：暂存跨 ensure 保留，慢链路下次接着续传 ──────────────────────
