@@ -5,6 +5,7 @@
 // 2026-12-18：反馈 4999 —— 钉住只对齐第一条代理，手加的第二条起 localPort 原样保留。
 // 2026-12-18：反馈 4962 —— 钉住晚连通后的慢速补发现；反馈 4955/4957 —— 权限/找不到两档要点名杀软并给排除项动作。
 // 2026-12-18：多代理配置下按代理名 / local_addr 认领插件自己那条，别把用户手加的其它服务报成 FRP 线路。
+// 2026-12-20：反馈 5647 —— 钉住 close 收到被杀特征码时 status.error 带安全软件加信任/排除项提示，普通退出码不带。
 'use strict';
 
 // 2026-11-19：补一条断言——启动同步抛 UNKNOWN 时要翻译成能照着排查的提示，而不是原始 errno。
@@ -261,6 +262,52 @@ test('start 起进程、status 报运行中；进程退出后报已退出', asyn
   const after = runner.status();
   assert.equal(after.running, false);
   assert.match(after.error, /退出/);
+});
+
+/** 进程起来后由 close 报一个退出码，返回 status.error；create 可注入变异版 runner。 */
+async function closeExitError(code, create = createFrpcRunner) {
+  const child = fakeChild();
+  const runner = create({
+    root: tempDir(),
+    portOf: () => 49906,
+    ensure: async () => ({ ok: true, path: 'C:\\Users\\x\\.dsh\\frpc\\frpc.exe' }),
+    spawnImpl: () => child,
+  });
+  runner.saveConfig(CONFIG);
+  await runner.start();
+  try {
+    child.emit('close', code, null);
+    return runner.status().error;
+  } finally { await runner.clear(); }
+}
+
+test('反馈 5647：被安全软件杀掉的退出码补可读提示，普通退出码不带', async () => {
+  // 火绒反复隔离 frpc.exe 报 0x40010004；同族访问违规 0xC0000005。number / 十进制串 / 0x 串都要认。
+  const killed = [1073807364, 0x40010004, '1073807364', '0x40010004', 3221225477, 0xC0000005, '3221225477', '0xC0000005'];
+  for (const code of killed) {
+    const error = await closeExitError(code);
+    assert.match(error, /安全软件/, `${code}：要点名可能被安全软件拦截/隔离`);
+    assert.match(error, /信任|排除/, `${code}：要给出加信任/排除项的动作`);
+    assert.match(error, /frpc 已退出/, `${code}：原退出文案要保留，不能整段替换`);
+  }
+  for (const code of [0, 1, 101, -1]) {
+    const error = await closeExitError(code);
+    assert.doesNotMatch(error, /安全软件|信任|排除/, `${code}：普通退出码不该带安全软件提示`);
+  }
+});
+
+test('变异：去掉被杀特征码映射后，close 提示断言必须红', async () => {
+  const broken = runnerFactory((source) => {
+    const needle = 'const SECURITY_KILL_EXIT_CODES = new Set([0x40010004, 0xC0000005]);';
+    assert.ok(source.includes(needle), '变异点必须命中当前实现');
+    return source.replace(needle, 'const SECURITY_KILL_EXIT_CODES = new Set([]);');
+  });
+  await assert.rejects((async () => {
+    for (const code of [1073807364, 3221225477]) {
+      const error = await closeExitError(code, broken);
+      assert.match(error, /安全软件|信任|排除/, `${code}：去掉映射后不该再带提示`);
+    }
+  })(), (err) => err instanceof assert.AssertionError);
 });
 
 test('退出原因取自 stdout：只收 stderr 或太早拼文案都会让这条变红', async () => {
