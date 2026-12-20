@@ -1,3 +1,4 @@
+// 本次改动：反馈 5762:17391 —— runNext 收尾返回落盘后的最新快照（成功 idle/done、失败 error），空 body 的 POST 才能一路推到停，补回归守卫。
 // 本次改动：反馈 5740:17311 —— 长步骤心跳与全部完成的进度通知不占 setup 的 notice 格，补回归守卫。
 // 2026-12-15：一键搭建同一失败的状态字样变化不得换 requestId，否则宿主去重失效、重复打扰。
 // 2026-12-18：进度通知不占 setup 的 notice 格；真失败仍然写，避免退回上一步后旧文案留在那一格。
@@ -189,4 +190,58 @@ test('续跑进入 running 时清掉上一轮失败留下的 notice/noticeAt 与
   assert.equal(failed.status, 'error', '新一步的真实失败照常写进 error');
   assert.ok(!JSON.stringify(failed).includes(oldNotice), '旧失败文案不得残留');
   assert.ok(!JSON.stringify(JSON.parse(fs.readFileSync(path.join(home, 'mobile-setup-state.json'), 'utf8'))).includes(oldNotice), '旧失败文案不得留在 setup 状态');
+});
+
+/** 假 CLI：version / configure list 成功，其余发一条合法 JSON；失败版一律 exit 1。 */
+function writeFakeCli(home, { succeeds }) {
+  const cliDir = path.join(home, 'tools', 'aliyun');
+  fs.mkdirSync(cliDir, { recursive: true });
+  const cli = path.join(cliDir, process.platform === 'win32' ? 'aliyun.exe' : 'aliyun');
+  fs.writeFileSync(cli, succeeds
+    ? [
+      '#!/bin/sh',
+      'if [ "$1" = "version" ]; then exit 0; fi',
+      'if [ "$1" = "configure" ] && [ "$2" = "list" ]; then echo "opc-test | LTAI5tFake | AK"; exit 0; fi',
+      'echo "{}"',
+      'exit 0',
+    ].join('\n')
+    : '#!/bin/sh\nexit 1\n');
+  fs.chmodSync(cli, 0o755);
+}
+
+test('续跑成功后 runNext 返回落盘后的 idle 快照，空 body 的 POST 才能接着推下一步（反馈 5762）', async (t) => {
+  await mountDeploy(t);
+  const mod = await import('../lib/agent/setup-deploy.js');
+  const home = process.env.DSH_HOME;
+  fs.writeFileSync(path.join(home, 'mobile-setup-state.json'), JSON.stringify({ step: 8, region: 'cn-chengdu' }));
+  fs.writeFileSync(path.join(home, 'mobile-deploy-state.json'), JSON.stringify({
+    status: 'idle', step: 0, error: '', notice: '', updatedAt: Date.now(), generation: 1,
+    steps: mod.STEPS.map((s) => ({ id: s.id, label: s.label, status: 'pending' })),
+  }));
+  writeFakeCli(home, { succeeds: true });
+
+  // 只有一步的假 CLI 能跑通：预检成功后状态落 idle，driveToCompletion 才会继续推下一步。
+  const res = await mod.runNext();
+  assert.equal(res.status, 'idle', '续跑返回的快照必须是落盘后的 idle，不能还是开跑时的 running');
+  assert.equal(res.steps[0].status, 'done');
+  const saved = JSON.parse(fs.readFileSync(path.join(home, 'mobile-deploy-state.json'), 'utf8'));
+  assert.equal(saved.status, 'idle');
+  assert.equal(saved.steps[0].status, 'done');
+});
+
+test('续跑失败后 runNext 返回 error 快照，而不是开跑时的 running（反馈 5762）', async (t) => {
+  await mountDeploy(t);
+  const mod = await import('../lib/agent/setup-deploy.js');
+  const home = process.env.DSH_HOME;
+  fs.writeFileSync(path.join(home, 'mobile-setup-state.json'), JSON.stringify({ step: 8, region: 'cn-chengdu' }));
+  fs.writeFileSync(path.join(home, 'mobile-deploy-state.json'), JSON.stringify({
+    status: 'idle', step: 0, error: '', notice: '', updatedAt: Date.now(), generation: 1,
+    steps: mod.STEPS.map((s) => ({ id: s.id, label: s.label, status: 'pending' })),
+  }));
+  writeFakeCli(home, { succeeds: false });
+
+  const res = await mod.runNext();
+  assert.equal(res.status, 'error', '失败后返回的快照必须是 error，不能是开跑时的 running');
+  assert.match(res.error, /阿里云 CLI/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'mobile-deploy-state.json'), 'utf8')).status, 'error');
 });
