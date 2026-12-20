@@ -1,3 +1,4 @@
+// 本次改动：反馈 5715:17233 —— 补 scp 在 existsSync 之后才 stat 到文件被删的回归：缺失文件给人话，不再直出原始 stat。
 // 2026-12-20：反馈 5661:17007 —— 补 prepareFiles 内存解包回归：从校验过的 buffer 解出 frps，系统 tar 零调用。
 // 2026-12-20：反馈 5643:16904 —— 补 frps 半截包跨调用续传与身份守卫的回归用例。
 // 2026-12-16：一键搭建 frps 那步的公网 7000 端口改为有界轮询，启动命令返回后端口晚几秒 bind 完成不再误判失败。
@@ -283,6 +284,42 @@ test('解包后文件被删：scp 前逐个确认，缺文件给人话而不是�
   });
   assert.equal(scpCalls, 0, '缺文件就不该再交给 scp');
   assert.ok(!base.commands.some((command) => command.includes('install.sh')), '没传上去就不该继续装');
+});
+
+test('scp 真正 stat 时文件已被删：按缺失文件给人话，不直出 stat；文件都在时保持原样', async () => {
+  const dir = path.join(HOME, 'mobile-deploy-frp');
+  const { sshFn } = fakeDeps();
+  const statError = () => `scp: stat local "${path.join(dir, 'frps.init')}": No such file or directory`;
+
+  // 场景一：existsSync 检查通过之后、scp 真正 stat 之前，文件被安全软件按内容删掉。
+  seedSetup();
+  const removed = compileWithPrepareFiles((bin, args, cb) => {
+    if (!String(bin).includes('scp')) return false;
+    fs.rmSync(path.join(dir, 'frps.init'), { force: true });
+    cb(new Error('exit 1'), '', statError());
+    return true;
+  });
+  await assert.rejects(removed.exports.stepFrps({ sshFn, probe: async () => true }), (error) => {
+    assert.match(error.message, /frps\.init/, '说清少了哪个文件');
+    assert.match(error.message, /mobile-deploy-frp/, '带上实际部署目录，方便去信任/排除项里找');
+    assert.match(error.message, /安全软件/, '给出多半是安全软件按内容删除的判断');
+    assert.match(error.message, /信任\/排除项后重试这一步/, '给出可执行的下一步');
+    assert.doesNotMatch(error.message, /scp: stat local|No such file or directory/, '不能再把 scp 的原始 stat 错误直出给用户');
+    return true;
+  });
+
+  // 场景二：同样报 stat 失败，但盘上文件都在，说明不是删除窗口，原样透出，不冒充安全软件问题。
+  seedSetup();
+  const kept = compileWithPrepareFiles((bin, args, cb) => {
+    if (!String(bin).includes('scp')) return false;
+    cb(new Error('exit 1'), '', statError());
+    return true;
+  });
+  await assert.rejects(kept.exports.stepFrps({ sshFn, probe: async () => true }), (error) => {
+    assert.match(error.message, /scp: stat local/, '文件都在时必须保留原始错误，便于排查真实原因');
+    assert.doesNotMatch(error.message, /安全软件/, '不能把别的 stat 原因冒充成安全软件删除');
+    return true;
+  });
 });
 
 test('frps 那步首次 SSH 接的是有界探活，不再单次直连', () => {
