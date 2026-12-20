@@ -1,3 +1,4 @@
+// 本次改动：反馈 5720:17253 —— 授权超时的人话不被随后 CLI 进程 close 的原始输出覆盖，补回归守卫。
 // 2026-12-17：主账号浏览器授权替换建子账号 + 抄 AccessKey 的回归守卫。
 // 钉住：授权链接只从 CLI 输出抓、状态机推进、错误脱敏、版本门槛、取消清状态、白名单放行。
 // 2026-12-18：错误串超长时保尾、脱敏不松，末尾真正报错不被开头日志截掉。
@@ -291,6 +292,32 @@ test('旧代迟到的 close 回调不覆盖新一代授权状态（代次保护�
   // 旧进程此刻才吐出成功退出——它已经过期，不能把新状态写成 done。
   old.emit('close', 0);
   assert.notEqual(m.oauthState().status, 'done', '旧代 close 不得污染新代');
+  m.cancel();
+});
+
+test('授权超时后 CLI 才 close，最终 detail 仍是超时人话，不被原始输出覆盖', async () => {
+  const m = await load();
+  m.cancel();
+  const child = fakeChild();
+  let killed = 0;
+  // 真实进程被 kill 后 close 是稍后才到；这里手动控制时序，复现超时人话先落地、close 后到。
+  child.kill = () => { killed += 1; };
+  const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
+  await m.start({ spawnFn: () => child, execFn: exec, timeoutMs: 20 });
+
+  // 超时前 CLI 已吐了大段日志，尾部正是反馈里被截断的那种英文原文。
+  child.stdout.emit('data', 'Process: OAuth authorize / SignIn url: https://signin.aliyun.com/oauth2/v1/auth?client_id=abc\n'.repeat(12));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const timeoutDetail = '等待浏览器授权超时（5 分钟），请点重新授权再试一次。';
+  assert.equal(killed, 1, '超时要杀掉卡住的 CLI 进程');
+  assert.equal(m.oauthState().status, 'error');
+  assert.equal(m.oauthState().detail, timeoutDetail, '超时人话必须先落地');
+
+  // 被 kill 的进程随后才触发 close：原始输出不能再覆盖已经落地的超时人话。
+  child.emit('close', null);
+  assert.equal(m.oauthState().status, 'error');
+  assert.equal(m.oauthState().detail, timeoutDetail, '迟到的 close 不得覆盖超时人话');
+  assert.ok(!m.oauthState().detail.includes('OAuth authorize'), 'CLI 原文不能露给页面');
   m.cancel();
 });
 
