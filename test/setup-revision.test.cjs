@@ -8,6 +8,7 @@
 // 2026-12-18：CLI 预取的暂存名保留可执行扩展名（Windows 上 `.tmp` 结尾 spawn 会 EPERM）。
 // 2026-12-19：付款超时文案断言跟 12-18 的「保留订单、重进先核实」改动对齐。
 // 2026-12-19：请求体语法错直接 400，不把 PowerShell 掉引号的空 action 误当续跑。
+// 2026-12-21：暂存清理不再上抛（Windows EPERM 占用），并断言旧暂存会被回收；对应旧断言改成 helper。
 'use strict';
 
 const test = require('node:test');
@@ -428,7 +429,61 @@ test('预取用暂存名验跑再换成正式名，失败路径清掉暂存文�
   assert.match(prepare, /await cliWorks\(staging\)/, '要验的就是随后换到正式位置的那份');
   assert.match(prepare, /await renameIntoPlace\(staging, target\)/, '验过才换成正式名');
   assert.ok(prepare.indexOf('await cliWorks(staging)') < prepare.indexOf('await renameIntoPlace(staging, target)'), '先验跑再换名，顺序不能反');
-  assert.match(prepare, /finally \{\n\s*\/\/[^\n]*\n\s*fs\.rmSync\(staging, \{ force: true \}\)/, '失败或抛错都在 finally 里清暂存');
+  assert.match(prepare, /finally \{\n\s*\/\/[^\n]*\n\s*removeStagingQuietly\(staging\)/, '失败或抛错都在 finally 里清暂存');
+  assert.doesNotMatch(prepare, /fs\.rmSync\(staging, \{ force: true \}\)/, '清理暂存只走容错的 helper，不再裸删');
+});
+
+test('暂存清理抛 EPERM 不算失败，不盖掉人话也不让进程带异常退出', async () => {
+  const mod = await import('../lib/agent/setup-prepare.js');
+  assert.equal(typeof mod.removeStagingQuietly, 'function', '容错清理要能单独验证');
+  const original = fs.rmSync;
+  fs.rmSync = () => {
+    const error = new Error('EPERM: operation not permitted, unlink');
+    error.code = 'EPERM';
+    throw error;
+  };
+  try {
+    assert.doesNotThrow(() => mod.removeStagingQuietly(path.join(HOME, 'tools', 'aliyun', 'aliyun.exe')), '删不掉暂存不上抛');
+    // 回收旧暂存时同样可能被占用，也必须静默。
+    const dir = fs.mkdtempSync(path.join(HOME, 'reclaim-throw-'));
+    const target = path.join(dir, 'aliyun');
+    const stale = path.join(dir, '.aliyun-staging-999999');
+    fs.writeFileSync(stale, 'old');
+    const old = new Date(Date.now() - 60 * 60_000);
+    fs.utimesSync(stale, old, old);
+    assert.doesNotThrow(() => mod.reclaimStaleStaging(target), '回收失败同样不上抛');
+  } finally {
+    fs.rmSync = original;
+  }
+  // 换名失败抛的是带人话的 Error，finally 里的清理不能再抛出第二个错误把它盖掉。
+  const prepare = read('lib', 'agent', 'setup-prepare.js');
+  assert.match(prepare, /function removeStagingQuietly\(file\) \{\n\s*try \{\n\s*fs\.rmSync/, '清理自身包住异常');
+  assert.match(prepare, /catch \{ \/\* 删不掉的残片留给下次预取回收 \*\/ \}/, '异常只吞掉，不再上抛');
+});
+
+test('下次预取回收上次留下的旧暂存，只认同前缀与过期残留', async () => {
+  const { reclaimStaleStaging, stagingCliPath } = await import('../lib/agent/setup-prepare.js');
+  const dir = fs.mkdtempSync(path.join(HOME, 'reclaim-'));
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const target = path.join(dir, `aliyun${ext}`);
+  const stale = path.join(dir, `.aliyun-staging-999999${ext}`);
+  fs.writeFileSync(stale, 'old');
+  const old = new Date(Date.now() - 60 * 60_000);
+  fs.utimesSync(stale, old, old);
+  const fresh = path.join(dir, `.aliyun-staging-888888${ext}`);
+  fs.writeFileSync(fresh, 'fresh');
+  const unrelated = path.join(dir, 'notes.txt');
+  fs.writeFileSync(unrelated, 'x');
+  const own = stagingCliPath(target);
+  fs.writeFileSync(own, 'own');
+  fs.utimesSync(own, old, old);
+  reclaimStaleStaging(target);
+  assert.equal(fs.existsSync(stale), false, '过期暂存要回收');
+  assert.equal(fs.existsSync(fresh), true, '可能还在写的新暂存不动');
+  assert.equal(fs.existsSync(unrelated), true, '不碰无关文件');
+  assert.equal(fs.existsSync(own), true, '不删本进程自己的暂存');
+  const prepare = read('lib', 'agent', 'setup-prepare.js');
+  assert.match(prepare, /reclaimStaleStaging\(preparedCliPath\(\)\)/, '下次预取开头就顺手回收');
 });
 
 test('CLI 预取失败只通知不占部署 notice，换正式名短重试并给人话', () => {
