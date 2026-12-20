@@ -1,3 +1,4 @@
+// 本次改动：授权码过期单列，指向到控制台重新生成授权码；变异证明回退到通配 expired 必须转红。
 // 2026-12-15：交互终端 + OSC 8 控制码这段 usage 原文不再透传，翻成可操作中文。
 // 2026-11-29：permission denied 不再误报成设备名额满 / 管理员拒绝，单列本机目录不可写提示。
 // ZeroNews 登录报错分类：本机目录权限与控制台准入是两回事，其余分类行为保持原样。
@@ -31,6 +32,30 @@ test('原有 denied 分类不变：仍说设备未被允许接入、去控制台
   }
   assert.match(loginErrorHint('denied'), /未被允许接入/, '枚举 denied 不变');
   assert.notEqual(friendlyAuthError('denied'), friendlyAuthError('permission denied'));
+});
+
+test('授权码过期单列：指向到控制台重新生成授权码，不再说重新发起登录', () => {
+  for (const raw of ['授权码校验失败、已过期', '授权码已失效', 'auth code expired', 'authtoken expired']) {
+    const hint = friendlyAuthError(raw);
+    assert.match(hint, /重新生成授权码/, `${raw} 要指向重新生成授权码`);
+    assert.match(hint, /重置本机设置后粘新的再连/, `${raw} 要给「重置后粘新码」的下一步`);
+    assert.doesNotMatch(hint, /重新发起登录/, `${raw} 不能指向重新登录`);
+  }
+  // 登录确认过期还是它自己的动作，别被授权码那句吃掉。
+  assert.match(friendlyAuthError('login expired'), /重新发起登录/, '登录确认过期仍说重新发起登录');
+  assert.match(loginErrorHint('expired'), /重新发起登录/, '枚举 expired 不变');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'login-error.cjs'), 'utf8');
+  const atAuthCode = source.indexOf('return HINTS.authCodeExpired;');
+  const atExpired = source.indexOf('return HINTS.expired;');
+  assert.ok(atAuthCode > 0 && atAuthCode < atExpired, '授权码分支必须排在通配 expired 之前');
+  // 变异证明：抹掉授权码分支，回到通配 expired 后必须转红（授权码过期不再指向重新生成）。
+  const load = (code) => {
+    const mod = { exports: {} };
+    new Function('module', 'exports', code)(mod, mod.exports);
+    return mod.exports;
+  };
+  const mutated = source.replace(/if \(isAuthCodeExpired\(key\)\) return HINTS\.authCodeExpired;\n/, '');
+  assert.doesNotMatch(load(mutated).friendlyAuthError('授权码校验失败、已过期'), /重新生成授权码/, '抹掉该分支后守卫必须转红');
 });
 
 test('原有 quota / expired / invalid / failed 分类不变', () => {

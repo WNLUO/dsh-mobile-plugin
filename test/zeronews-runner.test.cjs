@@ -1,3 +1,4 @@
+// 本次改动：等云端超时守卫补一条——status 无原文、只有客户端日志写原因时也要带出来（feedback 5836）。
 // 2026-12-20：连上后固定 .active-binary 的守卫——缓存副本连上要 pin、重连读 marker 不选 /Applications、未登录副本不 pin（5642:16901）。
 // 2026-12-18：resetConfigured() 复位「已配置」，断线（stop）不复位（5008:14985）。
 // 2026-12-11：等云端超时守卫——文案要点明端口可能被另一份 ZeroNews 占用、透出 CLI 失败原文，retryable 仍为真（3360 问题一）。
@@ -1495,6 +1496,48 @@ test('等云端超时：透出 CLI 失败原文与端口占用提示，仍走退
   assert.match(s.error, /37271|占用|另一个 ZeroNews/, '明确点出端口可能被另一份客户端占用');
   assert.ok(s.error.includes(clue), 'CLI 失败原文要透出，不能被吞掉');
   assert.ok(!calls.some((c) => c.startsWith('add ')), '没连上就不进建隧道那一步');
+});
+
+test('只有客户端日志写了失败原因时，云端超时提示要带出来，不再把人支去查端口（feedback 5836）', async (t) => {
+  // 现场：Windows 客户端的日志写「授权码校验失败、已过期」，而 status 那侧什么原文都没有。
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-zeronews-log-'));
+  t.after(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 临时目录清不掉不影响结果 */ } });
+  fs.mkdirSync(path.join(dir, 'logs'));
+  fs.writeFileSync(path.join(dir, 'logs', 'zeronews-client.log'), [
+    '2026-12-20 22:09:58 [INFO] cloud connect started',
+    '2026-12-20 22:10:01 [ERROR] 授权码校验失败、已过期，请重新生成授权码',
+  ].join('\n'));
+  const bin = path.join(dir, 'zeronews');
+  const runner = createZeroNewsRunner({
+    ensure: async () => ({ ok: true, path: bin }),
+    portOf: () => 49906,
+    fetchImpl: async (url) => {
+      const key = url.replace(/^https?:\/\/[^/]+/, '');
+      if (key === '/healthz') return { ok: true, json: async () => ({}) };
+      return { ok: false };
+    },
+    spawnImpl: () => ({ on() {}, unref() {} }),
+    runImpl: async (_bin, args) => {
+      if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ login: true, connected: false }), stderr: '' };
+      return { code: 0, stdout: '', stderr: '' };
+    },
+    sleepImpl: () => Promise.resolve(),
+  });
+  const s = await runner.start();
+  assert.equal(s.phase, 'error');
+  assert.equal(s.retryable, true, '日志只是补充原因，重试节奏不变');
+  assert.match(s.error, /授权码/, '日志里的失败原因要带进提示');
+  assert.match(s.error, /重新生成授权码/, '原因指向授权码过期就给重新生成这一步');
+  assert.match(s.error, /重置本机设置后粘新的再连/, '要说清重置后粘新授权码');
+  assert.match(s.error, /自动重试不会成功/, '别让人干等自动重试');
+  assert.doesNotMatch(s.error, /37271|另一个 ZeroNews/, '原因已明确时不再把人带去查端口');
+});
+
+test('变异证明：云端超时不再读客户端日志时，守卫必须转红', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'runner.cjs'), 'utf8');
+  assert.match(source, /cloudTimeoutError\(lastStatusClue, clientLogReason\(binary\)\)/, '超时提示要把日志原因一起传进去');
+  const mutated = source.replace('cloudTimeoutError(lastStatusClue, clientLogReason(binary))', 'cloudTimeoutError(lastStatusClue)');
+  assert.doesNotMatch(mutated, /, clientLogReason\(binary\)\)/, '改回只读 status 原文后守卫必须转红');
 });
 
 test('3186e 回读为空且客户端已掉线：不判终态，retryable=true 走退避', async () => {
