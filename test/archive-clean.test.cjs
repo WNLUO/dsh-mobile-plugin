@@ -28,6 +28,7 @@ const {
   readPendingArchivedClearIds,
   restoreQueuedArchivedClearIds,
   deleteQueuedArchivedSessions,
+  waitForSessionScanSettled,
 } = require('../lib/session-cleanup.cjs');
 
 function makeReq(body, { chunkSize = 0, delayMs = 0 } = {}) {
@@ -415,18 +416,46 @@ test('队列写不进去时整次清理失败，不许回「已清理」', async
 });
 
 test('启动收尾先删队里的日志、再擦归档集合', () => {
-  // 顺序是有意义的：归档集合的擦除要等宿主把 workspace 服务挂起来，而删日志越早越安全
-  // （那时桌面端还没连上、宿主手上也没有热会话）。
+  // 顺序是有意义的：归档集合的擦除要等宿主把 workspace 服务挂起来，而删日志分批走在它前面。
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'session-cleanup.cjs'), 'utf8');
   const once = source.slice(source.indexOf('async function pruneOrphanedArchivedSessionsOnce'));
-  const sweepAt = once.indexOf('deleteQueuedArchivedSessions(log, ctx)');
+  const sweepAt = once.indexOf('drainArchivedClearQueue(log, ctx)');
   const pruneAt = once.indexOf('await pruneOrphanedArchivedSessions(');
   assert.ok(sweepAt > 0, '启动收尾必须删掉队里排着的日志');
   assert.ok(pruneAt > sweepAt, '删日志要在擦归档集合之前');
   assert.match(once, /skip\s*=\s*deleted\.filter/, '本次刚删掉的 id 要带成 skip，这一轮不擦归档集合');
   const install = source.slice(source.indexOf('function installSessionCleanup'));
   assert.match(install, /restoreQueuedArchivedClearIds\(ctx\)/, '装载时必须把队列补进删除集，否则插件一重载它们就复活');
+  // 宿主启动那一分钟正在扫 sessions/**，这个窗口里删日志会被它读着抽走（整进程退出）。
+  assert.match(install, /setTimeout\(/, '启动收尾必须让宿主先扫完会话目录');
+  assert.match(install, /BOOT_CLEANUP_DELAY_MS/, '延后时长要可读、要跟启动窗口绑定');
 });
+
+test('宿主会话清单还在长时不删日志，稳下来才放行', async () => {
+  // 会话上万的用户扫目录能扫很久；固定等两分钟不够，得看宿主自己那份清单稳没稳。
+  const counts = [0, 0, 3, 3, 3, 3, 3, 3]
+  let reads = 0
+  const ctx = {
+    apiProxy: {
+      sessions: {
+        list: async () => {
+          const n = counts[Math.min(reads, counts.length - 1)]
+          reads += 1
+          return { result: { ok: true, value: { items: Array.from({ length: n }, (_v, i) => ({ sessionId: `session-${i}` })) } } }
+        },
+      },
+    },
+  }
+  const settled = await waitForSessionScanSettled(ctx, { settleMs: 40, pollMs: 5, maxMs: 2000 })
+  assert.equal(settled, true)
+  assert.ok(reads > 3, '清单在增长的那几轮不能提前放行')
+})
+
+test('清单一直读不到时到上限就放行，不无限等', async () => {
+  const ctx = { apiProxy: { sessions: { list: async () => { throw new Error('not ready') } } } }
+  const settled = await waitForSessionScanSettled(ctx, { settleMs: 10, pollMs: 5, maxMs: 80 })
+  assert.equal(settled, false)
+})
 
 test('清理前补采：归档会话的用量在排队删除前全部入账，且不读最后一句', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-archive-stats-'));
