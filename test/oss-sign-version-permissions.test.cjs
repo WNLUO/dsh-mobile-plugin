@@ -1,3 +1,4 @@
+// 2026-12-20：RAM ListUsers 回 Inactive 单独分类且不重试，OSS UserDisable 也钉一条。
 // 2026-12-19：权限自检的网络类失败不再产出 cdt-disabled，三条一批跑，网络失败重试一次。
 // 2026-12-17：权限自检的 OSS ls 必须显式 V4 签名，新账号禁 V1 时不再 403「V1 signature is forbidden」。
 // 守卫钉死 OSS check 的参数、V4 在末尾、原参数不变，且其余六条 check 不多加签名版本。
@@ -137,4 +138,34 @@ test('CDT 回 Forbidden / NoPermission 仍算缺权限，不重试也不报网�
   const cdt = (await runAllChecks('cn-chengdu')).find((check) => check.id === 'cdt');
   assert.equal(cdt.code, 'denied');
   assert.equal(callsOf(exec, 'cdt'), 1, '权限类失败不重试');
+});
+
+test('OSS 回 UserDisable 判 oss-disabled，不当网络类重试', async () => {
+  const exec = fakeExec((args, cb) => {
+    if (checkId(args) === 'oss') {
+      cb(Object.assign(new Error('UserDisable'), { code: 'UserDisable' }), '', 'UserDisable: service not enabled');
+      return;
+    }
+    cb(null, '', '');
+  });
+  const { runAllChecks } = loadWithExec(exec);
+  const oss = (await runAllChecks('cn-chengdu')).find((check) => check.id === 'oss');
+  assert.equal(oss.code, 'oss-disabled');
+  assert.equal(callsOf(exec, 'oss'), 1, '明确没开通不是网络抖动，不该重试');
+});
+
+test('RAM 回 Inactive 判账号侧未开通，只跑一次不按网络类重试', async () => {
+  const exec = fakeExec((args, cb) => {
+    if (checkId(args) === 'ram') {
+      const detail = 'ErrorCode: Inactive Account is inactive to this service';
+      cb(Object.assign(new Error(detail), { code: 'Inactive' }), '', detail);
+      return;
+    }
+    cb(null, '', '');
+  });
+  const { runAllChecks } = loadWithExec(exec);
+  const ram = (await runAllChecks('cn-chengdu')).find((check) => check.id === 'ram');
+  assert.equal(ram.code, 'account-inactive', '账号侧服务未开通不能归到网络兜底');
+  assert.equal(callsOf(exec, 'ram'), 1, '重试对未开通的账号无效，不该重跑');
+  assert.ok(ram.detail.includes('Inactive'), '原始原因留给页面展示');
 });
