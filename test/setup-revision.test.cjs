@@ -546,7 +546,9 @@ test('主账号授权的版本门槛与 RAM 应用前置：准备口与授权口
   const oauth = read('lib', 'agent', 'aliyun-oauth.js');
   assert.match(oauth, /staleIfNeeded/, 'GET 口认领陈旧态，避免前端恢复 awaiting 后卡死');
   assert.match(oauth, /generation/, '状态带代次，旧进程回调不覆盖新一轮');
-  assert.doesNotMatch(oauth, /--no-browser/, '默认浏览器模式：用户登录点同意即可，不用复制回调链接');
+  // 没有图形浏览器的宿主（反馈 5537）会显式传 --no-browser 让用户把回调贴回来；
+  // 默认那条路（页面点开始授权）仍然只是打开浏览器登录同意，不能无条件带上这个参数。
+  assert.match(oauth, /if \(noBrowser\) args\.push\('--no-browser'\)/, '默认浏览器模式不带 --no-browser，只有无浏览器宿主才带');
   assert.match(oauth, /Default Region Id/i, 'stdin 按 CLI 提示分阶段喂，地域等提示出现才喂');
   assert.match(oauth, /Default Language/i, '语言等提示出现才喂');
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');

@@ -62,12 +62,14 @@ test('锁文件与 package.json 同步：每个依赖在锁里都有同一个 sp
 test('文档与 CI 教 pnpm，不再教 --legacy-peer-deps', () => {
   const docs = [['README.md', read(PLUGIN, 'README.md')]];
   if (MONOREPO) {
+    // 主仓的工作流已整体搬到公开仓（2026-12：私有仓不再有任何工作流），文件不在就不比对。
+    const rootCi = path.join(ROOT, '.github', 'workflows', 'ci.yml');
     docs.push(
       ['dsh-mobile-plugin/README.md', read(PLUGIN, 'README.md')],
-      ['.github/workflows/ci.yml', read(ROOT, '.github', 'workflows', 'ci.yml')],
       // 根 package.json 的 comment 块也在教人怎么装插件，一样要跟着改。
       ['package.json', read(ROOT, 'package.json')],
     );
+    if (fs.existsSync(rootCi)) docs.push(['.github/workflows/ci.yml', fs.readFileSync(rootCi, 'utf8')]);
   }
   // 发布流水线自己也是一处「安装命令」的产地，装法写错就在发版那一刻才炸。
   const publishWorkflow = path.join(PLUGIN, '.github', 'workflows', 'publish.yml');
