@@ -1,3 +1,4 @@
+// 2026-12-20：补父进程 RPC 超时回归——http 超时只 emit 'timeout'，漏监听会让 sealed 配对永久挂住。
 // 2026-12-17：中转旧配对帧（pairRequest / pairConfirm）已删，移除钉住该死路径的断言；局域网那条不变。
 // 2026-12-08：补「中转代签已收口」与 pairConfirm 帧不含 token 的契约。
 // 2026-11-24：配对被拒要分得清「暂时没答上」和「真被策略拒」，别让内部抖动冒充「电脑拒绝新设备」。
@@ -18,9 +19,187 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const http = require('node:http');
+const vm = require('node:vm');
+const crypto = require('node:crypto');
+
+// 必须在 require lan-proxy（连带 credentials-entry）之前指向临时文件，别污染真实凭据库。
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-parent-rpc-timeout-'));
+process.env.DEVICE_CREDENTIALS_FILE = path.join(tmp, 'relay-device-credentials.json');
+const { createLanProxy } = require('../lib/relay/lan-proxy.js');
+const e2ee = require('../lib/shared/e2ee.js');
 
 const read = (...parts) => fs.readFileSync(path.join(__dirname, '..', ...parts), 'utf8');
+const WORKER = path.join(__dirname, '..', 'lib', 'sidecar-facade-worker.cjs');
+
+/** 从真源码里按花括号配平截出函数声明：测试跟着实现走，不另抄一份会腐坏的副本。 */
+function extractFunction(source, name) {
+  const syncStart = source.indexOf(`function ${name}(`);
+  const asyncStart = source.indexOf(`async function ${name}(`);
+  const start = asyncStart >= 0 && (syncStart < 0 || asyncStart < syncStart) ? asyncStart : syncStart;
+  assert.ok(start >= 0, `worker 源码里找不到 ${name}`);
+  let depth = 0;
+  for (let i = start; i < source.length; i += 1) {
+    if (source[i] === '{') depth += 1;
+    else if (source[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, i + 1);
+    }
+  }
+  throw new Error(`${name} 的花括号没配平`);
+}
+
+/**
+ * 载入 parentRequest / parentJson 的真源码，只把 http.request 的超时换成可控短值。
+ * 生产里的 10s 不动；这里短到能让「超时后永久 pending」在一个用例周期内现形。
+ */
+function loadParentRpc(parentPort, timeoutMs, mutate = (source) => source) {
+  const source = mutate(fs.readFileSync(WORKER, 'utf8'));
+  const body = [
+    extractFunction(source, 'parentRequest'),
+    extractFunction(source, 'parentJson'),
+    'module.exports = { parentRequest, parentJson };',
+  ].join('\n');
+  const loaded = { exports: {} };
+  const realHttp = require('node:http');
+  vm.runInNewContext(body, {
+    module: loaded,
+    exports: loaded.exports,
+    parentPort,
+    token: 'test-token',
+    http: { request: (options, cb) => realHttp.request({ ...options, timeout: timeoutMs }, cb) },
+  });
+  return loaded.exports;
+}
+
+/** 给可能永久 pending 的 Promise 一个硬截止：老实现不是 reject 而是挂住，用例要转红而不是挂死。 */
+async function settleWithin(promise, ms) {
+  return Promise.race([
+    promise.then(() => 'resolved', () => 'rejected'),
+    new Promise((resolve) => setTimeout(() => resolve('pending'), ms)),
+  ]);
+}
+
+const TIMEOUT_LISTENER = "req.on('timeout', () => req.destroy(new Error('parent RPC timeout')))";
+/** 变异：抹掉新增的 timeout 监听，用来证明下面那条断言真的钉住这个缺陷。 */
+const withoutTimeoutListener = (source) => source.replace(TIMEOUT_LISTENER, '');
+
+test('父进程 accept 却不回包：parentRequest / parentJson 超时必须 reject，不是永久挂', async () => {
+  const sockets = new Set();
+  const hang = http.createServer((_req, _res) => {
+    // 真实现场：父进程收下请求，但永远不发 HTTP 响应。
+  });
+  hang.on('connection', (socket) => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
+  await new Promise((resolve) => hang.listen(0, '127.0.0.1', resolve));
+  try {
+    const { parentRequest, parentJson } = loadParentRpc(hang.address().port, 120);
+    assert.equal(
+      await settleWithin(parentRequest('/api/relay/internal/approval', { device: {} }), 1500),
+      'rejected',
+      '超时必须把 Promise 打成 reject，否则 onApprove 的 await 永久挂住、手机收不到任何回包',
+    );
+    await assert.rejects(
+      parentRequest('/api/relay/internal/issue-credential', { device: {}, extra: {} }),
+      /parent RPC timeout/,
+      'reject 的原因要带超时，日志里才查得到真因',
+    );
+    assert.equal(
+      await settleWithin(parentJson('/api/relay/internal/approval', { device: {} }), 1500),
+      'rejected',
+      'parentJson 这一层也要 reject（onApprove / issue-credential 的实际入口）',
+    );
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => hang.close(resolve));
+  }
+});
+
+test('变异证明：抹掉 timeout 监听后 parentRequest 会挂住，守卫靠这一点转红', async () => {
+  const source = fs.readFileSync(WORKER, 'utf8');
+  assert.ok(source.includes(TIMEOUT_LISTENER), '超时监听得在真源码里');
+  const mutated = withoutTimeoutListener(source);
+  assert.ok(!mutated.includes(TIMEOUT_LISTENER), '变异必须真的抹掉监听');
+  const sockets = new Set();
+  const hang = http.createServer((_req, _res) => { /* accept 但不回 */ });
+  hang.on('connection', (socket) => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
+  await new Promise((resolve) => hang.listen(0, '127.0.0.1', resolve));
+  try {
+    const { parentRequest } = loadParentRpc(hang.address().port, 120, withoutTimeoutListener);
+    assert.equal(
+      await settleWithin(parentRequest('/api/relay/internal/approval', { device: {} }), 800),
+      'pending',
+      '没有 timeout 监听就该永久 pending——这正是旧实现让手机干等的形状',
+    );
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => hang.close(resolve));
+  }
+});
+
+const INSTANCE = 'rpc-timeout-instance';
+const TICKET = crypto.randomBytes(32).toString('base64url');
+const SECRET = 'parent-rpc-timeout-secret';
+
+/** 组一份协议 v2 的加密配对请求（模拟手机扫到带票据的二维码）。 */
+function sealedPairBody() {
+  const key = e2ee.derivePairKey(Buffer.from(TICKET, 'base64url'), INSTANCE);
+  const sealed = e2ee.seal(key, Buffer.from(JSON.stringify({
+    deviceKey: crypto.randomBytes(32).toString('base64url'),
+    keyId: crypto.randomBytes(8).toString('hex'),
+    device: { name: '测试手机', platform: 'ios' },
+  }), 'utf8'), e2ee.pairAad(INSTANCE));
+  return JSON.stringify({ instanceId: INSTANCE, sealed: sealed.toString('base64') });
+}
+
+function post(port, requestPath, body, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: requestPath, headers: { 'content-type': 'application/json' } }, (res) => {
+      let data = '';
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, body: data }));
+    });
+    req.setTimeout(timeoutMs, () => req.destroy(Object.assign(new Error('测试请求超时'), { code: 'ETIMEDOUT' })));
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+test('onApprove 被超时打断后，局域网配对走本机兜底回包，不让手机永久挂', async (t) => {
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const seen = [];
+  const upstream = http.createServer((req, res) => {
+    seen.push(req.url);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, fromFallback: true }));
+  });
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const proxy = createLanProxy({
+    lanPort: 0,
+    pairingCode: '123456',
+    pairingTicket: TICKET,
+    instanceId: INSTANCE,
+    lanSecret: SECRET,
+    upstreamPort: upstream.address().port,
+    onApprove: async () => {
+      // 旁车 onApprove 在父进程 RPC 超时后抛出的形状。
+      const error = new Error('parent RPC timeout');
+      error.code = 'approval-unavailable';
+      throw error;
+    },
+  });
+  await proxy.start();
+  try {
+    const res = await post(proxy.port(), '/__lan_pair', sealedPairBody(), 2000);
+    assert.equal(res.status, 200, '兜底必须回包，不是 500 也不是永久挂');
+    assert.equal(JSON.parse(res.body).fromFallback, true, '应由本机配对接口兜底回包');
+    assert.deepEqual(seen, ['/api/mobile/v1/pair'], '兜底走的是宿主本机配对接口');
+  } finally {
+    await proxy.stop();
+    await new Promise((resolve) => upstream.close(resolve));
+  }
+});
 
 test('旁车局域网配对：问主进程放不放行失败时抛错（5xx 重试），不冒充「拒绝」', () => {
   const worker = read('lib', 'sidecar-facade-worker.cjs');
