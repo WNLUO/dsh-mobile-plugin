@@ -1,3 +1,4 @@
+// 2026-12-20：反馈 5643:16904 —— 补 frps 半截包跨调用续传与身份守卫的回归用例。
 // 2026-12-16：一键搭建 frps 那步的公网 7000 端口改为有界轮询，启动命令返回后端口晚几秒 bind 完成不再误判失败。
 // 2026-12-16：实例一到 Running 首次 SSH 也改为有界重试探活，sshd 晚几秒就绪不再被 Connection closed 误判失败。
 // 2026-12-18：写回等 frp 重启超时不再等于失败（首次启动要整包下载 frpc），超时交给 waitFrpLinked 续等。
@@ -337,6 +338,62 @@ test('frps 安装包所有源都坏：逐源尝试后报错，坏字节不落盘
   await assert.rejects(downloadFrpsArchive(archive, { fetchImpl, asset }), /个源均失败/);
   assert.equal(calls, baseUrlsOf().length, '每条源都要给一次机会');
   assert.equal(fs.existsSync(archive), false, '校验不符的字节必须当场删掉');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('frps 半截包跨调用续传：meta 身份一致时首源就带 Range', async () => {
+  const { downloadFrpsArchive } = await serverPromise;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-frps-resume-'));
+  const archive = path.join(dir, 'frp.tar.gz');
+  const partial = Buffer.from('FRPS-PARTIAL-');
+  const tail = Buffer.from('REST');
+  const bytes = Buffer.concat([partial, tail]);
+  const asset = { file: 'x.tar.gz', sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+  fs.writeFileSync(archive, partial);
+  fs.writeFileSync(`${archive}.meta`, JSON.stringify({ identity: `${asset.file}:${asset.sha256}` }));
+  const inits = [];
+  const fetchImpl = async (_url, init) => {
+    inits.push(init);
+    return {
+      ok: true,
+      status: 206,
+      headers: {
+        get: (name) => String(name).toLowerCase() === 'content-range'
+          ? `bytes ${partial.length}-${bytes.length - 1}/${bytes.length}` : '',
+      },
+      body: (async function* () { yield tail; })(),
+    };
+  };
+
+  await downloadFrpsArchive(archive, { fetchImpl, asset });
+
+  assert.equal(inits[0].headers.Range, `bytes=${partial.length}-`, '首源就带 Range，不再白下已有字节');
+  assert.equal(fs.readFileSync(archive, 'utf8'), bytes.toString('utf8'), '断点前后拼成完整包');
+  assert.equal(fs.existsSync(`${archive}.meta`), false, '下完摘掉标记');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('frps 换版本后旧半截不作数：meta 身份不符就删包，首源不带头 Range', async () => {
+  const { downloadFrpsArchive } = await serverPromise;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-frps-resume-'));
+  const archive = path.join(dir, 'frp.tar.gz');
+  fs.writeFileSync(archive, 'OLD-VERSION-PARTIAL');
+  fs.writeFileSync(`${archive}.meta`, JSON.stringify({ identity: `old.tar.gz:${'a'.repeat(64)}` }));
+  const bytes = Buffer.from('NEW-FULL-ARCHIVE');
+  const asset = { file: 'new.tar.gz', sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+  const inits = [];
+  const existedAtFetch = [];
+  const fetchImpl = async (_url, init) => {
+    inits.push(init);
+    existedAtFetch.push(fs.existsSync(archive));
+    return { ok: true, status: 200, arrayBuffer: async () => bytes };
+  };
+
+  await downloadFrpsArchive(archive, { fetchImpl, asset });
+
+  assert.equal(inits[0].headers, undefined, '身份不符不能带 Range，从头下');
+  assert.equal(existedAtFetch[0], false, '旧半截在发请求前就被删掉');
+  assert.equal(fs.readFileSync(archive, 'utf8'), 'NEW-FULL-ARCHIVE', '新版本字节完整落盘');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
