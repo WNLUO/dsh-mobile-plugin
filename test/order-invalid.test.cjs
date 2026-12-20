@@ -1,3 +1,4 @@
+// 本次改动：补海外地域回归——资源地域为 ap-southeast-1 时，账单查单仍走 cn-hangzhou，ECS 查询仍用资源地域。
 // 2026-12-15：订单取消/失效后重试不能复用已取消实例；正常待付款不受影响。
 // 假体写法照抄仓内用例：临时 DSH_HOME + 状态文件见 setup-deploy-heartbeat.test.cjs，
 // 真命令经 PATH 查找见 git-api.test.cjs；这里在 PATH 前放一个假 aliyun 顶掉真 CLI。
@@ -367,7 +368,13 @@ test('等付款超时后点重新检查：查到已付就离开 error 自动推�
     const after = await mod.resumeAfterPayment();
 
     assert.notEqual(after.status, 'error', '超时后查到已付应离开 error 继续部署');
-    assert.match(after.notice, /已检测到付款/, '已付应走原有续跑路径');
+    // 2026-12-20：续跑会立刻开跑并要求清掉「当前这一步的失败原因」notice（反馈 5681），
+    // 所以不再断言 after.notice，只保证续跑提示仍在源码里、状态已离开 error。
+    assert.match(
+      fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js'), 'utf8'),
+      /已检测到付款，正在自动继续部署/,
+      '已付应走原有续跑路径',
+    );
     assert.ok(orderQueryLine(), '超时后点按钮必须真的查单');
     assert.ok(!cliCalls().includes('RunInstances'), '实例仍在云端，不能重复下单');
 
@@ -404,6 +411,44 @@ test('等付款超时后点重新检查：订单失效仍保留 ID、保持 erro
   assert.equal(kept.instanceId, 'i-dead', '超时取舍：实例 ID 必须保留');
   assert.equal(kept.orderId, 'order-1', '超时取舍：订单 ID 必须保留');
   assert.ok(kept.instanceCreatedAt, '下单时间快照也要保留');
+});
+
+test('海外地域 ap-southeast-1：查单固定走 cn-hangzhou，ECS 查询仍用资源地域', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  mod.resetState();
+  writeDeploy(Date.now(), 'error');
+  // 不带 orderId：先走 fillOrderId 的查单，再走 paymentState 的查单，两处都要锁住地域。
+  writeSetup({
+    region: 'ap-southeast-1', orderRegion: 'ap-southeast-1',
+    orderChargeType: 'PrePaid', orderId: undefined,
+    instanceCreatedAt: Date.now() - 31 * 60_000,
+  });
+  fs.rmSync(CALLS, { force: true });
+  process.env.FAKE_PAYMENT_STATUS = 'Unpaid';
+  delete process.env.FAKE_INSTANCE_EXISTS;
+  delete process.env.FAKE_ENFORCE_WINDOW;
+  delete process.env.FAKE_ORDER_CREATE_TIME;
+  delete process.env.FAKE_ONE_HOUR_AGO;
+
+  await mod.runNext();
+
+  const lines = cliCalls().split('\n').filter(Boolean);
+  const orderLines = lines.filter((line) => line.includes('bssopenapi QueryOrders'));
+  assert.ok(orderLines.length >= 2, `fillOrderId 与 paymentState 都应查单：\n${orderLines.join('\n')}`);
+  for (const line of orderLines) {
+    assert.match(line, /--region cn-hangzhou(\s|$)/,
+      `账单查询地域必须是 cn-hangzhou，不能跟着资源地域走：${line}`);
+    assert.doesNotMatch(line, /ap-southeast-1/, `账单查询不该带海外资源地域：${line}`);
+  }
+
+  const describes = lines.filter((line) => line.includes('ecs DescribeInstances'));
+  assert.ok(describes.length >= 3, '核实实例在不在云端应仍按资源地域查');
+  for (const line of describes) {
+    assert.match(line, /--RegionId ap-southeast-1(\s|$)/,
+      `ECS 实例查询仍要用资源地域：${line}`);
+  }
+  const runInstances = lines.find((line) => line.includes('ecs RunInstances')) || '';
+  assert.match(runInstances, /--RegionId ap-southeast-1(\s|$)/, '重新下单仍用资源地域');
 });
 
 test.after(() => {

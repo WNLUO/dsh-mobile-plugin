@@ -1,3 +1,4 @@
+// 本次改动：CLI 与镜像预取失败都只通知不落部署 notice；换正式名短重试并给人话；守卫补对应断言。
 // 2026-12-15：一键搭建网络审计修订的回归守卫。
 // 钉住：状态损坏不静默重来、心跳过期立刻自愈、reset 代次、安全组与交换机同 VPC、
 // 页面序号只回退、上一张、凭证必填与校验、地域失败拦截、正向通知清理、AI 收尾教程。
@@ -330,7 +331,8 @@ test('付款确认后自动续跑、长步骤不喊 AI 接手、订单号缺失�
   // 包年包月不管订单号有没有查到，都必须确认 paid 才算实例建好。
   const idx = source.indexOf('if (current.instanceId) {');
   const seg = source.slice(idx, idx + 700);
-  assert.match(seg, /if \(prepaid\) \{/, '付款校验只以 prepaid 为条件，不再要求先有 orderId');
+  // 2026-12-20：按标签认领回来的 Running 实例属于另一笔已付款订单，跳过这道付款门（用户批准的续跑认领）。
+  assert.match(seg, /if \(prepaid && !adopted\) \{/, '付款校验不再要求先有 orderId，但认领的实例不走付款门');
   assert.doesNotMatch(seg, /if \(prepaid && current\.orderId\)/);
 });
 
@@ -375,8 +377,38 @@ test('预取用暂存名验跑再换成正式名，失败路径清掉暂存文�
   const prepare = read('lib', 'agent', 'setup-prepare.js');
   assert.match(prepare, /const staging = stagingCliPath\(target\)/, '暂存名由同一个 helper 生成');
   assert.match(prepare, /await cliWorks\(staging\)/, '要验的就是随后换到正式位置的那份');
-  assert.match(prepare, /fs\.renameSync\(staging, target\)/, '验过才换成正式名');
+  assert.match(prepare, /await renameIntoPlace\(staging, target\)/, '验过才换成正式名');
+  assert.ok(prepare.indexOf('await cliWorks(staging)') < prepare.indexOf('await renameIntoPlace(staging, target)'), '先验跑再换名，顺序不能反');
   assert.match(prepare, /finally \{\n\s*\/\/[^\n]*\n\s*fs\.rmSync\(staging, \{ force: true \}\)/, '失败或抛错都在 finally 里清暂存');
+});
+
+test('CLI 预取失败只通知不占部署 notice，换正式名短重试并给人话', () => {
+  const prepare = read('lib', 'agent', 'setup-prepare.js');
+  // notice 那一格只表示「当前这一步的失败原因」：预取是后台准备，失败写进去会挡住第八步推送与付款页自愈下单。
+  const cliNotify = prepare.split('\n').find((line) => line.includes('阿里云 CLI 自动下载失败'));
+  assert.ok(cliNotify, 'CLI 预取失败仍要通知盯流程的 AI');
+  assert.match(cliNotify, /notifyAI\(/, '原通知口不变');
+  assert.match(cliNotify, /\{ persist: false \}\)/, '只发消息，不落部署 notice');
+  assert.match(cliNotify, /不要为此调用部署口/, '不破坏原有的人话提示');
+  assert.match(cliNotify, /手动安装/, '仍告诉用户可以手动安装');
+  // 镜像预取是同一类后台准备，失败同样不能占「当前这一步的失败原因」。
+  const imageNotify = prepare.split('\n').find((line) => line.includes('系统镜像提前下载失败'));
+  assert.ok(imageNotify, '镜像预取失败仍要通知盯流程的 AI');
+  assert.match(imageNotify, /\{ persist: false \}\)/, '镜像预取失败也只发消息，不落部署 notice');
+  assert.match(imageNotify, /部署到镜像那一步会再试一次/, '不破坏原有的人话提示');
+  // 换正式名只对「目录不可写 / 文件被占用」这几类系统错误短重试，其它错误照原样抛。
+  assert.match(prepare, /RENAME_ATTEMPTS = 3/, '换名失败要短重试 3 次');
+  assert.match(prepare, /RENAME_INTERVAL_MS = 300/, '每次间隔 300ms');
+  assert.match(prepare, /RENAME_RETRY_CODES = \['EPERM', 'EBUSY', 'EACCES'\]/, '只重试这几类错误');
+  assert.match(prepare, /await renameIntoPlace\(staging, target\)/, '换正式名走带重试的 helper');
+  assert.match(prepare, /if \(attempt \+ 1 >= RENAME_ATTEMPTS\)/, '用满次数才放弃');
+  assert.match(prepare, /await sleep\(RENAME_INTERVAL_MS\)/, '两次重试之间等一拍');
+  const humanStart = prepare.indexOf('安装阿里云 CLI 失败');
+  const human = prepare.slice(humanStart, prepare.indexOf('原始错误', humanStart));
+  assert.ok(human.includes('插件工具目录写不进去'), '重试仍失败要给能照做的说明');
+  assert.ok(human.includes('安全软件占用'), '把被安全软件占用的情况说清楚');
+  assert.ok(human.includes('手动安装'), '给出手动安装这条退路');
+  assert.match(prepare, /原始错误：\$\{String\(error && error\.message/, '保留原始错误便于取证');
 });
 
 test('授权页终端保留预取与授权记录，付款确认和完成页回读不被跳过', () => {
