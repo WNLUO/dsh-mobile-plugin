@@ -1,3 +1,4 @@
+// 2026-12-20：反馈 5661:17007 —— 补 prepareFiles 内存解包回归：从校验过的 buffer 解出 frps，系统 tar 零调用。
 // 2026-12-20：反馈 5643:16904 —— 补 frps 半截包跨调用续传与身份守卫的回归用例。
 // 2026-12-16：一键搭建 frps 那步的公网 7000 端口改为有界轮询，启动命令返回后端口晚几秒 bind 完成不再误判失败。
 // 2026-12-16：实例一到 Running 首次 SSH 也改为有界重试探活，sshd 晚几秒就绪不再被 Connection closed 误判失败。
@@ -16,10 +17,75 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const Module = require('node:module');
+const childProcess = require('node:child_process');
+const zlib = require('node:zlib');
 
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-frps-wait-'));
 process.env.DSH_HOME = HOME;
 const serverPromise = import('../lib/agent/setup-deploy-server.js');
+
+/** 造一个 ustar 头，照 frpc-provision.test.cjs 的同类写法。 */
+function tarHeader(name, size, mode = 0o755, type = '0') {
+  const buf = Buffer.alloc(512, 0);
+  const oct = (off, len, value) => {
+    const text = value.toString(8).padStart(len - 1, '0');
+    buf.write(text, off, 'ascii');
+    buf[off + len - 1] = 0;
+  };
+  buf.write(name, 0, 'utf8');
+  oct(100, 8, mode);
+  oct(108, 8, 0);
+  oct(116, 8, 0);
+  oct(124, 12, size);
+  oct(136, 12, 0);
+  buf.fill(0x20, 148, 156);
+  buf.write(type, 156, 'ascii');
+  buf.write('ustar', 257, 'ascii');
+  buf[262] = 0;
+  buf.write('00', 263, 'ascii');
+  let sum = 0;
+  for (const byte of buf) sum += byte;
+  buf.write(sum.toString(8).padStart(6, '0'), 148, 'ascii');
+  buf[154] = 0;
+  buf[155] = 0x20;
+  return buf;
+}
+
+function makeTarGz(entries) {
+  const parts = [];
+  for (const entry of entries) {
+    const data = Buffer.from(entry.content, 'utf8');
+    parts.push(tarHeader(entry.name, data.length));
+    parts.push(data);
+    const pad = (512 - (data.length % 512)) % 512;
+    if (pad) parts.push(Buffer.alloc(pad));
+  }
+  parts.push(Buffer.alloc(1024));
+  return zlib.gzipSync(Buffer.concat(parts));
+}
+
+/** 编译一份带 prepareFiles 导出的 setup-deploy-server，execFile 已在加载前换成假体。 */
+function compileWithPrepareFiles(onExec) {
+  const filename = path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy-server.js');
+  const source = fs.readFileSync(filename, 'utf8');
+  const calls = [];
+  const original = childProcess.execFile;
+  childProcess.execFile = (bin, args, _opts, cb) => {
+    calls.push(bin);
+    if (onExec && onExec(bin, args, cb)) return;
+    cb(null, '', '');
+  };
+  try {
+    const mod = new Module(filename, module);
+    mod.filename = filename;
+    mod.paths = Module._nodeModulePaths(path.dirname(filename));
+    mod._compile(`${source}\nmodule.exports.prepareFiles = prepareFiles;\n`, filename);
+    return { exports: mod.exports, calls };
+  } finally {
+    childProcess.execFile = original;
+  }
+}
 
 function seedSetup() {
   const dir = path.join(HOME, 'mobile-deploy-frp');
@@ -288,7 +354,7 @@ test('校验读包始终失败：重试到上限给人话，不直出原始系�
   assert.deepEqual(pauses, [321, 321], '两次失败后各等一轮，第三次失败直接报');
 });
 
-test('frps 安装包下载走 frpc 同一条多源回退，且下完先校验再解压', () => {
+test('frps 安装包下载走 frpc 同一条多源回退，且下完先校验再内存解包', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy-server.js'), 'utf8');
   assert.match(source, /require\('\.\.\/frpc\/provision\.cjs'\)/, '校验值来自 provision，不在两处各写一份');
   assert.match(source, /baseUrlsOf\(\)/, '镜像表只认 provision 那一张');
@@ -296,8 +362,38 @@ test('frps 安装包下载走 frpc 同一条多源回退，且下完先校验再
   assert.doesNotMatch(source, /exec\('curl'/, 'Windows 上 curl 的吊销检查不再挡路');
   const dl = source.indexOf('await downloadFrpsArchive(archive,');
   const verify = source.indexOf('verifyArchive(archive, asset.sha256)');
-  const untar = source.indexOf("await exec('tar'");
-  assert.ok(dl >= 0 && verify > dl && untar > verify, '顺序必须是多源下载 → sha256 校验 → 解压，坏包不能进解压');
+  const extract = source.indexOf("extractTarGzEntry(bytes, 'frps')");
+  assert.ok(dl >= 0 && verify > dl && extract > verify, '顺序必须是多源下载 → sha256 校验 → 内存解包，坏包不能进解包');
+  assert.doesNotMatch(source, /exec\('tar'/, '不再让系统 tar 二次打开已校验的安装包');
+});
+
+test('prepareFiles 从校验过的 buffer 内存解出 frps，系统 tar 一次都不调', async () => {
+  const { FRP_VERSION, ASSETS } = await import('../lib/frpc/provision.cjs');
+  const FRPS_BYTES = 'FAKE-FRPS-BINARY-FROM-MEMORY';
+  const archive = makeTarGz([
+    { name: `frp_${FRP_VERSION}_linux_amd64/frps`, content: FRPS_BYTES },
+    { name: `frp_${FRP_VERSION}_linux_amd64/LICENSE`, content: 'not-the-binary' },
+  ]);
+  const asset = { ...ASSETS['linux-x64'], sha256: crypto.createHash('sha256').update(archive).digest('hex') };
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-frps-mem-'));
+  const previous = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  try {
+    const loaded = compileWithPrepareFiles();
+    await loaded.exports.prepareFiles({
+      asset,
+      fetchImpl: async () => ({ ok: true, status: 200, arrayBuffer: async () => archive }),
+    });
+
+    assert.equal(loaded.calls.includes('tar'), false, '系统 tar 一次都不该被调用');
+    assert.equal(fs.readFileSync(path.join(home, 'mobile-deploy-frp', 'frps'), 'utf8'), FRPS_BYTES,
+      '写出的是从 buffer 内存解出的 frps 条目，不是同包里的别的文件');
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previous;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('frps 安装包官方源不通时自动换镜像，仍按同一份 sha256 校验', async () => {

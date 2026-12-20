@@ -1,3 +1,4 @@
+// 2026-12-20：反馈 5661:17007 —— 清理用例的假包换成真 tar.gz，跟着 prepareFiles 的内存解包走，不再造 tar 假体。
 // 2026-12-18：known_hosts 路径含单引号会让 OpenSSH 解析失败；残留清理被占用不能中断已校验的安装。
 // 2026-12-18：把参数构造与 EPERM 容错钉在真实函数行为上，变异掉就红。
 // 2026-12-18：frps 下载改走 provision 多源后，清理用例改用注入的 fetch/asset，不再依赖 curl 假体。
@@ -13,6 +14,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const Module = require('node:module');
 const childProcess = require('node:child_process');
+const zlib = require('node:zlib');
 
 const ROOT = path.join(__dirname, '..');
 const { FRP_VERSION, ASSETS } = require('../lib/frpc/provision.cjs');
@@ -301,7 +303,47 @@ test('ssh 失败原文含私钥权限时，抛出的错误带中文说明', asyn
   await assert.rejects(loaded.exports.ssh('192.0.2.10', 'id -un'), /OpenSSH 认为这份私钥权限太宽[\s\S]*icacls/);
 });
 
-const FAKE_ARCHIVE = Buffer.from('fake-frps-archive-for-cleanup-guard');
+/** 造一个真的 frp.tar.gz（含 frps 条目），内存解包用例用；照 frpc-provision.test.cjs 的同类写法。 */
+function tarHeader(name, size, mode = 0o755, type = '0') {
+  const buf = Buffer.alloc(512, 0);
+  const oct = (off, len, value) => {
+    const text = value.toString(8).padStart(len - 1, '0');
+    buf.write(text, off, 'ascii');
+    buf[off + len - 1] = 0;
+  };
+  buf.write(name, 0, 'utf8');
+  oct(100, 8, mode);
+  oct(108, 8, 0);
+  oct(116, 8, 0);
+  oct(124, 12, size);
+  oct(136, 12, 0);
+  buf.fill(0x20, 148, 156);
+  buf.write(type, 156, 'ascii');
+  buf.write('ustar', 257, 'ascii');
+  buf[262] = 0;
+  buf.write('00', 263, 'ascii');
+  let sum = 0;
+  for (const byte of buf) sum += byte;
+  buf.write(sum.toString(8).padStart(6, '0'), 148, 'ascii');
+  buf[154] = 0;
+  buf[155] = 0x20;
+  return buf;
+}
+
+function makeTarGz(entries) {
+  const parts = [];
+  for (const entry of entries) {
+    const data = Buffer.from(entry.content, 'utf8');
+    parts.push(tarHeader(entry.name, data.length));
+    parts.push(data);
+    const pad = (512 - (data.length % 512)) % 512;
+    if (pad) parts.push(Buffer.alloc(pad));
+  }
+  parts.push(Buffer.alloc(1024));
+  return zlib.gzipSync(Buffer.concat(parts));
+}
+
+const FAKE_ARCHIVE = makeTarGz([{ name: `frp_${FRP_VERSION}_linux_amd64/frps`, content: 'fake-frps-binary' }]);
 const FAKE_HASH = crypto.createHash('sha256').update(FAKE_ARCHIVE).digest('hex');
 
 /** 这一轮只盯清理：注入一份同哈希的假包给真正的下载与 verifyArchive，不碰公网、也不绕过校验函数。 */
@@ -322,15 +364,7 @@ async function prepareWithCleanupError(transform) {
   const work = path.join(home, 'mobile-deploy-frp');
   fs.mkdirSync(work, { recursive: true });
 
-  const onExec = (bin, args, cb) => {
-    if (bin !== 'tar') return false;
-    const extracted = path.join(work, `frp_${FRP_VERSION}_linux_amd64`);
-    fs.mkdirSync(extracted, { recursive: true });
-    fs.writeFileSync(path.join(extracted, 'frps'), 'fake-frps-binary');
-    cb(null, '', '');
-    return true;
-  };
-  const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', transform, ['prepareFiles'], onExec);
+  const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', transform, ['prepareFiles']);
 
   const rmTargets = [];
   const originalRmSync = fs.rmSync;
