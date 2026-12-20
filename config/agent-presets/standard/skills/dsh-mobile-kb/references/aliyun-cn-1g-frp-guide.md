@@ -62,7 +62,7 @@
 2. image：只复用状态里记录过的那个镜像；账号里别的自定义镜像不要碰。没有记录就下载 Alpine 官方 cloud qcow2（`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 在脚本里），上传 OSS 后导入。若 `oss mb` 报 403 `UserDisable`，是账号还没开通 OSS 服务，让主账号到 OSS 控制台开通后再试，这是账号级服务开通，授权给的权限再大也替代不了。导入靠服务角色 `AliyunECSImageImportDefaultRole` 读 OSS，脚本会自动建并挂 `AliyunECSImageImportRolePolicy`；建角色失败就把错误码说清楚，别把权限问题当成网络问题。
 3. instance：账号在该地域还没有 VPC 时，脚本会先创建默认 VPC（自动带路由器和路由表）；默认 VPC 的 /12 网段也能派生 /24 交换机。现有交换机都不在支持该规格与 cloud_essd 的可用区时，脚本会在有货可用区新建一个，不用你去控制台。按量付费直接建；包年包月用 `AutoPay=false` 创建未支付订单，状态变 `awaiting-payment`。检测到付款后脚本自动继续往下跑，不用回来点按钮。
 4. network：申请按流量计费 EIP，绑到实例。
-5. frps：脚本用本机私钥 SSH 进去安装。官方镜像登录用户是 `alpine`，不是 root；提权用 `doas -n`，没有 sudo；服务管理是 OpenRC（`rc-update add`、`rc-service`），不是 systemd。一键搭建只认它自己导入的这套 Alpine 镜像；用户自建的其它系统镜像（含 systemd 镜像）不在支持范围，要在那上面用 frp 走面板的「导入 FRP 配置」。服务起来后脚本会从公网连 7000 核验。
+5. frps：脚本用本机私钥 SSH 进去安装。官方镜像登录用户是 `alpine`，不是 root；提权用 `doas -n`，没有 sudo；服务管理是 OpenRC（`rc-update add`、`rc-service`），不是 systemd。一键搭建只认它自己导入的这套 Alpine 镜像；用户自建的其它系统镜像（含 systemd 镜像）不在支持范围，要在那上面用 frp 走面板的「导入 FRP 配置」。服务起来后脚本会从公网连 7000 核验。Windows 上 Defender / 电脑管家 / 360 常把 frp 的二进制按内容判成黑客工具或风险程序（frps 归档被判 HackTool、frpc.exe 被判 PUA），表现是「读不出安装包」或「权限被拒」；让用户把本机部署目录与 frpc 缓存目录（`~/.dsh/mobile-deploy-frp`、`~/.dsh/frpc`）整目录加进信任/排除项，需要管理员权限，加过的排除一般会一直有效。
 6. writeback：生成 token，写本机 `frpc.toml`，调用本机控制面 `POST /api/relay/agent/frp` 导入配置（不再依赖发布包外的 `scripts/agent-network.mjs`），再请求 `http://<公网 IP>:51887/api/mobile/v1/health`，要拿到 `ok:true` 且 `service` 为 `dsh-mobile-plugin`。
 
 ## 给其他设备接入
