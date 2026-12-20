@@ -1,3 +1,4 @@
+// 本次改动：反馈 5740:17311 —— 长步骤心跳与全部完成的进度通知不占 setup 的 notice 格，补回归守卫。
 // 2026-12-15：一键搭建同一失败的状态字样变化不得换 requestId，否则宿主去重失效、重复打扰。
 // 2026-12-18：进度通知不占 setup 的 notice 格；真失败仍然写，避免退回上一步后旧文案留在那一格。
 // 2026-12-19：六步全 done 的成功收尾要清掉 setup 里上一轮失败留下的 notice/noticeAt，done 不再带失败文案。
@@ -105,6 +106,22 @@ test('进度通知只发消息，不写 setup 的 notice 格（那一格只留�
   assert.equal(res.status, 200);
   assert.equal(setup().notice, undefined, '进度不能占失败通知那一格');
   assert.equal(setup().noticeAt, undefined, '进度不能写 noticeAt');
+});
+
+test('长步骤心跳与全部完成的进度通知同样不写 setup 的 notice 格（反馈 5740）', async (t) => {
+  const { setup } = await mountDeploy(t);
+  const mod = await import('../lib/agent/setup-deploy.js');
+  fs.writeFileSync(path.join(process.env.DSH_HOME, 'mobile-setup-state.json'), JSON.stringify({ step: 8, sessionId: 's-1' }));
+  // 长步骤跑满 5 分钟后发的就是这一条；只有 persist:false，正常进度才不进失败通道。
+  const longStep = '第八步第 2 步「准备系统镜像」仍在执行，已等待约 6 分钟。这是长步骤的正常耗时，进度还在走，暂时不用你动手；若心跳中断会自动退回重跑，失败会另外通知你。';
+  await mod.notifyAI(longStep, { persist: false });
+  assert.equal(setup().notice, undefined, '长步骤进度不能占失败通知那一格');
+  assert.equal(setup().noticeAt, undefined, '长步骤进度不能写 noticeAt');
+
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js'), 'utf8');
+  const heartbeat = source.slice(source.indexOf('const heartbeat = setInterval'), source.indexOf('}, HEARTBEAT_INTERVAL_MS);'));
+  assert.match(heartbeat, /notifyAI\([\s\S]*?persist: false/, '长步骤心跳必须 persist:false，不能落 setup.notice');
+  assert.match(source, /void notifyAI\('第八步全部步骤已完成。', \{ persist: false \}\)/, '全部完成是进度，也不能落 setup.notice');
 });
 
 test('真失败仍写 setup 的 notice 格，退回上一步的清理不会把失败原因一起丢掉', async (t) => {
