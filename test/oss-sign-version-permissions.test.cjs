@@ -1,3 +1,4 @@
+// 2026-12-20：需求变更（用户要求付款前就能探出 OSS 未开通）：OSS 改写侧探测，建临时空桶再删。
 // 2026-12-20：RAM ListUsers 回 Inactive 单独分类且不重试，OSS UserDisable 也钉一条。
 // 2026-12-19：权限自检的网络类失败不再产出 cdt-disabled，三条一批跑，网络失败重试一次。
 // 2026-12-17：权限自检的 OSS ls 必须显式 V4 签名，新账号禁 V1 时不再 403「V1 signature is forbidden」。
@@ -58,22 +59,25 @@ function callsOf(exec, id) {
   return exec.calls.filter((args) => checkId(args) === id).length;
 }
 
-test('权限自检七条 check 齐全，OSS check 带 V4 签名', async () => {
+test('权限自检七条 check 齐全', async () => {
   const list = await checks();
   assert.deepEqual(list.map((c) => c.id), ALL_IDS, '七条 check 齐全且顺序不变');
   const oss = list.find((c) => c.id === 'oss');
-  const args = oss.args();
-  assert.equal(args[0], 'oss');
-  assert.equal(args[1], 'ls');
-  assert.ok(args.includes('--sign-version'), '带 --sign-version');
-  assert.equal(args[args.indexOf('--sign-version') + 1], 'v4', '签名版本为 v4');
+  assert.equal(typeof oss.probe, 'function', 'OSS 改走写侧探测函数');
 });
 
-test('OSS check 的 V4 参数追加在末尾，不改动 op 与 ls', async () => {
-  const oss = (await checks()).find((c) => c.id === 'oss');
-  const args = oss.args();
-  assert.deepEqual(args.slice(0, -2), ['oss', 'ls'], '原参数原样保留');
-  assert.deepEqual(args.slice(-2), ['--sign-version', 'v4'], 'V4 追加在末尾');
+test('OSS 探测建桶再删桶，都带 V4 签名与地域', async () => {
+  const exec = fakeExec((_args, cb) => cb(null, '', ''));
+  const { runAllChecks } = loadWithExec(exec);
+  const oss = (await runAllChecks('cn-chengdu', ['oss'])).find((check) => check.id === 'oss');
+  assert.equal(oss.ok, true);
+  assert.equal(exec.calls.length, 2, '先建桶再删桶');
+  const [mb, rb] = exec.calls;
+  assert.deepEqual(mb.slice(0, 2), ['oss', 'mb'], '第一条是建桶');
+  assert.equal(mb[mb.indexOf('--region') + 1], 'cn-chengdu');
+  assert.equal(mb[mb.indexOf('--sign-version') + 1], 'v4');
+  assert.deepEqual(rb.slice(0, 4), ['oss', 'rm', rb[2], '-b'], '第二条把同一个桶删掉');
+  assert.equal(rb[2], mb[2], '删的是刚建的那只桶');
 });
 
 test('其余六条 check 不追加签名版本', async () => {

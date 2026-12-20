@@ -20,6 +20,27 @@ const SETUP_FILE = path.join(HOME, 'mobile-setup-state.json');
 const DEPLOY_FILE = path.join(HOME, 'mobile-deploy-state.json');
 const STEP_IDS = ['precheck', 'image', 'instance', 'network', 'frps', 'writeback'];
 
+/**
+ * 2026-12-20：镜像改 Node fetch 多源下载后，测试里把它换成只回一小段错误页的假体，
+ * 既不碰真网，也能让「下载开始过了」这条路径走到。
+ */
+async function withFetch(stub, run) {
+  const original = globalThis.fetch;
+  globalThis.fetch = stub;
+  try { return await run(); } finally { globalThis.fetch = original; }
+}
+
+function tinyHtml() {
+  const body = Buffer.from('<!DOCTYPE html><html>not a qcow2</html>');
+  return {
+    ok: true,
+    status: 200,
+    headers: { get: (name) => (name.toLowerCase() === 'content-length' ? String(body.length) : null) },
+    body: new ReadableStream({ start(controller) { controller.enqueue(body); controller.close(); } }),
+    arrayBuffer: async () => body,
+  };
+}
+
 // rm 假体：ok 全成功；objects 清对象/分片就失败；bucket 只在删桶那一步报 BucketNotEmpty。
 // 其余命令只记录不执行，避免测试碰真的阿里云。
 function writeFakeCli({ rm = 'ok' } = {}) {
@@ -91,7 +112,7 @@ test('上次上传断线留下的桶：重跑镜像步骤先按记录的地域�
   seedDeploy();
   const deploy = await import('../lib/agent/setup-deploy.js');
 
-  await deploy.runNext();
+  await withFetch(async () => tinyHtml(), () => deploy.runNext());
 
   assert.match(calls(), /oss rm .*dsh-mobile-old/, '重跑要按记录删掉旧临时桶');
   assert.match(calls(), /oss rm .*--region cn-chengdu/, '删桶要用建桶时记的地域，不能拿当前地域');
@@ -102,7 +123,8 @@ test('上次上传断线留下的桶：重跑镜像步骤先按记录的地域�
   assert.doesNotMatch(lines[0], / -b( |$)/, '第一阶段不删桶，桶里还没清空');
   assert.match(lines[1], / -b( |$)/, '第二阶段单独删空桶');
   assert.doesNotMatch(calls(), /oss mb /, '旧桶清掉之前不许再建新桶');
-  assert.match(calls(), /^curl /m, '清完旧桶才继续下载镜像');
+  assert.equal(deploy.state().status, 'error', '清完旧桶后才开始下载镜像（假体下载必然失败）');
+  assert.match(deploy.state().error, /系统镜像/, '失败点落在镜像下载');
   const setup = readSetup();
   assert.equal(setup.imageBucket, undefined, '桶删掉后记录也要清');
   assert.equal(setup.imageBucketRegion, undefined);
@@ -153,7 +175,7 @@ test('镜像还在导入时不动它正在读的临时桶', async () => {
   seedDeploy();
   const deploy = await import('../lib/agent/setup-deploy.js');
 
-  await deploy.runNext();
+  await withFetch(async () => tinyHtml(), () => deploy.runNext());
 
   assert.doesNotMatch(calls(), /oss rm /, '导入中的镜像还要读桶，不能提前删');
   const setup = readSetup();

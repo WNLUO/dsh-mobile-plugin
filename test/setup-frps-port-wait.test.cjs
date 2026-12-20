@@ -1,3 +1,4 @@
+// 本次改动：反馈 5760:17382 —— 补 frps 下载全源失败按文件系统错补安全软件人话（纯网络错不补）；等链路有进展就续等，链路晚到判成功。
 // 本次改动：反馈 5715:17233 —— 补 scp 在 existsSync 之后才 stat 到文件被删的回归：缺失文件给人话，不再直出原始 stat。
 // 2026-12-20：反馈 5661:17007 —— 补 prepareFiles 内存解包回归：从校验过的 buffer 解出 frps，系统 tar 零调用。
 // 2026-12-20：反馈 5643:16904 —— 补 frps 半截包跨调用续传与身份守卫的回归用例。
@@ -397,9 +398,11 @@ test('frps 安装包下载走 frpc 同一条多源回退，且下完先校验再
   assert.match(source, /baseUrlsOf\(\)/, '镜像表只认 provision 那一张');
   assert.match(source, /downloadAssetToFile\(/, '复用已有流式下载底座，不另写一套');
   assert.doesNotMatch(source, /exec\('curl'/, 'Windows 上 curl 的吊销检查不再挡路');
-  const dl = source.indexOf('await downloadFrpsArchive(archive,');
-  const verify = source.indexOf('verifyArchive(archive, asset.sha256)');
-  const extract = source.indexOf("extractTarGzEntry(bytes, 'frps')");
+  // 2026-12-20：平台包（npm 镜像）这条新来源里也会出现同名的解包调用，顺序只认 prepareFiles 内部那一段。
+  const inside = source.slice(source.indexOf('async function prepareFiles'));
+  const dl = inside.indexOf('await downloadFrpsArchive(archive,');
+  const verify = inside.indexOf('verifyArchive(archive, asset.sha256)');
+  const extract = inside.indexOf("extractTarGzEntry(bytes, 'frps')");
   assert.ok(dl >= 0 && verify > dl && extract > verify, '顺序必须是多源下载 → sha256 校验 → 内存解包，坏包不能进解包');
   assert.doesNotMatch(source, /exec\('tar'/, '不再让系统 tar 二次打开已校验的安装包');
 });
@@ -471,6 +474,42 @@ test('frps 安装包所有源都坏：逐源尝试后报错，坏字节不落盘
   await assert.rejects(downloadFrpsArchive(archive, { fetchImpl, asset }), /个源均失败/);
   assert.equal(calls, baseUrlsOf().length, '每条源都要给一次机会');
   assert.equal(fs.existsSync(archive), false, '校验不符的字节必须当场删掉');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('frps 安装包全源都是文件系统错：保留逐源原文，再补安全软件排除项的人话', async () => {
+  const { downloadFrpsArchive } = await serverPromise;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-frps-download-'));
+  const archive = path.join(dir, 'frp.tar.gz');
+  const asset = { file: 'x.tar.gz', sha256: 'f'.repeat(64) };
+  const fetchImpl = async () => {
+    throw Object.assign(new Error(`EACCES: permission denied, open '${archive}'`), { code: 'EACCES' });
+  };
+
+  await assert.rejects(downloadFrpsArchive(archive, { fetchImpl, asset }), (error) => {
+    assert.match(error.message, /EACCES: permission denied/, '原始逐源文本要留着');
+    assert.match(error.message, /个源均失败/, '仍说清试过几条源');
+    assert.match(error.message, /安全软件把下载的包判成可疑文件删了或拦着/, '文件系统错要指向安全软件');
+    assert.match(error.message, /加进信任\/排除项后重试这一步/, '给出可照做的下一步');
+    return true;
+  });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('frps 安装包全源都是网络错：不拿安全软件当原因', async () => {
+  const { downloadFrpsArchive } = await serverPromise;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-frps-download-'));
+  const archive = path.join(dir, 'frp.tar.gz');
+  const asset = { file: 'x.tar.gz', sha256: 'f'.repeat(64) };
+  const fetchImpl = async () => {
+    throw new TypeError('fetch failed', { cause: new Error('connect ETIMEDOUT 140.82.112.3:443') });
+  };
+
+  await assert.rejects(downloadFrpsArchive(archive, { fetchImpl, asset }), (error) => {
+    assert.match(error.message, /ETIMEDOUT/, '网络错原因照旧透出');
+    assert.doesNotMatch(error.message, /安全软件/, '纯网络错不冒充成杀软拦截');
+    return true;
+  });
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -639,4 +678,42 @@ test('等链路到上限的报错：人话 + frp 原因/下载进度 + 可直接
     },
   );
   assert.equal(pauses.length, 1, '最后一次失败后不再多睡一轮');
+});
+
+test('等链路：状态显示还在下载/退避且字节递进时续等，链路晚到也判成功', async () => {
+  const { waitFrpLinked } = await serverPromise;
+  let polls = 0;
+  const fetchImpl = async (url) => {
+    if (!String(url).includes('/api/relay/status')) throw new Error('health timeout');
+    const index = polls;
+    polls += 1;
+    if (index === 5) {
+      return {
+        ok: true,
+        json: async () => ({ frp: { running: true, starting: false, retrying: false, remoteAddress: '192.0.2.10:51887', downloadedBytes: 8192 } }),
+      };
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        frp: {
+          starting: index === 0,
+          retrying: index > 0,
+          downloadedBytes: index === 0 ? 0 : 1024 * index,
+          totalBytes: 8192,
+          error: 'still downloading frpc',
+        },
+      }),
+    };
+  };
+
+  const linked = await waitFrpLinked('127.0.0.1', 58782, '192.0.2.10', {
+    attempts: 3,
+    interval: 1,
+    fetchImpl,
+    pause: async () => {},
+  });
+
+  assert.equal(linked.remote, '192.0.2.10:51887', '下载有进展时不该被 80 秒静止窗口判死');
+  assert.equal(polls, 6, '一路等到远端地址出现');
 });

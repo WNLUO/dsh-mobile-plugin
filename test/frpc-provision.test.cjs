@@ -334,7 +334,7 @@ test('官方不通时自动换镜像：后面那条成功就落盘，且确实�
     }
     return { ok: true, status: 200, arrayBuffer: async () => archive };
   };
-  const r = await ensureFrpc({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, fetchImpl });
+  const r = await ensureFrpc({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, fetchImpl, registry: false });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.source, 'downloaded');
   assert.equal(fs.readFileSync(r.path, 'utf8'), 'MIRROR-BIN');
@@ -351,7 +351,7 @@ test('所有源都不通：原因列出每条源的底层真话，不是一句 f
     calls += 1;
     throw Object.assign(new Error('fetch failed'), { cause: new Error(`connect ENOTFOUND source-${calls}`) });
   };
-  const r = await ensureFrpc({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, fetchImpl });
+  const r = await ensureFrpc({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, fetchImpl, registry: false });
   assert.equal(r.ok, false);
   assert.equal(r.reason, 'download-failed');
   assert.equal(calls, baseUrlsOf().length, '每条源都要给一次机会');
@@ -366,7 +366,7 @@ test('所有镜像字节校验不符：每源均尝试，坏字节绝不落盘',
   const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: 'f'.repeat(64) };
   let calls = 0;
   const fetchImpl = async () => { calls += 1; return { ok: true, status: 200, arrayBuffer: async () => archive }; };
-  const r = await ensureFrpc({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, fetchImpl });
+  const r = await ensureFrpc({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, fetchImpl, registry: false });
   assert.equal(r.ok, false);
   assert.equal(r.reason, 'download-failed');
   assert.equal(calls, baseUrlsOf().length, '每源都必须独立校验');
@@ -729,4 +729,43 @@ test('下载进度回传：已下载与总字节都来自本次响应', async ()
   });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(seen.at(-1), { downloadedBytes: archive.length, totalBytes: archive.length });
+});
+
+// 2026-12-20：平台包没装上时先从 npm 镜像取同名包，国内默认路径不碰 GitHub。
+test('平台包缺失：先从 npm 镜像取，取到就不再走 GitHub', async () => {
+  const root = tempDir();
+  const content = 'REGISTRY-FRPC';
+  const archive = makeTarGz([{ name: 'package/frpc', content }]);
+  const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: 'a'.repeat(64), binSha256: sha256(Buffer.from(content)) };
+  const calls = [];
+  const r = await ensureFrpc({
+    platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, registry: true,
+    fetchImpl: async (url) => { calls.push(url); return { ok: true, status: 200, arrayBuffer: async () => archive }; },
+  });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.source, 'registry');
+  assert.equal(fs.readFileSync(r.path, 'utf8'), content);
+  assert.equal(calls.length, 1, '取到就不该再试 GitHub');
+  assert.match(calls[0], /^https:\/\/registry\.npmmirror\.com\/dsh-mobile-frpc-linux-x64\//);
+});
+
+test('npm 镜像包字节不对：当没有，继续走 GitHub 源', async () => {
+  const root = tempDir();
+  const bad = makeTarGz([{ name: 'package/frpc', content: 'WRONG' }]);
+  const good = makeTarGz([{ name: 'frp/frpc', content: 'GOOD' }]);
+  const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: sha256(good), binSha256: sha256(Buffer.from('GOOD')) };
+  const calls = [];
+  const r = await ensureFrpc({
+    platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, registry: true,
+    fetchImpl: async (url) => {
+      calls.push(url);
+      return url.includes('registry.npmmirror.com')
+        ? { ok: true, status: 200, arrayBuffer: async () => bad }
+        : { ok: true, status: 200, arrayBuffer: async () => good };
+    },
+  });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.source, 'downloaded');
+  assert.equal(calls[0].includes('registry.npmmirror.com'), true, '先试镜像');
+  assert.equal(fs.readFileSync(r.path, 'utf8'), 'GOOD');
 });

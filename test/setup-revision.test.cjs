@@ -356,7 +356,8 @@ test('设备接入失败通知脱敏、frpc 端口不越界、Linux CLI 指引�
 
 test('CLI 与镜像并行预取、状态写入串行不互相覆盖', () => {
   const prepare = read('lib', 'agent', 'setup-prepare.js');
-  assert.match(prepare, /Promise\.all\(\[ensureCli\(\), ensureImage\(\)\]\)/, '并行预取');
+  // 2026-12-20 需求变更（用户要求尽量少让 AI 掺和）：frps 也提前备好，三件一起并行预取。
+  assert.match(prepare, /Promise\.all\(\[ensureCli\(\), ensureImage\(\), ensureFrps\(\)\]\)/, '并行预取');
   assert.match(prepare, /function patchSerial/, '状态写入串行');
   assert.match(prepare, /await writeChain/, '返回前等写入落盘');
 });
@@ -417,7 +418,7 @@ test('授权页终端保留预取与授权记录，付款确认和完成页回�
   const oauth = read('lib', 'agent', 'aliyun-oauth.js');
   // 预取日志：从下载到安装、镜像校验都要留痕，授权页才有「之前跑过什么」可看。
   assert.match(prepare, /logs: Array\.isArray\(saved\.logs\)/, '预取状态要带日志数组');
-  assert.match(prepare, /开始下载系统镜像/, '要记开始下载');
+  assert.match(prepare, /系统镜像开始下载/, '要记开始下载');
   assert.match(prepare, /下载完毕，正在解压/, '要记下载完毕');
   assert.match(prepare, /阿里云 CLI 安装完毕/, '要记安装完毕');
   assert.match(prepare, /系统镜像校验通过/, '要记镜像校验通过');

@@ -125,7 +125,8 @@ test('授权完成后点下一步做权限自检，不再拿凭证空值把人�
   assert.match(page, /setup-permissions\?region=/, '授权后要调权限自检口');
   assert.match(page, /oauth\?\.status !== 'done'/, '授权未完成不放行下一步');
   assert.doesNotMatch(page, /credVerified/, '不再有旧凭证标记');
-  assert.match(perms, /'oss', 'ls'/, 'OSS 权限要真发一条只读请求');
+  // 2026-12-20 需求变更（用户要求付款前就能探出 OSS 未开通）：只读 ls 探不出来，改写侧建桶探测。
+  assert.match(perms, /ossWriteProbe/, 'OSS 权限要真发一次写侧探测');
   assert.match(perms, /GetCdtInternetServiceStatus/, 'CDT 公网流量开通状态要真查一次');
   assert.match(perms, /'ram', 'ListUsers'/, 'RAM 权限要真发一条只读请求');
   assert.match(perms, /ok: checks\.every/, '全部通过才算通过');

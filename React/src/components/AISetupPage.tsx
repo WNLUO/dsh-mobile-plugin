@@ -479,6 +479,8 @@ export function AISetupPage() {
     // 恢复完成前不要写，否则首次渲染的初始值会先把已存的进度覆盖掉。
     if (!restored.current) return
     if (devSkipWrite.current) return
+    // 本机状态被清理过（用户取消后删了文件）：停止页面回写，别把它又写回来。
+    if (deployCleanedRef.current) return
     try { localStorage.setItem(KEY, JSON.stringify(state)) } catch { /* 隐私模式 */ }
     // 只回写页面自己拥有的字段：订单号 / 实例 / 镜像 / IP / 端口由部署脚本写，
     // 整份回写会把后端刚落下的值用页面里的旧空值盖掉。第八步展示的云侧值本就来自后端，才一起带回。
@@ -729,11 +731,17 @@ export function AISetupPage() {
     let alive = true
     const load = async () => {
       try {
-        const reply = await apiGet<{ ok: boolean; state?: { cli?: { status?: string; detail?: string }; logs?: string[] } }>('/api/relay/agent/setup-prepare', { timeoutMs: 5000 })
+        const reply = await apiGet<{ ok: boolean; state?: { cli?: { status?: string; detail?: string; downloadedBytes?: number; totalBytes?: number }; image?: { status?: string; downloadedBytes?: number; totalBytes?: number }; logs?: string[] } }>('/api/relay/agent/setup-prepare', { timeoutMs: 5000 })
         if (alive && Array.isArray(reply.state?.logs)) setPrepareLogs(reply.state.logs)
         if (!alive || !reply.state?.cli) return
         const cli = reply.state.cli
-        if (cli.status === 'downloading') setPrepareHint({ text: '本机 CLI 正在后台准备，稍等几秒再开始授权。', failed: false })
+        const image = reply.state.image
+        const imageText = image?.status === 'downloading' && image.totalBytes
+          ? `系统镜像已下载 ${Math.min(99, Math.round(((image.downloadedBytes || 0) / image.totalBytes) * 100))}%`
+          : ''
+        if (cli.status === 'downloading') {
+          setPrepareHint({ text: `本机 CLI 正在后台准备，稍等几秒再开始授权。${imageText ? `（${imageText}）` : ''}`, failed: false })
+        }
         else if (cli.status === 'failed') setPrepareHint({ text: `本机 CLI 准备失败：${cli.detail || '未知原因'}`, failed: true })
         else if (cli.status === 'idle') {
           // 从没开始过：这一页主动启动，别等第二步那次（刷新恢复时不会重放）。
@@ -743,7 +751,7 @@ export function AISetupPage() {
           }
           setPrepareHint({ text: '正在后台准备本机 CLI，稍等几秒。', failed: false })
         }
-        else setPrepareHint({ text: '', failed: false })
+        else setPrepareHint({ text: imageText ? `后台在准备系统镜像（${imageText}），不挡你继续下一步。` : '', failed: false })
       } catch { /* 读不到预取状态就不提示 */ }
     }
     void load()
@@ -877,6 +885,8 @@ export function AISetupPage() {
 
   const deployNext = async () => {
     if (deployingRef.current) return
+    // 用户主动点「继续配置」才算重新开始：清掉「本机已被清理」的标记，允许重新写状态。
+    deployCleanedRef.current = false
     deployingRef.current = true
     setDeploying(true)
     try {
@@ -1457,6 +1467,7 @@ export function AISetupPage() {
               <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
                 <div className="space-y-4">
                   <p className="leading-7 text-foreground-muted">这一步用你自己的阿里云主账号在浏览器里登录授权，不用再建子账号、也不用抄密钥。授权后凭证交给本机命令行自动管理、会自动续期，后面加设备、重配都不用再授权。</p>
+                  <p className="text-xs leading-6 text-foreground-muted">阿里云登录页默认可能先给「RAM 子账号」方式，这套流程要用主账号：点输入框下面的主账号登录入口，再照常登录。</p>
                   <p className="text-xs leading-6 text-foreground-muted">如果授权时报「未被授权」，先用主账号到阿里云 RAM 控制台 → 集成管理 → 第三方应用 → 安装官方应用 → official-cli，再回来点重新授权。这一步每个阿里云账号只需做一次。</p>
                   {prepareHint.text ? (
                     <div className="rounded-lg border border-border p-3 text-sm">
@@ -1892,6 +1903,7 @@ export function AISetupPage() {
             {state.step === 8 && (
               <>
                 <p className="text-foreground-muted">接下来是自动化流程：脚本会把服务器、公网 IP、frps 和插件配置一次做完；出问题会通知 AI 处理。这一步会真实创建云资源、产生费用。</p>
+                <p className="text-foreground-muted">脚本会在这台电脑上下载 frps、frpc 和阿里云命令行工具，再装到你自己的服务器上。Windows 的杀毒软件可能把它们误报成风险、甚至直接删掉，这是误报；真遇到不用自己删文件、也不要去关防护，回盯流程的对话说一声，AI 会接手处理。</p>
                 {lanPort && lanPort !== 51887 ? (
                   <div className="rounded-lg border border-error p-4 text-sm">
                     <p className="text-error">本机面板现在监听 {lanPort}，一键搭建的隧道固定连 51887；先把控制台里的局域网端口改回 51887，再点开始配置，否则装完手机也连不上。</p>
