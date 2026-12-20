@@ -2,6 +2,8 @@
 // 原来还空等 40×3 秒再给一句「实例迟迟没进入运行中」，用户只能 reset。
 // 这里锁住：付款后连续几次查不到实例就按自动退款报清楚并清掉失效订单/交换机；
 // 实例存在但一直 Pending 仍走原来的通用错误、不清状态。
+// 2026-12-20：反馈 5757:17367 —— 按量付费余额不足时 RunInstances 的原始错误码翻成人话，
+// 必须写清「可用余额不低于 100 元、充值后重试」，原始码只留在 detail。
 'use strict';
 
 const test = require('node:test');
@@ -134,4 +136,35 @@ test('等待实例的运行/间隔/上限都是可注入参数，默认值写在
   assert.match(source, /const INSTANCE_WAIT_ATTEMPTS = 40;/);
   assert.match(source, /const INSTANCE_WAIT_INTERVAL_MS = 3000;/);
   assert.match(source, /const INSTANCE_MISSING_LIMIT = 3;/);
+});
+
+test('按量付费余额不足：说清 100 元门槛与充值后重试，原始错误码只留在 detail', async () => {
+  const { runInstanceCreate } = await deploy;
+  const raw = 'ERROR: SDK.ServerError\nErrorCode: InvalidAccountStatus.NotEnoughBalance\nRequestId: 1-2-3\nMessage: Your account does not have enough balance.';
+
+  await assert.rejects(runInstanceCreate(['ecs', 'RunInstances'], async () => { throw new Error(raw); }), (error) => {
+    assert.match(error.message, /不低于 100 元/, '要点明 100 元门槛');
+    assert.match(error.message, /充值/, '要告诉用户去充值');
+    assert.match(error.message, /重试/, '要说清充完回来重试这一步');
+    assert.doesNotMatch(error.message, /InvalidAccountStatus/, '原始错误码不直接给用户');
+    assert.equal(error.detail, raw, '原始错误码留在 detail 供取证');
+    return true;
+  });
+});
+
+test('其它 InvalidAccountStatus 也给处理方向，不直出错误码；无关报错原样透传', async () => {
+  const { runInstanceCreate } = await deploy;
+  const raw = 'ErrorCode: InvalidAccountStatus.RealNameAuthenticationRequired';
+
+  await assert.rejects(runInstanceCreate(['ecs', 'RunInstances'], async () => { throw new Error(raw); }), (error) => {
+    assert.match(error.message, /阿里云账号中心/);
+    assert.doesNotMatch(error.message, /InvalidAccountStatus/);
+    assert.equal(error.detail, raw);
+    return true;
+  });
+
+  await assert.rejects(runInstanceCreate(['ecs', 'RunInstances'], async () => { throw new Error('Throttling'); }), /Throttling/);
+
+  const source = fs.readFileSync(SOURCE, 'utf8');
+  assert.match(source, /const created = await runInstanceCreate\(args\);/, '创建实例必须走这层翻译');
 });
