@@ -1,3 +1,4 @@
+// 本次改动：反馈 5752:17351 —— 装 frps 的 SSH 单独给 120 秒预算、超时按 install.sh 阶段标记说清停在哪；安装脚本改临时文件 + mv 原子替换。
 // 2026-12-19：反馈 5117 —— 一键搭建第 5 步 scp 上传 21MB frps 超 60 秒被杀后，界面只剩 known_hosts 警告。
 // 钉住三件事：上传预算放宽到 5 分钟、超时说人话、任何失败都不拿 known_hosts 警告当原因。
 'use strict';
@@ -176,4 +177,98 @@ const KEEP_WARNING = (src) => {
 test('变异 C：不过滤 known_hosts 警告，警告又被当失败原因，守卫必须红', async () => {
   const loaded = loadWithFakeExec(['ssh'], { transform: KEEP_WARNING, onExec: SSH_WARNING_ONLY });
   await assert.rejects(assertSshWarningNotReason(loaded), /已知主机警告不是失败原因/);
+});
+
+/** 首次 OpenRC 启动超过普通 SSH 的 30 秒并被 execFile 杀掉：stdout 已经打出阶段标记。 */
+const INSTALL_TIMEOUT_FIRED = (bin, _args, cb) => {
+  if (!isSsh(bin)) return false;
+  const error = new Error('Command failed: ssh -i key alpine@192.0.2.10 doas -n sh /tmp/dsh-frp/install.sh');
+  error.killed = true;
+  error.signal = 'SIGTERM';
+  cb(error, 'DSH_INSTALL_PHASE=copy\nDSH_INSTALL_PHASE=register\nDSH_INSTALL_PHASE=start\n', '');
+  return true;
+};
+
+/** 安装脚本在第 1 阶段因权限失败：stdout 停在 copy，stderr 是 doas 的原话。 */
+const INSTALL_FAIL_COPY = (bin, _args, cb) => {
+  if (!isSsh(bin)) return false;
+  const error = new Error('Command failed: ssh -i key alpine@192.0.2.10 doas -n sh /tmp/dsh-frp/install.sh');
+  error.code = 1;
+  cb(error, 'DSH_INSTALL_PHASE=copy\n', 'doas: permission denied\n');
+  return true;
+};
+
+async function assertInstallBudget(loaded) {
+  await loaded.exports.installFrps(IP);
+  const { args, opts } = loaded.calls.find((call) => isSsh(call.bin)) || {};
+  assert.ok(args, '装 frps 要真的走 ssh');
+  assert.match(args.at(-1), /install\.sh/, '跑的是服务器上的安装脚本');
+  assert.ok(Number(opts?.timeout) >= 120_000, '首次 OpenRC 启动至少要 120 秒预算，不能被 30 秒误杀');
+}
+
+test('装 frps 的 SSH 单独给 120 秒预算，不吃普通 SSH 的 30 秒', async () => {
+  await assertInstallBudget(loadWithFakeExec(['installFrps']));
+});
+
+async function assertInstallTimeoutMessage(loaded) {
+  const error = await loaded.exports.installFrps(IP).then(() => null, (err) => err);
+  assert.ok(error, '安装超时应当失败');
+  assert.match(error.message, /安装 frps 超时/, '要说清是安装这一步超时');
+  assert.match(error.message, /120 秒/, '文案里要写清预算');
+  assert.match(error.message, /启动 frps 服务/, '要按阶段标记说清停在启动');
+  assert.match(error.message, /重试/, '要给出下一步动作');
+}
+
+test('安装超时按阶段标记说清停在哪，不只剩「命令超时」', async () => {
+  await assertInstallTimeoutMessage(loadWithFakeExec(['installFrps'], { onExec: INSTALL_TIMEOUT_FIRED }));
+});
+
+test('安装非超时失败也按阶段报，并保留 doas 的真实原因', async () => {
+  const loaded = loadWithFakeExec(['installFrps'], { onExec: INSTALL_FAIL_COPY });
+  const error = await loaded.exports.installFrps(IP).then(() => null, (err) => err);
+  assert.ok(error);
+  assert.match(error.message, /安装 frps 失败/);
+  assert.match(error.message, /安装 frps 文件到系统目录/, '要指出停在拷文件');
+  assert.match(error.message, /permission denied/, '真实原因不能丢');
+});
+
+/** 安装脚本必须同目录临时文件 + mv，不能直接 cp 覆盖正在用的文件。 */
+function assertAtomicInstall(script) {
+  const lines = script.split('\n');
+  const targets = [
+    [/^doas -n mv \/usr\/local\/bin\/\.frps\.install\.\$\$ \/usr\/local\/bin\/frps$/, /^doas -n cp .*\/usr\/local\/bin\/frps$/],
+    [/^doas -n mv \/etc\/frp\/\.frps\.toml\.install\.\$\$ \/etc\/frp\/frps\.toml$/, /^doas -n cp .*\/etc\/frp\/frps\.toml$/],
+    [/^doas -n mv \/etc\/init\.d\/\.frps\.install\.\$\$ \/etc\/init\.d\/frps$/, /^doas -n cp .*\/etc\/init\.d\/frps$/],
+  ];
+  for (const [, direct] of targets) assert.ok(!lines.some((line) => direct.test(line)), '不许直接 cp 覆盖正在用的文件');
+  for (const [atomic] of targets) assert.ok(lines.some((line) => atomic.test(line)), `要有原子替换：${atomic}`);
+  assert.equal(lines.filter((line) => /^echo 'DSH_INSTALL_PHASE=/.test(line)).length, 4, '四个安装阶段都要打标记');
+  assert.equal(lines[1], 'set -eu', '安装脚本要先 set -eu，中途失败立刻停');
+}
+
+test('install.sh 三个目标都走临时文件 + mv，阶段标记齐全', async () => {
+  const loaded = loadWithFakeExec(['installScript']);
+  assertAtomicInstall(loaded.exports.installScript());
+});
+
+const REVERT_INSTALL_TIMEOUT = (src) => {
+  const needle = 'const INSTALL_TIMEOUT = 120_000;';
+  assert.ok(src.includes(needle), '变异点必须命中当前实现');
+  return src.replace(needle, 'const INSTALL_TIMEOUT = 30_000;');
+};
+
+test('变异 D：安装预算改回普通 SSH 的 30 秒，预算守卫必须红', async () => {
+  const loaded = loadWithFakeExec(['installFrps'], { transform: REVERT_INSTALL_TIMEOUT });
+  await assert.rejects(assertInstallBudget(loaded), /120 秒预算/);
+});
+
+const REVERT_ATOMIC_INSTALL = (src) => {
+  const needle = '    \'doas -n mv /usr/local/bin/.frps.install.$$ /usr/local/bin/frps\',';
+  assert.ok(src.includes(needle), '变异点必须命中当前实现');
+  return src.replace(needle, '    `doas -n cp ${FRP_DIR}/frps /usr/local/bin/frps`,');
+};
+
+test('变异 E：安装脚本改回直接 cp 覆盖，原子替换守卫必须红', async () => {
+  const loaded = loadWithFakeExec(['installScript'], { transform: REVERT_ATOMIC_INSTALL });
+  assert.throws(() => assertAtomicInstall(loaded.exports.installScript()), /不许直接 cp 覆盖/);
 });
