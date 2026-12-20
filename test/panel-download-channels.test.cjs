@@ -50,7 +50,7 @@ test('安卓落在官网下载页，苹果与鸿蒙各回自家入口', () => {
   );
   assert.match(block, /url: ANDROID_DOWNLOAD_PAGE_URL/, '安卓那条用官网下载页常量');
   assert.match(block, /url: 'https:\/\/ai-hub\.wnluo\.com\/ios'/, '苹果那条走地区跳转页');
-  assert.match(block, /url: HARMONY_URL/, '鸿蒙那条走邀请测试页');
+  assert.match(block, /url: HARMONY_URL/, '鸿蒙那条走测试组公开链接');
 });
 
 test('面向用户的渠道里不再有 GitHub releases 直链', () => {

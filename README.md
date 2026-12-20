@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://ai-hub.wnluo.com/android/"><img alt="安卓 下载" src="https://img.shields.io/badge/%E5%AE%89%E5%8D%93-%E4%B8%8B%E8%BD%BD-3DDC84?style=for-the-badge&logo=android&logoColor=white"></a>
   <a href="https://ai-hub.wnluo.com/ios"><img alt="App Store" src="https://img.shields.io/badge/App_Store-%E4%B8%8B%E8%BD%BD-black?style=for-the-badge&logo=appstore&logoColor=white"></a>
-  <a href="https://appgallery.huawei.com/link/invite-test-wap?taskId=228aa1b53fec105702e4755965526891&invitationCode=4ZQHYpe13dG"><img alt="鸿蒙内测 下载" src="https://img.shields.io/badge/%E9%B8%BF%E8%92%99%E5%86%85%E6%B5%8B-%E4%B8%8B%E8%BD%BD-C7000B?style=for-the-badge&logo=huawei&logoColor=white"></a>
+  <a href="https://appgallery.huawei.com/apptest/4ZQHYpe13dG"><img alt="鸿蒙内测 下载" src="https://img.shields.io/badge/%E9%B8%BF%E8%92%99%E5%86%85%E6%B5%8B-%E4%B8%8B%E8%BD%BD-C7000B?style=for-the-badge&logo=huawei&logoColor=white"></a>
 </p>
 
 <p align="center">
