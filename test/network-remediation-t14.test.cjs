@@ -1,4 +1,5 @@
 // 本次改动：回环探测补「没答 / 答了但不是本机」分档回归与变异。
+// 2026-12-20：frpc runner 启动前多一次管理口探活，假 fetch 按 probe 标记区分，发现断言保持原样。
 // 2026-12-18：失败重启出口移到 spawnBinary，变异点改为命中 close 里的那处调用。
 // 2026-12-18：补换代蓝绿回归——旧代卸载不得摘掉新代的 FRP 地址监听，否则一键搭建写的 `frpUrl` 会丢。
 // 2026-12-09 修正：下载调用换行后，1ms 变异改掐声明处的 idleMs，别再匹配已不存在的参数片段。
@@ -267,7 +268,10 @@ async function recoveryAddressContract(mutate = (source) => source, mutateBindin
     setTimeoutImpl: (fn) => { timers.set(++id, fn); return id; }, clearTimeoutImpl: (key) => timers.delete(key),
     ensure: async () => ({ ok: true, path: '/fake/frpc' }),
     spawnImpl: () => { const events = {}; const child = { pid: children.length + 1, kill() {}, on(event, fn) { events[event] = fn; }, close() { events.close(1, null); } }; children.push(child); return child; },
-    fetchImpl: async () => new Promise((resolve) => pending.push((address) => resolve({ ok: true, json: async () => ({ tcp: [{ remote_addr: address }] }) }))),
+    fetchImpl: async (url, init) => {
+      if (init && init.probe) throw new Error('connect ECONNREFUSED 127.0.0.1');
+      return new Promise((resolve) => pending.push((address) => resolve({ ok: true, json: async () => ({ tcp: [{ remote_addr: address }] }) })));
+    },
   });
   const impl = fs.readFileSync(path.join(ROOT, 'lib/impl.js'), 'utf8');
   const binding = mutateBinding(impl.slice(impl.indexOf("  mount('frpc 公网地址'"), impl.indexOf('  if (!(frpHost && frpHost.runner))')));
@@ -323,7 +327,10 @@ async function reloadListenerContract(mutate = (source) => source, mutateBinding
     setTimeoutImpl: (fn) => { timers.set(++id, fn); return id; }, clearTimeoutImpl: (key) => timers.delete(key),
     ensure: async () => ({ ok: true, path: '/fake/frpc' }),
     spawnImpl: () => { const child = { pid: children.length + 1, kill() {}, on() {} }; children.push(child); return child; },
-    fetchImpl: async () => new Promise((resolve) => pending.push((address) => resolve({ ok: true, json: async () => ({ tcp: [{ remote_addr: address }] }) }))),
+    fetchImpl: async (url, init) => {
+      if (init && init.probe) throw new Error('connect ECONNREFUSED 127.0.0.1');
+      return new Promise((resolve) => pending.push((address) => resolve({ ok: true, json: async () => ({ tcp: [{ remote_addr: address }] }) })));
+    },
   });
   const impl = fs.readFileSync(path.join(ROOT, 'lib/impl.js'), 'utf8');
   const binding = mutateBinding(impl.slice(impl.indexOf("  mount('frpc 公网地址'"), impl.indexOf('  if (!(frpHost && frpHost.runner))')));
@@ -366,7 +373,11 @@ async function managementPortContract(mutate = (source) => source) {
   const urls = [];
   const runner = createFrpcRunner({ portOf: () => 18787, root: fs.mkdtempSync(path.join(os.tmpdir(), 'frpc-port-t14-')),
     ensure: async () => ({ ok: true, path: '/fake/frpc' }), spawnImpl: () => ({ pid: 1, kill() {} }),
-    fetchImpl: async (url) => { urls.push(url); return { ok: true, json: async () => ({ tcp: [{ remote_addr: 'example.com:9001' }] }) }; },
+    fetchImpl: async (url, init) => {
+      if (init && init.probe) throw new Error('connect ECONNREFUSED 127.0.0.1');
+      urls.push(url);
+      return { ok: true, json: async () => ({ tcp: [{ remote_addr: 'example.com:9001' }] }) };
+    },
   });
   runner.saveConfig('webServer.port = 9000\nserverAddr = "example.com"\n[[proxies]]\nlocalPort = 22');
   try {
