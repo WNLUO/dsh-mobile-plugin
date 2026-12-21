@@ -1,3 +1,4 @@
+// 本次改动：反馈 6260 —— 假 CLI 只认 DeleteKeyPairs 且校验 --KeyPairNames 是合法 JSON 数组，断言同步收紧。
 // 2026-12-21：写私钥前的 icacls 必须同步跑完，不能再让异步调用与写入竞态（首次创建实例 EPERM）。
 // 2026-12-19：反馈 5546 —— 换地域清掉密钥记录后重写同一份私钥，会被上次收紧的只读 ACL 挡住（EPERM）。
 // 这里锁住：写前恢复写权限、写完仍收紧、写失败登记待清理密钥对且不静默。
@@ -47,8 +48,20 @@ function readCalls() {
   try { return fs.readFileSync(CALLS, 'utf8').trim().split('\n').filter(Boolean); } catch { return []; }
 }
 
-// 假 CLI 只认 CreateKeyPair 的私钥和 DeleteKeyPair 的空结果，其余命令一律回 {}，不碰真的阿里云。
+// 假 CLI 只认 CreateKeyPair 的私钥和 DeleteKeyPairs 的合法 JSON 数组，其余命令一律报错，不碰真的阿里云。
 function writeFakeCli() {
+  const check = path.join(BIN, 'check-delete-keypairs.js');
+  fs.writeFileSync(check, [
+    "const fs = require('node:fs');",
+    'const args = process.argv.slice(2);',
+    'const i = args.indexOf("--KeyPairNames");',
+    'let names;',
+    'try { names = JSON.parse(args[i + 1]); } catch { process.exit(1); }',
+    'const pending = JSON.parse(fs.readFileSync(process.env.DSH_HOME + "/mobile-setup-state.json", "utf8")).keyPairPending;',
+    'if (i < 0 || !Array.isArray(names) || names.length !== 1 || names[0] !== pending?.name) process.exit(1);',
+    "console.log('{}');",
+    '',
+  ].join('\n'));
   const cli = [
     '#!/bin/sh',
     `printf '%s\\n' "$*" >> "${CALLS}"`,
@@ -56,7 +69,12 @@ function writeFakeCli() {
     "  printf '{\"PrivateKeyBody\":\"fake-private-key\"}\\n'",
     '  exit 0',
     'fi',
-    "printf '{}\\n'",
+    'if [ "$1" = "ecs" ] && [ "$2" = "DeleteKeyPairs" ]; then',
+    `  node "${check}" "$@"`,
+    '  exit $?',
+    'fi',
+    "printf '假 CLI 不认命令：%s\\n' \"$2\" >&2",
+    'exit 1',
     '',
   ].join('\n');
   fs.writeFileSync(path.join(BIN, 'aliyun'), cli);
@@ -262,7 +280,10 @@ test('写私钥失败不静默：报错并登记待清理密钥对，下次先�
   const name = await deploy.ensureKeyPair();
 
   const calls = readCalls();
-  const deleted = calls.findIndex((call) => call.includes('DeleteKeyPair') && call.includes(failed.keyPairPending.name));
+  const deletion = `--KeyPairNames ${JSON.stringify([failed.keyPairPending.name])}`;
+  const deleted = calls.findIndex((call) => call.startsWith('ecs DeleteKeyPairs ')
+    && call.includes(`--RegionId ${failed.keyPairPending.region} `)
+    && call.includes(deletion));
   const created = calls.findIndex((call) => call.includes('CreateKeyPair'));
   assert.ok(deleted >= 0, '重试要先删掉上次泄漏的密钥对');
   assert.ok(created > deleted, '删干净再建新的');
