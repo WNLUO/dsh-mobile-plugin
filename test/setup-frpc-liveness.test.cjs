@@ -2,6 +2,7 @@
 // 裸 TCP 会被本机代理接住假成功；改用私钥 SSH 握手，服务器释放后不再发出永远连不通的配置。
 // 2026-12-18：探活失败按原因分流提示：超时先提本机出站 22 被拦，密钥失败仍报服务器侧。
 // 2026-12-19：反馈 5553 —— 瞬时握手超时不再一次就判连不上：只对连接超时重探一次，其余失败照旧不重试。
+// 2026-12-21：反馈 6113 —— 握手阶段连接被重置也归本机出站被拦，不误报服务器已释放。
 'use strict';
 
 /**
@@ -88,6 +89,15 @@ test('连不上是连接超时：先提本机出站 22 被拦，并能照着换�
   assert.match(body.error.message, /本机网络拦了出站 22/);
   assert.match(body.error.message, /换网络/);
   assert.match(body.error.message, /备用端口/);
+});
+
+test('连不上是握手阶段连接被重置：按本机出站 22 被拦提示，不误报服务器已释放', async () => {
+  const { body } = await post({ ok: false, detail: 'SSH 登录失败：kex_exchange_identification: read: Connection reset by peer' });
+  assert.equal(body.code, 'server-unreachable');
+  assert.match(body.error.message, /本机网络拦了出站 22/);
+  assert.match(body.error.message, /换网络/);
+  assert.match(body.error.message, /备用端口/);
+  assert.doesNotMatch(body.error.message, /服务器已释放/);
 });
 
 test('连不上是密钥/主机密钥失败：仍报服务器侧，不提本机网络', async () => {
