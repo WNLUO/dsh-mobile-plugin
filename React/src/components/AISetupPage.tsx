@@ -1,3 +1,5 @@
+// 本次改动：反馈 5953 —— 带宽只在还没分配机器（无 allocationId）时由页面回写；第 8→9 步读回云端实际带宽，
+// 部署脚本降档开通后页面不再用申请前选的旧值盖回去。
 // 本次改动：反馈 5820 —— 付款超时时页面原样显示超时提示（指向账单页、别点重试），不再另劝「重试这一步」。
 // 2026-12-19：无浏览器宿主可在第 4 步贴回授权回调地址完成主账号授权。
 // 2026-12-19：权限自检失败先按网络类提示重试，不再把本机 CLI 抢网导致的超时报成 CDT 未开通。
@@ -39,6 +41,8 @@ type State = {
   serverIp: string
   frpPorts: number[]
   bandwidth: number
+  /** 云端 EIP 申请号：一旦有了它，实际带宽由部署脚本写回，页面不再拥有这一项。 */
+  allocationId?: string
   term: string
   sessionId: string
   done: boolean
@@ -458,7 +462,14 @@ export function AISetupPage() {
       .then((reply) => {
         if (stepRef.current !== 8) return
         const saved = reply.ok && reply.state ? reply.state : {}
-        patch({ step: 9, done: true, serverIp: saved.serverIp || state.serverIp, frpPorts: saved.frpPorts || state.frpPorts })
+        patch({
+          step: 9, done: true,
+          serverIp: saved.serverIp || state.serverIp,
+          frpPorts: saved.frpPorts || state.frpPorts,
+          // 带宽可能被部署脚本降档开出来，以云端实际值为准，页面手里的申请前旧值不再用。
+          bandwidth: saved.bandwidth || state.bandwidth,
+          allocationId: saved.allocationId || state.allocationId,
+        })
       })
       .catch(() => { if (stepRef.current === 8) patch({ step: 9, done: true }) })
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -472,7 +483,12 @@ export function AISetupPage() {
     void apiGet<StateReply>('/api/relay/agent/setup-state')
       .then((reply) => {
         if (!alive || !reply.ok || !reply.state?.serverIp) return
-        patch({ serverIp: reply.state.serverIp, frpPorts: reply.state.frpPorts || state.frpPorts })
+        patch({
+          serverIp: reply.state.serverIp,
+          frpPorts: reply.state.frpPorts || state.frpPorts,
+          bandwidth: reply.state.bandwidth || state.bandwidth,
+          allocationId: reply.state.allocationId || state.allocationId,
+        })
       })
       .catch(() => {})
     return () => { alive = false }
@@ -504,11 +520,13 @@ export function AISetupPage() {
       region: state.region,
       workspace: state.workspace,
       model: state.model,
-      bandwidth: state.bandwidth,
       term: state.term,
       sessionId: state.sessionId,
       done: state.done,
     }
+    // 带宽只在还没分配机器时归页面：EIP 一旦申请下来，实际开出的带宽由部署脚本写回
+    // （账号开不出所选值时脚本会降档），页面手里的可能还是申请前选的旧值，回写会把它盖掉。
+    if (!state.allocationId) payload.bandwidth = state.bandwidth
     void apiPost<StateReply>('/api/relay/agent/setup-state', payload as Partial<State>).catch(() => {})
   }, [state])
 
@@ -1154,7 +1172,7 @@ export function AISetupPage() {
     try { localStorage.setItem(MAX_KEY, '0') } catch { /* 隐私模式 */ }
     setIntroExpanded(false)
     setAccountMode('')
-    patch({ step: 0, done: false, instanceId: '', orderId: '', imageId: '', serverIp: '', sessionId: '' })
+    patch({ step: 0, done: false, instanceId: '', orderId: '', imageId: '', serverIp: '', sessionId: '', allocationId: '' })
     void apiPost<{ ok: boolean; state?: typeof deployState; error?: { message?: string } }>('/api/relay/agent/setup-deploy', { action: 'reset' })
       .then((reply) => {
         if (reply.ok && reply.state) { setDeployState(reply.state); return }
