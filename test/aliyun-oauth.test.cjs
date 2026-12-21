@@ -594,3 +594,56 @@ test('页面给无浏览器宿主留了贴回调地址的入口，文案不承�
   assert.match(page, /http:\/\/127\.0\.0\.1:12345/, '提示要贴本机回调地址');
   assert.doesNotMatch(page, /完成后这台电脑会自动拿到凭证，不用你复制任何链接/, '无浏览器场景要如实说明');
 });
+
+// 2026-12-21：反馈 6127 —— 本机回环回调端口被系统排除/占用时，桌面要能自动切 --no-browser 走贴回回调。
+/** 路由测试专用：编译独立模块，版本探测固定回版本，spawn 交给用例，用来验证 noBrowser 真透传到 CLI。 */
+function loadOAuthForRouteWithSpawn(spawnFn, version = '3.7.1') {
+  const originalExec = childProcess.execFile;
+  const originalSpawn = childProcess.spawn;
+  childProcess.execFile = (_bin, _args, _opts, cb) => cb(null, `Alibaba Cloud CLI ${version}\n`, '');
+  childProcess.spawn = spawnFn;
+  try {
+    const filename = path.join(__dirname, '..', 'lib', 'agent', 'aliyun-oauth.js');
+    const mod = new Module(filename, module);
+    mod.filename = filename;
+    mod.paths = Module._nodeModulePaths(path.dirname(filename));
+    mod._compile(fs.readFileSync(filename, 'utf8'), filename);
+    return mod.exports;
+  } finally {
+    childProcess.execFile = originalExec;
+    childProcess.spawn = originalSpawn;
+  }
+}
+
+test('授权口：start 带 noBrowser 才给 CLI 加 --no-browser，默认仍走浏览器模式', async () => {
+  for (const [body, wantNoBrowser] of [
+    [{ action: 'start', noBrowser: true }, true],
+    [{ action: 'start' }, false],
+  ]) {
+    const child = fakeChild();
+    let spawnArgs = null;
+    const mod = loadOAuthForRouteWithSpawn((_bin, args) => { spawnArgs = args; return child; });
+    mod.cancel();
+    const { handler, sent } = mountOAuth(mod);
+    try {
+      await handler({ method: 'POST', body }, response());
+
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].status, 200, 'start 仍正常返回');
+      assert.equal(sent[0].payload.ok, true);
+      assert.equal(sent[0].payload.state.status, 'starting');
+      assert.ok(Array.isArray(spawnArgs), '路由确实拉起了 CLI');
+      assert.equal(spawnArgs.includes('--no-browser'), wantNoBrowser,
+        wantNoBrowser ? 'noBrowser 必须透传到 CLI 参数' : '默认不能悄悄切成无浏览器模式');
+    } finally {
+      mod.cancel();
+    }
+  }
+});
+
+test('页面：只按本机回调端口 signature 自动切模式，并把贴回回调入口放到当前页', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.match(page, /no available OAuth callback port/i, '只窄匹配 CLI 的端口错误原文');
+  assert.match(page, /\{ action: 'start', noBrowser \}/, 'start 把 noBrowser 交给本机路由');
+  assert.match(page, /oauth\?\.status === 'awaiting-auth' \|\| noBrowserFallback/, '贴回回调输入框不再只在 awaiting-auth 显示');
+});
