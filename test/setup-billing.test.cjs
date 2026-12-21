@@ -109,3 +109,91 @@ test('本机没写入阿里云凭证：预检给页面口径的人话，且不�
     fs.rmSync(bin, { recursive: true, force: true });
   }
 });
+
+/**
+ * 按量付费的余额门槛收在预检：已知余额不足就停在这一步，后续任何建资源的命令都不发；
+ * 查不到余额（网络 / 解析失败）仍放行，交给真实的建机器请求去判。
+ */
+function precheckWorkspace(balanceCommand) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-balance-'));
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-balance-bin-'));
+  const calls = path.join(home, 'aliyun-calls.log');
+  const fakeCli = [
+    '#!/bin/sh',
+    `printf '%s\\n' "$*" >> "${calls}"`,
+    'case "$1 $2" in',
+    '  "version ")',
+    '    exit 0',
+    '    ;;',
+    '  "configure list")',
+    "    printf 'Profile    | Credential | Valid   | Region | Language\\n'",
+    "    printf 'opc-test   | AK         | Valid   |        | en\\n'",
+    '    exit 0',
+    '    ;;',
+    '  "BssOpenApi QueryAccountBalance")',
+    balanceCommand,
+    '    ;;',
+    '  "ecs DescribeAvailableResource")',
+    "    printf '{}\\n'",
+    '    exit 0',
+    '    ;;',
+    'esac',
+    "printf '{}\\n'",
+    '',
+  ].join('\n');
+  const fakePath = path.join(bin, 'aliyun');
+  fs.writeFileSync(fakePath, fakeCli);
+  fs.chmodSync(fakePath, 0o755);
+  fs.writeFileSync(path.join(home, 'mobile-deploy-state.json'), JSON.stringify({
+    status: 'idle', step: 0, generation: 0, error: '', notice: '', updatedAt: Date.now(),
+    steps: ['precheck', 'image', 'instance', 'network', 'frps', 'writeback']
+      .map((id) => ({ id, label: id, status: 'pending' })),
+  }));
+  fs.writeFileSync(path.join(home, 'mobile-setup-state.json'), JSON.stringify({
+    step: 8, billing: 'payg', region: 'cn-chengdu', updatedAt: Date.now(),
+  }));
+  return { home, bin, calls };
+}
+
+async function runPrecheckWith(balanceCommand) {
+  const workspace = precheckWorkspace(balanceCommand);
+  const oldHome = process.env.DSH_HOME;
+  const oldPath = process.env.PATH;
+  process.env.DSH_HOME = workspace.home;
+  process.env.PATH = `${workspace.bin}${path.delimiter}${oldPath || ''}`;
+  try {
+    const deploy = await import('../lib/agent/setup-deploy.js');
+    const after = await deploy.runNext();
+    return {
+      after,
+      calls: fs.readFileSync(workspace.calls, 'utf8'),
+      setup: JSON.parse(fs.readFileSync(path.join(workspace.home, 'mobile-setup-state.json'), 'utf8')),
+    };
+  } finally {
+    if (oldHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldHome;
+    process.env.PATH = oldPath;
+    fs.rmSync(workspace.home, { recursive: true, force: true });
+    fs.rmSync(workspace.bin, { recursive: true, force: true });
+  }
+}
+
+test('按量付费余额已知不足：预检直接失败，不建任何资源', async () => {
+  const { after, calls, setup } = await runPrecheckWith("printf '{\"Data\":{\"AvailableAmount\":\"40.00\"}}\\n'\nexit 0");
+  assert.equal(after.status, 'error');
+  assert.match(after.error, /可用余额不低于 100 元/, '要用现成的余额不足文案');
+  assert.equal(after.steps[0].status, 'error', '停在校验参数与库存这一步');
+  assert.ok(calls.includes('BssOpenApi QueryAccountBalance'), '预检先查余额');
+  assert.match(calls, /BssOpenApi QueryAccountBalance --region cn-hangzhou/, '余额是账号级数据，必须固定计费地域查');
+  assert.doesNotMatch(calls, /DescribeAvailableResource|RunInstances|AllocateEipAddress/, '余额不足时后续建资源命令一条都不许发');
+  assert.equal(setup.instanceId, undefined, '没有实例');
+  assert.equal(setup.serverIp, undefined, '没有公网地址');
+});
+
+test('按量付费余额查不到：仍放行预检，不拿网络抖动当余额不足', async () => {
+  const { after, calls } = await runPrecheckWith(
+    "printf '{\"error_code\":\"InternalError\",\"message\":\"service temporarily unavailable\"}\\n' >&2; exit 1",
+  );
+  assert.equal(after.status, 'idle', '查不到余额不该把预检判成失败');
+  assert.equal(after.steps[0].status, 'done', '预检照常跑完');
+  assert.match(calls, /DescribeAvailableResource/, '放行后继续查库存');
+});

@@ -162,6 +162,21 @@ test('页面序号只回退、授权进度可轮询且地域不可用拦截', ()
   assert.match(page, /const POSITIVE_NOTICES = \[/);
 });
 
+test('按量付费余额不足只在第 7 步提示，硬门槛由服务端预检判定', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  // 页面不再拿余额数字决定能不能翻页：查到具体数字就放行，够不够由预检说了算，避免两处口径。
+  assert.match(page, /const paymentReady = state\.billing === 'payg'\s*\n\s*\? \(balanceChecked && \(balance !== null \|\| balanceCode === 'network'\)\)/,
+    '按量付费不再按余额数字硬拦，只保留查询失败时的处理分支');
+  assert.match(page, /const ready = state\.billing === 'five-years'[\s\S]{0,240}?: \(balanceChecked && \(balance !== null \|\| balanceCode === 'network'\)\)/,
+    '自动进第 8 步同样不再看余额数字');
+  assert.doesNotMatch(page, /balance !== null \? balance >= 100 : balanceCode === 'network'/, '旧的硬拦判据不许回来');
+  assert.doesNotMatch(page, /'余额不足'/, '按钮不再拿余额不足当禁用理由');
+  // 提示必须留着：余额不足时仍要说清预检会拦、不会建资源，并给充值入口。
+  assert.match(page, /balance < 100 \?/);
+  assert.match(page, /余额不足时自动配置的预检会直接拦下，不会创建任何资源/);
+  assert.match(page, /去阿里云充值/);
+});
+
 test('第二步复用会话只认本轮新建，状态文件残留的旧 id 必须真的建新会话', () => {
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
   assert.match(page, /const sessionCreatedHere = useRef\(false\)/, '要有「本轮是否建过会话」的标记');

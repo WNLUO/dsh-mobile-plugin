@@ -1,3 +1,4 @@
+// 2026-12-21：余额查询固定计费地域 cn-hangzhou，不跟 profile 默认的资源地域走。
 // 2026-12-20：需求变更（用户要求付款前就能探出 OSS 未开通）：OSS 改写侧探测，建临时空桶再删。
 // 2026-12-20：RAM ListUsers 回 Inactive 单独分类且不重试，OSS UserDisable 也钉一条。
 // 2026-12-19：权限自检的网络类失败不再产出 cdt-disabled，三条一批跑，网络失败重试一次。
@@ -86,6 +87,13 @@ test('其余六条 check 不追加签名版本', async () => {
     assert.ok(!args.includes('--sign-version'), `${check.id} 不带 --sign-version`);
     assert.ok(!args.includes('v4'), `${check.id} 不带 v4`);
   }
+});
+
+test('余额查询显式固定计费地域，不跟 profile 默认地域走', async () => {
+  const bss = (await checks()).find((check) => check.id === 'bss');
+  const args = bss.args('ap-southeast-1');
+  assert.equal(args.indexOf('--region') >= 0, true, 'QueryAccountBalance 要显式带 --region');
+  assert.equal(args[args.indexOf('--region') + 1], 'cn-hangzhou', '与部署里 QueryOrders 的 BILLING_REGION 同一口径');
 });
 
 test('CDT 明确回 Enabled=false 仍判 cdt-disabled，不按网络类重试', async () => {

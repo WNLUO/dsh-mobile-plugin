@@ -1,3 +1,4 @@
+// 2026-12-21：写私钥前的 icacls 必须同步跑完，不能再让异步调用与写入竞态（首次创建实例 EPERM）。
 // 2026-12-19：反馈 5546 —— 换地域清掉密钥记录后重写同一份私钥，会被上次收紧的只读 ACL 挡住（EPERM）。
 // 这里锁住：写前恢复写权限、写完仍收紧、写失败登记待清理密钥对且不静默。
 'use strict';
@@ -79,16 +80,19 @@ function withPlatform(platform, fn) {
 }
 
 /** execFile 在 setup-deploy 加载时就被抄走，假体必须在编译前挂上、调用结束后再还原。 */
-function withExecFile(fake, fn) {
+function withExecFile(fake, fn, syncFake) {
   const original = childProcess.execFile;
+  const originalSync = childProcess.execFileSync;
   // 前面的用例已经把 setup-deploy-server 走 require 缓存加载过，它会一直用当时抄下的真 execFile；
   // 这里临时换一份新的，跑完再把原缓存放回去，别影响别的用例。
   const resolved = require.resolve(path.join(ROOT, 'lib', 'agent', 'setup-deploy-server.js'));
   const cached = require.cache[resolved];
   childProcess.execFile = fake;
+  if (syncFake) childProcess.execFileSync = syncFake;
   delete require.cache[resolved];
   return Promise.resolve().then(fn).finally(() => {
     childProcess.execFile = original;
+    childProcess.execFileSync = originalSync;
     delete require.cache[resolved];
     if (cached) require.cache[resolved] = cached;
   });
@@ -184,27 +188,44 @@ test('换地域只清密钥记录，待清理的密钥对按原地域留着', as
   assert.deepEqual(setup.keyPairPending, { name: 'dsh-mobile-leaked', region: 'cn-chengdu' }, '删它要按建它的地域，不能跟着换地域丢记录');
 });
 
-test('Windows：私钥写完后仍收紧 ACL（解锁的完全控制不能留到收尾）', async () => {
+test('Windows：写私钥前 icacls 同步跑完，写完后仍收紧 ACL', async () => {
   useHome();
   writeSetup({ region: 'cn-shanghai', deployRegion: 'cn-shanghai' });
-  const calls = [];
+  const events = [];
   const fake = (bin, args, _opts, cb) => {
     if (String(bin).includes('aliyun')) {
       cb(null, JSON.stringify({ PrivateKeyBody: 'fake-private-key' }), '');
       return;
     }
-    calls.push({ bin, args });
+    events.push({ bin, args, sync: false });
     cb(null, '', '');
   };
+  const fakeSync = (bin, args) => {
+    events.push({ bin, args, sync: true });
+    return '';
+  };
+  const originalWrite = fs.writeFileSync;
+  fs.writeFileSync = function writeSpy(file, ...rest) {
+    if (file === keyPath()) events.push({ write: true });
+    return originalWrite.call(fs, file, ...rest);
+  };
 
-  await withExecFile(fake, () => withPlatform('win32', async () => {
-    const deploy = compile('lib/agent/setup-deploy.js', ['ensureKeyPair']);
-    await deploy.ensureKeyPair();
-  }));
+  try {
+    await withExecFile(fake, () => withPlatform('win32', async () => {
+      const deploy = compile('lib/agent/setup-deploy.js', ['ensureKeyPair']);
+      await deploy.ensureKeyPair();
+    }), fakeSync);
+  } finally {
+    fs.writeFileSync = originalWrite;
+  }
 
-  const acl = windowAclCalls(calls);
+  const acl = windowAclCalls(events);
   assert.equal(acl.length, 2, '写前解锁一次、写后收紧一次');
-  assert.ok(acl[0].args.some((arg) => arg.endsWith(':F')), '写前要恢复完全控制');
+  const unlockAt = events.findIndex((event) => event.bin === 'icacls' && event.args.some((arg) => arg.endsWith(':F')));
+  const writeAt = events.findIndex((event) => event.write === true);
+  assert.ok(unlockAt >= 0, '写前要恢复完全控制');
+  assert.ok(writeAt > unlockAt, 'icacls 必须在写私钥之前跑完');
+  assert.equal(events[unlockAt].sync, true, '解锁必须同步完成，不能异步挂起后与写入竞态');
   assert.ok(acl[1].args.includes('SYSTEM:R') && acl[1].args.includes('Administrators:R'), '写完必须收回只读');
   assert.ok(acl[1].args.some((arg) => arg.endsWith(':R') && !/^(SYSTEM|Administrators)/.test(arg)), '只留当前用户读');
 });

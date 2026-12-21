@@ -1,3 +1,4 @@
+// 本次改动：按量付费的余额门槛改由服务端预检唯一判定；第 7 步余额不足只提示、不再硬拦，文案写清预检会拦下且不建资源。
 // 本次改动：反馈 5953 —— 带宽只在还没分配机器（无 allocationId）时由页面回写；第 8→9 步读回云端实际带宽，
 // 部署脚本降档开通后页面不再用申请前选的旧值盖回去。
 // 本次改动：反馈 5820 —— 付款超时时页面原样显示超时提示（指向账单页、别点重试），不再另劝「重试这一步」。
@@ -439,12 +440,12 @@ export function AISetupPage() {
     ? 'connecting'
     : (aiHasSession && !aiLost ? 'online' : 'offline')
 
-  // 第 7 步做完自动进第 8 步：包年包月等付款确认，按量等余额检查通过。
+  // 第 7 步做完自动进第 8 步：包年包月等付款确认，按量等余额查询结束即可（余额够不够由服务端预检判定）。
   useEffect(() => {
     if (state.step !== 7) return
     const ready = state.billing === 'five-years'
       ? (Boolean(state.orderId) && Boolean(deployState) && !['awaiting-payment', 'error'].includes(deployState?.status || ''))
-      : (balanceChecked && (balance !== null ? balance >= 100 : balanceCode === 'network'))
+      : (balanceChecked && (balance !== null || balanceCode === 'network'))
     if (!ready || autoAdvance.current === 'order') return
     autoAdvance.current = 'order'
     patch({ step: 8 })
@@ -571,7 +572,6 @@ export function AISetupPage() {
   const selectedPrices = selectedRegion?.prices
   const termPrice = selectedPrices?.terms?.[state.term]
   const hourlyPrice = selectedPrices?.hourly
-  const paygBalanceOk = balanceChecked && (balance !== null ? balance >= 100 : balanceCode === 'network')
   const noRegions = !regionsLoading && catalog !== null && (!currentRegions || currentRegions.length === 0)
   const awaitingPayment = deployState?.status === 'awaiting-payment'
   const doneCount = deployState?.steps?.filter((step) => step.status === 'done').length || 0
@@ -587,12 +587,13 @@ export function AISetupPage() {
   // 预取没完成或失败时先别让「开始授权」白点：失败会顺带通知 AI，提示音会变成噪音。
   const prepareBlocked = Boolean(prepareHint.text)
   // 包年包月只认已付款：订单号生成但还停在 awaiting-payment 时，不能拿「下一步」绕过付款。
+  // 按量付费不按余额数字硬拦：门槛由服务端预检判定；查询失败里只有 network 放行，其余先按提示处理。
   const paymentReady = state.billing === 'payg'
-    ? paygBalanceOk
+    ? (balanceChecked && (balance !== null || balanceCode === 'network'))
     : Boolean(state.orderId) && Boolean(deployState) && !['awaiting-payment', 'error'].includes(deployState?.status || '')
   const nextLabel = state.step === 7 && !paymentReady
     ? (state.billing === 'payg'
-      ? (balanceChecked ? '余额不足' : '检查余额…')
+      ? (balanceChecked ? '先处理提示' : '检查余额…')
       : (deployState?.status === 'awaiting-payment' ? '等待付款' : deployState?.status === 'error' ? '订单异常' : '准备订单…'))
     : NEXT_LABELS[state.step]
 
@@ -1910,7 +1911,7 @@ export function AISetupPage() {
                       </>
                     ) : balance < 100 ? (
                       <>
-                        <p className="font-semibold text-error">当前余额 {balance} 元，不够开按量付费的机器。请先去阿里云充值，充完回来重新检查，再从这一步继续。</p>
+                        <p className="font-semibold text-error">当前余额 {balance} 元，不够开按量付费的机器。可以先去阿里云充值，再到下一步；余额不足时自动配置的预检会直接拦下，不会创建任何资源，充值后点「重试这一步」接着来。</p>
                         <div className="mt-3 flex flex-wrap gap-3">
                           <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={RECHARGE_LINK} target="_blank" rel="noreferrer">去阿里云充值</a>
                           <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={runBillingFlow}>充好了，重新检查</button>
