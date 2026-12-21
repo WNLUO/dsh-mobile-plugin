@@ -3,6 +3,7 @@
 // 2026-12-18：探活失败按原因分流提示：超时先提本机出站 22 被拦，密钥失败仍报服务器侧。
 // 2026-12-19：反馈 5553 —— 瞬时握手超时不再一次就判连不上：只对连接超时重探一次，其余失败照旧不重试。
 // 2026-12-21：反馈 6113 —— 握手阶段连接被重置也归本机出站被拦，不误报服务器已释放。
+// 2026-12-21：反馈 6115 —— 检测口只认设备实际端口，备用端口探测不再覆盖最后一次设备检测结论。
 'use strict';
 
 /**
@@ -42,7 +43,7 @@ function seedSetup(extra = {}) {
 }
 
 /** 把真实 handler 装进假路由表；sshResults 按顺序喂给每次 SSH 握手（单个结果表示每次都一样）。 */
-async function handlerFrom(modulePath, sshResults, pause = async () => {}, onAuthorize = null) {
+async function handlerFrom(modulePath, sshResults, pause = async () => {}, onAuthorize = null, routePath = '/api/relay/agent/setup-frpc') {
   const { registerAgentFrpcRoutes } = await import(modulePath);
   const queue = Array.isArray(sshResults) ? [...sshResults] : [sshResults];
   const routes = new Map();
@@ -58,11 +59,29 @@ async function handlerFrom(modulePath, sshResults, pause = async () => {}, onAut
     },
     pause,
   });
-  return routes.get('/api/relay/agent/setup-frpc');
+  return routes.get(routePath);
 }
 
 async function handlerWith(sshResults, pause, onAuthorize) {
   return handlerFrom('../lib/agent/setup-frpc.js', sshResults, pause, onAuthorize);
+}
+
+async function checkHandler(modulePath = '../lib/agent/setup-frpc.js') {
+  return handlerFrom(modulePath, { ok: true }, async () => {}, null, '/api/relay/agent/setup-frpc-check');
+}
+
+async function checkProbe(port, extra = {}) {
+  seedSetup({
+    serverIp: '127.0.0.1',
+    frpPorts: [7000, 51887, 51888],
+    lastDeviceCheck: { at: 1700000000000, ok: true, detail: '已为另一台设备生成端口 51888', port: 51888 },
+    ...extra,
+  });
+  const before = fs.readFileSync(SETUP_FILE, 'utf8');
+  const handler = await checkHandler();
+  const res = {};
+  await handler({ method: 'GET', url: `/api/relay/agent/setup-frpc-check?port=${port}` }, res);
+  return { body: res.body, before, after: fs.readFileSync(SETUP_FILE, 'utf8') };
 }
 
 async function post(sshResults, pause, onAuthorize, extra = {}) {
@@ -209,6 +228,51 @@ test('变异：去掉首次超时后的重探，守卫必须红', async () => {
     await handler({ method: 'POST', url: '/api/relay/agent/setup-frpc' }, res);
     assert.equal(res.body.ok, false, '去掉重探后首次超时仍发配置，说明守卫依赖的正是这次重探');
     assert.equal(res.body.code, 'server-unreachable');
+  } finally {
+    fs.rmSync(copy, { force: true });
+  }
+});
+
+test('备用端口探测失败：照常回探测结果，不覆盖最后一次设备检测结论', async () => {
+  const { body, before, after } = await checkProbe(63999);
+  assert.equal(body.ok, true);
+  assert.equal(body.reachable, false);
+  assert.match(body.detail, /端口 63999 连不上/);
+  assert.equal(after, before, '未使用端口的探测结果不能写回状态');
+  assert.equal(JSON.parse(after).lastDeviceCheck.ok, true);
+});
+
+test('设备实际端口探测失败：仍把最后一次设备检测记为失败', async () => {
+  const { body, before, after } = await checkProbe(51888);
+  assert.equal(body.ok, true);
+  assert.equal(body.reachable, false);
+  assert.notEqual(after, before, '设备实际端口的探测结果仍要落状态');
+  const last = JSON.parse(after).lastDeviceCheck;
+  assert.equal(last.ok, false);
+  assert.equal(last.port, 51888);
+});
+
+test('变异：去掉设备端口守卫，备用端口探测会覆盖结论，守卫必须红', async () => {
+  const source = fs.readFileSync(SOURCE, 'utf8');
+  const marker = 'const isDevicePort = ports.includes(port) || (Number.isInteger(lastPort) && lastPort === port);';
+  const mutant = source.replace(marker, 'const isDevicePort = true;');
+  assert.notEqual(mutant, source, '变异点必须存在，否则这条守卫是摆设');
+
+  const copy = path.join(path.dirname(SOURCE), `__setup-frpc-check-mutant-${process.pid}.cjs`);
+  fs.writeFileSync(copy, mutant);
+  try {
+    seedSetup({
+      serverIp: '127.0.0.1',
+      frpPorts: [7000, 51887, 51888],
+      lastDeviceCheck: { at: 1700000000000, ok: true, detail: '已为另一台设备生成端口 51888', port: 51888 },
+    });
+    const before = fs.readFileSync(SETUP_FILE, 'utf8');
+    const handler = await checkHandler(`${copy}?t=${Date.now()}`);
+    const res = {};
+    await handler({ method: 'GET', url: '/api/relay/agent/setup-frpc-check?port=63999' }, res);
+    const after = fs.readFileSync(SETUP_FILE, 'utf8');
+    assert.notEqual(after, before, '去掉守卫后备用端口探测仍写了状态，说明守卫正是这道判据');
+    assert.equal(JSON.parse(after).lastDeviceCheck.ok, false);
   } finally {
     fs.rmSync(copy, { force: true });
   }
