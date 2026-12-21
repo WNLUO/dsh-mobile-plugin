@@ -79,6 +79,29 @@ test('挂哪一份由「profile 里装没装」决定，但两处都必须是绝
   assert.ok(!/name:\s*BIN_NAME/.test(HOST), 'host.js 不许按裸包名挂载：无头宿主里那一定解析不到');
 });
 
+test('移动服务写在根配置 base 文件，不再只活在内存 patch 数组里', () => {
+  // 取证 #6101：源码直挂的无头宿主上，网页保存设置触发内核 ConfigEditor reconcile，
+  // 只替换根 Include 的 patch 层。移动服务这一行此前只在内存 patches 数组里、盘上没有，
+  // 于是被当成多余行删掉 → 插件 dispose → 路由 404 + sidecar 停。改写到 cordis.root.yml
+  // （Include 的 base 文件）后，reconcile 不动它，行得以保留。
+  assert.match(
+    HOST,
+    /writeFileSync\(rootConfig, mobileApiRootEntry\(mobileApiName\)\)/,
+    '移动服务必须写进根配置 base 文件，而不是只拼进内存 patches',
+  );
+  assert.match(
+    HOST,
+    /import \{[\s\S]{0,400}mobileApiRootEntry[\s\S]{0,400}\} from '\.\/lib\/host-compat\.cjs'/,
+    'host.js 必须从 host-compat 引入根配置生成器',
+  );
+  // 内存 patches 数组里不许再 insert 一个 mobile-api 行（那正是被删掉的那一行）。
+  const patchesBody = HOST.slice(HOST.indexOf('const patches = ['), HOST.indexOf('const pinnedPatches'))
+  assert.ok(!/id:\s*'mobile-api'/.test(patchesBody), 'patches 数组里不能再有 mobile-api 插入行');
+  // 挂哪一份仍由「profile 里装没装」决定，两处都是绝对路径。
+  assert.match(HOST, /join\(installedDir, 'lib', 'index\.js'\)/);
+  assert.match(HOST, /join\(PACKAGE_DIR, 'lib\/impl\.js'\)/);
+});
+
 test('摘掉后的层里不再有这一行，其它行原样保留', () => {
   const patches = [
     { id: 'some-plugin', config: { a: 1 } },

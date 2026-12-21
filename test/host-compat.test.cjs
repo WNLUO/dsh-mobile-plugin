@@ -16,7 +16,7 @@ const os = require('node:os')
 const path = require('node:path')
 const test = require('node:test')
 
-const { rewriteToolNames, dropRows, syncPresetDir, pinInsertedRows } = require('../lib/host-compat.cjs')
+const { rewriteToolNames, dropRows, syncPresetDir, pinInsertedRows, mobileApiRootEntry } = require('../lib/host-compat.cjs')
 
 const ENTRY = '/opt/dsh/node_modules/@deepseek-ai/dsh-tool-ask-user/lib/index.js'
 
@@ -129,6 +129,23 @@ test('dropRows 保留紧跟其后的同级行，只吃掉更深的那一段', ()
     '',
   ].join('\n')
   assert.equal(dropRows(source, ['gone']), ['      - id: kept', "        name: 'y'", ''].join('\n'))
+})
+
+test('mobileApiRootEntry 把移动服务写成根配置里的 base 行，reconcile 不会摘掉', () => {
+  // 取证 #6101：移动服务这一行只放在内存 patches 数组里时，网页保存设置触发内核
+  // ConfigEditor reconcile，patch 层被整组替换，这一行被当成多余行删掉 → 插件 dispose。
+  // 放进根配置（Include 的 base 文件）后，reconcile 只替换 patches 层，不动 base 文件，
+  // 这一行就能留下来。这里钉住生成的 YAML 形态，防止有人把它挪回 patch 数组。
+  const text = mobileApiRootEntry('/opt/dsh/lib/impl.js')
+  assert.equal(text, [
+    '- id: mobile-api',
+    "  name: '/opt/dsh/lib/impl.js'",
+    '  config:',
+    '    enabled: true',
+    '',
+  ].join('\n'))
+  // 单引号按 YAML 写法转义（入口路径可能带引号）
+  assert.match(mobileApiRootEntry("/opt/it's here/index.js"), /name: '\/opt\/it''s here\/index\.js'/)
 })
 
 test('会话续跑那一行按「有就挂、没有就摘」处理', () => {
