@@ -1,3 +1,4 @@
+// 本次改动：状态文案区分「已连接但外网不通」（正在重试 / 已停手），不加颜色也不加组件。
 // 2026-12-15：浏览器没自动弹出时给的登录链接单独留住，两分钟等待超时也还在，方便复制。
 // 2026-12-10：Cloudflare 卡片补「配置」入口（本机 cloudflared 路径），排在「我的账号」左边。
 // 2026-12-07：重置本机设置任何状态都留着——客户端坏了 / 云端删了客户端时登录可能走不通，它是兜底。
@@ -285,7 +286,16 @@ function ChinaProviderPanel({ status, onChanged }: {
   const identity = account?.account?.userTel || account?.account?.userId || ''
   const tier = tierOf(plan)
   const quota = tier ? ZN_QUOTAS[tier] : null
-  const statusText = connected ? t('panel.providerRegion.connected') : t('panel.providerRegion.notConnected')
+  // 客户端说已连接、公网入口却打不开：别让面板继续显示「已连接」，也别把它算成「尚未接入」。
+  const publicDeadFinal = status.zeroNews?.errorReason === 'public-dead-final'
+  const publicDead = status.zeroNews?.errorReason === 'public-dead'
+  const statusText = publicDeadFinal
+    ? t('panel.providerRegion.publicUnreachableFinal')
+    : publicDead
+      ? t('panel.providerRegion.publicUnreachable')
+      : connected
+        ? t('panel.providerRegion.connected')
+        : t('panel.providerRegion.notConnected')
   const tone: Tone = connected ? 'ok' : 'off'
   /** 胶囊按钮上的那行字：接入的每一步都写在这里，用户不用猜现在在干什么。 */
   const loginLabel = stage === 'preparing'

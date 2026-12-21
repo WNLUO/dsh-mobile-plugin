@@ -1,3 +1,4 @@
+// 本次改动：补公网入口真探守卫——只认本插件 health 的 ok/service，404 与未知地址分开。
 // 2026-11-30：需求变为不接外部组件老形状，断言改为拒绝老响应并提示升级。
 // ZeroNews 本地 API 读取：只认 active 的 HTTPS 隧道，读不到如实说，绝不建隧道/碰账号。
 'use strict';
@@ -19,6 +20,8 @@ const {
   httpsUrlOf,
   extractEndpoints,
   readZeroNewsEndpoints,
+  PUBLIC_HEALTH_PATH,
+  probePublicHealth,
 } = require('../lib/zeronews/probe.cjs');
 
 /** 造一个回固定 JSON 的 fetch 假体，顺带记下被请求的 URL。 */
@@ -123,4 +126,23 @@ test('readZeroNewsEndpoints 支持注入 base（换端口场景）', async () =>
   const fetchImpl = fetchJson({ code: 200, data: { items: [] } });
   await readZeroNewsEndpoints({ fetchImpl, base: 'http://127.0.0.1:48080/' });
   assert.deepEqual(fetchImpl.calls, ['http://127.0.0.1:48080/api/v1/endpoints']);
+});
+
+test('公网真探：只有本插件 health 的 ok + service 才算通', async () => {
+  const ok = fetchJson({ ok: true, service: 'dsh-mobile-plugin' });
+  assert.equal(await probePublicHealth('https://zn.example.com/', { fetchImpl: ok }), true);
+  assert.deepEqual(ok.calls, [`https://zn.example.com${PUBLIC_HEALTH_PATH}`], '探的是公网入口自己的 health');
+
+  const staticPage = fetchJson({ ok: true, service: 'nginx' });
+  assert.equal(await probePublicHealth('https://zn.example.com', { fetchImpl: staticPage }), false,
+    '别的站点回 ok:true 也不算通');
+  const notFound = fetchJson({ ok: false }, 404);
+  assert.equal(await probePublicHealth('https://zn.example.com', { fetchImpl: notFound }), false);
+});
+
+test('公网真探：连不上 / 坏地址 / 没有 fetch 分三态，不把「不知道」当失败', async () => {
+  const refused = async () => { throw new Error('ECONNREFUSED'); };
+  assert.equal(await probePublicHealth('https://zn.example.com', { fetchImpl: refused }), false);
+  assert.equal(await probePublicHealth('not a url', { fetchImpl: async () => ({ ok: true }) }), null);
+  assert.equal(await probePublicHealth('', { fetchImpl: async () => ({ ok: true }) }), null);
 });

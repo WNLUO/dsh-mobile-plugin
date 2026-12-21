@@ -1,3 +1,4 @@
+// 本次改动：公网入口真探守卫——连续打不通才判 public-dead，探不了不累计，通了不误判。
 // 本次改动：等云端超时守卫补一条——status 无原文、只有客户端日志写原因时也要带出来（feedback 5836）。
 // 2026-12-20：连上后固定 .active-binary 的守卫——缓存副本连上要 pin、重连读 marker 不选 /Applications、未登录副本不 pin（5642:16901）。
 // 2026-12-18：resetConfigured() 复位「已配置」，断线（stop）不复位（5008:14985）。
@@ -1698,4 +1699,82 @@ test('用的是 /Applications 未登录副本（到不了 connected）时不写�
   assert.equal(s.phase, 'login', '这份没登录，停在待登录，到不了 connected');
   assert.match(s.error, /开始接入|登录/);
   assert.equal(fs.existsSync(env.marker), false, '连不上就不写标记，别把未登录副本钉死');
+});
+
+/**
+ * 公网入口真探的假体：本机 healthz / 落点都在，客户端也报 connected，只有公网那一拍由用例给。
+ * publicResults 按调用顺序取，取完停在最后一个值；null 表示这一拍「探不了」。
+ */
+function publicProbeHarness({ publicResults, publicDeadGrace = 3 } = {}) {
+  const probed = [];
+  let index = 0;
+  const fetchImpl = async (url) => {
+    const key = url.replace(/^https?:\/\/[^/]+/, '');
+    if (key === '/healthz') return { ok: true, json: async () => ({}) };
+    if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [{ type: 'HTTPS', domain: 'x.example.com', status: 'active', local_port: 18787 }] } }) };
+    return { ok: false };
+  };
+  const runImpl = async (_bin, args) => ({ code: 0, stdout: args[0] === 'status' ? runningStatus() : '', stderr: '' });
+  const runner = createZeroNewsRunner({
+    ensure: async () => ({ ok: true, path: '/x' }), portOf: () => 18787, fetchImpl, runImpl,
+    identityOf: () => OWN_IDENTITY,
+    spawnImpl: () => ({ on() {}, unref() {} }), sleepImpl: () => Promise.resolve(),
+    probePort: async () => true,
+    publicProbe: async (target) => {
+      probed.push(target);
+      const picked = Array.isArray(publicResults) && publicResults.length
+        ? publicResults[Math.min(index, publicResults.length - 1)] : true;
+      index += 1;
+      return picked;
+    },
+    publicDeadGrace,
+  });
+  return { runner, probed };
+}
+
+test('公网真探：连续 3 次打不通才判 public-dead，前两次仍报已连接', async () => {
+  const { runner, probed } = publicProbeHarness({ publicResults: [false, false, false] });
+  assert.equal((await runner.start()).phase, 'connected');
+  await runner.checkLocalAlive();
+  await runner.checkLocalAlive();
+  assert.equal(runner.status().phase, 'connected', '一次 DNS / 网络抖动不能把还能用的线路打掉');
+  assert.equal(runner.status().publicReachable, false, '状态里能看出刚探过、没通');
+  await runner.checkLocalAlive();
+  const after = runner.status();
+  assert.equal(after.phase, 'error');
+  assert.equal(after.errorReason, 'public-dead', '接线层据此安排有界重启');
+  assert.equal(after.retryable, true, '可以重启客户端再试，不是配额那类确定性失败');
+  assert.equal(after.url, '', '打不开的地址不能再当可用线路报出去');
+  assert.match(after.error, /公网地址 .*打不开/, '人话里说清是公网入口，不是客户端没起');
+  assert.deepEqual(probed, ['https://x.example.com', 'https://x.example.com', 'https://x.example.com'], '探的是隧道自己的公网地址');
+  await runner.checkLocalAlive();
+  assert.equal(probed.length, 3, '判死之后不再空探');
+});
+
+test('公网真探：通了就维持已连接，不触发判死', async () => {
+  const { runner, probed } = publicProbeHarness({ publicResults: [true] });
+  assert.equal((await runner.start()).phase, 'connected');
+  await runner.checkLocalAlive();
+  const after = runner.status();
+  assert.equal(after.phase, 'connected');
+  assert.equal(after.publicReachable, true);
+  assert.equal(after.errorReason, '');
+  assert.equal(probed.length, 1);
+});
+
+test('公网真探：探不了（null）当不知道，不累计失败也不误判', async () => {
+  const { runner } = publicProbeHarness({ publicResults: [null], publicDeadGrace: 2 });
+  assert.equal((await runner.start()).phase, 'connected');
+  for (let i = 0; i < 5; i += 1) await runner.checkLocalAlive();
+  assert.equal(runner.status().phase, 'connected');
+  assert.equal(runner.status().publicReachable, null, '没有结论就保持未知');
+});
+
+test('变异证明：体检里真的拨公网入口，判死打 public-dead 而不是继续报已连接', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'runner.cjs'), 'utf8');
+  assert.match(source, /await probePublicEntry\(gen\)/, '体检必须真去探公网入口');
+  assert.match(source, /errorReason = 'public-dead'/, '公网入口不通要打可识别的 reason');
+  assert.match(source, /publicFailStreak < publicGrace/, '要按连续失败阈值判死，不是一次就打掉');
+  const stripped = source.split('await probePublicEntry(gen);').join('');
+  assert.doesNotMatch(stripped, /await probePublicEntry\(gen\)/, '抹掉探测那行守卫必须转红');
 });

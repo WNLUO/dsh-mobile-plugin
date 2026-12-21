@@ -1,3 +1,4 @@
+// 本次改动：ZeroNews 状态补 errorReason / publicReachable，面板据此显示「已连接但外网不通」。
 // 2026-12-21：自检契约补 portRulesUnreadable（端口规则读不到，程序级结论仍有效；老宿主可缺）。
 // 本次改动：直连回环探测的等待放宽到 12 秒，比宿主自己的 6 秒探测多留一倍余量。
 // 2026-12-10：Cloudflare 状态补首次下载字节数（downloadedBytes / totalBytes），面板据此报进度。
@@ -163,6 +164,10 @@ export type ZeroNewsStatus = {
   error: string
   /** 这个错误还值不值得自动重试；false 表示配额满 / 被拒 / token 冲突这类确定性错误。 */
   retryable?: boolean
+  /** 可识别的错误子类：public-dead（公网入口打不开、正在重启）/ public-dead-final（重启用完已停手）。 */
+  errorReason?: string
+  /** 公网入口真探结论：null 未知 / true 通 / false 打不通。 */
+  publicReachable?: boolean | null
   /** 这台机器的客户端有没有账户身份（token 写过 / 以前登录过）：面板据此决定还显不显示粘贴框。 */
   configured?: boolean
 }
