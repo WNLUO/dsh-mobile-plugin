@@ -1,3 +1,4 @@
+// 2026-12-21：流量读不出的提示改为按真实客户端版本判断，新增 4.1.3 已是新版、只给中性提示的用例。
 // 2026-11-30：需求变为不接外部组件老形状，老客户端流量输出改断言为提示升级。
 // 2026-11-28：补 `show traffic` 的流量用量（4.1.1 起才有，读不出就不显示）。
 // ZeroNews 只读账号快照：定位 / status / show 四张清单归一，用注入假体走完整条分支。
@@ -199,6 +200,27 @@ test('需求变为不接外部组件老形状：老客户端没有 show traffic 
   assert.equal(snap.traffic, null, '老形状读不出内容');
   assert.match(snap.error, /升级.*4\.1\.1|4\.1\.1.*升级/, '要明确提示升级客户端');
   assert.equal(snap.resourcesLoaded, true, '三张清单照常读到，别把整页带崩');
+});
+
+test('需求变更后：真实版本已 4.1.3，流量读不出只给中性提示，不再误报升级', async () => {
+  // 原先「读不出=升级」钉死在文案里；真实版本已是 4.1.3，再提示升级就自相矛盾。
+  const status413 = JSON.stringify({ ...JSON.parse(STATUS_LOGGED_IN), version: '4.1.3' });
+  const reader = createZeroNewsAccountReader({
+    locate: async () => ({ ok: true, path: '/bin/zeronews' }),
+    run: fakeRun({
+      'status --json': status413,
+      'show devices --json': DEVICES,
+      'show tunnels --json': TUNNELS,
+      'show domains --json': DOMAINS,
+      'show traffic --json': 'List account tunnels, domains, or clients from the control plane\n\nUsage:\n  zeronews show [command]',
+    }),
+  });
+  const snap = await reader.read();
+  assert.equal(snap.client.version, '4.1.3');
+  assert.equal(snap.traffic, null, '读不出仍是 null，面板不显示这一行');
+  assert.doesNotMatch(snap.error, /升级/, '已是 4.1.3，不该再提示升级客户端');
+  assert.match(snap.error, /流量用量暂不可用/, '给中性提示');
+  assert.equal(snap.resourcesLoaded, true, '三张清单照常读到');
 });
 
 test('账号快照的每条 CLI 都带可写的 --workdir（可执行文件所在目录）', async () => {
