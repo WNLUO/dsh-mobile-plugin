@@ -1,3 +1,4 @@
+// 2026-12-21：防火墙行下方补一句「端口规则读不到、需要管理员权限」的提示，跟随自检返回的标记。
 // 本次改动：进页地址清单拉取失败会重试并补触发自动开直连；自检接口没通时如实说「自检没做成」，不再冒充「读不到防火墙状态」。
 // 2026-12-15：引导页自适应：内容只在有富余空间时垂直居中，二维码与放大图按可用宽度保持方形。
 // 2026-12-15：整页不显示右侧赞助合作入口；第一页标题/提示换成「下载APP」与「你得先下载APP然后才可以绑定设备」，下载区换成官网三端链接。
@@ -872,6 +873,10 @@ export function Onboarding({ onDone }: Props) {
                   <ToneValue tone={firewallInfo.tone} text={firewallInfo.text} detail={firewallInfo.detail} />
                 </InfoRow>
               </InfoList>
+
+              {firewallInfo.note ? (
+                <p className={`mt-2 text-sm leading-relaxed break-words ${toneText.warn}`}>{firewallInfo.note}</p>
+              ) : null}
 
               {/* 自检的结论单独说一句：只有外部线路通了才配得上「可以扫码了」，
                   只有拨自己通则必须说清「手机能不能连上还没验证」。 */}
