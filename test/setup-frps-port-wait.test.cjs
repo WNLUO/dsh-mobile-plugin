@@ -1,3 +1,4 @@
+// 本次改动：frps 下载后的解包改用下载器留下的内存字节，不再读第二遍盘；补「归档下完即被隔离」与「缓存读不出要重下」两条回归。
 // 本次改动：反馈 5843 —— 补 frps 不落本机盘、经 ssh stdin 直传的回归：本机部署目录没有 frps、stdin 内容就是解出的字节、上传失败给人话；校验过的归档留作缓存，命中时不下载、坏包才重下。
 // 本次改动：反馈 5760:17382 —— 补 frps 下载全源失败按文件系统错补安全软件人话（纯网络错不补）；等链路有进展就续等，链路晚到判成功。
 // 本次改动：反馈 5715:17233 —— 补 scp 在 existsSync 之后才 stat 到文件被删的回归：缺失文件给人话，不再直出原始 stat。
@@ -523,7 +524,7 @@ test('校验读包始终失败：重试到上限给人话，不直出原始系�
   assert.deepEqual(pauses, [321, 321], '两次失败后各等一轮，第三次失败直接报');
 });
 
-test('frps 安装包下载走 frpc 同一条多源回退，且下完先校验再内存解包', () => {
+test('frps 安装包下载走 frpc 同一条多源回退，下完直接用下载时校验过的内存字节解包', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy-server.js'), 'utf8');
   assert.match(source, /require\('\.\.\/frpc\/provision\.cjs'\)/, '校验值来自 provision，不在两处各写一份');
   assert.match(source, /baseUrlsOf\(\)/, '镜像表只认 provision 那一张');
@@ -532,12 +533,93 @@ test('frps 安装包下载走 frpc 同一条多源回退，且下完先校验再
   // 2026-12-20：平台包（npm 镜像）这条新来源里也会出现同名的解包调用，顺序只认取字节那一段。
   const inside = source.slice(source.indexOf('async function resolveFrpsBytes'));
   const dl = inside.indexOf('await downloadFrpsArchive(archive,');
-  // 归档命中时会先校验一次缓存；这里只认「重新下载之后」那一段的顺序。
+  // 归档命中时会先校验一次缓存；这里只认「重新下载之后」那一段。
   const afterDownload = inside.slice(dl);
-  const verify = afterDownload.indexOf('verifyArchive(archive, asset.sha256)');
   const extract = afterDownload.indexOf("extractTarGzEntry(bytes, 'frps')");
-  assert.ok(dl >= 0 && verify > 0 && extract > verify, '顺序必须是多源下载 → sha256 校验 → 内存解包，坏包不能进解包');
+  assert.ok(dl >= 0 && extract > 0, '多源下载拿到的字节必须直接进内存解包');
+  assert.doesNotMatch(afterDownload, /verifyArchive\(archive, asset\.sha256\)/,
+    '下载器已按同一 sha256 校验过，下载后不再读第二遍盘');
   assert.doesNotMatch(source, /exec\('tar'/, '不再让系统 tar 二次打开已校验的安装包');
+});
+
+test('下载成功但归档随即被安全软件隔离：仍用内存字节解包并返回 frps', async () => {
+  const { FRP_VERSION, ASSETS } = await import('../lib/frpc/provision.cjs');
+  const EXPECTED = 'FRPS-AFTER-QUARANTINE';
+  const archiveBytes = makeTarGz([{ name: `frp_${FRP_VERSION}_linux_amd64/frps`, content: EXPECTED }]);
+  const asset = { ...ASSETS['linux-x64'], sha256: crypto.createHash('sha256').update(archiveBytes).digest('hex') };
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-frps-quarantine-'));
+  const previous = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  try {
+    const archive = path.join(home, 'mobile-deploy-frp', 'frp.tar.gz');
+    const loaded = compileWithPrepareFiles();
+    const frps = await loaded.exports.resolveFrpsBytes({
+      asset,
+      fetchImpl: async (url) => {
+        if (String(url).includes('registry.npmmirror.com')) return { ok: false, status: 404 };
+        return {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => {
+            // 字节交给下载器后立刻把归档从盘上摘掉：流式校验仍通过，随后再读盘就是 ENOENT。
+            try { fs.rmSync(archive, { force: true }); } catch { /* Windows 上文件被句柄占着，读盘那步会另报错 */ }
+            return archiveBytes;
+          },
+        };
+      },
+    });
+
+    assert.equal(fs.existsSync(archive), false, '模拟安全软件隔离：下载后归档已不在盘上');
+    assert.equal(frps.toString('utf8'), EXPECTED, '仍从下载时的内存字节解出 frps，不因归档消失而终局失败');
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previous;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('盘上缓存读不出来：按缓存没了重下，不直接失败', async () => {
+  const { FRP_VERSION, ASSETS } = await import('../lib/frpc/provision.cjs');
+  const EXPECTED = 'FRPS-AFTER-UNREADABLE-CACHE';
+  const archiveBytes = makeTarGz([{ name: `frp_${FRP_VERSION}_linux_amd64/frps`, content: EXPECTED }]);
+  const asset = { ...ASSETS['linux-x64'], sha256: crypto.createHash('sha256').update(archiveBytes).digest('hex') };
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-frps-locked-'));
+  const previous = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  const archive = path.join(home, 'mobile-deploy-frp', 'frp.tar.gz');
+  const originalReadFileSync = fs.readFileSync;
+  try {
+    fs.mkdirSync(path.dirname(archive), { recursive: true });
+    fs.writeFileSync(archive, archiveBytes);
+    // 归档内容本身是对的，只是被安全软件占着读不出来（EACCES）：缓存这条路径必须放弃重下。
+    // 只锁前三次读（正好是 verifyArchive 的短重试上限），重下写回后读盘恢复正常。
+    let lockedReads = 3;
+    fs.readFileSync = function readFileSync(file, ...args) {
+      if (file === archive && lockedReads > 0) {
+        lockedReads -= 1;
+        throw Object.assign(new Error(`EACCES: permission denied, open '${archive}'`), { code: 'EACCES' });
+      }
+      return originalReadFileSync.call(fs, file, ...args);
+    };
+    const loaded = compileWithPrepareFiles();
+    const fetched = [];
+    const frps = await loaded.exports.resolveFrpsBytes({
+      asset,
+      fetchImpl: async (url) => {
+        fetched.push(String(url));
+        if (String(url).includes('registry.npmmirror.com')) return { ok: false, status: 404 };
+        return { ok: true, status: 200, arrayBuffer: async () => archiveBytes };
+      },
+    });
+
+    assert.equal(frps.toString('utf8'), EXPECTED, '缓存读不出来就重下，不报「读取 frps 下载包失败」');
+    assert.ok(fetched.some((url) => url.includes('github.com')), '按原有多源下载路径重下');
+  } finally {
+    fs.readFileSync = originalReadFileSync;
+    if (previous === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previous;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('resolveFrpsBytes 从校验过的 buffer 内存解出 frps，系统 tar 一次都不调，也不落本机盘', async () => {
