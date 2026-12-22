@@ -132,3 +132,20 @@ test('item IDs reused by older Codex turns remain distinct mobile rows', async (
   const { events } = await readDesktopDialogue(request, { sessionId: 'chat' });
   assert.equal(new Set(events.map(e => e.data.id)).size, 2);
 });
+
+test('desktop model selection is an indexed metadata read, not a resume or a history replay', async () => {
+  const { readDesktopModelSelection } = require('../lib/host/codex-read-model.cjs');
+  let requests = 0;
+  const choose = (rows) => readDesktopModelSelection(async (method, q) => {
+    requests++;
+    assert.equal(method, 'thread/list');
+    assert.deepEqual(q.includedThreadIds, ['chat']);
+    assert.equal(q.currentAccountOnly, true);
+    assert.equal(q.useStateDbOnly, true);
+    return { data: rows };
+  }, 'chat');
+  assert.deepEqual(await choose([{ id: 'chat', model: 'fixture-model', reasoningEffort: 'medium',
+    preview: 'not part of selection' }]), { model: 'fixture-model', reasoningEffort: 'medium' });
+  await assert.rejects(choose([{ id: 'other' }]), { code: 'session-not-found' });
+  assert.equal(requests, 2);
+});
