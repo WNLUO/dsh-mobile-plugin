@@ -17,6 +17,7 @@
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
     "./locale/*.json": "./locale/*.json",
+    "./host/codex-delivery": "./lib/host/codex-delivery.cjs",
     "./package.json": "./package.json"
   },
   "repository": {
