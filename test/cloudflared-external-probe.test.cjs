@@ -149,6 +149,25 @@ test('wiring：外部托管在跑时 disconnect/remove 不动本机凭据', asyn
   fs.rmSync(root, { recursive: true });
 });
 
+test('wiring：外部托管在跑时 configure 拒绝且不动本机凭据', async () => {
+  const root = tempDir();
+  const state = {};
+  const settings = { update: async (patch) => { Object.assign(state, patch); return patch; } };
+  const named = mountNamedCloudflare({
+    mount: () => {}, warn: () => {}, state, settings, portOf: () => 34044, ctx: {}, name: 'test', root,
+    externalProbe: fakeExternal(true),
+  });
+  provision.writeMeta({ mode: 'token', hostname: 't.example.com', url: 'https://t.example.com', localPort: 34044, tunnelId: 'tid' }, root);
+  provision.writeCredentials({ tunnelToken: 'secret' }, root);
+  await assert.rejects(
+    () => named.configure({ mode: 'token', hostname: 'x.example.com', localPort: 51887, tunnelToken: 'new' }),
+    (err) => err && err.code === 'CF_EXTERNAL_ACTIVE',
+  );
+  assert.equal(provision.readMeta(root).hostname, 't.example.com');
+  assert.equal(provision.readCredentials(root).tunnelToken, 'secret');
+  fs.rmSync(root, { recursive: true });
+});
+
 test('wiring：外部托管没在跑时 start 仍按原逻辑报未配置', async () => {
   const root = tempDir();
   const state = {};

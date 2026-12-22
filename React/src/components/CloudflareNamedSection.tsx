@@ -120,6 +120,8 @@ export function CloudflareNamedSection({ cloudflareNamed, onChanged }: Props) {
         </div>
       ) : null}
 
+      {externalActive ? null : (
+        <>
       {/* 模式切换 */}
       <div className="flex flex-wrap gap-2">
         <Button variant={mode === 'token' ? 'primary' : 'ghost'} size="sm" onClick={() => { setMode('token'); setNote('') }}>
@@ -172,6 +174,8 @@ export function CloudflareNamedSection({ cloudflareNamed, onChanged }: Props) {
           </Button>
         </div>
       </div>
+        </>
+      )}
 
       {note ? <p className="text-xs text-foreground-muted">{note}</p> : null}
     </div>

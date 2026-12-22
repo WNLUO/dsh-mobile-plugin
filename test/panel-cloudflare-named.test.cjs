@@ -105,6 +105,7 @@ test('外部托管：只读显示 external 状态并隐藏会动服务的按钮'
   assert.match(src, /panel\.cfNamed\.externalRunning/);
   assert.match(src, /panel\.cfNamed\.externalHint/);
   assert.match(src, /externalActive \? null :/);
+  assert.ok((src.match(/externalActive \? null :/g) || []).length >= 2, '状态按钮和配置表单都要被挡');
   const card = strip(read('React/src/components/ConnectionCard.tsx'));
   assert.match(card, /cf\.external\?\.active/);
   assert.match(card, /panel\.cfNamed\.externalRunning/);
