@@ -226,3 +226,5 @@ npm test
 ## License
 
 MIT，见 [LICENSE](LICENSE)。
+
+> 2026-12-22 修复：统计 worker 读取多帧 zstd 会话日志时逐帧解压（此前 Node 只解首帧 header，事件全丢、按天用量恒空、用量落 history 桶）；修复后账本自动回填。
