@@ -1,3 +1,4 @@
+// 本次改动：反馈 6618:19735 —— 生成设备 frpc 配置的 localPort 必须取插件实绑局域网端口（含变异证明）。
 // 2026-12-17：给其他设备生成配置前必须真正确认服务器还在。
 // 裸 TCP 会被本机代理接住假成功；改用私钥 SSH 握手，服务器释放后不再发出永远连不通的配置。
 // 2026-12-18：探活失败按原因分流提示：超时先提本机出站 22 被拦，密钥失败仍报服务器侧。
@@ -43,7 +44,7 @@ function seedSetup(extra = {}) {
 }
 
 /** 把真实 handler 装进假路由表；sshResults 按顺序喂给每次 SSH 握手（单个结果表示每次都一样）。 */
-async function handlerFrom(modulePath, sshResults, pause = async () => {}, onAuthorize = null, routePath = '/api/relay/agent/setup-frpc') {
+async function handlerFrom(modulePath, sshResults, pause = async () => {}, onAuthorize = null, routePath = '/api/relay/agent/setup-frpc', lanPortInUse = () => 51887) {
   const { registerAgentFrpcRoutes } = await import(modulePath);
   const queue = Array.isArray(sshResults) ? [...sshResults] : [sshResults];
   const routes = new Map();
@@ -58,12 +59,13 @@ async function handlerFrom(modulePath, sshResults, pause = async () => {}, onAut
       return { ok: true };
     },
     pause,
+    lanPortInUse,
   });
   return routes.get(routePath);
 }
 
-async function handlerWith(sshResults, pause, onAuthorize) {
-  return handlerFrom('../lib/agent/setup-frpc.js', sshResults, pause, onAuthorize);
+async function handlerWith(sshResults, pause, onAuthorize, lanPortInUse) {
+  return handlerFrom('../lib/agent/setup-frpc.js', sshResults, pause, onAuthorize, '/api/relay/agent/setup-frpc', lanPortInUse);
 }
 
 async function checkHandler(modulePath = '../lib/agent/setup-frpc.js') {
@@ -84,9 +86,9 @@ async function checkProbe(port, extra = {}) {
   return { body: res.body, before, after: fs.readFileSync(SETUP_FILE, 'utf8') };
 }
 
-async function post(sshResults, pause, onAuthorize, extra = {}) {
+async function post(sshResults, pause, onAuthorize, extra = {}, lanPortInUse) {
   seedSetup(extra);
-  const handler = await handlerWith(sshResults, pause, onAuthorize);
+  const handler = await handlerWith(sshResults, pause, onAuthorize, lanPortInUse);
   const res = {};
   await handler({ method: 'POST', url: '/api/relay/agent/setup-frpc' }, res);
   return { body: res.body, state: JSON.parse(fs.readFileSync(SETUP_FILE, 'utf8')) };
@@ -179,6 +181,54 @@ test('生成设备配置时始终按该设备端口放行，旧的 securityGroup
   assert.deepEqual(ranges, ['51888/51888'], '只放行这台设备实际用的端口，不再开全端口');
   assert.equal(body.warning, '', '重复放行按成功处理，不提示用户');
   assert.deepEqual(state.frpPorts, [7000, 51887, 51888]);
+});
+
+test('本机局域网入口端口漂移：设备配置的 localPort 跟实绑端口走，远程端口与安全组口径不变', async () => {
+  const ranges = [];
+  const { body, state } = await post({ ok: true }, async () => {}, (range) => ranges.push(range), {}, () => 51923);
+  assert.equal(body.ok, true);
+  assert.match(body.content, /localPort = 51923/, '数据面要转发到插件实际绑定的局域网入口');
+  assert.match(body.content, /remotePort = 51888/, '服务器侧端口仍按既有顺延规则分配');
+  assert.match(body.note, /51923/, '提示的监听端口要与配置一致');
+  assert.deepEqual(ranges, ['51888/51888'], '安全组仍按设备远程端口放行');
+  assert.deepEqual(state.frpPorts, [7000, 51887, 51888]);
+});
+
+test('局域网未监听或取值无效：localPort 退回默认 51887', async () => {
+  for (const port of [0, null, 70000, 'oops']) {
+    const { body } = await post({ ok: true }, async () => {}, null, {}, () => port);
+    assert.equal(body.ok, true);
+    assert.match(body.content, /localPort = 51887/);
+    assert.match(body.note, /51887/);
+  }
+});
+
+test('变异：把 localPort 改回写死 51887，守卫必须红', async () => {
+  const source = fs.readFileSync(SOURCE, 'utf8');
+  const marker = '`localPort = ${localPort}`,';
+  const mutant = source.replace(marker, '`localPort = ${LOCAL_PORT}`,');
+  assert.notEqual(mutant, source, '变异点必须存在，否则这条守卫是摆设');
+
+  const copy = path.join(path.dirname(SOURCE), `__setup-frpc-localport-mutant-${process.pid}.cjs`);
+  fs.writeFileSync(copy, mutant);
+  try {
+    seedSetup();
+    const handler = await handlerFrom(
+      `${copy}?t=${Date.now()}`,
+      { ok: true },
+      async () => {},
+      null,
+      '/api/relay/agent/setup-frpc',
+      () => 51923,
+    );
+    const res = {};
+    await handler({ method: 'POST', url: '/api/relay/agent/setup-frpc' }, res);
+    assert.equal(res.body.ok, true);
+    assert.match(res.body.content, /localPort = 51887/, '变异后仍写死 51887，说明守卫依赖实绑端口取值');
+    assert.doesNotMatch(res.body.content, /localPort = 51923/);
+  } finally {
+    fs.rmSync(copy, { force: true });
+  }
 });
 
 test('变异：把 SSH 判据改回裸 TCP，守卫必须红', async () => {
