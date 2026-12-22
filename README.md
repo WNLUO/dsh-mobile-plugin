@@ -21,6 +21,8 @@
 
 **这是DeepSeek Harness 的插件。** 装上之后，可以通过网络链接你的 DeepSeek Harness —— 看会话、接着聊、管理文件和工作区，进度实时同步。提高你的生产力，让你摆脱生产环境的束缚。
 
+桌面宿主开发者：[接入 Codex 已有会话的目录与只读正文](docs/codex-desktop-history.md)。
+
 它和绝大多数 DeepSeek Harness 插件不一样的一点：**这个APP不是网页套壳，它更适合生产工作，它不为噱头稀奇而设计，一切以提高生产力为原则**。
 
 <p align="center">

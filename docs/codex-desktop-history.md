@@ -1,0 +1,20 @@
+# Codex Desktop: catalog and saved dialogue
+
+A Codex desktop thread can exist in the agent's catalog while the mobile host's own journal is empty. A successful empty journal is not proof that the original conversation is blank.
+
+The optional adapter is for a desktop host with an existing, account-bound Codex app-server connection. It is not an Android extension. No new device, credential, HTTP endpoint or app-server listener is needed.
+
+```js
+const { listDesktopSessions, bindDesktopHistory } = require('dsh-mobile-plugin/host/codex-read-model');
+
+// Return the same bound (method, params, signal) => Promise function for the
+// lifetime of this authorized agent connection. Return undefined for other agents.
+// The transport only needs thread/list and thread/turns/list.
+bindDesktopHistory(mobileContext, getCurrentDesktopTransport);
+// In the desktop host's session/list implementation:
+const sessions = await listDesktopSessions(getCurrentDesktopTransport());
+```
+
+The existing authenticated `/session/messages` handler tries the host journal first. Only an empty top-level conversation falls back to the current account's visible original thread. Older-page reads do not switch cursor spaces just because a populated journal has reached its beginning. Native rows contain user text and final assistant text (including older unphased replies); attachments, reasoning, tools and hidden answers are not replayed. No file references are opened by the native projection.
+
+The catalog is metadata-only; list previews, background mirror rotation, subagent addresses and DSH journals do not opt into this history read. An empty local `/session/head` remains unknown, so a client can request the full message window. This supports reading saved turns, not attaching to a running turn or combining a partial journal with native history. Sending and live streaming are unchanged.
