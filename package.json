@@ -16,6 +16,7 @@
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
+    "./host/codex-read-model": "./lib/host/codex-read-model.cjs",
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
