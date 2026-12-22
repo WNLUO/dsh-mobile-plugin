@@ -463,6 +463,23 @@ test('请求被取消：卡收掉，钩子按 abort 抛出（别假装成空回�
   await assert.rejects(held, /turn cancelled/);
   const resolved = frames.find((frame) => frame.type === 'question/resolved');
   assert.ok(resolved, '取消也要收卡，否则留一张点不动的卡');
+  assert.equal(resolved.expired, undefined, '普通取消不许冒充过期（那会让人以为是电脑侧收回的）');
+});
+
+test('宿主等待上限到点：收卡带上 expired，手机才说得出是「授权已过期」', async () => {
+  // 宿主从 rc.3 起给 Computer Use 的授权设了默认 30 秒上限，到点以 ASK_TIMED_OUT 撤销这一问。
+  // 手机那边只会看到卡没了：不带上这一点，它只能画成「已在别处答掉」，用户读成「没有按钮可点」。
+  const { ctx, frames, watch } = setup();
+  watch('s-1');
+  const ac = new AbortController();
+  const held = runHook(ctx, ask({ signal: ac.signal }), HOLD);
+  await flush();
+  const timeout = Object.assign(new Error('提问超时'), { name: 'UserQuestionError', code: 'ASK_TIMED_OUT' });
+  ac.abort(timeout);
+  await assert.rejects(held, /提问超时/);
+  const resolved = frames.find((frame) => frame.type === 'question/resolved');
+  assert.ok(resolved, '超时也要收卡，否则留一张点不动的卡');
+  assert.equal(resolved.expired, true, '超时要标出来，手机据此说明「授权已过期」');
 });
 
 test('换代/卸载收走挂起提问：按 ASK_ABORTED 取消，不落到 PROVIDER_ERROR', async () => {
