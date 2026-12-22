@@ -15,9 +15,15 @@ bindDesktopHistory(mobileContext, getCurrentDesktopTransport);
 const sessions = await listDesktopSessions(getCurrentDesktopTransport());
 ```
 
-The existing authenticated `/session/messages` handler tries the host journal first. Only an empty top-level conversation falls back to the current account's visible original thread. Older-page reads do not switch cursor spaces just because a populated journal has reached its beginning. Native rows contain user text and final assistant text (including older unphased replies); attachments, reasoning, tools and hidden answers are not replayed. No file references are opened by the native projection.
+By default, the existing authenticated `/session/messages` handler tries the host journal first. Only an empty top-level conversation falls back to the current account's visible original thread. Older-page reads do not switch cursor spaces just because a populated journal has reached its beginning. Native rows contain user text and final assistant text (including older unphased replies); attachments, reasoning, tools and hidden answers are not replayed. No file references are opened by the native projection.
 
 The catalog is metadata-only; list previews, background mirror rotation, subagent addresses and DSH journals do not opt into this history read. An empty local `/session/head` remains unknown, so a client can request the full message window. This supports reading saved turns, not attaching to a running turn or combining a partial journal with native history. Sending and live streaming are unchanged.
+
+### Saved history as the authority
+
+A desktop host may explicitly set `mobileContext[Symbol.for('dsh-mobile-plugin.codex-desktop.native-authority-v1')] = true` on its own Codex context after binding the reader. For selected top-level message pages and head probes, the account-filtered saved dialogue then owns the cursor even if the local journal contains events. An unavailable origin is not replaced with the journal. A client receiving `resyncRequired` must replace its snapshot without the old cursor. Original user items carry their optional Codex `clientId` as `clientMessageId`; journal-only placeholders are not proof of submission.
+
+This flag is not a write capability. It does not change subagent addressing, list or mirror reads. Hosts needing the original authorized catalog row can reuse `visibleDesktopThread(transport, sessionId, signal)`; the model picker still returns only model and reasoning effort.
 
 ### Do not replay a conversation to render its settings
 
