@@ -9,6 +9,7 @@
 // 2026-12-19：付款超时文案断言跟 12-18 的「保留订单、重进先核实」改动对齐。
 // 2026-12-19：请求体语法错直接 400，不把 PowerShell 掉引号的空 action 误当续跑。
 // 2026-12-21：暂存清理不再上抛（Windows EPERM 占用），并断言旧暂存会被回收；对应旧断言改成 helper。
+// 2026-12-21：CDT 未开通只提醒、不再锁下一步；补纯函数边界与变异证明。
 'use strict';
 
 const test = require('node:test');
@@ -16,6 +17,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { EventEmitter } = require('node:events');
 const Module = require('node:module');
 
@@ -145,7 +147,9 @@ test('页面序号只回退、授权进度可轮询且地域不可用拦截', ()
   assert.match(page, /awaiting-auth/, '页面认等待授权态并据此轮询');
   assert.match(page, /state\.step === 4 && oauth\?\.status !== 'done'/, '授权未完成时底部「下一步」隐藏，不放行也不误导');
   assert.match(page, /runPermissionCheck/, '进权限检查页自动跑七项');
-  assert.match(page, /permissionsOk/, '七项全绿才允许进下一步');
+  // 2026-12-21 需求变更：CDT 未开通 / 未升级只提醒，不再锁「下一步」；其余项仍要全绿。
+  assert.match(page, /const permissionsOk = permissionChecksPass\(permChecks\)/, 'CDT 之外的权限全绿才允许进下一步');
+  assert.match(page, /const cdtStillPending = cdtPending\(permChecks\)/, 'CDT 未通过要单独保留提醒');
   assert.match(page, /goBackTo\(4\)/, '权限失效时回主账号授权页');
   assert.match(page, /oauthStarted/, '恢复 GET 与「开始授权」竞态有标记防护');
   assert.match(page, /setup-balance/, '余额仍在付款步检查');
@@ -836,6 +840,40 @@ test('部署口：协议 v2 已解开的 req.body 对象照旧生效，不再读
   assert.equal(sent[0].payload.ok, true);
   assert.equal(sent[0].payload.state.status, 'idle');
   assert.ok(sent[0].payload.state.generation > 7, 'req.body 的 reset 必须真生效');
+});
+
+test('CDT 未开通只提醒、不挡下一步；其他权限项未通过仍拦住', async () => {
+  const gatePath = path.join(ROOT, 'React', 'src', 'lib', 'setup-permissions.ts');
+  const gate = await import(pathToFileURL(gatePath).href);
+  const ok = (id) => ({ id, label: id, ok: true, detail: '' });
+  const fail = (id, code) => ({ id, label: id, ok: false, code, detail: '' });
+
+  assert.equal(gate.permissionChecksPass([ok('ecs'), ok('vpc')]), true, '全绿放行');
+  assert.equal(gate.permissionChecksPass([ok('ecs'), fail('cdt', 'cdt-disabled')]), true,
+    '只有 CDT 没通过时下一步必须可点');
+  assert.equal(gate.cdtPending([ok('ecs'), fail('cdt', 'cdt-disabled')]), true,
+    'CDT 没通过仍要在页面上留提醒');
+  assert.equal(gate.permissionChecksPass([ok('cdt'), fail('oss', 'oss-disabled')]), false,
+    'OSS 没通过仍要拦');
+  assert.equal(gate.permissionChecksPass([fail('cdt', 'cdt-disabled'), fail('ecs', 'denied')]), false,
+    'CDT 之外任何一项没通过都不能放行');
+  assert.equal(gate.permissionChecksPass([]), false, '还没拿到检查结果时不能放行');
+
+  // 变异证明：把门槛退回旧的 `every(check.ok)`，CDT-only 那条立刻红。
+  const source = fs.readFileSync(gatePath, 'utf8');
+  const oldGate = source
+    .replace("const blocking = checks.filter((check) => check.code !== 'cdt-disabled');", 'const blocking = checks;');
+  assert.notEqual(oldGate, source, '变异必须真的改到判据');
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-cdt-gate-'));
+  try {
+    const mutated = path.join(tempDir, 'setup-permissions.ts');
+    fs.writeFileSync(mutated, oldGate);
+    const old = await import(pathToFileURL(mutated).href);
+    assert.equal(old.permissionChecksPass([ok('ecs'), fail('cdt', 'cdt-disabled')]), false,
+      '退回旧行为后 CDT-only 必须重新拦住');
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 });
 
 test.after(() => {
