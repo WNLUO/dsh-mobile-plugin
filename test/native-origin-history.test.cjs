@@ -43,7 +43,7 @@ test('marked desktop ignores phantom journal row; snapshot, ACK and increment fo
   assert.deepEqual(delta.items, full.items.slice(1));
   assert.equal(delta.items[0].clientMessageId, 'mobile-1');
   assert.equal(delta.lastSeq, 2);
-  assert.deepEqual(await sessionMessageHead(ctx, 'chat'), { seq: 2, known: true });
+  assert.deepEqual(await sessionMessageHead(ctx, 'chat'), { seq: 0, known: false });
   assert.equal((await get(ctx, 'afterSeq=91')).resyncRequired, true);
 });
 

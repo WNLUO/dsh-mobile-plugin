@@ -23,10 +23,18 @@ The catalog is metadata-only; list previews, background mirror rotation, subagen
 
 A desktop host may explicitly set `mobileContext[Symbol.for('dsh-mobile-plugin.codex-desktop.native-authority-v1')] = true` on its own Codex context after binding the reader. For selected top-level message pages and head probes, the account-filtered saved dialogue then owns the cursor even if the local journal contains events. An unavailable origin is not replaced with the journal. A client receiving `resyncRequired` must replace its snapshot without the old cursor. Original user items carry their optional Codex `clientId` as `clientMessageId`; journal-only placeholders are not proof of submission.
 
-This flag is not a write capability. It does not change subagent addressing, list or mirror reads. Hosts needing the original authorized catalog row can reuse `visibleDesktopThread(transport, sessionId, signal)`; the model picker still returns only model and reasoning effort.
+This flag is not a write capability. It does not change subagent addressing or catalog enumeration. Hosts needing the original authorized catalog row can reuse `visibleDesktopThread(transport, sessionId, signal)`; the model picker still returns only model and reasoning effort.
 
 ### Do not replay a conversation to render its settings
 
 The model picker and usage statistics can request a thread's model before the user sends anything. Hosts can use `readDesktopModelSelection(transport, sessionId, signal)` when per-thread options are not yet loaded: this returns the saved model and effort from one account-scoped metadata row. Use the existing model catalog for available choices. Do not use a load/resume operation or emit historical tool events for this read.
 
 Tool-result handlers that synchronously resolve workspace paths should use the last successfully awaited catalog for the same connection. Do not treat an asynchronous sessions accessor as an array: it would start a new enumeration for every tool result without consuming its promise. Keep the original explicit user-send path distinct from metadata reads.
+
+### Selected desktop conversation: repair and follow
+
+A client can carry a single local-journal row with a higher sequence number than a much longer native conversation. A native head without an explicit cursor lineage must report `known:false`; the next ordinary message window uses the native thread and its own dense cursor. A contiguous incremental window is not a gap merely because its first row is one greater than the supplied cursor. Online desktop detail reads use the guarded origin; do not substitute an unrelated host-journal snapshot.
+
+A host can provide the optional read-only selected-thread mirror service. Only recently opened, account-visible threads should participate; no catalog-wide history sweep. Without desktop opt-in the existing journal paths are unchanged.
+
+To follow committed dialogue in the current chat, bind `createLiveTail({current, reader})` to the marked context under its exported `LIVE` symbol. `current()` returns the stable, authorized reader for the active generation or null. On an admitted foreground detail read, use `focus(device, sessionId)` and `anchor(sessionId, page)` to record the native tail position. Dispose the observer with that generation. The session stream emits ordinary user/final-assistant events with the same IDs and sequence numbers as HTTP reads; device activity is not an open-chat body update. Reconnects without an available anchor repair from the original window. This is saved-text catch-up, not model token streaming, a write channel, or a desktop installer.
