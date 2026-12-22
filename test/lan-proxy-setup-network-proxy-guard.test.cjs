@@ -1,3 +1,4 @@
+// 2026-12-22：只读白名单收窄为 GET/HEAD，setup-state 的 POST 按本机来源校验（issue #160）。
 // 2026-12-19：搭建白名单拆成「页面 / 只读」与「操作」两组——同网其他设备只能看，操作类只认本机来源。
 // 2026-12-18：搭建白名单口不能经公网反代匿名调用。
 // 反代与源站同机时 socket 对端是回环，单看来源分不出来；沿用控制面那份
@@ -202,11 +203,20 @@ test('同网另一台设备：能看页面与只读状态，操作类口落回�
   try {
     const port = proxy.port();
     const host = `${source}:${port}`;
-    for (const p of ['/setup-network', '/api/relay/status']) {
-      const res = await request(port, { path: p, localAddress: source, headers: { host } });
-      assert.equal(res.status, 200, `${p} 对同网设备只读放行`);
+    const readOnly = [
+      { path: '/setup-network', method: 'GET' },
+      { path: '/api/relay/status', method: 'GET' },
+      { path: '/api/relay/agent/setup-state', method: 'GET' },
+      { path: '/api/relay/agent/setup-state', method: 'HEAD' },
+    ];
+    for (const item of readOnly) {
+      const res = await request(port, {
+        path: item.path, method: item.method, localAddress: source, headers: { host },
+      });
+      assert.equal(res.status, 200, `${item.method} ${item.path} 对同网设备只读放行`);
     }
     const blocked = [
+      { path: '/api/relay/agent/setup-state', method: 'POST', body: JSON.stringify({ step: 99, serverIp: '198.51.100.1', notice: 'tampered' }) },
       { path: '/api/relay/agent/setup-deploy', method: 'POST', body: JSON.stringify({ region: 'cn' }) },
       { path: '/api/relay/agent/setup-frpc', method: 'GET' },
       { path: '/api/relay/agent/aliyun-credential', method: 'POST', body: JSON.stringify({ accessKeyId: 'x' }) },
@@ -223,7 +233,39 @@ test('同网另一台设备：能看页面与只读状态，操作类口落回�
       assert.equal(res.status, 404, `${item.path} 不能被同网设备免凭据调用`);
       assert.equal(res.body, '{"ok":false}', '未带凭据的结果要与未命中白名单一致');
     }
-    assert.equal(upstream.seen.length, 2, '只有页面与只读状态两发到了上游');
+    assert.equal(upstream.seen.length, readOnly.length, '只有页面与只读状态到了上游');
+  } finally {
+    await proxy.stop();
+    await new Promise((resolve) => upstream.server.close(resolve));
+  }
+});
+
+test('本机 POST /api/relay/agent/setup-state：回环与本机局域网地址都照常裸转发', async (t) => {
+  const sources = privateSources();
+  if (sources.length === 0) { t.skip('本机没有私网 IPv4 地址'); return; }
+  const upstream = await startUpstream();
+  const proxy = await startProxy(upstream.port);
+  try {
+    const port = proxy.port();
+    const source = sources[0];
+    const body = JSON.stringify({ step: 9, serverIp: '192.0.2.10', notice: 'local' });
+    for (const useLanIp of [false, true]) {
+      upstream.seen.length = 0;
+      const res = await request(port, {
+        path: '/api/relay/agent/setup-state',
+        method: 'POST',
+        ...(useLanIp ? { localAddress: source } : {}),
+        headers: {
+          host: useLanIp ? `${source}:${port}` : `127.0.0.1:${port}`,
+          'content-type': 'application/json',
+        },
+        body,
+      });
+      assert.equal(res.status, 200, '本机来源的状态写入必须照常放行');
+      assert.equal(upstream.seen.length, 1);
+      assert.equal(upstream.seen[0].method, 'POST');
+      assert.equal(upstream.seen[0].via, undefined, '裸转发不带 via，宿主 localOnly 才不会误挡本机写');
+    }
   } finally {
     await proxy.stop();
     await new Promise((resolve) => upstream.server.close(resolve));
@@ -291,6 +333,11 @@ test('守卫写进源码：去掉判据这条用例必须变红', () => {
     source,
     /SETUP_NETWORK_VIEW_PATHS\.has\(url\.pathname\)\s*&&\s*trustedLocalNetworkUi\(req\)/,
     '页面与只读状态必须同时过直连判据',
+  );
+  assert.match(
+    source,
+    /SETUP_NETWORK_VIEW_PATHS\.has\(url\.pathname\)\s*&&\s*trustedLocalNetworkUi\(req\)\s*&&\s*\(req\.method === 'GET' \|\| req\.method === 'HEAD'\)/,
+    '只读白名单必须只放行 GET/HEAD，写方法落回操作口判据',
   );
   assert.match(
     source,
