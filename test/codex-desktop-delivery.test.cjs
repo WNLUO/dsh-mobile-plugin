@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createDesktopDelivery } = require('../lib/host/codex-delivery.cjs');
+const { createDesktopDelivery, deliveryError } = require('../lib/host/codex-delivery.cjs');
 
 test('restart deduplicates a positive receipt and rechecks visibility', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'delivery-test-'));
@@ -58,7 +58,7 @@ test('native probe ignores local bubbles; legacy attempts require native evidenc
   assert.deepEqual(await probe(), { status: 200, body: { ok: true, delivered: false } });
   legacy = true;
   const pending = await probe();
-  assert.equal(pending.status, 409);
+  assert.equal(pending.status, 503);
   assert.equal(pending.body.error.code, 'delivery-unknown');
   await assert.rejects(connect().send(q), { code: 'delivery-unknown' });
   legacy = false;
@@ -67,4 +67,28 @@ test('native probe ignores local bubbles; legacy attempts require native evidenc
   assert.deepEqual(await probe(), { status: 200, body: { ok: true, delivered: true, ...evidence } });
   assert.equal(writes, 0);
   assert.equal(journalReads, 0);
+});
+
+test('pending probe is retryable, unlike explicit ownership conflict or unsupported input', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'delivery-test-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const peer = {}, q = { sessionId: 'fixture', clientMessageId: 'sample', content: [{ type: 'text', text: 'example' }] };
+  let start, finish;
+  const started = new Promise(r => { start = r; });
+  const result = new Promise(r => { finish = r; });
+  const host = createDesktopDelivery({ directory, current: () => peer, authorize: async () => ({}),
+    submit: () => { start(); return result; } });
+  const pending = host.send(q);
+  await started;
+  try {
+    await assert.rejects(host.status(q.sessionId, q.clientMessageId), e =>
+      e.code === 'delivery-unknown' && deliveryError(e).status === 503);
+    await assert.rejects(host.send({ ...q, content: [{ type: 'text', text: 'changed' }] }), e =>
+      e.code === 'delivery-id-conflict' && deliveryError(e).status === 409);
+  } finally {
+    finish({ disposition: 'started', turnId: 'fixture-turn' });
+    await pending;
+  }
+  assert.equal(deliveryError({ code: 'owner-conflict', ambiguous: false }).status, 409);
+  assert.equal(deliveryError({ code: 'unsupported', ambiguous: false }).status, 400);
 });
