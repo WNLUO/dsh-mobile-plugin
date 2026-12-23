@@ -1,8 +1,9 @@
 /**
  * 2026-12-23：双源更新清单的守卫。
  *
- * 冻结期 npm 发不了新版、GitHub 顶上；解封后 npm 恢复主源。这条切换不允许人去拨开关，
- * 所以判据全在这里钉死：取两源中更高的版本、同版本主源优先、单源不可达不算失败。
+ * 冻结期 npm 发不了新版、自有 R2 / 下载节点与 GitHub 顶上；解封后 npm 恢复主源。
+ * 这条切换不允许人去拨开关，所以判据全在这里钉死：取两源中更高的版本、
+ * 同版本主源优先、单源不可达不算失败、自有源排在公共代理前面且包与清单同源。
  */
 'use strict';
 
@@ -10,7 +11,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const test = require('node:test');
 
-const { resolveSources, githubManifestUrl, githubUrls, DEFAULT_GITHUB_RELEASE_BASE, GITHUB_MIRROR_PREFIXES } = require('../lib/update-sources.cjs');
+const { resolveSources, githubManifestUrl, githubUrls, DEFAULT_GITHUB_RELEASE_BASE, BACKUP_BASES, GITHUB_MIRROR_PREFIXES } = require('../lib/update-sources.cjs');
 const { checkForUpdate } = require('../lib/update-registry.cjs');
 
 const PLUGIN = 'dsh-mobile-plugin';
@@ -71,7 +72,8 @@ test('npm 挂了、GitHub 有新版：自动切到备源，带出镜像候选', 
     assert.equal(result.updateAvailable, true);
     assert.equal(result.source, 'npm', '安装来源照旧透传，别和分发源混在一起');
     assert.match(result.tarball, /0\.5\.213\.tgz$/);
-    assert.equal(result.tarballCandidates.length, 5, 'GitHub 直连 + 四个镜像都要给安装环节');
+    // 需求变更（2026-12-23）：备源新增自有源同源包作首候选，其后仍是 GitHub 直连 + 四个镜像。
+    assert.equal(result.tarballCandidates.length, 6, '自有源 + GitHub 直连 + 四个镜像都要给安装环节');
     assert.equal(result.releaseNotes.notes['zh-Hans'], '双源分发');
     assert.equal(result.sha256, undefined, '客户端不读 sha256，清单里就不该留没人校验的字段');
   } finally {
@@ -104,6 +106,34 @@ test('GitHub 直连不通时按镜像问清单，tarball 也展开成镜像候�
     assert.deepEqual(githubUrls('https://example.test/a.tgz'), ['https://example.test/a.tgz'], '非 GitHub 地址不套镜像');
   } finally {
     await github.close();
+  }
+});
+
+test('自有 R2 / 下载节点排在 GitHub 与代理前面，安装包取给出清单的那个源', async () => {
+  const npm = await startSource({});
+  const tarball = 'https://github.com/WNLUO/dsh-mobile-plugin/releases/download/plugin-latest/dsh-mobile-plugin-0.5.215.tgz';
+  const r2 = await startSource({
+    '/plugin-update/plugin-release.json': {
+      version: '0.5.215',
+      dist: { tarball },
+    },
+  });
+  const seen = [];
+  const fetchImpl = async (url) => {
+    seen.push(url);
+    if (url.startsWith(BACKUP_BASES[0])) return fetch(`${r2.base}/plugin-update/plugin-release.json`);
+    throw new Error('连不上');
+  };
+  try {
+    const result = await resolveSources({ base: npm.base, fetchImpl });
+    assert.equal(result.source, 'github');
+    assert.equal(result.version, '0.5.215');
+    assert.equal(result.tarballCandidates[0], `${BACKUP_BASES[0]}/dsh-mobile-plugin-0.5.215.tgz`, '清单从 R2 来，包就先从 R2 拿');
+    assert.equal(result.tarballCandidates.length, 6, '自有源 + GitHub 直连 + 四个代理');
+    assert.equal(seen.length, 2, 'npm 与 R2 各问一次就选出来，不必再试后面的源');
+  } finally {
+    await npm.close();
+    await r2.close();
   }
 });
 
