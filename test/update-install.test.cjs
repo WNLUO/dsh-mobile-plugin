@@ -87,6 +87,15 @@ function makeFakePnpm(label) {
       `    printf '{"name":"dsh-mobile-tailcat-linux-x64","version":"1.0.0"}\\n' > node_modules/dsh-mobile-tailcat-linux-x64/package.json`,
       '    ;;',
       '  noop) : ;;',
+      '  mirror-only)',
+      '    case "$*" in',
+      '      *gh-proxy.com*)',
+      `        mkdir -p node_modules/${PLUGIN}`,
+      `        printf '{"name":"${PLUGIN}","version":"%s"}\\n' "$FAKE_PNPM_VERSION" > node_modules/${PLUGIN}/package.json`,
+      '        ;;',
+      '      *) echo "boom: 直连不通" >&2; exit 7 ;;',
+      '    esac',
+      '    ;;',
       '  eperm) echo "[ERR_PNPM_EPERM] EPERM: operation not permitted, rename tailcat_tmp -> tailcat" >&2; exit 1 ;;',
       '  fail) echo "boom: 装不了" >&2; exit 7 ;;',
       // pnpm 10.4 及以前在 workspace 根上跑 add 就是这么拒的（profile 自己带 pnpm-workspace.yaml）。
@@ -217,6 +226,22 @@ test('GitHub 备源给出 tarball：直接把这份包交给包管理器，不�
   });
   assert.equal(unsafe.installed, true);
   assert.match(unsafe.command, /^pnpm add dsh-mobile-plugin@0\.2\.0/);
+});
+
+test('备源 tarball 候选列表：直连失败就换镜像，直到装上为止', async () => {
+  const profile = makeProfile('tarball-candidates', '0.1.60');
+  const fake = makeFakePnpm('mirror-only');
+  const first = 'https://github.com/WNLUO/dsh-mobile-plugin/releases/download/plugin-latest/dsh-mobile-plugin-0.2.0.tgz';
+  const mirror = 'https://gh-proxy.com/https://github.com/WNLUO/dsh-mobile-plugin/releases/download/plugin-latest/dsh-mobile-plugin-0.2.0.tgz';
+  const result = await installLatest({
+    profileNodeModules: profile.nodeModules,
+    version: '0.2.0',
+    tarball: [first, mirror],
+    dirs: [fake.binDir],
+    env: isolatedEnv(fake.binDir, { FAKE_PNPM_MODE: 'mirror-only' }),
+  });
+  assert.equal(result.installed, true);
+  assert.equal(fake.calls().length, 2, '第一个候选失败后尝试了镜像');
 });
 
 test('装之前先给外壳一次机会把正在跑的那一代备份走（包管理器一跑旧目录就没了）', async () => {

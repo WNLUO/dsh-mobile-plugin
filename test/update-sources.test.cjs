@@ -10,11 +10,10 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const test = require('node:test');
 
-const { resolveSources, githubManifestUrl, DEFAULT_GITHUB_RELEASE_BASE } = require('../lib/update-sources.cjs');
+const { resolveSources, githubManifestUrl, githubUrls, DEFAULT_GITHUB_RELEASE_BASE, GITHUB_MIRROR_PREFIXES } = require('../lib/update-sources.cjs');
 const { checkForUpdate } = require('../lib/update-registry.cjs');
 
 const PLUGIN = 'dsh-mobile-plugin';
-const SHA = 'a'.repeat(64);
 
 /** 一个假源：同时回答 npm 的 `/<name>/latest` 和 GitHub 的 `/plugin-release.json`。 */
 async function startSource(handlers) {
@@ -56,12 +55,12 @@ test('npm 主源可用、备源没有清单：照旧用 npm，不因备源 404 �
   }
 });
 
-test('npm 挂了、GitHub 有新版：自动切到备源，带出 tarball 与 sha256', async () => {
+test('npm 挂了、GitHub 有新版：自动切到备源，带出镜像候选', async () => {
   const npm = await startSource({});
   const github = await startSource({
     '/plugin-release.json': {
       version: '0.5.213',
-      dist: { tarball: 'https://github.com/WNLUO/dsh-mobile-plugin/releases/download/plugin-latest/dsh-mobile-plugin-0.5.213.tgz', sha256: SHA },
+      dist: { tarball: 'https://github.com/WNLUO/dsh-mobile-plugin/releases/download/plugin-latest/dsh-mobile-plugin-0.5.213.tgz' },
       dshMobileReleaseNotes: { version: '0.5.213', kinds: ['fix'], notes: { 'zh-Hans': '双源分发' } },
     },
   });
@@ -71,11 +70,39 @@ test('npm 挂了、GitHub 有新版：自动切到备源，带出 tarball 与 sh
     assert.equal(result.latestVersion, '0.5.213');
     assert.equal(result.updateAvailable, true);
     assert.equal(result.source, 'npm', '安装来源照旧透传，别和分发源混在一起');
-    assert.equal(result.sha256, SHA);
     assert.match(result.tarball, /0\.5\.213\.tgz$/);
+    assert.equal(result.tarballCandidates.length, 5, 'GitHub 直连 + 四个镜像都要给安装环节');
     assert.equal(result.releaseNotes.notes['zh-Hans'], '双源分发');
+    assert.equal(result.sha256, undefined, '客户端不读 sha256，清单里就不该留没人校验的字段');
   } finally {
     await npm.close();
+    await github.close();
+  }
+});
+
+test('GitHub 直连不通时按镜像问清单，tarball 也展开成镜像候选', async () => {
+  const github = await startSource({
+    '/plugin-release.json': {
+      version: '0.5.214',
+      dist: { tarball: 'https://github.com/WNLUO/dsh-mobile-plugin/releases/download/plugin-latest/dsh-mobile-plugin-0.5.214.tgz' },
+    },
+  });
+  const mirror = `${GITHUB_MIRROR_PREFIXES[0].replace(/\/+$/, '')}/https://github.com/WNLUO/dsh-mobile-plugin/releases/download/plugin-latest`;
+  const urls = [];
+  const fetchImpl = async (url) => {
+    urls.push(url);
+    if (url.includes(GITHUB_MIRROR_PREFIXES[0])) return fetch(`${github.base}/plugin-release.json`);
+    throw new Error('直连不通');
+  };
+  try {
+    const result = await resolveSources({ base: 'http://127.0.0.1:1', fetchImpl });
+    assert.equal(result.source, 'github');
+    assert.equal(result.version, '0.5.214');
+    assert.ok(urls.includes(mirror + '/plugin-release.json'));
+    assert.equal(result.tarballCandidates.filter(u => u.startsWith(GITHUB_MIRROR_PREFIXES[0])).length, 1);
+    assert.equal(result.tarballCandidates.length, 5);
+    assert.deepEqual(githubUrls('https://example.test/a.tgz'), ['https://example.test/a.tgz'], '非 GitHub 地址不套镜像');
+  } finally {
     await github.close();
   }
 });
