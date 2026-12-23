@@ -2587,10 +2587,26 @@ test('方向一：DSH 0.2.3 形状——sessionStatus 是独立服务，靠 refl
   assert.deepEqual(bodiesOf(env, DESKTOP_READ_ENDPOINT), [{ sessionIds: ['s1'] }]);
 });
 
+test('方向一：DSH 0.4 形状——关联键改用冒号，同样能灭灯', async () => {
+  const store = statusStore([['s1', { completionUnread: true }]]);
+  const env = materialize({
+    storage: createStorage({ 'other.key': '{}' }),
+    services: { uiSession: {}, 'uiSession:sessionStatus': store },
+  });
+  await settle();
+  await env.timers.tick(2000);
+  assert.deepEqual(bodiesOf(env, DESKTOP_READ_ENDPOINT), []);
+
+  store.set([['s1', { completionUnread: false }]]);
+  await env.timers.tick(2000);
+  assert.deepEqual(bodiesOf(env, DESKTOP_READ_ENDPOINT), [{ sessionIds: ['s1'] }]);
+});
+
 test('状态表读取必须兼容两种宿主，且 inject 只钉父服务', () => {
   // 源码守卫：把子服务名加进 inject 会让 0.2.2 那整条 effect 因依赖永不满足而停摆，
-  // 裸读嵌套属性又会在 0.2.3 被 inject 门禁拒绝。两代都要靠 reflect.get 直取 + 属性回退。
+  // 裸读嵌套属性又会在 0.2.3 被 inject 门禁拒绝。0.4 冒号优先、老宿主点号回退。
   assert.match(SOURCE, /readSessionStatusStore\(scope, uiSession\)/);
+  assert.match(SOURCE, /reflect\.get\('uiSession:sessionStatus', false\)/);
   assert.match(SOURCE, /reflect\.get\('uiSession.sessionStatus', false\)/);
   assert.match(SOURCE, /withClientServices\(ctx, \['uiSession'\], 'uiSession'/);
   assert.equal(

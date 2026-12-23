@@ -28,8 +28,9 @@ const MANIFEST = path.join(__dirname, '..', 'package.json');
 const pkg = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
 
 /** 这条预发布线必须被每份闭合声明覆盖；抬到下一代时只改这一个常量。
- *  0.4.0 转正式后改成 `^0.4.0-rc.1`（或 `^0.4.0`），届时 peer/dev 声明同步加这一条。 */
-const REQUIRED_TRACK = '^0.4.0-alpha.1';
+ *  当前钉 0.4.0 正式档；`^0.4.0-alpha.1` 同时留在范围里，兼容还跑在 0.4 alpha 上的宿主。
+ *  抬到下一代时只改这一个常量，peer/dev 声明同步加那一档。 */
+const REQUIRED_TRACK = '^0.4.0';
 
 /** 声明里的 `||` 分支；构建元数据不参与比较，切掉。 */
 const alternativesOf = (range) => range.split('||').map((piece) => piece.trim().replace(/^([\^~]?[^+]+)\+.*$/, '$1'));

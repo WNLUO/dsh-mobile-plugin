@@ -59,6 +59,7 @@ const GOLDEN = {
   'agentPresets.remove': null, // 宿主 0.2.0 没有这个端点，如实报不支持
   'workspace.list': null, // 合成：走 workspace/follow 的 baseline 流
   'workspace.create': ['workspace', 'create', ['request']],
+  'workspace.updateEnvironment': ['workspace', 'updateEnvironment', ['request']], // 0.4 多目录：完整资源列表包在 request 里
   'workspace.rename': ['workspace', 'rename', ['request']],
   'workspace.delete': ['workspace', 'delete', ['request']],
   'workspace.archiveSession': ['workspace', 'archiveSession', ['request']],
