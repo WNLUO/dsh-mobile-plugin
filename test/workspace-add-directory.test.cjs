@@ -27,6 +27,7 @@ async function request(handler, ctx, url, body) {
 
 function makeCtx(baseline) {
   const calls = [];
+  let current = baseline;
   const ctx = {
     calls,
     logger: { warn() {} },
@@ -36,11 +37,16 @@ function makeCtx(baseline) {
         async invoke({ namespace, method, args }) {
           calls.push({ namespace, method, args });
           if (namespace === 'workspace' && method === 'updateEnvironment') {
+            current = {
+              ...current,
+              environments: current.environments.map((env) => env.environmentId === args.request.environmentId
+                ? { ...env, resources: args.request.resources } : env),
+            };
             return { workspace: { workspaceId: 'w1', path: args.request.resources[0].path } };
           }
           throw new Error(`Unexpected gateway call: ${namespace}.${method}`);
         },
-        async stream() { return Readable.from([{ type: 'baseline', value: baseline }]); },
+        async stream() { return Readable.from([{ type: 'baseline', value: current }]); },
       };
     },
   };
@@ -135,4 +141,25 @@ test('老宿主没有工作区环境时明确报不支持，不误打新接口',
   assert.equal(res.status, 400, JSON.stringify(res.body));
   assert.equal(res.body.error.code, 'workspace/environment-unsupported');
   assert.equal(ctx.calls.some((item) => item.method === 'updateEnvironment'), false);
+});
+
+test('并发加入两个目录不互相覆盖（串行并在锁内重读清单）', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-wsdir-'));
+  const a = path.join(root, 'a');
+  const b = path.join(root, 'b');
+  fs.mkdirSync(a);
+  fs.mkdirSync(b);
+  const ctx = makeCtx(baselineOf(root));
+  const handler = routes().find((row) => row.path === '/api/mobile/v1/workspace/add-directory').handler;
+
+  const results = await Promise.all([
+    request(handler, ctx, '/', { workspaceId: 'w1', path: a }),
+    request(handler, ctx, '/', { workspaceId: 'w1', path: b }),
+  ]);
+  assert.deepEqual(results.map((res) => res.status), [200, 200], JSON.stringify(results));
+  const updates = ctx.calls.filter((item) => item.method === 'updateEnvironment');
+  assert.equal(updates.length, 2);
+  const finalPaths = updates[updates.length - 1].args.request.resources.map((r) => r.path);
+  assert.equal(finalPaths[0], root, '主目录必须始终在第一项');
+  assert.ok(finalPaths.includes(a) && finalPaths.includes(b), `并发加入丢了一个目录：${finalPaths.join(', ')}`);
 });
