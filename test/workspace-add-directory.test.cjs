@@ -163,3 +163,19 @@ test('并发加入两个目录不互相覆盖（串行并在锁内重读清单�
   assert.equal(finalPaths[0], root, '主目录必须始终在第一项');
   assert.ok(finalPaths.includes(a) && finalPaths.includes(b), `并发加入丢了一个目录：${finalPaths.join(', ')}`);
 });
+
+test('已加入的并列目录也进入允许区，可继续加入它的子目录', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-wsdir-'));
+  const sibling = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-wssibling-'));
+  const child = path.join(sibling, 'child');
+  fs.mkdirSync(child);
+  const baseline = baselineOf(root);
+  baseline.environments[0].resources.push({ kind: 'dir', path: sibling });
+  const ctx = makeCtx(baseline);
+  const handler = routes().find((row) => row.path === '/api/mobile/v1/workspace/add-directory').handler;
+
+  const res = await request(handler, ctx, '/', { workspaceId: 'w1', path: child });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const call = ctx.calls.find((item) => item.method === 'updateEnvironment');
+  assert.deepEqual(call.args.request.resources.map((r) => r.path), [root, sibling, child]);
+});

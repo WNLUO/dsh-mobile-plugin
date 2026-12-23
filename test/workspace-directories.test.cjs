@@ -60,6 +60,21 @@ test('0.4 基线 environments 与 items 同层：按 defaultEnvironmentId 补上
   assert.equal(result.items[0].path, '/ws/one');
 });
 
+test('environments 被裁剪或乱序时仍按 defaultEnvironmentId 对齐，不按下标', () => {
+  const baseline = {
+    items: [
+      { workspaceId: 'w1', defaultEnvironmentId: 'e1', path: '/ws/one', title: '一', sessionIds: [], createdAt: '', updatedAt: '' },
+      { workspaceId: 'w2', defaultEnvironmentId: 'e2', path: '/ws/two', title: '二', sessionIds: [], createdAt: '', updatedAt: '' },
+    ],
+    environments: [{ environmentId: 'e2', resources: [{ kind: 'dir', path: '/ws/two' }] }],
+    archivedSessionIds: [],
+    pinnedSessionIds: [],
+  };
+  const result = withWorkspaceDirectories(baseline);
+  assert.equal(result.items[0].directories, undefined);
+  assert.deepEqual(result.items[1].directories, ['/ws/two']);
+});
+
 test('0.4 宿主内部工作区没有 path：从默认环境的资源取主目录与全部目录', () => {
   const environments = {
     get: (id) => id === 'e1'
