@@ -1,7 +1,12 @@
 'use strict';
 
+// 双源查询默认还会问 GitHub；除显式指定 githubBase 的双源用例外，这一组只测 npm 主源，避免打真实网络。
+process.env.DSHM_GITHUB_RELEASE_BASE = 'http://127.0.0.1:1';
+
 /**
- * 「检查更新」自己问 npm 这条路的守卫。
+ * 「检查更新」自己问 npm + GitHub 双源这条路的守卫。
+ * 2026-12-23 主备双源后，假注册表也同时承担备源（传入 githubBase），
+ * 因此请求序列里多一条 `/plugin-release.json`；其余「有新版 / 没新版 / 说明校验」判据不变。
  *
  * 这一格的判错全都很安静：报「没有新版」而其实有，用户就永远停在旧版本上；报「有新版」而
  * 其实盘上更新（回滚、本地构建跑在发布前面），用户会点一次什么都没变的更新；注册表挂了
@@ -61,13 +66,13 @@ function serving(version) {
 test('线上比盘上新：如实报有新版，并带上两边版本号', async () => {
   const registry = await startRegistry(serving('0.2.0'));
   try {
-    const result = await checkForUpdate({ base: registry.base, installedVersion: '0.1.60', source: 'npm' });
+    const result = await checkForUpdate({ githubBase: registry.base, base: registry.base, installedVersion: '0.1.60', source: 'npm' });
     assert.equal(result.latestVersion, '0.2.0');
     assert.equal(result.installedVersion, '0.1.60');
     assert.equal(result.updateAvailable, true);
     assert.equal(result.source, 'npm');
     assert.equal(typeof result.checkedAt, 'string', '要带一次查询时间，面板那一行才有得显示');
-    assert.deepEqual(registry.seen, [`/${PLUGIN}/latest`], '只该问 /latest 这一格，别把整份 packument 拉下来');
+    assert.deepEqual(registry.seen, [`/${PLUGIN}/latest`, '/plugin-release.json'], '主源问 /latest，备源问固定清单，别把整份 packument 拉下来');
   } finally {
     await registry.close();
   }
@@ -88,7 +93,7 @@ test('新版清单里带了更新说明：连同 kinds 一起读出来，按下�
     res.end(JSON.stringify({ error: 'Not found' }));
   });
   try {
-    const result = await checkForUpdate({ base: registry.base, installedVersion: '0.1.60' });
+    const result = await checkForUpdate({ githubBase: registry.base, base: registry.base, installedVersion: '0.1.60' });
     assert.equal(result.releaseNotes.version, '0.2.0');
     assert.deepEqual(result.releaseNotes.kinds, ['security', 'feature']);
     assert.equal(result.releaseNotes.notes['zh-Hans'], '修好了');
@@ -109,7 +114,7 @@ test('更新说明的版本对不上线上最新：丢掉，不错拿别的版�
     res.end(JSON.stringify({ error: 'Not found' }));
   });
   try {
-    const result = await checkForUpdate({ base: registry.base, installedVersion: '0.1.60' });
+    const result = await checkForUpdate({ githubBase: registry.base, base: registry.base, installedVersion: '0.1.60' });
     assert.equal(result.releaseNotes, null);
   } finally {
     await registry.close();
@@ -119,7 +124,7 @@ test('更新说明的版本对不上线上最新：丢掉，不错拿别的版�
 test('清单里没有更新说明字段：releaseNotes 为 null（App 显示「这版没提供」）', async () => {
   const registry = await startRegistry(serving('0.2.0'));
   try {
-    const result = await checkForUpdate({ base: registry.base, installedVersion: '0.1.60' });
+    const result = await checkForUpdate({ githubBase: registry.base, base: registry.base, installedVersion: '0.1.60' });
     assert.equal(result.releaseNotes, null);
   } finally {
     await registry.close();
@@ -129,7 +134,7 @@ test('清单里没有更新说明字段：releaseNotes 为 null（App 显示「�
 test('盘上就是最新的：不许因为「两个号不一样」就喊有新版', async () => {
   const registry = await startRegistry(serving('0.1.60'));
   try {
-    const result = await checkForUpdate({ base: registry.base, installedVersion: '0.1.60' });
+    const result = await checkForUpdate({ githubBase: registry.base, base: registry.base, installedVersion: '0.1.60' });
     assert.equal(result.updateAvailable, false);
   } finally {
     await registry.close();
@@ -139,7 +144,7 @@ test('盘上就是最新的：不许因为「两个号不一样」就喊有新�
 test('线上比盘上旧（回滚 / 本地构建跑在前面）：报没有新版，绝不引导降级', async () => {
   const registry = await startRegistry(serving('0.1.59'));
   try {
-    const result = await checkForUpdate({ base: registry.base, installedVersion: '0.1.60' });
+    const result = await checkForUpdate({ githubBase: registry.base, base: registry.base, installedVersion: '0.1.60' });
     assert.equal(result.updateAvailable, false, '「更新会降级」必须由版本比较判定');
   } finally {
     await registry.close();
@@ -149,7 +154,7 @@ test('线上比盘上旧（回滚 / 本地构建跑在前面）：报没有新�
 test('盘上版本取不到：如实报 null 且不喊有新版（比不出来就别把人引去装）', async () => {
   const registry = await startRegistry(serving('0.2.0'));
   try {
-    const result = await checkForUpdate({ base: registry.base, installedVersion: null });
+    const result = await checkForUpdate({ githubBase: registry.base, base: registry.base, installedVersion: null });
     assert.equal(result.latestVersion, '0.2.0', '线上是几仍然要报出来');
     assert.equal(result.installedVersion, null);
     assert.equal(result.updateAvailable, false);
@@ -262,7 +267,9 @@ function routeTable({ runtime = null, services = {}, body = {} } = {}) {
 test('行为：没有外壳也答得出来（退回这一代自己的版本号），不再回「办不了」', async () => {
   const registry = await startRegistry(serving('0.9.9'));
   const previous = process.env.DSHM_NPM_REGISTRY;
+  const previousGithub = process.env.DSHM_GITHUB_RELEASE_BASE;
   process.env.DSHM_NPM_REGISTRY = registry.base;
+  process.env.DSHM_GITHUB_RELEASE_BASE = registry.base;
   try {
     const res = {};
     await routeTable().get('/api/relay/update/check')({ method: 'POST' }, res);
@@ -274,6 +281,8 @@ test('行为：没有外壳也答得出来（退回这一代自己的版本号�
   } finally {
     if (previous === undefined) delete process.env.DSHM_NPM_REGISTRY;
     else process.env.DSHM_NPM_REGISTRY = previous;
+    if (previousGithub === undefined) delete process.env.DSHM_GITHUB_RELEASE_BASE;
+    else process.env.DSHM_GITHUB_RELEASE_BASE = previousGithub;
     await registry.close();
   }
 });
@@ -281,7 +290,9 @@ test('行为：没有外壳也答得出来（退回这一代自己的版本号�
 test('行为：有外壳时盘上版本取外壳那份，来源（只有市场知道）照抄它的记忆', async () => {
   const registry = await startRegistry(serving('0.2.0'));
   const previous = process.env.DSHM_NPM_REGISTRY;
+  const previousGithub = process.env.DSHM_GITHUB_RELEASE_BASE;
   process.env.DSHM_NPM_REGISTRY = registry.base;
+  process.env.DSHM_GITHUB_RELEASE_BASE = registry.base;
   try {
     const runtime = {
       status: () => ({
@@ -300,6 +311,8 @@ test('行为：有外壳时盘上版本取外壳那份，来源（只有市场�
   } finally {
     if (previous === undefined) delete process.env.DSHM_NPM_REGISTRY;
     else process.env.DSHM_NPM_REGISTRY = previous;
+    if (previousGithub === undefined) delete process.env.DSHM_GITHUB_RELEASE_BASE;
+    else process.env.DSHM_GITHUB_RELEASE_BASE = previousGithub;
     await registry.close();
   }
 });
@@ -310,7 +323,9 @@ test('行为：注册表挂了要如实报错，不许回一句「已经是最�
     res.end(JSON.stringify({ error: 'registry down' }));
   });
   const previous = process.env.DSHM_NPM_REGISTRY;
+  const previousGithub = process.env.DSHM_GITHUB_RELEASE_BASE;
   process.env.DSHM_NPM_REGISTRY = registry.base;
+  process.env.DSHM_GITHUB_RELEASE_BASE = registry.base;
   try {
     const res = {};
     await routeTable().get('/api/relay/update/check')({ method: 'POST' }, res);
@@ -320,6 +335,8 @@ test('行为：注册表挂了要如实报错，不许回一句「已经是最�
   } finally {
     if (previous === undefined) delete process.env.DSHM_NPM_REGISTRY;
     else process.env.DSHM_NPM_REGISTRY = previous;
+    if (previousGithub === undefined) delete process.env.DSHM_GITHUB_RELEASE_BASE;
+    else process.env.DSHM_GITHUB_RELEASE_BASE = previousGithub;
     await registry.close();
   }
 });

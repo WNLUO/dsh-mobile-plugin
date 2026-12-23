@@ -6,6 +6,9 @@
 /** 文件被占用那一条也要给出能照着做的提示，不只是一段原始日志。 */
 'use strict';
 
+// 双源查询默认还会问 GitHub；这一组用例只测 npm 主源的安装判定，把备源钉到无人监听的回环地址，避免打真实网络。
+process.env.DSHM_GITHUB_RELEASE_BASE = 'http://127.0.0.1:1';
+
 /**
  * 「自己装新版」这条路的守卫。
  *
@@ -187,6 +190,33 @@ test('装成功：盘上版本真的变了才算装上，命令里带包名与�
   assert.match(result.command, /^pnpm add dsh-mobile-plugin@0\.2\.0/);
   assert.equal(result.source, 'npm');
   assert.equal(fake.calls().length, 1, '只该跑一次');
+});
+
+test('GitHub 备源给出 tarball：直接把这份包交给包管理器，不按包名回源', async () => {
+  const profile = makeProfile('tarball', '0.1.60');
+  const fake = makeFakePnpm('ok');
+  const url = 'https://github.com/WNLUO/dsh-mobile-plugin/releases/download/plugin-latest/dsh-mobile-plugin-0.2.0.tgz';
+  const result = await installLatest({
+    profileNodeModules: profile.nodeModules,
+    version: '0.2.0',
+    tarball: url,
+    dirs: [fake.binDir],
+    env: isolatedEnv(fake.binDir),
+  });
+  assert.equal(result.installed, true);
+  assert.equal(result.command, `pnpm add ${url} --config.auto-install-peers=false --config.minimum-release-age=0 --config.ignore-workspace-root-check=true --config.strict-dep-builds=false`);
+
+  // 非 https 的外来地址一律不装，退回按包名从注册表装。
+  const fallback = makeFakePnpm('ok');
+  const unsafe = await installLatest({
+    profileNodeModules: makeProfile('tarball-unsafe', '0.1.60').nodeModules,
+    version: '0.2.0',
+    tarball: 'http://evil.test/plugin.tgz',
+    dirs: [fallback.binDir],
+    env: isolatedEnv(fallback.binDir),
+  });
+  assert.equal(unsafe.installed, true);
+  assert.match(unsafe.command, /^pnpm add dsh-mobile-plugin@0\.2\.0/);
 });
 
 test('装之前先给外壳一次机会把正在跑的那一代备份走（包管理器一跑旧目录就没了）', async () => {
