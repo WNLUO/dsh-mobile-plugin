@@ -1,3 +1,4 @@
+// 2026-12-23：钉住一键搭建/配对卡依赖的九条本机路由对宿主层声明 auth:anonymous，且不该匿名的路由保持 required。
 // 2026-12-17：出码失败按 FRP 是否拿到公网地址给区分文案，钉住中间态提示与拿到地址后的原文案。
 // 2026-12-16：钉住 /api/relay/tailcat 状态口声明 auth:anonymous 且本机可读，变异会转红。
 // 2026-12-15：把 Cloudflare 启停/命名隧道与 Tailcat 开关纳入面板管理口匿名守卫（反馈 3994），变异会转红。
@@ -101,6 +102,33 @@ const BROWSER_MANAGEMENT_ROUTES = [
   '/api/relay/tailcat',
   '/api/relay/tailcat/enabled',
   '/api/relay/tailcat/revoke',
+];
+
+/**
+ * 一键搭建与配对卡依赖的本机路由：地址候选 / 探测 / 流速 / 配对自检 / 重出码 / 回环与连接自检。
+ * 浏览器没有宿主登录 Cookie 时这些请求会被网关挡成 401，配对卡停在「还没取到二维码」转圈
+ * （反馈 6678:20045）。这里只钉住宿主层的匿名声明，本机守卫仍是 localOnly。
+ */
+const ONE_CLICK_SETUP_LOCAL_ROUTES = [
+  '/api/relay/addresses',
+  '/api/relay/public-ip',
+  '/api/relay/probe-relays',
+  '/api/relay/probe-direct',
+  '/api/relay/traffic',
+  '/api/relay/pairing-check',
+  '/api/relay/regenerate',
+  '/api/relay/loopback',
+  '/api/relay/selfcheck',
+];
+
+/** 桌面客户端通道与更新/重启类本机运维口：不该无宿主 Cookie 也能调，保持默认 required。 */
+const REQUIRED_LOCAL_ROUTES = [
+  '/api/relay/read-receipt',
+  '/api/relay/client-half',
+  '/api/relay/desktop-read',
+  '/api/relay/update/apply',
+  '/api/relay/update/ota/apply',
+  '/api/relay/restart-sidecar',
 ];
 
 /** 不随网页管理窗口关闭的控制面通道：必须逐条说明用途。 */
@@ -274,12 +302,44 @@ test('面板管理口（ZeroNews 六条 + 配对/设备/P2P/故障/配置 + Clou
   browserManagementContract(fs.readFileSync(CONTROL_PLANE, 'utf8'));
 });
 
+function oneClickSetupContract(source) {
+  const byPath = new Map(registrations(source).map((r) => [r.path, r.handler]));
+  for (const route of ONE_CLICK_SETUP_LOCAL_ROUTES) {
+    const slice = byPath.get(route);
+    assert.ok(slice, `${route} 找不到`);
+    assert.match(slice, /localOnly\(/, `${route} 必须保留 localOnly 本机守卫`);
+    assert.match(slice, /auth:\s*'anonymous'/, `${route} 必须对宿主层声明 auth: 'anonymous'，否则面板刷新/自检/重出码被登录网关挡回 401`);
+  }
+}
+
+test('一键搭建与配对卡依赖的九条本机路由匿名 + localOnly', () => {
+  oneClickSetupContract(fs.readFileSync(CONTROL_PLANE, 'utf8'));
+});
+
+test('不该匿名的本机路由仍保持默认 required + localOnly', () => {
+  const byPath = new Map(registrations(fs.readFileSync(CONTROL_PLANE, 'utf8')).map((r) => [r.path, r.handler]));
+  for (const route of REQUIRED_LOCAL_ROUTES) {
+    const slice = byPath.get(route);
+    assert.ok(slice, `${route} 找不到`);
+    assert.match(slice, /localOnly\(/, `${route} 必须保留 localOnly 本机守卫`);
+    assert.doesNotMatch(slice, /auth:\s*'anonymous'/, `${route} 不该声明匿名`);
+  }
+});
+
 test('变异：面板管理口退回 required 会被契约拒绝', () => {
   const source = fs.readFileSync(CONTROL_PLANE, 'utf8');
   const mutated = BROWSER_MANAGEMENT_ROUTES.reduce((text, route) => text.replace(
     `path: '${route}', auth: 'anonymous',`, `path: '${route}',`,
   ), source);
   assert.throws(() => browserManagementContract(mutated), assert.AssertionError);
+});
+
+test('变异：一键搭建九条退回 required 会被契约拒绝', () => {
+  const source = fs.readFileSync(CONTROL_PLANE, 'utf8');
+  const mutated = ONE_CLICK_SETUP_LOCAL_ROUTES.reduce((text, route) => text.replace(
+    `path: '${route}', auth: 'anonymous',`, `path: '${route}',`,
+  ), source);
+  assert.throws(() => oneClickSetupContract(mutated), assert.AssertionError);
 });
 
 test('/api/relay/tailcat 状态口本机可读，转发来的仍被 localOnly 挡掉', async () => {
