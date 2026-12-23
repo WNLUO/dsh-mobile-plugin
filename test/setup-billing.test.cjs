@@ -1,3 +1,4 @@
+// 2026-12-23：OAuth 凭证失效信号归 invalid-credential，余额查询不再落 network 放行。
 // 2026-12-17：凭证校验的错误分类回归守卫。
 // 报告「本机没装 CLI」必须靠真的跑 aliyun version，不能拿业务报错里的 "not found" 猜——
 // 否则「凭证无效」会被误报成没装 CLI，页面收到就卡在凭证第 6 张图不让走。
@@ -28,6 +29,22 @@ test('裸 "not found" / "AccessKey" 不再触发 cli-missing 或无效凭证', a
   assert.equal(classify('the requested resource was not found'), 'network');
   // 只提 AccessKey 但没有明确无效错误码，不该判成无效凭证让人回去重填。
   assert.equal(classify('AccessKey config loaded'), 'network');
+});
+
+test('OAuth 凭证失效归 invalid-credential，不误伤网络抖动与缺权限', async () => {
+  const { classify } = await import('../lib/agent/setup-billing.js');
+  for (const detail of [
+    '{"error":"invalid_grant","error_description":"refresh token expired"}',
+    '{"recovery":{"action":"reauthenticate"},"message":"authorization expired"}',
+    'RefreshToken 失效，请重新授权',
+    'ERROR: invalid refresh token (not found)',
+  ]) {
+    assert.equal(classify(detail), 'invalid-credential', `${detail}：余额查询要提示回第 5 步重新授权`);
+  }
+  assert.equal(classify('getaddrinfo ENOTFOUND cdt.aliyuncs.com'), 'network', 'DNS 抖动不误伤');
+  assert.equal(classify('timed out'), 'network', '超时不误伤');
+  assert.equal(classify('product not found'), 'network', '普通资源 not found 不误伤');
+  assert.equal(classify('Forbidden.RAM: user has no permission'), 'forbidden', '缺权限仍按 forbidden');
 });
 
 test('缺权限仍按 Forbidden 分类，排在无效凭证之后也不被吃掉', async () => {

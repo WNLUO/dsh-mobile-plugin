@@ -1,3 +1,4 @@
+// 2026-12-23：OAuth 凭证失效信号归 denied 不按网络类重试，网络抖动仍归 network。
 // 2026-12-23：ECS DescribeRegions 显式带资源地域；profile 缺地域的 endpoint 错归重新授权类而非网络类。
 // 2026-12-21：余额查询固定计费地域 cn-hangzhou，不跟 profile 默认的资源地域走。
 // 2026-12-20：需求变更（用户要求付款前就能探出 OSS 未开通）：OSS 改写侧探测，建临时空桶再删。
@@ -210,4 +211,30 @@ test('profile 缺地域的 endpoint 错误归 denied，不按网络类重试', a
     assert.equal(ecs.code, 'denied', `${detail}：不是网络不通，页面要给重新授权与控制台入口`);
     assert.equal(callsOf(exec, 'ecs'), 1, '缺地域重试无用，不该按网络类重跑');
   }
+});
+
+test('OAuth 凭证失效归 denied 且不按网络类重试，网络抖动仍归 network', async () => {
+  for (const detail of [
+    '{"error":"invalid_grant","error_description":"refresh token expired"}',
+    '{"recovery":{"action":"reauthenticate"},"message":"authorization expired"}',
+    'RefreshToken 失效，请重新授权',
+    'ERROR: invalid refresh token (not found)',
+  ]) {
+    const exec = fakeExec((args, cb) => {
+      if (checkId(args) === 'ecs') {
+        cb(Object.assign(new Error(detail), { code: 'InvalidGrant' }), '', detail);
+        return;
+      }
+      cb(null, '', '');
+    });
+    const { classify, runAllChecks } = loadWithExec(exec);
+    assert.equal(classify(detail), 'denied', `${detail}：页面要给重新授权与控制台入口`);
+    const ecs = (await runAllChecks('cn-chengdu', ['ecs'])).find((check) => check.id === 'ecs');
+    assert.equal(ecs.code, 'denied', `${detail}：走权限自检也不能落 network`);
+    assert.equal(callsOf(exec, 'ecs'), 1, '凭证失效重试无用，不该按网络类重跑');
+  }
+  const { classify } = loadWithExec(fakeExec((_args, cb) => cb(null, '', '')));
+  assert.equal(classify('getaddrinfo ENOTFOUND cdt.aliyuncs.com'), 'network', 'DNS 抖动不误伤');
+  assert.equal(classify('timed out'), 'network', '超时不误伤');
+  assert.equal(classify('Access token loaded for profile opc-test'), 'network', '宽泛 token 文本不误伤');
 });
