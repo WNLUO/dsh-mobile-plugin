@@ -29,6 +29,18 @@ test('0.3 基线没有 environments：原样返回，不多出 directories', () 
   assert.equal(withWorkspaceDirectories(baseline), baseline);
 });
 
+test('目录名末尾的空格原样保留，不被 trim 改写', () => {
+  const baseline = {
+    items: [{ workspaceId: 'w1', defaultEnvironmentId: 'e1', path: '/ws/one ', title: '一', sessionIds: [], createdAt: '', updatedAt: '' }],
+    environments: [{ environmentId: 'e1', resources: [{ kind: 'dir', path: '/ws/one ' }, { kind: 'dir', path: '/extra/lib ' }] }],
+    archivedSessionIds: [],
+    pinnedSessionIds: [],
+  };
+  const result = withWorkspaceDirectories(baseline);
+  assert.deepEqual(result.items[0].directories, ['/ws/one ', '/extra/lib ']);
+  assert.deepEqual(workspacePathsOf(result.items[0]), ['/ws/one ', '/extra/lib ']);
+});
+
 test('0.4 基线 environments 与 items 同层：按 defaultEnvironmentId 补上全部目录', () => {
   const baseline = {
     items: [

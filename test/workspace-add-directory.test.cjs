@@ -96,6 +96,24 @@ test('重复加入同一个目录幂等，不重复追加', async () => {
   assert.deepEqual(res.body.directories, [root, path.join(root, 'extra')]);
 });
 
+test('末尾带空格的目录原样加入，不把现有或新目录的路径 trim 掉', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-wsdir-'));
+  const root = `${base} `;
+  fs.mkdirSync(root);
+  const spaced = `${path.join(root, 'extra ')} `;
+  fs.mkdirSync(spaced);
+  const ctx = makeCtx(baselineOf(root));
+  const handler = routes().find((row) => row.path === '/api/mobile/v1/workspace/add-directory').handler;
+
+  const res = await request(handler, ctx, '/', { workspaceId: 'w1', path: spaced });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const call = ctx.calls.find((item) => item.method === 'updateEnvironment');
+  assert.deepEqual(call.args.request.resources, [
+    { kind: 'dir', path: root },
+    { kind: 'dir', path: spaced },
+  ]);
+});
+
 test('允许区外的目录不许加入工作区', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-wsdir-'));
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-wsoutside-'));
