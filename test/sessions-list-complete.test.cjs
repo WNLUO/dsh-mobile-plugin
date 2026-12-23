@@ -6,6 +6,7 @@
  *    的会话整体截掉，导致 APP 侧边栏工作区/项目下会话缺失）；
  *  - 历史预览（lastMessage 补全）仍受 SESSIONS_PREVIEW_LIMIT 上限约束，运行中会话优先；
  *  - 超出预览上限的会话保留全部身份字段，仅 lastMessage 为空。
+ *  - 老 App 全量清单含子会话行，但 history（session.follow）从不被子会话触发。
  */
 
 const test = require('node:test');
@@ -115,4 +116,47 @@ test('unchanged session previews are reused across list refreshes', async () => 
   await buildSessionsResponse(ctx);
 
   assert.equal(historyCalls, 1);
+});
+
+test('full list keeps subagent rows but never reads history for them', async () => {
+  const parentCount = SESSIONS_PREVIEW_LIMIT + 5;
+  const items = Array.from({ length: parentCount }, (_, i) => ({
+    sessionId: `parent-${i}`, cwd: '/ws', updatedAt: 1000 + i, running: false, blank: false,
+  }));
+  // 子会话排在最前、更新最新且运行中：若不过滤，它们会挤占预览名额并触发宿主的 session.follow。
+  const childIds = ['child-running', 'child-recent', 'child-old'];
+  items.unshift(
+    { sessionId: childIds[0], cwd: '/ws', updatedAt: 9000, running: true, blank: false,
+      origin: 'subagent', parentSessionId: 'parent-0' },
+    { sessionId: childIds[1], cwd: '/ws', updatedAt: 8000, running: false, blank: false,
+      origin: 'subagent', parentSessionId: 'parent-1' },
+    { sessionId: childIds[2], cwd: '/ws', updatedAt: 100, running: false, blank: false,
+      origin: 'subagent', parentSessionId: 'parent-2' },
+  );
+  const historyCalls = [];
+  const ctx = {
+    apiProxy: {
+      sessions: {
+        list: async () => ({ result: { ok: true, value: { items } } }),
+        history: async (request) => {
+          historyCalls.push({ method: request.method, sessionId: request.payload && request.payload.sessionId });
+          return { result: { ok: true, value: { events: [] } } };
+        },
+      },
+    },
+  };
+  const response = await buildSessionsResponse(ctx);
+  assert.equal(response.status, 200);
+  assert.equal(response.body.items.length, items.length);
+  for (const id of childIds) {
+    assert.ok(response.body.items.some((item) => item.sessionId === id && item.origin === 'subagent'));
+  }
+  // 子会话既不读历史，也不挤占主会话的 20 个预览名额。
+  assert.equal(historyCalls.length, SESSIONS_PREVIEW_LIMIT,
+    `history calls = ${historyCalls.length}, cap = ${SESSIONS_PREVIEW_LIMIT}`);
+  assert.equal(historyCalls.filter((call) => childIds.includes(call.sessionId)).length, 0);
+  assert.ok(historyCalls.every((call) => call.method === 'session.history'));
+  for (const item of response.body.items.filter((x) => x.origin === 'subagent')) {
+    assert.equal(item.lastMessage, null);
+  }
 });
