@@ -1,3 +1,4 @@
+// 本次改动：反馈 7280:21887 —— 补 frps 下载混合失败（文件系统错＋证书/DNS/空闲超时）不误附安全软件提示的回归。
 // 本次改动：反馈 7237:21741 —— 钉死 sshUpload 走 stdin 上传，不能带 -n；非交互命令才关 stdin。
 // 本次改动：frps 下载后的解包改用下载器留下的内存字节，不再读第二遍盘；补「归档下完即被隔离」与「缓存读不出要重下」两条回归。
 // 本次改动：反馈 5843 —— 补 frps 不落本机盘、经 ssh stdin 直传的回归：本机部署目录没有 frps、stdin 内容就是解出的字节、上传失败给人话；校验过的归档留作缓存，命中时不下载、坏包才重下。
@@ -796,6 +797,35 @@ test('frps 安装包全源都是网络错：不拿安全软件当原因', async 
     assert.doesNotMatch(error.message, /安全软件/, '纯网络错不冒充成杀软拦截');
     return true;
   });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('frps 安装包混合失败（文件系统错＋证书/DNS/空闲超时）：不把整条失败甩给安全软件', async () => {
+  const { downloadFrpsArchive } = await serverPromise;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-frps-download-'));
+  const archive = path.join(dir, 'frp.tar.gz');
+  const asset = { file: 'x.tar.gz', sha256: 'f'.repeat(64) };
+  const causes = [
+    Object.assign(new Error(`EPERM: operation not permitted, open '${archive}'`), { code: 'EPERM' }),
+    new TypeError('fetch failed', { cause: new Error('unable to verify the first certificate') }),
+    new TypeError('fetch failed', { cause: new Error('getaddrinfo ENOTFOUND ghfast.top') }),
+    new Error('本源 120 秒内没下完（本机时限，不是连不上）'),
+  ];
+  let calls = 0;
+  const fetchImpl = async () => {
+    throw causes[calls++];
+  };
+
+  await assert.rejects(downloadFrpsArchive(archive, { fetchImpl, asset }), (error) => {
+    assert.match(error.message, /4 个源均失败/);
+    assert.match(error.message, /EPERM: operation not permitted/, '文件系统错原文留着');
+    assert.match(error.message, /unable to verify the first certificate/, '证书错原文留着');
+    assert.match(error.message, /ENOTFOUND ghfast\.top/, 'DNS 错原文留着');
+    assert.match(error.message, /本源 120 秒内没下完/, '空闲超时原文留着');
+    assert.doesNotMatch(error.message, /安全软件/, '混合失败不误附安全软件归因');
+    return true;
+  });
+  assert.equal(calls, 4, '每条源都要给一次机会');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
