@@ -1,3 +1,4 @@
+// 2026-12-24：补换代 dispose 守卫——旧 runner 不重拉进程、不撤本代地址（反馈 7065:21233）。
 // 2026-12-11：新增命名隧道 QUIC 失败只回落一次 http2、退出原因区分 429/QUIC 的守卫。
 // Cloudflare 命名隧道核心守卫：两种凭证模式、凭据隔离、API 路径约束、runner 不泄 token。
 // 不真起进程、不联网：fetch/spawn/二进制都注入假体。
@@ -822,5 +823,61 @@ test('wiring：重载时先撤掉上次留下的命名隧道地址，正在跑�
     root,
   });
   assert.deepEqual(updates, [{ cloudflareNamedUrl: '' }], '没连上时先把死链撤掉');
+  fs.rmSync(root, { recursive: true });
+});
+
+test('wiring：换代 dispose 后旧 runner 不重拉进程，也不清本代地址', async () => {
+  const root = tempDir();
+  provision.writeMeta({ mode: 'token', hostname: 't.example.com', url: 'https://t.example.com', localPort: 51887, tunnelId: 'tid' }, root);
+  provision.writeCredentials({ tunnelToken: 'TOKEN' }, root);
+  const state = {};
+  const updates = [];
+  const settings = { update: async (patch) => { updates.push(patch); Object.assign(state, patch); return patch; } };
+  const timers = [];
+  const children = [];
+  const setTimerImpl = (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return t; };
+  const clearTimerImpl = (t) => { if (t) t.cleared = true; };
+  const runnerOptions = {
+    ensureBin: async () => ({ path: '/bin/cloudflared' }),
+    spawnImpl: () => {
+      const child = fakeChild();
+      child.killed = false;
+      child.kill = () => { child.killed = true; return true; };
+      children.push(child);
+      return child;
+    },
+    setTimerImpl, clearTimerImpl, connectTimerImpl: setTimerImpl, clearConnectTimerImpl: clearTimerImpl,
+  };
+  const effects = [];
+  const ctx = { effect: (fn, label) => { const dispose = fn(); effects.push({ label, dispose }); return dispose; } };
+  let oldRunner;
+  const old = mountNamedCloudflare({
+    mount: (key, fn) => { const value = fn(); if (key === 'cloudflareNamed') oldRunner = value; },
+    warn: () => {}, state, settings, portOf: () => 51887, ctx, name: 'old', root, runnerOptions,
+  });
+  await old.start();
+  await new Promise(r => setImmediate(r));
+  children[0].stdout.emit('data', 'Registered tunnel connection connIndex=0\n');
+  assert.equal(state.cloudflareNamedUrl, 'https://t.example.com');
+
+  // 新代挂载撤掉继承的死链，再由本代写入地址；旧代 effect 在换代收尾才释放。
+  mountNamedCloudflare({
+    mount: () => {}, warn: () => {}, state, settings, portOf: () => 51887, ctx: {}, name: 'new', root, runnerOptions,
+  });
+  await settings.update({ cloudflareNamedUrl: 'https://t.example.com' });
+  const beforeDispose = updates.length;
+  assert.equal(state.cloudflareNamedUrl, 'https://t.example.com');
+
+  for (const { dispose } of effects.slice().reverse()) dispose();
+  children[0].emit('exit', 1);
+  for (const t of timers.filter(t => !t.cleared)) t.fn();
+  await new Promise(r => setImmediate(r));
+
+  assert.equal(children[0].killed, true, '旧进程必须被收掉');
+  assert.equal(children.length, 1, '旧 runner 不许按退避再拉 cloudflared');
+  assert.deepEqual(timers.filter(t => !t.cleared), [], '旧退避定时器必须清掉');
+  assert.deepEqual(updates.slice(beforeDispose), [], '旧 runner 不许撤本代地址');
+  assert.equal(state.cloudflareNamedUrl, 'https://t.example.com');
+  assert.equal(oldRunner.status().running, false);
   fs.rmSync(root, { recursive: true });
 });
