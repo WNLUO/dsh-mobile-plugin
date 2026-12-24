@@ -34,7 +34,7 @@
     "host.data"
   ],
   "added": "2026-12-14",
-  "version": "0.9.7",
+  "version": "0.9.8",
   "purpose": "从配对电脑查询公开 AI 福利，筛选额度和周期，查看官方领券入口。不会读取个人台账、密钥或提交领取。",
   "publicUrl": "https://ai-hub.wnluo.com/extensions/dsh-caileme.caileme/",
   "extensions": [
