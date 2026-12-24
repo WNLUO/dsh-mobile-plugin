@@ -28,8 +28,8 @@ const MANIFEST = path.join(__dirname, '..', 'package.json');
 const pkg = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
 
 /** 这两档必须同时被每份闭合声明覆盖；抬到下一代时只改这一个常量数组。
- *  `^0.4.0-alpha.1` 接住仍跑在 0.4 alpha 上的宿主，`^0.4.0` 接住正式版。 */
-const REQUIRED_TRACKS = ['^0.4.0-alpha.1', '^0.4.0'];
+ *  `^0.4.0-alpha.1` 接住仍跑在 0.4 alpha 上的宿主，`^0.4.0-0` 接住 0.4.0 的其余预发布与 0.4.x 正式版。 */
+const REQUIRED_TRACKS = ['^0.4.0-alpha.1', '^0.4.0-0'];
 
 /** 声明里的 `||` 分支；构建元数据不参与比较，切掉。 */
 const alternativesOf = (range) => range.split('||').map((piece) => piece.trim().replace(/^([\^~]?[^+]+)\+.*$/, '$1'));
