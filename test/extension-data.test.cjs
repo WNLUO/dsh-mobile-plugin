@@ -5,11 +5,12 @@
  *
  * 这一节钉的是**第三方插件能不能把自己的接口登记给宿主代取**：服务查表只看插件自己
  * `package.json` 里的 `dshMobileDataServices`。判据是「声明能查到、没声明就是 404」，
- * 以及声明服务的目标确实是宿主自己那个端口。
+ * 以及声明服务的目标确实是宿主自己那个端口；末尾钉住点段路径不能绕过 allow 前缀。
  */
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -272,3 +273,54 @@ test('两个服务都开放同一个路径：回 ambiguous 并列出来，不替
   }
 });
 
+test('点段与编码点段不能绕过 allow 前缀打到宿主控制面', async () => {
+  const pluginsRoot = makeTmp();
+  const home = makeTmp();
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    seen.push(req.url);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ url: req.url }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    makePlugin(pluginsRoot, 'dsh-email-plugin', {
+      dshMobileDataServices: [{ service: 'dsh-email', allow: ['/api/dsh-email/'] }],
+    });
+    const ctx = fakeCtx(pluginsRoot, { port: server.address().port });
+    const escapes = [
+      '/api/dsh-email/../../api/relay/status',
+      '/api/dsh-email/%2e%2e/%2e%2e/api/mobile/v1/plugin/market',
+    ];
+    for (const badPath of escapes) {
+      for (const body of [{ service: 'dsh-email', path: badPath }, { path: badPath }]) {
+        const res = fakeRes();
+        await withHome(home, () => extensionData.handleExtensionData(ctx, { body }, res));
+        assert.equal(
+          JSON.parse(res.text).code,
+          body.service ? 'path-not-allowed' : 'service-unknown',
+          badPath,
+        );
+      }
+    }
+    assert.ok(
+      !seen.some((url) => url.includes('/api/relay/') || url.includes('/api/mobile/')),
+      '越权路径不该触达上游',
+    );
+
+    // 正常路径连同查询串一起转发，规范化不能把合法请求改坏。
+    const res = fakeRes();
+    await withHome(home, () => extensionData.handleExtensionData(
+      ctx,
+      { body: { path: '/api/dsh-email/list?page=2' } },
+      res,
+    ));
+    const reply = JSON.parse(res.text);
+    assert.equal(reply.status, 200);
+    assert.equal(JSON.parse(reply.body).url, '/api/dsh-email/list?page=2');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(pluginsRoot, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
