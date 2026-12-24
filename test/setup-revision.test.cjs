@@ -1,3 +1,4 @@
+// 本次改动：反馈 7267:21847 —— 钉住权限检查通知点名 RAM 未开通并合并展示所有未开通服务，以及 OSS 文案与建临时空桶再删的真实行为一致。
 // 本次改动：反馈 5820 —— 付款超时文案改为指向账单页并明说重试会重新下单，旧断言随之换成新文案。
 // 本次改动：CLI 预取改成纯 Node 解包，补 store / deflate 两种 zip 的回归，钉住不再依赖系统 tar。
 // 本次改动：CLI 与镜像预取失败都只通知不落部署 notice；换正式名短重试并给人话；守卫补对应断言。
@@ -298,6 +299,27 @@ test('权限自检失败按项给控制台入口，处理完能原地重查', ()
   assert.match(guide, /CreateDefaultVpc/, '教程说明没有 VPC 时自动创建');
   assert.match(guide, /可原地重新检查/, '教程说明权限失败可原地重查');
   assert.match(guide, /2=登录\/注册.*3=实名与关联.*4=主账号授权.*5=权限检查/, '教程 step 映射同步新步骤');
+});
+
+test('权限检查通知合并点名 RAM/OSS/CDT 未开通，OSS 文案如实说建临时空桶再删', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  const notifyIdx = page.indexOf('const runPermissionCheck');
+  assert.ok(notifyIdx > 0, '权限检查通知链还在');
+  const chain = page.slice(notifyIdx, page.indexOf('void notifyFailure(`权限检查页没通过', notifyIdx));
+  // 账号侧服务未开通（account-inactive，含 RAM Inactive）与 OSS/CDT 未开通一起合并点名。
+  assert.match(chain, /const disabled = checks\.filter/, '未开通服务要从全量 checks 里合并，不只 blocking');
+  assert.match(chain, /check\.code === 'oss-disabled' \|\| check\.code === 'account-inactive' \|\| check\.code === 'cdt-disabled'/,
+    'OSS / RAM / CDT 未开通分类都要进合并分支');
+  assert.match(chain, /disabled\.map\(\(check\) => check\.label\)\.join\('、'\)/, '多个未开通服务要一起点名');
+  assert.match(chain, /: disabled\.length/, '未开通服务优先于 CLI 缺装与缺权限，不再落网络兜底');
+  assert.doesNotMatch(chain, /OSS 服务还没开通/, '不许只点名 OSS');
+  const guides = page.slice(page.indexOf('const PERMISSION_GUIDES'), page.indexOf('const DEPLOY_STEPS'));
+  const ramGuide = guides.slice(guides.indexOf('  ram: {'), guides.indexOf('  bss: {'));
+  assert.match(ramGuide, /先到 RAM 控制台开通服务/, 'RAM 指引要先引导开通服务，不能一律换主账号');
+  const ossGuide = guides.slice(guides.indexOf('  oss: {'), guides.indexOf('  ram: {'));
+  assert.match(ossGuide, /立即开通/, 'OSS 仍保留「立即开通」入口');
+  assert.match(ossGuide, /检查时会临时建一个空桶再删掉，不存文件、不产生费用/, 'OSS 文案要与建桶再删的真实行为一致');
+  assert.doesNotMatch(ossGuide, /不会建 Bucket/, '不许再声称不建桶');
 });
 
 test('盯流程首句要求 AI 接手即主动读状态报进度，不再空等结束', () => {

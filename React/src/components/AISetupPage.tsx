@@ -1,3 +1,4 @@
+// 本次改动：反馈 7267:21847 —— 权限检查通知点名 RAM/账号侧服务未开通并合并展示所有未开通服务；RAM 指引补「先到控制台开通服务」，OSS 文案如实说明检查会建临时空桶再删。
 // 本次改动：反馈 7265:21840 —— 通用状态回写不再带 region，只在用户明确选地域时单独提交，避免外部改过的新地域被页面旧值反复盖回。
 // 本次改动：反馈 6127 —— 本机 OAuth 回调端口被排除/占用时自动切 --no-browser 重试，并在当前页露出贴回回调地址入口。
 // 本次改动：按量付费的余额门槛改由服务端预检唯一判定；第 7 步余额不足只提示、不再硬拦，文案写清预检会拦下且不建资源。
@@ -153,11 +154,11 @@ const PERMISSION_GUIDES: Record<string, { text: string; shot?: string }> = {
     shot: shotCdt,
   },
   oss: {
-    text: '进入 OSS 控制台点「立即开通」，开通服务免费；这里只校验权限，不会建 Bucket，也不会存任何文件。开通完回来重新检查。',
+    text: '进入 OSS 控制台点「立即开通」，开通服务免费；检查时会临时建一个空桶再删掉，不存文件、不产生费用。开通完回来重新检查。',
     shot: shotOss,
   },
   ram: {
-    text: '主账号默认有 RAM 权限；如果用的是子账号或企业成员账号，回上一步换主账号重新授权。',
+    text: '账号没开通 RAM 服务时，先到 RAM 控制台开通服务，回来重新检查；主账号默认有 RAM 权限，如果用的是子账号或企业成员账号，回上一步换主账号重新授权。',
   },
   bss: {
     text: '费用与成本默认对主账号开放；如果开了企业财务托管或没有账单权限，回上一步换主账号重新授权。',
@@ -1340,14 +1341,16 @@ export function AISetupPage() {
       const blocking = checks.filter((check) => !check.ok && check.code !== 'cdt-disabled')
       if (reply.ok || blocking.length === 0) return
       const denied = blocking.filter((check) => check.code === 'denied')
-      const oss = blocking.filter((check) => check.code === 'oss-disabled')
+      // OSS 的 UserDisable 与 RAM 等服务的 Inactive 都是账号侧服务未开通，连同 CDT 一起合并点名，别只报 OSS 或落网络兜底。
+      const disabled = checks.filter((check) =>
+        !check.ok && (check.code === 'oss-disabled' || check.code === 'account-inactive' || check.code === 'cdt-disabled'))
       const cliMissing = blocking.filter((check) => check.code === 'cli-missing')
       const network = blocking.filter((check) => check.code === 'network')
       // 网络类优先：本机七条 CLI 并发时很容易超时 / DNS 失败，先让人重试，别误报成 CDT 没开通。
       const reason = network.length
         ? '网络不通，先重试一次'
-        : oss.length
-          ? 'OSS 服务还没开通：用主账号到 OSS 控制台开通，回来点「我已开通，重新检查」'
+        : disabled.length
+          ? `${disabled.map((check) => check.label).join('、')}还没开通：先到对应控制台开通服务，回来点「我已开通，重新检查」`
           : cliMissing.length
             ? '本机 CLI 还没装好，正在后台准备，稍等再点下一步'
             : denied.length
