@@ -294,6 +294,22 @@ test('宿主若把结果包成 { ok:true, value } 也认（容错，防 schema �
   assert.deepEqual(res.body.items, [{ path: 'wrapped.md', kind: 'file' }]);
 });
 
+test('桌面核心 typertGateway 的 {result:{ok,value}} 信封要解出来', async () => {
+  const gateway = makeGateway({
+    'fileReferences/list': () => ({ result: { ok: true, value: [{ path: 'desktop.md', kind: 'file' }] } }),
+    'sessionReferenceResolver/candidates': () => ({
+      result: { ok: false, error: { code: 'backend-unavailable', message: '后端还没接上: sessionReferenceResolver.candidates' } },
+    }),
+  });
+  const ctx = makeCtx(gateway);
+  const files = await call(handleFileReferences, ctx, q('s'));
+  const sessions = await call(handleSessionReferences, ctx, q('s'));
+  assert.equal(files.status, 200);
+  assert.deepEqual(files.body.items, [{ path: 'desktop.md', kind: 'file' }]);
+  assert.equal(sessions.status, 503);
+  assert.equal(sessions.body.error.code, 'backend-unavailable');
+});
+
 test('statusOf：能力缺失 503，其余 400', () => {
   assert.equal(statusOf({ code: REFERENCE_UNAVAILABLE.code }), 503);
   assert.equal(statusOf({ code: 'reference-error' }), 400);

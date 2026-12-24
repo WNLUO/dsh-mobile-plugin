@@ -90,6 +90,22 @@ test('宿主只回一条 notice 本体（少一层 {notice} 壳）也认', async
   assert.equal(bodyOf(res).notice.id, 'codex-restart');
 });
 
+test('桌面核心网关回 {result:{ok,value}} 信封时，读操作照样解出提示', async () => {
+  const gateway = gatewayReturning({ result: { ok: true, value: { notice: NOTICE } } });
+  const res = fakeRes();
+  await handleHostNotice(ctxWith(gateway), { method: 'GET' }, res);
+  assert.equal(res.status, 200);
+  assert.deepEqual(bodyOf(res).notice, NOTICE);
+});
+
+test('桌面核心网关信封里的失败不吞成「没有提示」，原话透出', async () => {
+  const gateway = gatewayReturning({ result: { ok: false, error: { code: 'host-notice-failed', message: 'Codex 没在运行' } } });
+  const res = fakeRes();
+  await handleHostNotice(ctxWith(gateway), { method: 'GET' }, res);
+  assert.equal(res.status, 502);
+  assert.match(bodyOf(res).error.message, /Codex 没在运行/);
+});
+
 test('形状坏的提示被丢掉：没有标题就没有可显示的一句话', () => {
   assert.equal(normalizeNotice({ tone: 'warning', body: '只有正文' }), null);
   assert.equal(normalizeNotice(null), null);
@@ -149,6 +165,18 @@ test('动作成功：回执行之后的新提示（宿主说没事了就是 null
   );
   assert.equal(res.status, 200);
   assert.deepEqual(bodyOf(res), { ok: true, notice: null });
+});
+
+test('桌面核心网关信封里的动作失败回 502，不假装成功', async () => {
+  const gateway = gatewayReturning({ result: { ok: false, error: { code: 'notice-stale', message: '提示已经过期' } } });
+  const res = fakeRes();
+  await handleHostNoticeAction(
+    ctxWith(gateway),
+    { method: 'POST', body: { noticeId: 'n1', actionId: 'a1' } },
+    res,
+  );
+  assert.equal(res.status, 502);
+  assert.match(bodyOf(res).error.message, /提示已经过期/);
 });
 
 test('宿主没有这个服务时写入口回 501，说清这台电脑没提供', async () => {
