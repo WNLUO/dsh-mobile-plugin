@@ -1,3 +1,4 @@
+// 本次改动：反馈 7326:22033 —— 补预取与部署并发进 resolveFrpsBytes 的在飞合并回归：只下一次、不校验/删半截包。
 // 本次改动：反馈 7280:21887 —— 补 frps 下载混合失败（文件系统错＋证书/DNS/空闲超时）不误附安全软件提示的回归。
 // 本次改动：反馈 7237:21741 —— 钉死 sshUpload 走 stdin 上传，不能带 -n；非交互命令才关 stdin。
 // 本次改动：frps 下载后的解包改用下载器留下的内存字节，不再读第二遍盘；补「归档下完即被隔离」与「缓存读不出要重下」两条回归。
@@ -534,7 +535,7 @@ test('frps 安装包下载走 frpc 同一条多源回退，下完直接用下载
   assert.match(source, /downloadAssetToFile\(/, '复用已有流式下载底座，不另写一套');
   assert.doesNotMatch(source, /exec\('curl'/, 'Windows 上 curl 的吊销检查不再挡路');
   // 2026-12-20：平台包（npm 镜像）这条新来源里也会出现同名的解包调用，顺序只认取字节那一段。
-  const inside = source.slice(source.indexOf('async function resolveFrpsBytes'));
+  const inside = source.slice(source.indexOf('async function resolveFrpsBytesOnce'));
   const dl = inside.indexOf('await downloadFrpsArchive(archive,');
   // 归档命中时会先校验一次缓存；这里只认「重新下载之后」那一段。
   const afterDownload = inside.slice(dl);
@@ -717,6 +718,118 @@ test('归档残缺或 sha256 对不上：丢掉旧包按原路径重下，下完
     assert.equal(Buffer.compare(fs.readFileSync(archive), archiveBytes), 0, '重下的好包落盘留着');
     assert.equal(fs.existsSync(path.join(dir, 'frps')), false, '仍然不落 frps 二进制');
   } finally {
+    if (previous === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previous;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('预取与部署同时进 resolveFrpsBytes：在飞合并成一份下载，不互相校验/删半截包', async () => {
+  const { FRP_VERSION, ASSETS } = await import('../lib/frpc/provision.cjs');
+  const EXPECTED = 'FRPS-CONCURRENT-INFLIGHT';
+  const archiveBytes = makeTarGz([{ name: `frp_${FRP_VERSION}_linux_amd64/frps`, content: EXPECTED }]);
+  const asset = { ...ASSETS['linux-x64'], sha256: crypto.createHash('sha256').update(archiveBytes).digest('hex') };
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-frps-inflight-'));
+  const previous = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  const archive = path.join(home, 'mobile-deploy-frp', 'frp.tar.gz');
+  const original = {
+    readFileSync: fs.readFileSync,
+    openSync: fs.openSync,
+    closeSync: fs.closeSync,
+    rmSync: fs.rmSync,
+  };
+  const stats = { fetches: 0, downloads: 0, verifies: 0, writes: 0, deletes: 0, fsErrors: [] };
+  const writers = new Set();
+  let firstChunkWritten;
+  const firstChunkOnDisk = new Promise((resolve) => { firstChunkWritten = resolve; });
+  let releaseDownload;
+  const releaseGate = new Promise((resolve) => { releaseDownload = resolve; });
+  try {
+    fs.readFileSync = function readFileSync(file, ...args) {
+      if (file === archive) {
+        stats.verifies += 1;
+        // 模拟 Windows 现场：另一路还在写半截包时，读盘/删除就是 EPERM。
+        if (writers.size > 0) {
+          const error = Object.assign(new Error(`EPERM: operation not permitted, open '${archive}'`), { code: 'EPERM' });
+          stats.fsErrors.push(error.code);
+          throw error;
+        }
+      }
+      return original.readFileSync.call(fs, file, ...args);
+    };
+    fs.openSync = function openSync(file, flags, ...args) {
+      if (file === archive && String(flags).includes('w')) {
+        stats.writes += 1;
+        if (writers.size > 0) {
+          const error = Object.assign(new Error(`EPERM: operation not permitted, open '${archive}'`), { code: 'EPERM' });
+          stats.fsErrors.push(error.code);
+          throw error;
+        }
+      }
+      const fd = original.openSync.call(fs, file, flags, ...args);
+      if (file === archive) writers.add(fd);
+      return fd;
+    };
+    fs.closeSync = function closeSync(fd) {
+      writers.delete(fd);
+      return original.closeSync.call(fs, fd);
+    };
+    fs.rmSync = function rmSync(file, ...args) {
+      // 只在真有文件被删时记账：下载开头的 force rm 对不存在的归档是空操作。
+      if (file === archive && original.existsSync(archive)) stats.deletes += 1;
+      return original.rmSync.call(fs, file, ...args);
+    };
+
+    const loaded = compileWithPrepareFiles();
+    const fetchImpl = async (url) => {
+      stats.fetches += 1;
+      if (String(url).includes('registry.npmmirror.com')) return { ok: false, status: 404 };
+      stats.downloads += 1;
+      let first = true;
+      return {
+        ok: true,
+        status: 200,
+        body: (async function* () {
+          yield archiveBytes.subarray(0, 16);
+          if (first) {
+            first = false;
+            // 第一块已落盘：归档存在但只是半截，部署口正好这时进来。
+            firstChunkWritten();
+            await releaseGate;
+          }
+          yield archiveBytes.subarray(16);
+        })(),
+      };
+    };
+
+    // 后台预取与部署第 5 步并发进入同一个 resolveFrpsBytes。
+    const prefetch = loaded.exports.resolveFrpsBytes({ asset, fetchImpl });
+    await firstChunkOnDisk;
+    const deploy = loaded.exports.resolveFrpsBytes({ asset, fetchImpl });
+    const settled = Promise.allSettled([prefetch, deploy]);
+    // 给第二路足够时间走完「校验短重试→重下」，有竞态就必然撞上正在写的第一路。
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    releaseDownload();
+    const [fromPrefetch, fromDeploy] = await settled;
+
+    assert.equal(stats.fetches, 2, '只走一遍平台包探源 + 一遍归档下载');
+    assert.equal(stats.downloads, 1, '底层只下载一次');
+    assert.equal(stats.writes, 1, '归档只写一次');
+    assert.equal(stats.verifies, 0, '没有第二路去校验正在写的半截包');
+    assert.equal(stats.deletes, 0, '没有删掉正在写的半截包');
+    assert.deepEqual(stats.fsErrors, [], '没有 EPERM/占用错误');
+    assert.equal(fromPrefetch.status, 'fulfilled', String(fromPrefetch.reason?.message || fromPrefetch.reason));
+    assert.equal(fromDeploy.status, 'fulfilled', String(fromDeploy.reason?.message || fromDeploy.reason));
+    assert.equal(fromPrefetch.value, fromDeploy.value, '两路拿到同一份 frps 字节');
+    assert.equal(fromDeploy.value.toString('utf8'), EXPECTED);
+    assert.equal(Buffer.compare(original.readFileSync(archive), archiveBytes), 0, '落盘归档完整');
+  } finally {
+    releaseDownload();
+    fs.readFileSync = original.readFileSync;
+    fs.openSync = original.openSync;
+    fs.closeSync = original.closeSync;
+    fs.rmSync = original.rmSync;
     if (previous === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = previous;
     fs.rmSync(home, { recursive: true, force: true });
