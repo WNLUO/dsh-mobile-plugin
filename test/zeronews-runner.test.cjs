@@ -1,3 +1,4 @@
+// 2026-12-25：登录前旧守护进程与 CLI status 矛盾时官方 shutdown 后重 spawn（7355:22121）。
 // 本次改动：公网入口真探守卫——连续打不通才判 public-dead，探不了不累计，通了不误判。
 // 本次改动：等云端超时守卫补一条——status 无原文、只有客户端日志写原因时也要带出来（feedback 5836）。
 // 2026-12-20：连上后固定 .active-binary 的守卫——缓存副本连上要 pin、重连读 marker 不选 /Applications、未登录副本不 pin（5642:16901）。
@@ -821,6 +822,114 @@ test('config.yml 身份只认 client_id / cloud_server_addr 两个顶层键，�
   assert.deepEqual(parseConfigIdentity(`authtoken: "tok"\nclient_id: 'cid-1' # 本机\ncloud_server_addr: zns.example:7000\n`),
     { clientId: 'cid-1', node: 'zns.example:7000' });
   assert.deepEqual(parseConfigIdentity('nonsense'), { clientId: '', node: '' });
+});
+
+/**
+ * 登录前旧守护进程现场：先 attach 上正在跑的进程，再模拟登录写盘 config.yml，
+ * 此时 CLI status 报 login/configured=true、connected=false，本机 /api/v1/status 仍停在登录前。
+ */
+function staleDaemonHarness(t, { localStatus = () => ({ configured: false, login: false }), shutdownFixes = true } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zn-stale-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const binary = path.join(dir, 'zeronews');
+  fs.writeFileSync(binary, 'fake-binary');
+  fs.writeFileSync(path.join(dir, 'config.yml'),
+    `client_id: ${OWN_IDENTITY.clientId}\ncloud_server_addr: ${OWN_IDENTITY.node}\n`);
+  const events = [];
+  const sleeps = [];
+  const logs = [];
+  let stale = false;
+  let shutdownDone = false;
+  let staleStatusCalls = 0;
+  let localCalls = 0;
+  const cliStatusJson = () => JSON.stringify({
+    login: true, configured: true,
+    connected: !stale || (shutdownDone ? shutdownFixes : ++staleStatusCalls > 1),
+    client_id: OWN_IDENTITY.clientId, cloud_server_addr: OWN_IDENTITY.node,
+  });
+  const runImpl = async (_bin, args) => {
+    events.push(args[0]);
+    if (args[0] === 'status') return { code: 0, stdout: cliStatusJson(), stderr: '' };
+    if (args[0] === 'shutdown') shutdownDone = true;
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const fetchImpl = async (url) => {
+    const key = url.replace(/^https?:\/\/[^/]+/, '');
+    if (key === '/healthz') return { ok: true, json: async () => ({}) };
+    if (key === '/api/v1/status') {
+      localCalls += 1;
+      const reply = localStatus();
+      if (reply === 'unreadable') return { ok: false };
+      if (reply === 'malformed') return { ok: true, json: async () => { throw new Error('bad json'); } };
+      return { ok: true, json: async () => reply };
+    }
+    if (key === '/api/v1/endpoints') return { ok: true, json: async () => ({ data: { items: [{ type: 'HTTPS', domain: 'reuse.example.com', status: 'active' }] } }) };
+    return { ok: false };
+  };
+  const spawnImpl = (_bin, args) => { events.push(`spawn:${args[0]}`); return { on() {}, unref() {}, kill() {} }; };
+  const runner = createZeroNewsRunner({
+    ensure: async () => ({ ok: true, path: binary }),
+    portOf: () => 49906, identityOf: () => OWN_IDENTITY, fetchImpl, runImpl, spawnImpl,
+    log: (message) => logs.push(String(message)),
+    sleepImpl: async (ms) => { sleeps.push(ms); },
+  });
+  return {
+    runner, events, sleeps, logs,
+    markStale: () => { stale = true; staleStatusCalls = 0; localCalls = 0; events.length = 0; },
+    localCalls: () => localCalls,
+  };
+}
+
+test('登录前旧守护进程：CLI 已 login/configured 而本机 API 明确未配置，shutdown 一次再 spawn start 连上（7355:22121）', async (t) => {
+  const h = staleDaemonHarness(t);
+  assert.equal((await h.runner.start()).phase, 'connected', '先 attach 上登录前已在跑的进程');
+  h.markStale();
+  const s = await h.runner.start();
+  assert.equal(s.phase, 'connected');
+  assert.deepEqual(h.events.filter((e) => e === 'shutdown' || e === 'spawn:start'), ['shutdown', 'spawn:start'],
+    '旧进程先官方 shutdown，再按新配置 spawn start');
+  assert.equal(h.events.filter((e) => e === 'shutdown').length, 1, '一轮最多停一次，不循环重启');
+  assert.equal(h.events.filter((e) => e === 'spawn:start').length, 1, '只重新拉起一次');
+  assert.ok(h.sleeps.includes(1000), 'shutdown 后留一秒给进程退出');
+  assert.equal(h.localCalls(), 1, '只读一次本机 /api/v1/status');
+});
+
+test('本机 API 只报 login=false 也算与 CLI 矛盾：同样 shutdown 后再 start', async (t) => {
+  const h = staleDaemonHarness(t, { localStatus: () => ({ configured: true, login: false }) });
+  assert.equal((await h.runner.start()).phase, 'connected');
+  h.markStale();
+  const s = await h.runner.start();
+  assert.equal(s.phase, 'connected');
+  assert.deepEqual(h.events.filter((e) => e === 'shutdown' || e === 'spawn:start'), ['shutdown', 'spawn:start']);
+});
+
+test('本机 API 与 CLI 一致 / 读不到 / 格式异常：一律继续 attach，不重启', async (t) => {
+  for (const localStatus of [
+    () => ({ configured: true, login: true }),
+    () => ({ configured: true }),
+    () => 'unreadable',
+    () => 'malformed',
+  ]) {
+    const h = staleDaemonHarness(t, { localStatus });
+    assert.equal((await h.runner.start()).phase, 'connected');
+    h.markStale();
+    const s = await h.runner.start();
+    assert.equal(s.phase, 'connected', `localStatus=${JSON.stringify(localStatus())} 时照常连上`);
+    assert.ok(!h.events.includes('shutdown'), `localStatus=${JSON.stringify(localStatus())} 不许重启`);
+    assert.ok(!h.events.includes('spawn:start'), `localStatus=${JSON.stringify(localStatus())} 继续复用`);
+    assert.equal(h.localCalls(), 1, '只读一次本机 API');
+  }
+});
+
+test('矛盾但 shutdown 后云端始终未认下：只停一次、有界等云端，不循环停起', async (t) => {
+  const h = staleDaemonHarness(t, { shutdownFixes: false });
+  assert.equal((await h.runner.start()).phase, 'connected');
+  h.markStale();
+  const s = await h.runner.start();
+  assert.equal(s.phase, 'error');
+  assert.equal(s.retryable, true, '仍交接线层退避重连');
+  assert.equal(h.events.filter((e) => e === 'shutdown').length, 1, '同一代只停一次');
+  assert.equal(h.events.filter((e) => e === 'spawn:start').length, 1, '只拉起一次，不循环');
 });
 
 test('断开：attach 来的客户端不是我们的子进程，走官方 shutdown 停掉', async (t) => {
