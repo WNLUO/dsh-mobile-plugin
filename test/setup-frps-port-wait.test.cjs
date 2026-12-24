@@ -1,3 +1,4 @@
+// 本次改动：反馈 7237:21741 —— 钉死 sshUpload 走 stdin 上传，不能带 -n；非交互命令才关 stdin。
 // 本次改动：frps 下载后的解包改用下载器留下的内存字节，不再读第二遍盘；补「归档下完即被隔离」与「缓存读不出要重下」两条回归。
 // 本次改动：反馈 5843 —— 补 frps 不落本机盘、经 ssh stdin 直传的回归：本机部署目录没有 frps、stdin 内容就是解出的字节、上传失败给人话；校验过的归档留作缓存，命中时不下载、坏包才重下。
 // 本次改动：反馈 5760:17382 —— 补 frps 下载全源失败按文件系统错补安全软件人话（纯网络错不补）；等链路有进展就续等，链路晚到判成功。
@@ -363,6 +364,7 @@ test('sshUpload 走 ssh stdin：命令是 cat > 远端路径，stdin 收到的�
 
   assert.equal(calls.length, 1, '一次 ssh 就够了，不再先落盘再 scp');
   assert.match(String(calls[0].bin), /ssh(\.exe)?$/);
+  assert.ok(!calls[0].args.includes('-n'), '上传路径要靠 stdin 传 21MB frps，不能带 -n');
   assert.equal(calls[0].args.at(-1), 'cat > /tmp/dsh-frp/frps', '远端用 cat 把 stdin 写进安装目录');
   assert.ok(Number(calls[0].opts?.timeout) >= 5 * 60_000, '21MB 上行至少给 5 分钟预算');
   assert.equal(Buffer.compare(fed, bytes), 0, 'stdin 里就是内存中那份二进制');

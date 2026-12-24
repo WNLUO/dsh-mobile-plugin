@@ -1,3 +1,4 @@
+// 本次改动：反馈 7237:21741 —— 补非交互 ssh 的 -n 守卫与去 -n 变异证明，stdin 上传路径不许带 -n。
 // 本次改动：反馈 5843 —— prepareFiles 不再把 frps 写进本机部署目录，清理用例改成断言二进制不落盘、校验过的归档留作缓存。
 // 2026-12-20：反馈 5661:17007 —— 清理用例的假包换成真 tar.gz，跟着 prepareFiles 的内存解包走，不再造 tar 假体。
 // 2026-12-18：known_hosts 路径含单引号会让 OpenSSH 解析失败；残留清理被占用不能中断已校验的安装。
@@ -89,6 +90,11 @@ function assertSafeKnownHosts(args, label, expected = CURRENT_KNOWN_HOSTS) {
   assert.ok(!optionValues(args).some((value) => value.includes(QUOTE_MARK)), `${label}：-o 选项不能带含单引号的用户目录`);
 }
 
+/** 非交互 ssh 必须 -n 关掉 stdin：Windows OpenSSH 不关 stdin 会让 mkdir/rm 等命令挂到 30 秒超时。 */
+function assertClosedStdin(args, label) {
+  assert.equal(args[0], '-n', `${label}：-n 必须在 ssh 参数最前，关掉 stdin`);
+}
+
 /** known_hosts 取值直接读 process.platform，切一下就能验 Windows 分支，不改实现。 */
 async function withPlatform(platform, fn) {
   const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
@@ -109,6 +115,9 @@ const REVERT_SERVER_TO_PATH = (src) => {
 
 const FRPC_KNOWN_HOSTS_NEEDLE = "'-o', `UserKnownHostsFile=${knownHostsFile()}`,"
 
+const SERVER_NO_STDIN_NEEDLE = "return exec(bin, ['-n', ...sshArgs(ip, command)], timeout)";
+const FRPC_NO_STDIN_NEEDLE = "execFile(bin, [\n      '-n',\n      '-i', keyFile(),";
+
 const REVERT_FRPC_TO_NONE = (src) => {
   assert.ok(src.includes(FRPC_KNOWN_HOSTS_NEEDLE), '变异点必须命中当前实现');
   return src.replace(FRPC_KNOWN_HOSTS_NEEDLE, "'-o', 'UserKnownHostsFile=none',");
@@ -123,6 +132,7 @@ test('ssh 参数构造：known_hosts 取平台空设备，含单引号的用户�
   await loaded.exports.ssh('192.0.2.10', 'id -un');
   const call = loaded.calls[0];
   assert.equal(call.bin, 'ssh');
+  assertClosedStdin(call.args, 'ssh');
   assertSafeKnownHosts(call.args, 'ssh');
   assert.ok(call.args.includes('StrictHostKeyChecking=no'));
   assert.ok(call.args.includes(path.join(process.env.DSH_HOME, 'mobile-deploy-key.pem')), 'identityfile 仍走真实私钥路径');
@@ -142,7 +152,26 @@ test('sshLogin 参数构造：设备接入握手也不受单引号用户目录�
   assert.deepEqual(result, { ok: true });
   const call = loaded.calls[0];
   assert.equal(call.bin, 'ssh');
+  assertClosedStdin(call.args, 'sshLogin');
   assertSafeKnownHosts(call.args, 'sshLogin');
+});
+
+test('变异：撤掉 ssh 的 -n，关闭 stdin 断言转红', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', (src) => {
+    assert.ok(src.includes(SERVER_NO_STDIN_NEEDLE), '变异点必须命中当前实现');
+    return src.replace(SERVER_NO_STDIN_NEEDLE, 'return exec(bin, sshArgs(ip, command), timeout)');
+  }, ['ssh']);
+  await loaded.exports.ssh('192.0.2.10', 'id -un');
+  assert.throws(() => assertClosedStdin(loaded.calls[0].args, 'ssh 变异'), /-n 必须在 ssh 参数最前/);
+});
+
+test('变异：撤掉 sshLogin 的 -n，关闭 stdin 断言转红', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-frpc.js', (src) => {
+    assert.ok(src.includes(FRPC_NO_STDIN_NEEDLE), '变异点必须命中当前实现');
+    return src.replace(FRPC_NO_STDIN_NEEDLE, "execFile(bin, [\n      '-i', keyFile(),");
+  }, ['sshLogin']);
+  await loaded.exports.sshLogin('192.0.2.10');
+  assert.throws(() => assertClosedStdin(loaded.calls[0].args, 'sshLogin 变异'), /-n 必须在 ssh 参数最前/);
 });
 
 test('Windows 上 known_hosts 取 NUL：Win32-OpenSSH 不认 none', async () => {
