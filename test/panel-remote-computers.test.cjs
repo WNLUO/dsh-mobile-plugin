@@ -1,6 +1,7 @@
 // 2026-11-27 需求变更：续期 / 停止访问与列表重排回到面板，守卫补契约与界面断言、撤掉旧的「已撤」断言。
 // 2026-11-26 需求变更：按内置地址区分公用中转的分支已撤，线路名只认通道，守卫跟着改。
 // 2026-12-01：补 REMOTE_NO_ROUTE 错误码到 errorNoRoute 文案的断言。
+// 2026-12-25：补 REMOTE_LOCAL_ONLY 到本机面板提示词条的映射，并钉住拒绝时不弹空白窗口。
 /** 远程电脑面板：既有错误展示映射真实网络与助手恢复诊断。 */
 // 2026-11-25：壳熬过宽限后才崩的，清单带一次性标记；面板取到后补开浏览器，正常关窗不补。
 'use strict';
@@ -398,18 +399,35 @@ test('远程错误按code翻译，未知与行错误不透传服务端中文', a
   const { ApiError } = await import(pathToFileURL(path.join(SRC, 'lib', 'api.ts')).href);
   const { setPanelLanguagePreference } = await import(pathToFileURL(path.join(SRC, 'lib', 'i18n', 'index.ts')).href);
   setPanelLanguagePreference('en');
-  for (const code of ['credentials-unavailable', 'REMOTE_AUTH', 'REMOTE_REVOKED', 'REMOTE_EXPIRED', 'REMOTE_TIMEOUT', 'REMOTE_CONNECT', 'REMOTE_PROXY', 'REMOTE_PROXY_CONFIGURED', 'REMOTE_INTERCEPTED', 'REMOTE_HELPER_RESTARTING', 'REMOTE_INVITATION', 'REMOTE_NO_ROUTE', 'remote-operation-failed']) {
+  for (const code of ['credentials-unavailable', 'REMOTE_AUTH', 'REMOTE_REVOKED', 'REMOTE_EXPIRED', 'REMOTE_TIMEOUT', 'REMOTE_CONNECT', 'REMOTE_PROXY', 'REMOTE_PROXY_CONFIGURED', 'REMOTE_INTERCEPTED', 'REMOTE_HELPER_RESTARTING', 'REMOTE_INVITATION', 'REMOTE_NO_ROUTE', 'REMOTE_LOCAL_ONLY', 'remote-operation-failed']) {
     const text = remoteErrorText(new ApiError('服务端中文不透出', code, 500));
     assert.ok(text && !/[\u4e00-\u9fff]/.test(text));
     assert.doesNotMatch(text, /panel\.remote\./);
   }
   const noRoute = remoteErrorText(new ApiError('服务端中文不透出', 'REMOTE_NO_ROUTE', 500));
   assert.match(noRoute, /no usable route/i);
+  assert.match(remoteErrorText(new ApiError('服务端中文不透出', 'REMOTE_LOCAL_ONLY', 403)), /local panel/i);
   assert.notEqual(noRoute, remoteErrorText('REMOTE_INVITATION'));
   assert.notEqual(noRoute, remoteErrorText('unknown-code'));
   assert.equal(remoteErrorText(new Error('服务器报错')), remoteErrorText('unknown-code'));
   assert.match(component, /remoteErrorText\(device\.lastErrorCode\)/);
   assert.doesNotMatch(component, /errorText\(error\)|\{device\.lastError\}/);
+});
+
+test('外网访问打开入口被 REMOTE_LOCAL_ONLY 拒绝时不开空白窗口也不导航', async (t) => {
+  const { openRemoteComputer } = await load();
+  const events = [];
+  const calls = [];
+  const view = browser(events);
+  install(t, 'window', view.window);
+  install(t, 'fetch', async (url) => {
+    calls.push(url);
+    return json({ ok: false, error: { code: 'REMOTE_LOCAL_ONLY', message: '请从这台电脑的本机面板打开远程电脑管理' } }, 403);
+  });
+  await assert.rejects(openRemoteComputer('computer-a'), (error) => error.code === 'REMOTE_LOCAL_ONLY' && error.status === 403);
+  assert.equal(calls.length, 1);
+  assert.match(String(calls[0]), /\/open-shell$/);
+  assert.deepEqual(events, [], '拒绝后不得预开窗口或导航到死链');
 });
 
 test('变异证明：放开过期续期或外部地址会破坏边界断言', () => {

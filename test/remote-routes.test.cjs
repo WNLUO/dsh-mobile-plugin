@@ -1,12 +1,14 @@
+// 2026-12-25：打开入口只认宿主机本机回环 Host，外网域名/反代访问回 REMOTE_LOCAL_ONLY，不建网关不下发死链。
 // 2026-12-16：钉住远程电脑管理口在宿主层声明 auth:anonymous，本机匿名可读、经代理转发仍拒。
 'use strict';
-// 管理动作不按来源拦截，只拒绝经中转 / 局域网代理转发来的请求；来访电脑清单与撤销响应不得包含密钥。
+// 除打开入口仅限宿主机本机回环外，管理动作不按来源拦截，只拒绝经中转 / 局域网代理转发来的请求；来访电脑清单与撤销响应不得包含密钥。
 // 桌面壳入口带专属标记，普通浏览器入口保持原样；壳没起来时按原因码提示，原始 stderr 不外发。
 // 2026-12-15：起壳前探测远端首页，起来后等标题；两处失败各带原因码回退浏览器。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { createRemoteRoutes, PREFIX, METHODS } = require('../lib/remote/routes.cjs');
+const { REMOTE_ERROR_TEXT } = require('../lib/remote/controller.cjs');
 async function invoke(routes, suffix, patch = {}) {
   const req = new EventEmitter();
   Object.assign(req, { method: suffix ? 'POST' : 'GET', url: '/api/relay/remote-computers' + suffix,
@@ -80,7 +82,7 @@ test('管理口对宿主层声明匿名：本机匿名可读，经中转 / 局�
   assert.equal(proxied.status, 403);
   assert.equal(proxied.body.error.code, 'local_only');
 });
-test('经中转 / 局域网代理转发来的拒绝；其余来源一律放行（本机、局域网、公网直连、跨站）', async () => {
+test('经中转 / 局域网代理转发来的拒绝；本机回环放行打开，公网直连、局域网与跨站 Host 按打开来源判', async () => {
   const { routes, calls } = setup();
   for (const patch of [
     { headers: { host: '127.0.0.1:1234', 'x-dsh-via': 'tunnel', 'content-type': 'application/json' } },
@@ -88,14 +90,35 @@ test('经中转 / 局域网代理转发来的拒绝；其余来源一律放行�
     { headers: { host: '127.0.0.1:1234', cookie: 'dsh_' + 'lan=tok', 'content-type': 'application/json' } },
   ]) assert.equal((await invoke(routes, '/open', { ...patch, body: { id: 'A' } })).status, 403);
   assert.deepEqual(calls, []);
-  // 容器 / 无头部署没有本机浏览器，公网域名、反代后面、局域网直连都得能开这一页。
+  for (const host of ['127.0.0.1:1234', 'localhost:1234', 'localhost']) {
+    assert.equal((await invoke(routes, '/open', { headers: { host, 'content-type': 'application/json' }, body: { id: 'A' } })).status, 200);
+  }
   for (const patch of [
     { socket: { remoteAddress: '192.168.1.3' }, headers: { host: '192.168.1.3:3080', 'content-type': 'application/json' } },
     { socket: { remoteAddress: '203.0.113.5' }, headers: { host: 'panel.example.com', 'content-type': 'application/json' } },
     { headers: { host: 'evil.example', origin: 'http://evil.example', 'content-type': 'application/json' } },
-    { headers: { host: '127.0.0.1:1234', origin: 'http://127.0.0.1:5678', 'content-type': 'application/json' } },
-  ]) assert.equal((await invoke(routes, '/open', { ...patch, body: { id: 'A' } })).status, 200);
-  assert.deepEqual(calls, ['A', 'A', 'A', 'A']);
+  ]) assert.equal((await invoke(routes, '/open', { ...patch, body: { id: 'A' } })).status, 403);
+  // 跨站 Origin 只要 Host 仍是本机回环就放行；本机 Host 也能起壳。
+  assert.equal((await invoke(routes, '/open', { headers: { host: '127.0.0.1:1234', origin: 'http://127.0.0.1:5678', 'content-type': 'application/json' }, body: { id: 'A' } })).status, 200);
+  assert.equal((await invoke(routes, '/open-shell', { headers: { host: 'localhost:1234', 'content-type': 'application/json' }, body: { id: 'A' } })).body.shellOpened, true);
+  assert.deepEqual(calls, ['A', 'A', 'A', 'A', 'A']);
+});
+
+test('非宿主机本机回环 Host 访问 /open 与 /open-shell 一律拒绝，不建网关、不下发死链、不起壳', async () => {
+  const { routes, calls, launches } = setup();
+  for (const host of ['panel.example.com', 'nas.example:5000', '192.168.1.3:3080', '127.0.0.1.evil:1234', 'localhost.evil:1234']) {
+    for (const suffix of ['/open', '/open-shell']) {
+      const res = await invoke(routes, suffix, { headers: { host, 'content-type': 'application/json' }, body: { id: 'A' } });
+      assert.equal(res.status, 403, `${suffix} ${host}`);
+      assert.equal(res.body.ok, false);
+      assert.equal(res.body.error.code, 'REMOTE_LOCAL_ONLY');
+      assert.equal(res.body.error.message, REMOTE_ERROR_TEXT.REMOTE_LOCAL_ONLY);
+      assert.match(res.body.error.message, /本机面板/);
+      assert.equal(res.body.url, undefined, '不得下发本机回环死链');
+    }
+  }
+  assert.deepEqual(calls, [], '不得调用 controller.open，也不得创建网关');
+  assert.deepEqual(launches, [], '不得拉起桌面壳');
 });
 test('桌面壳入口带专属标记，普通浏览器入口不变，回包仍是不带标记的原地址', async () => {
   const { routes, launches } = setup();

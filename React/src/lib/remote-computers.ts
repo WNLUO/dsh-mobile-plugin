@@ -5,6 +5,7 @@
 // 2026-12-01：新增 REMOTE_NO_ROUTE 到 errorNoRoute 的文案映射。
 // 2026-12-11：桌面壳没起来时透传后端的原因码，按权限 / 运行库选可执行提示，其余沿用通用兜底。
 // 2026-12-15：远端首页没内容 / 超时没标题也带原因码回退，提示按这两种新原因分叉。
+// 2026-12-25：外网访问打开入口回 REMOTE_LOCAL_ONLY，复用既有本机面板提示词条。
 import { ApiError, apiGet, apiPost } from './api.ts'
 import { t } from './i18n/index.ts'
 
@@ -76,6 +77,7 @@ export function remoteErrorText(error: unknown): string {
     REMOTE_PROXY: 'errorProxy', REMOTE_PROXY_CONFIGURED: 'errorProxyConfigured',
     REMOTE_INTERCEPTED: 'errorIntercepted', REMOTE_HELPER_RESTARTING: 'errorHelperRestarting',
     REMOTE_INVITATION: 'errorInvitation', REMOTE_NO_ROUTE: 'errorNoRoute', REMOTE_OPEN_URL: 'invalidOpenUrl',
+    REMOTE_LOCAL_ONLY: 'localOnly',
     REMOTE_POPUP: 'popupBlocked', REMOTE_EXTERNAL_OPEN: 'externalOpenFailed',
     REMOTE_VERSION: 'errorVersion', SHELL_UNAVAILABLE: 'shellUnavailable',
     REMOTE_UNAVAILABLE: 'errorUnavailable', REMOTE_NOT_FOUND: 'errorNotFound',
