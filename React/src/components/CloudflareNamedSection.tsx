@@ -42,6 +42,8 @@ export function CloudflareNamedSection({ cloudflareNamed, onChanged }: Props) {
 
   const running = !!cloudflareNamed?.running
   const configured = !!cloudflareNamed?.configured
+  const externalActive = !!cloudflareNamed?.external?.active
+  const externalUnit = cloudflareNamed?.external?.unit ?? ''
   const canSubmit = busy === '' && hostname.trim() !== '' && localPort.trim() !== ''
     && (mode === 'token' ? tunnelToken.trim() !== '' : (apiToken.trim() !== '' && accountId.trim() !== '' && zoneId.trim() !== ''))
 
@@ -82,35 +84,44 @@ export function CloudflareNamedSection({ cloudflareNamed, onChanged }: Props) {
       </div>
 
       {/* 状态行：只报标识，不含任何 token */}
-      {configured ? (
+      {configured || externalActive ? (
         <div className="flex flex-col gap-1 rounded-md border border-border-muted p-3">
-          <span className="text-sm">{running ? t('panel.cfNamed.running') : t('panel.cfNamed.stopped')}</span>
+          <span className="text-sm">
+            {externalActive ? t('panel.cfNamed.externalRunning') : running ? t('panel.cfNamed.running') : t('panel.cfNamed.stopped')}
+          </span>
+          {externalActive ? (
+            <span className="text-xs text-foreground-muted">{t('panel.cfNamed.externalHint', { unit: externalUnit })}</span>
+          ) : null}
           {cloudflareNamed?.url ? <span className="text-xs text-foreground-muted">{cloudflareNamed.url}</span> : null}
           {cloudflareNamed?.error ? <span className="text-xs text-error">{cloudflareNamed.error}</span> : null}
-          <div className="flex flex-wrap gap-2 pt-1">
-            {!running ? (
-              <Button variant="primary" size="sm" disabled={busy !== ''} onClick={() => void run('start', () => cloudflareNamedStart(), 'panel.cfNamed.saved')}>
-                {t('panel.cfNamed.reconnect')}
+          {externalActive ? null : (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {!running ? (
+                <Button variant="primary" size="sm" disabled={busy !== ''} onClick={() => void run('start', () => cloudflareNamedStart(), 'panel.cfNamed.saved')}>
+                  {t('panel.cfNamed.reconnect')}
+                </Button>
+              ) : null}
+              <Button variant="ghost" size="sm" disabled={busy !== ''} onClick={() => void run('disconnect', () => cloudflareNamedDisconnect(), 'panel.cfNamed.disconnected')}>
+                {t('panel.cfNamed.disconnect')}
               </Button>
-            ) : null}
-            <Button variant="ghost" size="sm" disabled={busy !== ''} onClick={() => void run('disconnect', () => cloudflareNamedDisconnect(), 'panel.cfNamed.disconnected')}>
-              {t('panel.cfNamed.disconnect')}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy !== ''}
-              onClick={() => {
-                if (!window.confirm(t('panel.cfNamed.removeConfirm'))) return
-                void run('remove', () => cloudflareNamedRemove(), 'panel.cfNamed.removed')
-              }}
-            >
-              {t('panel.cfNamed.remove')}
-            </Button>
-          </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy !== ''}
+                onClick={() => {
+                  if (!window.confirm(t('panel.cfNamed.removeConfirm'))) return
+                  void run('remove', () => cloudflareNamedRemove(), 'panel.cfNamed.removed')
+                }}
+              >
+                {t('panel.cfNamed.remove')}
+              </Button>
+            </div>
+          )}
         </div>
       ) : null}
 
+      {externalActive ? null : (
+        <>
       {/* 模式切换 */}
       <div className="flex flex-wrap gap-2">
         <Button variant={mode === 'token' ? 'primary' : 'ghost'} size="sm" onClick={() => { setMode('token'); setNote('') }}>
@@ -163,6 +174,8 @@ export function CloudflareNamedSection({ cloudflareNamed, onChanged }: Props) {
           </Button>
         </div>
       </div>
+        </>
+      )}
 
       {note ? <p className="text-xs text-foreground-muted">{note}</p> : null}
     </div>

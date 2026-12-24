@@ -176,12 +176,14 @@ function zeroNewsTone(z: ZeroNewsStatus): Tone {
 function cfNamedTextKey(cf: CloudflareNamedStatus): string {
   if (cf.error) return 'panel.cfNamed.failed'
   if (cf.running) return 'panel.cfNamed.running'
+  if (cf.external?.active) return 'panel.cfNamed.externalRunning'
   return 'panel.cfNamed.stopped'
 }
 
 function cfNamedTone(cf: CloudflareNamedStatus): Tone {
   if (cf.error) return 'error'
   if (cf.running) return 'ok'
+  if (cf.external?.active) return 'ok'
   if (cf.starting || cf.retrying) return 'warn'
   return 'off'
 }
