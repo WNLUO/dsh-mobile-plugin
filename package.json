@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.217",
+  "version": "0.5.221",
   "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x / 0.3.x / 0.4.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
@@ -120,7 +120,7 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.217",
+    "version": "0.5.221",
     "kinds": [
       "feature",
       "fix",
