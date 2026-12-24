@@ -1,3 +1,4 @@
+// 2026-12-24：放大二维码弹窗正文可纵向滚动，窄屏内容超高时底部按钮不再压住二维码。
 // 2026-12-21：刷新二维码时把打开弹窗之后新出现的可用项并回勾选并重取预览，手动取消的项不补回。
 // 2026-12-18：勾选按「这台机器真有哪些入口」生成并禁用空项；服务商与 Cloudflare 各一档；
 //   取码失败不再静默退回全选，刷新保持当前勾选。二维码只带配对入口，P2P / 隧道不进码。
@@ -354,7 +355,7 @@ export function PairingCard({
           <DialogHeader>
             <DialogTitle>{t('panel.pairing.qr')}</DialogTitle>
           </DialogHeader>
-          <DialogBody>
+          <DialogBody className="overflow-y-auto">
             {status.pairingPolicy !== 'code' ? (
               <p role="status" className="mb-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs leading-5 text-error">
                 {t('panel.pairing.policyOffHint')}
