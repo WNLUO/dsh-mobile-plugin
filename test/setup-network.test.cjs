@@ -1,5 +1,6 @@
 // 2026-12-20：反馈 5684/5685 —— 续跑绑 EIP 时先查云端状态，已绑到本机就补标记不再重绑；
 // AssociateEipAddress 报 IncorrectEipStatus 时回查确认已绑本机也按成功收尾。
+// 本次改动：反馈 7265:21840 —— 网络步跨 await 后走 patchSetup 局部合并，不反盖页面 step/updatedAt/region。
 'use strict';
 
 const test = require('node:test');
@@ -12,6 +13,8 @@ const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-network-'));
 const BIN = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-network-bin-'));
 const CALLS = path.join(HOME, 'cli-calls.log');
 const DESCRIBE_COUNT = path.join(HOME, 'describe-eip-count');
+const PAGE_STATE = path.join(HOME, 'page-state.json');
+const CHANGE_SCRIPT = path.join(BIN, 'page-write.js');
 process.env.DSH_HOME = HOME;
 const oldPath = process.env.PATH;
 process.env.PATH = `${BIN}${path.delimiter}${oldPath || ''}`;
@@ -25,15 +28,22 @@ function shellQuote(value) {
 }
 
 // DescribeEipAddresses 按响应列表依次返回，用来模拟串行两次查询（先 Available 后 InUse）。
-function writeFakeCli({ eipResponses, associateFails = false }) {
+// changeOn 指定的命令执行期间用 page-write.js 落一份页面 step/updatedAt/region，模拟跨 await 的外部写入。
+function writeFakeCli({ eipResponses, associateFails = false, changeOn = '' }) {
   const branches = eipResponses.map((response, index) => `  ${index + 1}) printf '%s\\n' ${shellQuote(response)} ;;`).join('\n');
   const last = eipResponses[eipResponses.length - 1];
+  const change = [`    "${process.execPath}" "${CHANGE_SCRIPT}"`];
   const cli = [
     '#!/bin/sh',
     `printf '%s\\n' "$*" >> ${shellQuote(CALLS)}`,
     'case "$1 $2" in',
     '  "ecs DescribeInstances")',
+    ...(changeOn === 'ecs DescribeInstances' ? change : []),
     `    printf '%s\\n' ${shellQuote('{"Instances":{"Instance":[{"Status":"Running"}]}}')}`,
+    '    ;;',
+    '  "vpc AllocateEipAddress")',
+    ...(changeOn === 'vpc AllocateEipAddress' ? change : []),
+    `    printf '%s\\n' ${shellQuote('{"AllocationId":"eip-new","EipAddress":"198.51.100.9"}')}`,
     '    ;;',
     '  "vpc DescribeEipAddresses")',
     `    n=0; [ -f ${shellQuote(DESCRIBE_COUNT)} ] && n=$(cat ${shellQuote(DESCRIBE_COUNT)})`,
@@ -57,6 +67,18 @@ function writeFakeCli({ eipResponses, associateFails = false }) {
   ].join('\n');
   fs.writeFileSync(path.join(BIN, 'aliyun'), cli);
   fs.chmodSync(path.join(BIN, 'aliyun'), 0o755);
+}
+
+function writePageStateScript() {
+  fs.writeFileSync(CHANGE_SCRIPT, [
+    "'use strict';",
+    "const fs = require('node:fs');",
+    `const p = ${JSON.stringify(SETUP_FILE)};`,
+    'const s = JSON.parse(fs.readFileSync(p, "utf8"));',
+    `Object.assign(s, JSON.parse(fs.readFileSync(${JSON.stringify(PAGE_STATE)}, "utf8")));`,
+    'fs.writeFileSync(p, JSON.stringify(s, null, 2) + String.fromCharCode(10));',
+    '',
+  ].join('\n'));
 }
 
 function seedSetup(overrides = {}) {
@@ -99,6 +121,11 @@ function calls() {
 function resetCalls() {
   fs.rmSync(CALLS, { force: true });
   fs.rmSync(DESCRIBE_COUNT, { force: true });
+}
+
+function seedPageWrite(updatedAt) {
+  writePageStateScript();
+  fs.writeFileSync(PAGE_STATE, `${JSON.stringify({ step: 8, region: 'cn-hangzhou', updatedAt }, null, 2)}\n`);
 }
 
 test.after(() => {
@@ -155,4 +182,50 @@ test('绑定报 IncorrectEipStatus 但回查已绑本机：按成功收尾并落
   assert.equal(readSetup().eipAssociated, true, '回查确认已绑本机后要补标记');
   assert.equal(deploy.state().steps.find((step) => step.id === 'network').status, 'done');
   assert.equal(deploy.state().error, '', '不应把 IncorrectEipStatus 报给页面');
+});
+
+test('等实例运行期间页面推进到 step 8 并改地域：绑 EIP 落标记但不反盖页面 step/updatedAt/region', async () => {
+  const pageUpdatedAt = Date.now() - 60_000;
+  writeFakeCli({
+    eipResponses: ['{"EipAddresses":{"EipAddress":[{"Status":"Available","InstanceId":""}]}}'],
+    changeOn: 'ecs DescribeInstances',
+  });
+  seedPageWrite(pageUpdatedAt);
+  resetCalls();
+  seedSetup();
+  seedDeploy();
+  const deploy = await import('../lib/agent/setup-deploy.js');
+
+  await deploy.runNext();
+
+  const setup = readSetup();
+  assert.match(calls(), /AssociateEipAddress/);
+  assert.equal(setup.eipAssociated, true, '绑定成功的标记仍要落盘');
+  assert.equal(setup.allocationId, 'eip-shanghai', 'EIP 记录不能丢');
+  assert.equal(setup.step, 8, '不能把页面刚写的 step=8 反盖回旧值');
+  assert.equal(setup.region, 'cn-hangzhou', '不能把外部改的新地域反盖回旧值');
+  assert.ok(setup.updatedAt >= pageUpdatedAt, 'updatedAt 不能退回旧快照');
+  assert.equal(deploy.state().steps.find((step) => step.id === 'network').status, 'done');
+});
+
+test('申请 EIP 期间页面推进到 step 8 并改地域：实际带宽与 EIP 落盘但不反盖页面字段', async () => {
+  const pageUpdatedAt = Date.now() - 60_000;
+  writeFakeCli({ eipResponses: [], changeOn: 'vpc AllocateEipAddress' });
+  seedPageWrite(pageUpdatedAt);
+  resetCalls();
+  seedSetup({ allocationId: undefined, serverIp: undefined });
+  seedDeploy();
+  const deploy = await import('../lib/agent/setup-deploy.js');
+
+  await deploy.runNext();
+
+  const setup = readSetup();
+  assert.equal(setup.bandwidth, 100, '实际开出的带宽要落盘');
+  assert.equal(setup.allocationId, 'eip-new');
+  assert.equal(setup.serverIp, '198.51.100.9');
+  assert.equal(setup.eipAssociated, true);
+  assert.equal(setup.step, 8, '不能把页面刚写的 step=8 反盖回旧值');
+  assert.equal(setup.region, 'cn-hangzhou', '不能把外部改的新地域反盖回旧值');
+  assert.ok(setup.updatedAt >= pageUpdatedAt, 'updatedAt 不能退回旧快照');
+  assert.equal(deploy.state().steps.find((step) => step.id === 'network').status, 'done');
 });

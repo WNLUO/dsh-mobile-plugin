@@ -1,3 +1,4 @@
+// 本次改动：反馈 7265:21840 —— 通用状态回写不再带 region，只在用户明确选地域时单独提交，避免外部改过的新地域被页面旧值反复盖回。
 // 本次改动：反馈 6127 —— 本机 OAuth 回调端口被排除/占用时自动切 --no-browser 重试，并在当前页露出贴回回调地址入口。
 // 本次改动：按量付费的余额门槛改由服务端预检唯一判定；第 7 步余额不足只提示、不再硬拦，文案写清预检会拦下且不建资源。
 // 本次改动：反馈 5953 —— 带宽只在还没分配机器（无 allocationId）时由页面回写；第 8→9 步读回云端实际带宽，
@@ -520,13 +521,12 @@ export function AISetupPage() {
     // 本机状态被清理过（用户取消后删了文件）：停止页面回写，别把它又写回来。
     if (deployCleanedRef.current) return
     try { localStorage.setItem(KEY, JSON.stringify(state)) } catch { /* 隐私模式 */ }
-    // 只回写页面自己拥有的字段：订单号 / 实例 / 镜像 / IP / 端口由部署脚本写，
-    // 整份回写会把后端刚落下的值用页面里的旧空值盖掉。第八步展示的云侧值本就来自后端，才一起带回。
+    // 只回写页面自己拥有的字段：订单号 / 实例 / 镜像 / IP / 端口由部署脚本写，地域只在用户明确选定时单独提交；
+    // 整份回写会把后端刚落下的值用页面里的旧值盖掉，挂载后 GET 没回读的旧地域也不能反复盖回去。
     const payload: Record<string, unknown> = {
       step: state.step,
       scope: state.scope,
       billing: state.billing,
-      region: state.region,
       workspace: state.workspace,
       model: state.model,
       term: state.term,
@@ -569,6 +569,10 @@ export function AISetupPage() {
   }, [zoom])
 
   const patch = (next: Partial<State>) => setState((current) => ({ ...current, ...next }))
+  // 地域只在明确选定时单独提交，通用回写不带它：外部改过的新地域不被页面旧值盖回。
+  const submitRegion = (value: string) => {
+    void apiPost<StateReply>('/api/relay/agent/setup-state', { region: value }).catch(() => {})
+  }
 
   const chargeType = state.billing === 'payg' ? 'PostPaid' : 'PrePaid'
   const currentRegions = catalog?.[state.scope]?.[chargeType]
@@ -612,7 +616,9 @@ export function AISetupPage() {
     // 但 state.region 还是旧值；这里把真正选中的那项写回，避免弹窗与后端读到两个地域。
     if (!currentRegions?.length) return
     if (currentRegions.some((r) => r.id === state.region)) return
-    patch({ region: currentRegions[0].id })
+    const aligned = currentRegions[0].id
+    patch({ region: aligned })
+    submitRegion(aligned)
   // patch 每次渲染都是新函数，这里只按目录与选中地域对齐。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentRegions, state.region])
@@ -1106,11 +1112,13 @@ export function AISetupPage() {
       return
     }
     const step = state.step + 1
+    const chosenRegion = regionOverride || (step === 6 && !state.region ? 'cn-chengdu' : '')
     patch({
       step,
       done: step === STEPS.length - 1,
-      region: regionOverride || (step === 6 && !state.region ? 'cn-chengdu' : state.region),
+      ...(chosenRegion ? { region: chosenRegion } : {}),
     })
+    if (chosenRegion) submitRegion(chosenRegion)
   }
   const next = () => {
     if (state.step === 4) {
@@ -1765,7 +1773,7 @@ export function AISetupPage() {
                             <button
                               key={region.id}
                               type="button"
-                              onClick={() => patch({ region: region.id })}
+                              onClick={() => { patch({ region: region.id }); submitRegion(region.id) }}
                               className={`w-full rounded-lg border px-3 py-2.5 text-center text-sm transition-colors ${state.region === region.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
                             >
                               <span className="block font-medium">{region.name}</span>
