@@ -1,3 +1,4 @@
+// 2026-12-24：服务商线路状态变化时同时重取配对快照，放大弹窗可用档与实时控制面一致。
 // 2026-12-21：刷新二维码与重取配对信息同拍重取地址库，放大弹窗能把新填的入口并回勾选。
 // 2026-12-15：一键搭建网络入口移到外壳右下角，顶栏不再放它；顶栏「语音输入」文字按钮换成话筒图标按钮，保留原 aria-label / title。
 // 2026-12-09：顶栏中间那块空区放 ModelGo 入口（合作卡的缩略版），点开直接去注册页。
@@ -557,7 +558,7 @@ export function Console() {
             busy={busy}
             onSave={(patch) => void saveConfig(patch)}
             onSavePreferred={(address) => void savePreferredLanAddress(address)}
-            onProviderChanged={() => void loadStatus()}
+            onProviderChanged={() => { void loadStatus(); void loadPairing() }}
             onOpenProvider={openProvider}
           />
         </div>

@@ -2,6 +2,7 @@
 // 2026-11-24 用户要求：更新按钮挪到顶栏后底部空横条已撤，下面两条断言跟着改。
 // 2026-12-15：引导页自适应，窄屏二维码按可用宽度保持方形，尺寸断言跟着改。
 // 2026-12-24：放大二维码弹窗正文补纵向滚动，钉住二维码尺寸与样式参数不变。
+// 2026-12-24：服务商状态变化时同步刷新配对快照，钉住可用档判定与既有尺寸/样式/轮换行为。
 'use strict';
 
 /**
@@ -191,6 +192,34 @@ test('放大二维码弹窗正文可滚，二维码尺寸与样式参数不变',
     html,
     /aspect-square h-\[min\(64vh,560px\)\] w-auto max-w-full \[&_svg\]:h-full \[&_svg\]:w-full/,
     '面板产物里的二维码尺寸参数与源码不一致',
+  );
+});
+
+test('服务商线路状态变化时同时刷新配对快照，可用档与实时控制面一致', () => {
+  const app = read('Console.tsx');
+  const card = read('components/PairingCard.tsx');
+  // 7091:21324：ZeroNews 连上后 relay.json 已写入地址、控制面当场能给出带服务商线路的码，
+  // 但配对快照只在首屏 / pairingCode 变化 / 续码时重取，停在连之前的 routes，
+  // 于是 provider 档被灰掉并提示「这台电脑没有这类地址」。
+  assert.match(
+    app,
+    /onProviderChanged=\{\(\) => \{ void loadStatus\(\); void loadPairing\(\) \}\}/,
+    '服务商状态变化时同时重取 status 与配对快照',
+  );
+  assert.match(card, /provider: routes\.some\(\(row\) => row\.name !== 'Cloudflare'\)/, '可用档仍取配对快照的 routes');
+  assert.match(
+    card,
+    /PAIRING_QR_KEYS\.some\(\(key\) => !available\[key\]\)[\s\S]{0,120}panel\.pairing\.qrIncludeEmpty/,
+    '有空档时保留既有灰档提示',
+  );
+  assert.match(app, /onRefreshQr=\{refreshQr\}/, '手动「刷新二维码」仍挂在弹窗');
+  assert.match(app, /apiPost<StatusView>\('\/api\/relay\/regenerate'\)/, '手动刷新仍轮换配对码');
+  assert.match(card, /max-h-\[90vh\]/, '弹窗最大高度不变');
+  assert.match(card, /<DialogBody className="overflow-y-auto">/, '弹窗正文滚动不变');
+  assert.match(
+    card,
+    /aspect-square h-\[min\(64vh,560px\)\] w-auto max-w-full \[&_svg\]:h-full \[&_svg\]:w-full/,
+    '二维码尺寸与样式参数不变',
   );
 });
 

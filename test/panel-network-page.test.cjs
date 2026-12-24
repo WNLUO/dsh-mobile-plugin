@@ -17,6 +17,7 @@
 // 宿主侧线路能力保留；下面相应断言随之收窄。
 // 2026-11-27 用户反馈第八轮：未接入时面板给「登录」按钮，点进服务商页走一键接入。
 // 网络配置独立页：hash 路由、隐藏顶栏、自建中转检测与明文 http 提示。
+// 2026-12-24：服务商线路状态变化时回调同时重读 status 与配对快照，守卫断言跟着更新。
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
@@ -320,7 +321,7 @@ test('操作文案人话化、断开/重置后刷新 status，且不再有打开
   const config = read('React', 'src', 'components', 'RelayConfigDialog.tsx');
   assert.match(config, /onProviderChanged/, '回调经 RelayConfigDialog 传下来');
   const consoleSrc = read('React', 'src', 'Console.tsx');
-  assert.match(consoleSrc, /onProviderChanged=\{\(\) => void loadStatus\(\)\}/, 'Console 收到回调后重读 status');
+  assert.match(consoleSrc, /onProviderChanged=\{\(\) => \{ void loadStatus\(\); void loadPairing\(\) \}\}/, 'Console 收到回调后同时重读 status 与配对快照');
 });
 
 test('引导页一颗按钮原地接入：装客户端 / 等确认 / 超时收口，不再进旧配置页', () => {
