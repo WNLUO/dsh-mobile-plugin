@@ -1,4 +1,5 @@
 // 2026-12-20：镜像下载换多源 + 续传后，坏源当场换、好源落盘前仍按大小与 sha512 校验。
+// 2026-12-21：反馈 6012 —— 镜像下载默认也走 IPv4 优先传输；改回全局 fetch 必须转红。
 'use strict';
 
 const test = require('node:test');
@@ -7,6 +8,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const http = require('node:http');
 
 const { downloadFromSources } = require('../lib/shared/mirror-download.cjs');
 
@@ -79,4 +81,36 @@ test('sha512 不符：删掉坏包，不当成功', async () => {
     /sha512 校验失败/,
   );
   assert.equal(fs.existsSync(file), false);
+});
+
+// 反馈 6012：没注入 fetch 时镜像下载同样走 IPv4 优先传输，不退回全局 fetch。
+test('镜像下载默认走 IPv4 优先传输', async () => {
+  const content = Buffer.from('MIRROR-IPV4-FIRST'.repeat(20));
+  const file = tempFile();
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { 'content-length': content.length });
+    res.end(content);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const realFetch = globalThis.fetch;
+  let globalCalls = 0;
+  globalThis.fetch = async () => {
+    globalCalls += 1;
+    throw new Error('下载链路不该退回全局 fetch');
+  };
+  try {
+    const result = await downloadFromSources({
+      sources: [`http://127.0.0.1:${port}/img`],
+      targetPath: file,
+      expectedSize: content.length,
+      expectedSha512: sha512(content),
+    });
+    assert.equal(result.ok, true);
+    assert.equal(fs.readFileSync(file).length, content.length);
+  } finally {
+    globalThis.fetch = realFetch;
+    await new Promise((resolve) => server.close(resolve));
+  }
+  assert.equal(globalCalls, 0, 'IPv4 优先传输必须在镜像下载上生效');
 });

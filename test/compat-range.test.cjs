@@ -27,9 +27,9 @@ const path = require('node:path');
 const MANIFEST = path.join(__dirname, '..', 'package.json');
 const pkg = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
 
-/** 这条预发布线必须被每份闭合声明覆盖；抬到下一代时只改这一个常量。
- *  0.3.0 转正式后改成 `^0.3.0-rc.1`（或 `^0.3.0`），届时 peer/dev 声明同步加这一条。 */
-const REQUIRED_TRACK = '^0.3.0-alpha.1';
+/** 这两档必须同时被每份闭合声明覆盖；抬到下一代时只改这一个常量数组。
+ *  `^0.4.0-alpha.1` 接住仍跑在 0.4 alpha 上的宿主，`^0.4.0` 接住正式版。 */
+const REQUIRED_TRACKS = ['^0.4.0-alpha.1', '^0.4.0'];
 
 /** 声明里的 `||` 分支；构建元数据不参与比较，切掉。 */
 const alternativesOf = (range) => range.split('||').map((piece) => piece.trim().replace(/^([\^~]?[^+]+)\+.*$/, '$1'));
@@ -38,30 +38,30 @@ const alternativesOf = (range) => range.split('||').map((piece) => piece.trim().
 const isOpenEnded = (alternative) => alternative === '*' || alternative.startsWith('>=');
 
 /**
- * 这份声明覆盖不覆盖 REQUIRED_TRACK。
- * 只认两种覆盖：敞开范围，或者 `||` 分支里明写了那条预发布线。
+ * 这份声明覆盖不覆盖 REQUIRED_TRACKS。
+ * 只认两种覆盖：敞开范围，或者 `||` 分支里明写了每一档预发布线。
  */
 const covers = (range) => {
   const alternatives = alternativesOf(range);
-  return alternatives.some(isOpenEnded) || alternatives.includes(REQUIRED_TRACK);
+  return alternatives.some(isOpenEnded) || REQUIRED_TRACKS.every((track) => alternatives.includes(track));
 };
 
 /** 精确版本（`0.2.1-rc.3`）只在那一代有效，官方抬代就失效。 */
 const isExactVersion = (range) => /^\d/.test(range.trim());
 
-test('peerDependencies 里每个 @deepseek-ai/dsh-* 都覆盖当前这条预发布线', () => {
+test('peerDependencies 里每个 @deepseek-ai/dsh-* 都覆盖当前这两档', () => {
   const peers = pkg.peerDependencies || {};
   const dshPeers = Object.keys(peers).filter((name) => name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-'));
   assert.ok(dshPeers.length > 0, 'peerDependencies 里一个 @deepseek-ai/dsh-* 都没有？本包是要跑在 dsh 上的');
   for (const name of dshPeers) {
     assert.ok(
       covers(peers[name]),
-      `${name} 的 peer 声明 ${peers[name]} 没覆盖 ${REQUIRED_TRACK} —— 抬代后自带那份会被判不兼容`,
+      `${name} 的 peer 声明 ${peers[name]} 没覆盖 ${REQUIRED_TRACKS.join(' 与 ')} —— 抬代后自带那份会被判不兼容`,
     );
   }
 });
 
-test('devDependencies 里那几个官方工具包同样覆盖当前这条预发布线', () => {
+test('devDependencies 里那几个官方工具包同样覆盖当前这两档', () => {
   // 一起钉：它们互相精确咬版本，漏一个就等于那一行永远只认运行时那棵树。
   const tools = [
     '@deepseek-ai/dsh-host-directory-picker-browse',
@@ -72,7 +72,7 @@ test('devDependencies 里那几个官方工具包同样覆盖当前这条预发�
   for (const name of tools) {
     const range = dev[name];
     assert.ok(range !== undefined, `${name} 不在 devDependencies 里`);
-    assert.ok(covers(range), `${name} 的 dev 声明 ${range} 没覆盖 ${REQUIRED_TRACK}`);
+    assert.ok(covers(range), `${name} 的 dev 声明 ${range} 没覆盖 ${REQUIRED_TRACKS.join(' 与 ')}`);
   }
 });
 

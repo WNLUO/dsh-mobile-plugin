@@ -1,3 +1,4 @@
+// 2026-12-21：端口级查询被拒时保留程序级结论并标 portRulesUnreadable，不许整段 parse-failed。
 // 2026-12-18：反馈 4951 —— 钉住按程序查过滤器的 NotFound 兜底，真查询失败仍终止整段脚本。
 // 2026-12-15：反馈 3930 —— 按端口放行的入站规则也要算自检放行，补回归与变异验证。
 'use strict';
@@ -124,7 +125,14 @@ test('Windows 探测：端口规则让 allowsApp 变 true，Block 仍报挡', as
   };
   const { exec, calls } = fakeExec({ 'powershell.exe': JSON.stringify(payload) });
   const result = await probeFirewall({ platform: 'win32', execPath: APP, port: 51887, exec });
-  assert.deepEqual(result, { supported: true, enabled: true, allowsApp: true, appPath: APP, reason: null });
+  assert.deepEqual(result, {
+    supported: true,
+    enabled: true,
+    allowsApp: true,
+    appPath: APP,
+    reason: null,
+    portRulesUnreadable: false,
+  });
   assert.ok(calls.some((call) => call.includes('powershell.exe')));
 
   const { exec: blockedExec } = fakeExec({
@@ -177,6 +185,73 @@ test('Windows：按程序查过滤器的 NotFound 单独兜住，其它查询失
   assert.match(around, /-notmatch\s+"CmdletizationQuery_NotFound_AppPath"\)\s*\{\s*throw;/,
     '非 NotFound 的错误仍 throw，整段脚本失败');
   assert.doesNotMatch(WINDOWS_SCRIPT, /SilentlyContinue/, '不许用 SilentlyContinue 吞掉真异常');
+});
+
+test('Windows：端口级查询被拒时保留程序级结论，只标端口规则不可读', async () => {
+  // 反馈现场：非管理员跑 `Get-NetFirewallPortFilter -PolicyStore ActiveStore` 得到
+  // `Access is denied`，旧脚本在 Stop 下整段断掉、回 parse-failed，连按程序查到的结论也丢了。
+  const payload = {
+    profiles: [{ name: 'Public', enabled: true }],
+    apps: [{ program: APP, action: 'Allow', enabled: true, profile: 'Any' }],
+    portRules: [],
+    portRulesUnreadable: true,
+    filters: 1,
+    rules: 1,
+    activeProfiles: ['Public'],
+  };
+  const { exec } = fakeExec({ 'powershell.exe': JSON.stringify(payload) });
+  const allowed = await probeFirewall({ platform: 'win32', execPath: APP, port: 51887, exec });
+  assert.equal(allowed.supported, true, '端口级被拒不许拖成 parse-failed');
+  assert.equal(allowed.enabled, true);
+  assert.equal(allowed.allowsApp, true, '程序级规则照旧给结论');
+  assert.equal(allowed.portRulesUnreadable, true, '端口规则读不到要如实标出来');
+  assert.equal(allowed.reason, null);
+
+  // 程序级也没有放行规则：结论仍是「挡住」，但端口那半截照样标不可读。
+  const { exec: noneExec } = fakeExec({
+    'powershell.exe': JSON.stringify({ ...payload, apps: [], filters: 0, rules: 0 }),
+  });
+  const blocked = await probeFirewall({ platform: 'win32', execPath: APP, port: 51887, exec: noneExec });
+  assert.equal(blocked.supported, true);
+  assert.equal(blocked.allowsApp, false, '程序级给得出结论就照旧说，不因端口不可读退回 unknown');
+  assert.equal(blocked.portRulesUnreadable, true);
+
+  // 端口规则读得到时是 false，不是 true —— 别把「读到了」写成「读不到」。
+  const { exec: readableExec } = fakeExec({
+    'powershell.exe': JSON.stringify({ ...payload, portRulesUnreadable: false }),
+  });
+  const readable = await probeFirewall({ platform: 'win32', execPath: APP, port: 51887, exec: readableExec });
+  assert.equal(readable.portRulesUnreadable, false);
+});
+
+test('Windows：程序级读不到才整段污，端口级那段单独兜住', async () => {
+  // 没有 profiles = 连防火墙开关都没读出来，这才是真 parse-failed。
+  const { exec } = fakeExec({
+    'powershell.exe': JSON.stringify({ apps: [], portRules: [], portRulesUnreadable: true }),
+  });
+  const result = await probeFirewall({ platform: 'win32', execPath: APP, exec });
+  assert.equal(result.supported, false);
+  assert.equal(result.reason, 'parse-failed');
+  assert.equal(result.portRulesUnreadable, null, '整段没读成时这一格是「不知道」，不是 false');
+
+  // 脚本里：端口反查整段在自己的 try 里，被拒只标不可读、丢掉半截结果。
+  assert.match(
+    WINDOWS_SCRIPT,
+    /try \{\s+foreach \(\$pf in @\(Get-NetFirewallPortFilter -PolicyStore ActiveStore\)\)/,
+    '端口级查询要单独包在 try 里',
+  );
+  assert.match(
+    WINDOWS_SCRIPT,
+    /\} catch \{ \$portRules = @\(\); \$portRulesUnreadable = \$true; \}/,
+    '被拒时丢半截端口规则并标不可读，而不是让整段脚本失败',
+  );
+  // 程序级规则自己的端口过滤也要兜住：读不到就按「不限端口」的旧口径，并标不可读。
+  assert.match(
+    WINDOWS_SCRIPT,
+    /try \{ \$pf = \$r \| Get-NetFirewallPortFilter -PolicyStore ActiveStore; \$lp = "\$\(\$pf\.LocalPort\)" \} catch \{ \$portRulesUnreadable = \$true; \}/,
+    '按程序规则取端口失败时不能抛断整段脚本',
+  );
+  assert.match(WINDOWS_SCRIPT, /portRulesUnreadable = \$portRulesUnreadable/, '不可读标记要随 JSON 回去');
 });
 
 test('自检结论：照引导加了端口规则后不再报 firewall-blocked', async () => {

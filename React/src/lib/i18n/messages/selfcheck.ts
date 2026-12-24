@@ -1,3 +1,4 @@
+// 2026-12-21：补「端口规则读不到」提示，十一门语言一并加。
 // 2026-11-26：面板补齐第 11 门语言土耳其语（tr），新增完整 tr 文案表。
 /**
  * 面板文案：连接自检（`GET /api/relay/selfcheck`）。
@@ -43,6 +44,7 @@ export const SELFCHECK: PanelMessages = {
     'panel.selfcheck.unavailable': '这台宿主还没有自检接口，更新插件后再看。',
     'panel.selfcheck.checkedAt': '查于 {time}',
     'panel.selfcheck.port': '端口 {port}',
+    'panel.selfcheck.portRulesUnreadable': '读不到端口规则，需要管理员权限；如果这台电脑的网络是公用档，先在防火墙里放行 {port} 入站。',
   },
   'zh-Hant': {
     'panel.selfcheck.title': '連線自檢',
@@ -72,6 +74,7 @@ export const SELFCHECK: PanelMessages = {
     'panel.selfcheck.unavailable': '這台宿主還沒有自檢介面，更新外掛後再看。',
     'panel.selfcheck.checkedAt': '查於 {time}',
     'panel.selfcheck.port': '連接埠 {port}',
+    'panel.selfcheck.portRulesUnreadable': '讀不到連接埠規則，需要系統管理員權限；如果這台電腦的網路是公用設定檔，先在防火牆裡放行 {port} 輸入。',
   },
   en: {
     'panel.selfcheck.title': 'Connection self-check',
@@ -101,6 +104,7 @@ export const SELFCHECK: PanelMessages = {
     'panel.selfcheck.unavailable': 'This host has no self-check endpoint yet — update the plugin and look again.',
     'panel.selfcheck.checkedAt': 'Checked {time}',
     'panel.selfcheck.port': 'Port {port}',
+    'panel.selfcheck.portRulesUnreadable': 'Port rules cannot be read — this needs administrator rights. If this computer is on a public network profile, allow inbound {port} in the firewall first.',
   },
   ja: {
     'panel.selfcheck.title': '接続セルフチェック',
@@ -130,6 +134,7 @@ export const SELFCHECK: PanelMessages = {
     'panel.selfcheck.unavailable': 'このホストにはまだセルフチェックの API がありません。プラグインを更新してからご覧ください。',
     'panel.selfcheck.checkedAt': '{time} に確認',
     'panel.selfcheck.port': 'ポート {port}',
+    'panel.selfcheck.portRulesUnreadable': 'ポート規則を読み取れません。管理者権限が必要です。このパソコンのネットワークがパブリック プロファイルなら、まずファイアウォールで {port} の受信を許可してください。',
   },
   ko: {
     'panel.selfcheck.title': '연결 자체 점검',
@@ -159,6 +164,7 @@ export const SELFCHECK: PanelMessages = {
     'panel.selfcheck.unavailable': '이 호스트에는 아직 자체 점검 API가 없습니다. 플러그인을 업데이트한 뒤 확인하세요.',
     'panel.selfcheck.checkedAt': '{time} 확인',
     'panel.selfcheck.port': '포트 {port}',
+    'panel.selfcheck.portRulesUnreadable': '포트 규칙을 읽을 수 없습니다. 관리자 권한이 필요합니다. 이 컴퓨터의 네트워크가 공용 프로필이라면 먼저 방화벽에서 {port} 인바운드를 허용하세요.',
   },
   de: {
     'panel.selfcheck.title': 'Verbindungs-Selbsttest',
@@ -188,6 +194,7 @@ export const SELFCHECK: PanelMessages = {
     'panel.selfcheck.unavailable': 'Dieser Host hat noch keine Selbsttest-Schnittstelle — Plugin aktualisieren und erneut sehen.',
     'panel.selfcheck.checkedAt': 'Geprüft {time}',
     'panel.selfcheck.port': 'Port {port}',
+    'panel.selfcheck.portRulesUnreadable': 'Portregeln sind nicht lesbar — dafür sind Administratorrechte nötig. Wenn dieser Computer im öffentlichen Netzwerkprofil ist, erlaube zuerst eingehend {port} in der Firewall.',
   },
   es: {
     'panel.selfcheck.title': 'Autodiagnóstico de conexión',
@@ -217,6 +224,7 @@ export const SELFCHECK: PanelMessages = {
     'panel.selfcheck.unavailable': 'Este host aún no tiene la interfaz de autodiagnóstico — actualiza el plugin y vuelve a mirar.',
     'panel.selfcheck.checkedAt': 'Comprobado {time}',
     'panel.selfcheck.port': 'Puerto {port}',
+    'panel.selfcheck.portRulesUnreadable': 'No se pueden leer las reglas de puerto: hacen falta permisos de administrador. Si este equipo está en el perfil de red pública, permite primero la entrada {port} en el cortafuegos.',
   },
   fr: {
     'panel.selfcheck.title': 'Auto-diagnostic de connexion',
@@ -246,6 +254,7 @@ export const SELFCHECK: PanelMessages = {
     'panel.selfcheck.unavailable': 'Cet hôte n\u2019a pas encore l\u2019interface d\u2019auto-diagnostic — mets le plugin à jour puis reviens.',
     'panel.selfcheck.checkedAt': 'Vérifié {time}',
     'panel.selfcheck.port': 'Port {port}',
+    'panel.selfcheck.portRulesUnreadable': 'Impossible de lire les règles de port — cela demande des droits d\u2019administrateur. Si cet ordinateur est sur le profil réseau public, autorise d\u2019abord l\u2019entrée {port} dans le pare-feu.',
   },
   pt: {
     'panel.selfcheck.title': 'Autodiagnóstico de conexão',
@@ -275,6 +284,7 @@ export const SELFCHECK: PanelMessages = {
     'panel.selfcheck.unavailable': 'Este host ainda não tem a interface de autodiagnóstico — atualize o plugin e veja de novo.',
     'panel.selfcheck.checkedAt': 'Verificado {time}',
     'panel.selfcheck.port': 'Porta {port}',
+    'panel.selfcheck.portRulesUnreadable': 'Não é possível ler as regras de porta — isso exige direitos de administrador. Se este computador estiver no perfil de rede pública, permita primeiro a entrada {port} no firewall.',
   },
   ru: {
     'panel.selfcheck.title': 'Самопроверка подключения',
@@ -304,6 +314,7 @@ export const SELFCHECK: PanelMessages = {
     'panel.selfcheck.unavailable': 'На этом хосте ещё нет интерфейса самопроверки — обновите плагин и посмотрите снова.',
     'panel.selfcheck.checkedAt': 'Проверено {time}',
     'panel.selfcheck.port': 'Порт {port}',
+    'panel.selfcheck.portRulesUnreadable': 'Не удаётся прочитать правила портов — для этого нужны права администратора. Если этот компьютер в общедоступном профиле сети, сначала разрешите входящий {port} в брандмауэре.',
   },
   tr: {
     'panel.selfcheck.title': 'Bağlantı kontrolü',
@@ -333,5 +344,6 @@ export const SELFCHECK: PanelMessages = {
     'panel.selfcheck.unavailable': 'Bu hostun henüz kendi kendini kontrol arayüzü yok; eklentiyi güncelleyip tekrar bakın.',
     'panel.selfcheck.checkedAt': '{time} zamanında kontrol edildi',
     'panel.selfcheck.port': 'Port {port}',
+    'panel.selfcheck.portRulesUnreadable': 'Bağlantı noktası kuralları okunamıyor — bunun için yönetici hakları gerekir. Bu bilgisayar genel ağ profilindeyse önce güvenlik duvarında {port} gelen bağlantısına izin verin.',
   },
 }

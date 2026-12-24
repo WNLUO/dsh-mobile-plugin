@@ -24,6 +24,7 @@ import {
   TOOL_ROWS,
   dropInsertRows,
   hasInsertRow,
+  mobileApiRootEntry,
   pinInsertedRows,
   syncPresetDir,
 } from './lib/host-compat.cjs'
@@ -101,10 +102,16 @@ try {
   const selfInstalled = existsSync(join(installedDir, 'package.json'))
   const selfPatches = loadOverlayPatches(BIN_NAME, join(PACKAGE_DIR, 'cordis.patch.yml'))
 
-  // An empty entry list is the composition root: upstream fills the tree from
-  // the profile's bundle layers; every plugin arrives via a patch layer.
+  // 根配置是 Include 读的 base 文件：其余插件仍从 profile 的 bundle/patch 层进来，
+  // 但移动服务这一行必须落在 base 文件里 —— ConfigEditor 的 reconcile 只替换 Include 的
+  // patches 层、不动它读的 path 文件（cordis.root.yml）。只放在内存 patches 数组里的
+  // 启动行，在网页保存设置触发 reconcile 时会被当成多余行删掉，插件随之 dispose：
+  // /api/relay/* 与 /api/mobile/v1 整组路由 404，sidecar 一起优雅停止，手机连不上。
   const rootConfig = join(profileDir, 'cordis.root.yml')
-  writeFileSync(rootConfig, '[]\n')
+  const mobileApiName = selfInstalled
+    ? join(installedDir, 'lib', 'index.js')
+    : join(PACKAGE_DIR, 'lib/impl.js')
+  writeFileSync(rootConfig, mobileApiRootEntry(mobileApiName))
 
   /**
    * 官方工具行跟着**运行时**换代，本包不再自带一份钉死的副本。
@@ -245,19 +252,8 @@ try {
     // cordis.patch.yml：那一层桌面 GUI 也会加载，而桌面操作者就坐在机器前，
     // 不需要把原生目录选择器换成远程用的 browse 交互。
     ...dropInsertRows(loadOverlayPatches(BIN_NAME, join(PACKAGE_DIR, 'cordis.mobile-host.yml')), dropInsertIds),
-    // The mobile API is this very package. The Loader imports an entry by bare
-    // name from its own location, and that location has no `dsh-mobile-plugin`,
-    // so the row names the entry module by absolute path — profile 里装了就挂
-    // 那份的外壳，没装就挂源码树自己的实现（见上）。
-    {
-      insert: [{
-        id: 'mobile-api',
-        name: selfInstalled
-          ? join(installedDir, 'lib', 'index.js')
-          : join(PACKAGE_DIR, 'lib/impl.js'),
-        config: { enabled: true },
-      }],
-    },
+    // 移动服务这一行不在这里：它在根配置 base 文件里（见上）。放这里的内存 patch
+    // 会在网页保存设置触发 reconcile 时被当成多余行删掉。
     // rc.5 的 registry 不再扫目录：覆盖随附 standard 的完整声明，子行由原生
     // Include 从移动预设副本加载；旧版 Web 的目录注册表仍按实际挂载行提供 roots。
     ...presetPatches,

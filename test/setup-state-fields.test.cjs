@@ -1,4 +1,5 @@
 // 2026-12-16：一键搭建状态口白名单要收 vSwitchId，手工建好交换机后经接口写回即可续跑。
+// 2026-12-21：notice 改成 step 只要变了就清，往前走到下一步（含权限检查通过后放行）也不留旧失败文案。
 // 2026-12-18：页面退回上一步时状态口清掉 notice，旧步骤的失败/进度提示不跟着回去。
 'use strict';
 
@@ -52,10 +53,22 @@ test('用户退回上一步时清掉 notice 与 noticeAt，旧步骤的提示不
   assert.equal(saved.notice, undefined, '清空要落盘，不能只在回包里');
 });
 
-test('同一步重复写入与正常前推都不清 notice，清理只认 step 确实变小', async () => {
+test('同一步重复写入不清 notice，step 只要变了就清——往前走到下一步也不例外', async () => {
   await post({ step: 6, notice: '第 3 步失败：镜像校验失败', noticeAt: 1 });
   const same = await post({ step: 6, scope: 'cn' });
   assert.equal(same.payload.state.notice, '第 3 步失败：镜像校验失败');
   const forward = await post({ step: 7 });
-  assert.equal(forward.payload.state.notice, '第 3 步失败：镜像校验失败', '前推不清失败原因');
+  assert.equal(forward.payload.state.notice, undefined, '前推也要清掉上一步的失败原因');
+  assert.equal(forward.payload.state.noticeAt, undefined);
+});
+
+test('权限检查通过后页面继续往前走，权限未通过的旧 notice 不再挂着', async () => {
+  fs.rmSync(path.join(HOME, 'mobile-setup-state.json'), { force: true });
+  await post({ step: 4, notice: '权限检查未通过：OSS 未开通', noticeAt: 1797522608537 });
+  const passed = await post({ step: 5 });
+  assert.equal(passed.status, 200);
+  assert.equal(passed.payload.state.notice, undefined, '权限通过、进入下一步后旧失败文案必须清掉');
+  assert.equal(passed.payload.state.noticeAt, undefined);
+  const saved = JSON.parse(fs.readFileSync(path.join(HOME, 'mobile-setup-state.json'), 'utf8'));
+  assert.equal(saved.notice, undefined, '清空要落盘');
 });

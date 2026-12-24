@@ -11,6 +11,7 @@
  * 钉四件事：
  *  1. 声明了能力的手机：清单响应里没有子会话行，别的行一个不少；
  *  2. 没声明的（老 App）：清单照旧带全部子会话 —— 它的团队看板就是读这一份；
+ *     但不为子会话补预览（history → session.follow 会整份解压重建子会话日志）；
  *  3. 子会话的运行态变了**不换清单指纹**（否则整份重发又回来了）；
  *  4. 按父会话取的那一发只回这条会话自己直接的子会话，带运行态与标题。
  */
@@ -87,6 +88,24 @@ test('老 App（没声明能力）照旧拿到全部子会话行', async () => {
   const ids = response.body.items.map((item) => item.sessionId);
   assert.deepEqual(ids, [PARENT, OTHER_PARENT, CHILD_RUNNING, CHILD_DONE, CHILD_OF_OTHER]);
   assert.equal(response.body.items.filter((item) => item.origin === 'subagent').length, 3);
+});
+
+test('老 App 全量清单带子会话行，但预览不为子会话读 history', async () => {
+  const historyCalls = [];
+  const ctx = makeCtx();
+  ctx.apiProxy.sessions.history = async (request) => {
+    historyCalls.push({ method: request.method, sessionId: request.payload && request.payload.sessionId });
+    return { result: { ok: true, value: { events: [] } } };
+  };
+  const { status, body } = await callHandler(handleSessions, ctx, '/api/mobile/v1/sessions', {});
+  assert.equal(status, 200);
+  assert.equal(body.items.length, 5);
+  assert.equal(body.items.filter((item) => item.origin === 'subagent').length, 3);
+  assert.deepEqual(historyCalls.map((call) => call.sessionId).sort(), [OTHER_PARENT, PARENT]);
+  assert.ok(historyCalls.every((call) => call.method === 'session.history'));
+  for (const item of body.items.filter((x) => x.origin === 'subagent')) {
+    assert.equal(item.lastMessage, null);
+  }
 });
 
 test('带能力头的请求走瘦清单，不带的照旧', async () => {

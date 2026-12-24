@@ -1,3 +1,4 @@
+// 本次改动：公网入口判死的守卫——先停再拉起、重启用完停手写人话、公网通着不许动客户端。
 // 2026-12-18：彻底清理 reset 成功后 configured 要复位；reset 未成功不复位（5008:14985）。
 // 2026-12-15：OSC 8 控制码 + 中文提示里的确认链接要抓得到，交互终端报错不甩 usage 原文。
 // 2026-12-11：自动恢复撞云端僵住（进程活着但没认下）有界停一次再重拉的守卫，含次数上限与 id=23 边界。
@@ -1809,4 +1810,110 @@ test('端口失配清掉旧地址后观察器停下，不会把失效域名写�
   await tick(50);
   assert.equal(state.zeroNewsUrl, '', '观察器不能把刚清掉的失效域名写回来');
   assert.equal(reads, readsAtMismatch, '失配后不再轮询');
+});
+
+/**
+ * 公网入口不可达的假体：本地判活由用例决定报什么，start/stop 只记账。
+ * `alive` 是函数，每次本地判活调一次，方便「第一次打不通、重启后就通」。
+ */
+function publicDeadMount(t, { state, alive, options = {} }) {
+  const events = [];
+  const writes = [];
+  let phase = 'connected';
+  const runner = {
+    start: async () => { events.push('start'); phase = 'connected'; return { phase: 'connected', url: 'https://zn.example.com' }; },
+    stop: () => { events.push('stop'); phase = 'off'; return { phase: 'off' }; },
+    status: () => ({
+      phase,
+      url: phase === 'connected' ? 'https://zn.example.com' : '',
+      errorReason: phase === 'error' ? 'public-dead' : '',
+      retryable: phase === 'error',
+    }),
+    checkLocalAlive: async () => {
+      const result = alive();
+      phase = result.phase;
+      return result;
+    },
+  };
+  let cleanup = null;
+  const ctx = { effect: (fn) => { cleanup = fn(); return () => {}; } };
+  const facade = mountZeroNews({
+    mount: (_name, run) => run(),
+    settings: { update: async (patch, opts) => { writes.push({ patch, opts }); Object.assign(state, patch); } },
+    getState: () => state,
+    control: {}, warn: () => {}, ctx,
+    name: 'test-public-dead',
+    portOf: () => 18787,
+    localProbeMs: 5,
+    retryBaseMs: 5,
+    readEndpoints: async () => ({ ok: false, urls: [], available: false, error: '' }),
+    runnerFactory: () => runner,
+    ensure: async () => ({ ok: true, path: '/x' }),
+    ...options,
+  });
+  t.after(() => { if (cleanup) cleanup(); });
+  return { facade, events, writes };
+}
+
+test('公网打不开：标 unhealthy、清死链，并先停客户端再拉起（不是只重跑 start 附着回去）', async (t) => {
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: 'https://dead.example.com' };
+  let probes = 0;
+  const { events, writes } = publicDeadMount(t, {
+    state,
+    alive: () => {
+      probes += 1;
+      return probes === 1
+        ? { phase: 'error', errorReason: 'public-dead', retryable: true, error: 'ZeroNews 客户端显示已连接，但公网地址打不开' }
+        : { phase: 'connected', publicReachable: true };
+    },
+  });
+  await tick(50);
+  assert.equal(probes >= 2, true, '重启前发现打不开，重启后重新探测');
+  assert.ok(events.includes('stop'), '必须先停掉客户端，只重跑 start 会 attach 回同一个进程');
+  const stopAt = events.indexOf('stop');
+  const restartStart = events.indexOf('start', stopAt);
+  assert.ok(stopAt >= 0 && restartStart > stopAt, '停之后要重新拉起');
+  assert.equal(events.filter((e) => e === 'stop').length, 1, '公网通了就不再多停一次');
+  assert.ok(writes.some((w) => w.patch.zeroNewsUrl === '' && w.opts && w.opts.notify === false),
+    '打不开的地址要从状态里清掉，别让手机 / 配对码继续拿到死链');
+  assert.equal(state.zeroNewsUrl, 'https://zn.example.com', '重启连上后写回当前地址');
+});
+
+test('公网持续打不开：重启用完就停手，写人话且不再无限重启', async (t) => {
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: 'https://dead.example.com' };
+  const { facade, events } = publicDeadMount(t, {
+    state,
+    options: { publicRecoveryMax: 2 },
+    alive: () => ({ phase: 'error', errorReason: 'public-dead', retryable: true, error: '公网地址打不开，正在重启客户端重试' }),
+  });
+  await tick(120);
+  assert.equal(events.filter((e) => e === 'stop').length, 2, '最多按额度重启 2 次');
+  const final = facade.status();
+  assert.equal(final.errorReason, 'public-dead-final');
+  assert.equal(final.retryable, false, '停手后不再排自动重试');
+  assert.match(final.error, /已停止自动重启/, '要写一条明确人话');
+  assert.match(final.error, /ZeroNews 控制台|重新接入/, '人话里给出下一步');
+  const stopsAfter = events.filter((e) => e === 'stop').length;
+  await tick(80);
+  assert.equal(events.filter((e) => e === 'stop').length, stopsAfter, '停手之后不再重启');
+});
+
+test('公网探通：不重启，维持已连接', async (t) => {
+  const state = { zeroNewsEnabled: true, zeroNewsUrl: 'https://zn.example.com' };
+  const { events } = publicDeadMount(t, {
+    state,
+    alive: () => ({ phase: 'connected', publicReachable: true }),
+  });
+  await tick(50);
+  assert.equal(events.filter((e) => e === 'stop').length, 0, '公网通着就不许动客户端');
+  assert.equal(events.filter((e) => e === 'start').length, 1, '只有挂载时那一次连接');
+});
+
+test('变异证明：公网判死接有界重启，重启时先 stop 再 start，用完写人话', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'wiring.cjs'), 'utf8');
+  assert.match(source, /result\.errorReason === 'public-dead'\) \{[\s\S]*?schedulePublicRecovery\(\)/, '判死要接有界重启');
+  assert.match(source, /if \(restartNow\) \{ stopWatcher\(\); runner\.stop\(\); \}/, '重启必须真的停客户端，不能只重跑 start');
+  assert.match(source, /已停止自动重启/, '额度用完要留一条人话');
+  const stripped = source.replace('if (restartNow) { stopWatcher(); runner.stop(); }', '');
+  assert.doesNotMatch(stripped, /if \(restartNow\) \{ stopWatcher\(\); runner\.stop\(\); \}/, '抹掉重启那行守卫必须转红');
 });

@@ -116,6 +116,23 @@ test('缺省及全空白浏览路径仍使用主目录，空白登记仍拒绝',
   assert.equal((await request(workspaces.handleCreateDirectory, ctx, '/', { path: '   ', name: 'child' })).status, 400);
 });
 
+test('新建文件夹名保留末尾空格，登记工作区不再把路径裁掉', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-directory-name-spaces-'));
+  try {
+    const ctx = makeContext('browse', [root]);
+    const name = '项目 ';
+    const created = await request(workspaces.handleCreateDirectory, ctx, '/', { path: root, name });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    assert.equal(created.body.path, path.join(root, name));
+    assert.equal(fs.statSync(created.body.path).isDirectory(), true);
+    const adopted = await request(workspaces.handleCreateWorkspace, ctx, '/', { path: created.body.path });
+    assert.equal(adopted.status, 200, JSON.stringify(adopted.body));
+    assert.equal(adopted.body.workspace.path, fs.realpathSync(created.body.path));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('变异：任一路径处理重新删尾空格，真实目录判据均失败', { skip: process.platform === 'win32' }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-directory-mutations-'));
   try {

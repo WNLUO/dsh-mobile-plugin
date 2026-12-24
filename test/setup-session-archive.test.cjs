@@ -1,4 +1,5 @@
 // 2026-12-17：重走前只归档 setup-state 里那一条盯流程会话，取消/归档失败都不挡重置。
+// 2026-12-22：归档口必须带 stopActivity:true，否则宿主按「会话仍有活动」拒写。
 'use strict';
 
 const test = require('node:test');
@@ -65,6 +66,7 @@ test('先 cancel 再 archive，会话 id 只取 setup-state', async (t) => {
   assert.deepEqual(calls.map(([kind]) => kind), ['cancel', 'archive']);
   assert.equal(calls[0][1].payload.sessionId, SESSION_ID);
   assert.equal(calls[1][1].payload.sessionId, SESSION_ID);
+  assert.equal(calls[1][1].payload.stopActivity, true);
   assert.equal(calls[0][1].method, 'session.cancel');
   assert.equal(calls[1][1].method, 'workspace.archiveSession');
 });
@@ -85,6 +87,20 @@ test('cancel 抛错也继续归档，错误随回包带回', async (t) => {
   assert.equal(res.body.ok, true);
   assert.equal(res.body.archived, true);
   assert.equal(res.body.cancelError.message, '取消失败');
+});
+
+test('会话仍有活动时也归档成功：stopActivity:true 跳过宿主的 session-active 拒绝', async (t) => {
+  const { calls, res } = await mount(t, {
+    archive: async (request) => {
+      // 宿主语义：不带 stopActivity 时，turn/subagent/job/schedule 任一还在跑就拒写。
+      if (request.payload.stopActivity !== true) {
+        return { result: { ok: false, error: { code: 'workspace/session-active', message: 'the session is active' } } };
+      }
+      return { result: { ok: true, value: {} } };
+    },
+  });
+  assert.deepEqual(res.body, { ok: true, archived: true, cancelError: null });
+  assert.equal(calls[1][1].payload.stopActivity, true);
 });
 
 test('部署状态 GET 只读，不再在轮询里查阿里云订单', () => {

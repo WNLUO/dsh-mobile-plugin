@@ -1,6 +1,7 @@
 // 2026-12-13：公用中转保底线路守卫——休眠零隧道、文字请求端到端到本机 API、二进制/超限拒发、
 // 1Mbps 按设备限流、一台设备一条、空闲断、状态形状、providerLines 队尾顺序。
 // 2026-12-14：publicRelayFallback 显式关掉保底的守卫——不拉清单、不建隧道、清残留状态。
+// 2026-12-23：反馈 6640:19928 —— 生产装配补传清单源的回归守卫（含变异证明）。
 // 清单用临时 Ed25519 密钥签、公钥注入；隧道用真 ws/真 http 起本地端到端，不连真网、不上设备。
 'use strict';
 
@@ -702,4 +703,57 @@ test('显式关掉公用中转保底：停上一代、清掉残留的线路状�
 test('装配层按 relay.json 的 publicRelayFallback 决定装不装公用中转', () => {
   const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'lib', 'impl.js'), 'utf8');
   assert.match(source, /mountPublicRelay\(\{ enabled: settings\.get\(\)\.publicRelayFallback !== false,/);
+});
+
+/** 从生产装配里取出真正交给 mountPublicRelay 的选项，只替测试注入传输/时钟/网络假体。 */
+function productionRelayOptions(source, settings, state) {
+  assert.match(source, /const\s*\{\s*DEFAULT_SOURCES\s*\}\s*=\s*require\(['"]\.\/public-relay\/manifest\.cjs['"]\)/,
+    '生产装配应从 manifest.cjs 取既有清单源');
+  const call = source.match(/const publicRelay = mountPublicRelay\((.+)\)\s*\n/);
+  assert.ok(call, 'impl.js 里定位不到生产装配的 mountPublicRelay 调用');
+  const { DEFAULT_SOURCES } = require('../lib/public-relay/manifest.cjs');
+  const ctx = { effect: (fn) => fn(), webServer: { host: '127.0.0.1', port: 3080 } };
+  return new Function(
+    'settings', 'mount', 'warn', 'state', 'ctx', 'name', 'DEFAULT_SOURCES',
+    `return ${call[1]}`,
+  )(settings, (_name, factory) => factory(), () => {}, state, ctx, 'prod', DEFAULT_SOURCES);
+}
+
+async function verifyProductionManifestFetch(source) {
+  const { DEFAULT_SOURCES } = require('../lib/public-relay/manifest.cjs');
+  const { FakeTunnel, tunnels } = fakeTunnels();
+  const timers = manualTimers();
+  const fetches = [];
+  let state = { instanceId: 'dev-prod', relayUrl: '', relayUrls: [] };
+  const settings = {
+    get: () => ({ publicRelayFallback: true }),
+    update: async (patch) => { state = { ...state, ...patch }; },
+  };
+  const options = productionRelayOptions(source, settings, state);
+  assert.deepEqual(options.manifestSources, DEFAULT_SOURCES, '生产装配必须按 wiring 契约传既有清单源');
+  const facade = mountPublicRelay({
+    ...options,
+    publicKey: testPublicKey,
+    TunnelImpl: FakeTunnel,
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
+    now: () => 1000,
+    fetchImpl: async (url) => { fetches.push(url); return okResponse(signManifest([line('r1')])); },
+  });
+  await tick(); await tick();
+  assert.deepEqual(fetches, DEFAULT_SOURCES, '生产装配路径首启就真拉清单');
+  assert.equal(tunnels.length, 1, '清单里有线路时，生产装配路径真建连接');
+  facade.stop();
+}
+
+test('生产装配把清单源交给公用中转：首启真拉清单并建连接', async () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'lib', 'impl.js'), 'utf8');
+  await verifyProductionManifestFetch(source);
+});
+
+test('变异：生产装配漏传 manifestSources 会被上面的守卫拒绝', async () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'lib', 'impl.js'), 'utf8');
+  const mutated = source.replace('manifestSources: DEFAULT_SOURCES, ', '');
+  assert.notEqual(mutated, source, '变异必须命中源码');
+  await assert.rejects(() => verifyProductionManifestFetch(mutated), /生产装配必须按 wiring 契约传既有清单源/);
 });

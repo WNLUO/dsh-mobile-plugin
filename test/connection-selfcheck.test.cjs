@@ -1,3 +1,4 @@
+// 2026-12-21：防火墙探测返回值补 portRulesUnreadable，Windows 端口级被拒不再整段 parse-failed。
 // 2026-12-07：回环判据改吃 { status, body, text }；补宿主 403「Browser access is disabled」新档的回归。
 // 2026-11-25：回环 health 探针守卫，端口被抢不再误报 ok。2026-12-05：补 Windows 活跃档位防火墙开关守卫。
 'use strict';
@@ -90,6 +91,7 @@ test('macOS 探测：防火墙开着并且挡着这个程序', async () => {
     allowsApp: false,
     appPath: '/opt/homebrew/bin/node',
     reason: null,
+    portRulesUnreadable: null,
   });
   // 查的必须是宿主进程自己那个可执行文件，不是写死的 node。
   assert.ok(calls.some((call) => call.includes('/opt/homebrew/bin/node')));
@@ -392,7 +394,14 @@ test('Windows：查到了过滤器却关联不上规则，判「查不到」而�
 test('Linux：只读得到「开着没」，放行与否一律是查不到', async () => {
   const running = fakeExec({ 'firewall-cmd': 'running' });
   const one = await probeFirewall({ platform: 'linux', execPath: '/usr/bin/node', exec: running.exec });
-  assert.deepEqual(one, { supported: true, enabled: true, allowsApp: null, appPath: '/usr/bin/node', reason: null });
+  assert.deepEqual(one, {
+    supported: true,
+    enabled: true,
+    allowsApp: null,
+    appPath: '/usr/bin/node',
+    reason: null,
+    portRulesUnreadable: null,
+  });
 
   const stopped = fakeExec({ 'firewall-cmd': 'not running' });
   const two = await probeFirewall({ platform: 'linux', execPath: '/usr/bin/node', exec: stopped.exec });

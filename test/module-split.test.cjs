@@ -299,7 +299,9 @@ test('按 ctx 隔离的可变状态只在 session-cache.js 与 rpc.js 里', () =
   // 2026-12-16：加进第二十三张表 —— 交付声明补格的路径索引（presentedFileStatsPaths）。
   // /session/file 真取过某条路径后按它精确失效同路径的补格账，让覆盖后重新量 size/mtime；
   // 它是宿主进程状态，按 ctx 隔离的理由与补格账本身一样。
-  assert.equal(owners.get('session-cache.js'), 23, '会话侧的二十三张表（含设备已读水位、最近成功收尾、事实采集暂存、已删除会话 ID、上一轮事实、代发轮次、直播过程副本、写入者与清单接收器、隔离树回收节流、交付声明补格及其路径索引、直播工作流、学习画像刷新节流、全局清单投影）：状态均按 ctx 隔离');
+  // 2026-12-24：加进第二十四张表 —— 工作区环境串行写队列（environmentUpdateQueues）。
+  // 0.4 加入目录是整份资源覆盖，同一工作区的并发写必须串行；两台宿主串了会互相抢锁。
+  assert.equal(owners.get('session-cache.js'), 24, '会话侧的二十四张表（含设备已读水位、最近成功收尾、事实采集暂存、已删除会话 ID、上一轮事实、代发轮次、直播过程副本、写入者与清单接收器、隔离树回收节流、交付声明补格及其路径索引、直播工作流、学习画像刷新节流、全局清单投影、工作区环境串行写队列）：状态均按 ctx 隔离');
   // session-cache.js 是叶子：它不许反过来依赖任何会话模块。
   assert.doesNotMatch(read(path.join(MOB, 'session-cache.js')), /require\(/);
   // 对外路径不变：这几个访问器仍从 sessions.js 转出。

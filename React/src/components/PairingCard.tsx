@@ -1,3 +1,4 @@
+// 2026-12-21：刷新二维码时把打开弹窗之后新出现的可用项并回勾选并重取预览，手动取消的项不补回。
 // 2026-12-18：勾选按「这台机器真有哪些入口」生成并禁用空项；服务商与 Cloudflare 各一档；
 //   取码失败不再静默退回全选，刷新保持当前勾选。二维码只带配对入口，P2P / 隧道不进码。
 // 2026-11-30：放大弹窗左侧加勾选，只换当前这张预览码；全不选只提示不取码。
@@ -42,6 +43,7 @@ import {
   type PairingQrKey,
   type StatusView,
 } from '../lib/api.ts'
+import { mergeAppearedQrKeys } from '../lib/pairing-include.ts'
 import { usePairingCompletion } from '../lib/usePairingCompletion.ts'
 import { AutoUpdateSection } from './AutoUpdateSection.tsx'
 import { DevicesCard } from './DevicesCard.tsx'
@@ -139,6 +141,12 @@ export function PairingCard({
    * 每次打开回到「这台机器当前可用的全部」，不再默认勾一堆空项。
    */
   const [qrInclude, setQrInclude] = React.useState<PairingQrKey[]>([])
+  /**
+   * 「当前勾选」与「打开弹窗那一刻提供了哪些项」各留一份 ref：宿主刷新时会重取地址库，
+   * `availableKeys` 随之变化，渲染后的 effect 与刷新取码都要读最新那份，不能读闭包里的旧集合。
+   */
+  const qrIncludeRef = React.useRef<PairingQrKey[]>([])
+  const qrOfferedRef = React.useRef<PairingQrKey[]>([])
   const [zoomPairing, setZoomPairing] = React.useState<PairingInfo | null>(null)
   const [qrLoading, setQrLoading] = React.useState(false)
   const [qrPreviewError, setQrPreviewError] = React.useState('')
@@ -179,6 +187,8 @@ export function PairingCard({
     setZoomBaseline(status.lastPairingAt)
     // 勾选不记住：每次打开都回到当前可用的全部；全可用时图就用上层那张（逐字一致）。
     const keys = availableKeys.length ? availableKeys : [...PAIRING_QR_KEYS]
+    qrOfferedRef.current = keys
+    qrIncludeRef.current = keys
     setQrInclude(keys)
     setZoomPairing(null)
     setQrPreviewError('')
@@ -214,6 +224,7 @@ export function PairingCard({
     const next = qrInclude.includes(key)
       ? qrInclude.filter((item) => item !== key)
       : PAIRING_QR_KEYS.filter((item) => item === key || qrInclude.includes(item))
+    qrIncludeRef.current = next
     setQrInclude(next)
     // 全不选只提示，不取码：宿主那边也会判成「没有可用地址」。
     if (next.length === 0) return
@@ -222,9 +233,29 @@ export function PairingCard({
   const refreshPreview = async () => {
     setQrPreviewError('')
     await onRefreshQr()
-    if (qrInclude.length === 0) return
-    loadPreview(qrInclude)
+    // 刷新那一拍宿主会重取地址库；地址回包到渲染之间的空档由下面的 effect 兜住，
+    // 两处都读 ref 就不会出现旧集合后到、把新码盖回去。
+    const keys = qrIncludeRef.current
+    if (keys.length === 0) return
+    loadPreview(keys)
   }
+  /**
+   * 「刷新」不再沿用打开弹窗那一刻的勾选：用户后来才填好的 TCP 直连这类入口，
+   * 打开时不在 offered 里，这里并进勾选并按新集合重取预览。
+   * 手动取消过的项一直在 offered 里，不会被补回来 —— 刷新仍保持用户当前的选择。
+   */
+  React.useEffect(() => {
+    if (!qrZoom) return
+    const next = mergeAppearedQrKeys(qrIncludeRef.current, qrOfferedRef.current, availableKeys)
+    if (next === null) return
+    qrOfferedRef.current = [
+      ...qrOfferedRef.current,
+      ...availableKeys.filter((key) => !qrOfferedRef.current.includes(key)),
+    ]
+    qrIncludeRef.current = next
+    setQrInclude(next)
+    loadPreview(next)
+  }, [availableKeys, qrZoom])
   usePairingCompletion(status.lastPairingAt, () => setQrZoom(false))
   const pairingDone = (status.lastPairingAt ?? 0) > (zoomBaseline ?? 0)
   const qrCurrent = pairing?.pairingCode === status.pairingCode

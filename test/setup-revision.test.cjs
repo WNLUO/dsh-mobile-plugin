@@ -8,6 +8,8 @@
 // 2026-12-18：CLI 预取的暂存名保留可执行扩展名（Windows 上 `.tmp` 结尾 spawn 会 EPERM）。
 // 2026-12-19：付款超时文案断言跟 12-18 的「保留订单、重进先核实」改动对齐。
 // 2026-12-19：请求体语法错直接 400，不把 PowerShell 掉引号的空 action 误当续跑。
+// 2026-12-21：暂存清理不再上抛（Windows EPERM 占用），并断言旧暂存会被回收；对应旧断言改成 helper。
+// 2026-12-21：CDT 未开通只提醒、不再锁下一步；补纯函数边界与变异证明。
 'use strict';
 
 const test = require('node:test');
@@ -15,6 +17,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { EventEmitter } = require('node:events');
 const Module = require('node:module');
 
@@ -144,7 +147,9 @@ test('页面序号只回退、授权进度可轮询且地域不可用拦截', ()
   assert.match(page, /awaiting-auth/, '页面认等待授权态并据此轮询');
   assert.match(page, /state\.step === 4 && oauth\?\.status !== 'done'/, '授权未完成时底部「下一步」隐藏，不放行也不误导');
   assert.match(page, /runPermissionCheck/, '进权限检查页自动跑七项');
-  assert.match(page, /permissionsOk/, '七项全绿才允许进下一步');
+  // 2026-12-21 需求变更：CDT 未开通 / 未升级只提醒，不再锁「下一步」；其余项仍要全绿。
+  assert.match(page, /const permissionsOk = permissionChecksPass\(permChecks\)/, 'CDT 之外的权限全绿才允许进下一步');
+  assert.match(page, /const cdtStillPending = cdtPending\(permChecks\)/, 'CDT 未通过要单独保留提醒');
   assert.match(page, /goBackTo\(4\)/, '权限失效时回主账号授权页');
   assert.match(page, /oauthStarted/, '恢复 GET 与「开始授权」竞态有标记防护');
   assert.match(page, /setup-balance/, '余额仍在付款步检查');
@@ -159,6 +164,21 @@ test('页面序号只回退、授权进度可轮询且地域不可用拦截', ()
   assert.doesNotMatch(page, /\$\{deployState\.error \|\| deployState\.notice\}/);
   assert.doesNotMatch(page, /patch\(\{ \.\.\.reply\.state/);
   assert.match(page, /const POSITIVE_NOTICES = \[/);
+});
+
+test('按量付费余额不足只在第 7 步提示，硬门槛由服务端预检判定', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  // 页面不再拿余额数字决定能不能翻页：查到具体数字就放行，够不够由预检说了算，避免两处口径。
+  assert.match(page, /const paymentReady = state\.billing === 'payg'\s*\n\s*\? \(balanceChecked && \(balance !== null \|\| balanceCode === 'network'\)\)/,
+    '按量付费不再按余额数字硬拦，只保留查询失败时的处理分支');
+  assert.match(page, /const ready = state\.billing === 'five-years'[\s\S]{0,240}?: \(balanceChecked && \(balance !== null \|\| balanceCode === 'network'\)\)/,
+    '自动进第 8 步同样不再看余额数字');
+  assert.doesNotMatch(page, /balance !== null \? balance >= 100 : balanceCode === 'network'/, '旧的硬拦判据不许回来');
+  assert.doesNotMatch(page, /'余额不足'/, '按钮不再拿余额不足当禁用理由');
+  // 提示必须留着：余额不足时仍要说清预检会拦、不会建资源，并给充值入口。
+  assert.match(page, /balance < 100 \?/);
+  assert.match(page, /余额不足时自动配置的预检会直接拦下，不会创建任何资源/);
+  assert.match(page, /去阿里云充值/);
 });
 
 test('第二步复用会话只认本轮新建，状态文件残留的旧 id 必须真的建新会话', () => {
@@ -428,7 +448,61 @@ test('预取用暂存名验跑再换成正式名，失败路径清掉暂存文�
   assert.match(prepare, /await cliWorks\(staging\)/, '要验的就是随后换到正式位置的那份');
   assert.match(prepare, /await renameIntoPlace\(staging, target\)/, '验过才换成正式名');
   assert.ok(prepare.indexOf('await cliWorks(staging)') < prepare.indexOf('await renameIntoPlace(staging, target)'), '先验跑再换名，顺序不能反');
-  assert.match(prepare, /finally \{\n\s*\/\/[^\n]*\n\s*fs\.rmSync\(staging, \{ force: true \}\)/, '失败或抛错都在 finally 里清暂存');
+  assert.match(prepare, /finally \{\n\s*\/\/[^\n]*\n\s*removeStagingQuietly\(staging\)/, '失败或抛错都在 finally 里清暂存');
+  assert.doesNotMatch(prepare, /fs\.rmSync\(staging, \{ force: true \}\)/, '清理暂存只走容错的 helper，不再裸删');
+});
+
+test('暂存清理抛 EPERM 不算失败，不盖掉人话也不让进程带异常退出', async () => {
+  const mod = await import('../lib/agent/setup-prepare.js');
+  assert.equal(typeof mod.removeStagingQuietly, 'function', '容错清理要能单独验证');
+  const original = fs.rmSync;
+  fs.rmSync = () => {
+    const error = new Error('EPERM: operation not permitted, unlink');
+    error.code = 'EPERM';
+    throw error;
+  };
+  try {
+    assert.doesNotThrow(() => mod.removeStagingQuietly(path.join(HOME, 'tools', 'aliyun', 'aliyun.exe')), '删不掉暂存不上抛');
+    // 回收旧暂存时同样可能被占用，也必须静默。
+    const dir = fs.mkdtempSync(path.join(HOME, 'reclaim-throw-'));
+    const target = path.join(dir, 'aliyun');
+    const stale = path.join(dir, '.aliyun-staging-999999');
+    fs.writeFileSync(stale, 'old');
+    const old = new Date(Date.now() - 60 * 60_000);
+    fs.utimesSync(stale, old, old);
+    assert.doesNotThrow(() => mod.reclaimStaleStaging(target), '回收失败同样不上抛');
+  } finally {
+    fs.rmSync = original;
+  }
+  // 换名失败抛的是带人话的 Error，finally 里的清理不能再抛出第二个错误把它盖掉。
+  const prepare = read('lib', 'agent', 'setup-prepare.js');
+  assert.match(prepare, /function removeStagingQuietly\(file\) \{\n\s*try \{\n\s*fs\.rmSync/, '清理自身包住异常');
+  assert.match(prepare, /catch \{ \/\* 删不掉的残片留给下次预取回收 \*\/ \}/, '异常只吞掉，不再上抛');
+});
+
+test('下次预取回收上次留下的旧暂存，只认同前缀与过期残留', async () => {
+  const { reclaimStaleStaging, stagingCliPath } = await import('../lib/agent/setup-prepare.js');
+  const dir = fs.mkdtempSync(path.join(HOME, 'reclaim-'));
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const target = path.join(dir, `aliyun${ext}`);
+  const stale = path.join(dir, `.aliyun-staging-999999${ext}`);
+  fs.writeFileSync(stale, 'old');
+  const old = new Date(Date.now() - 60 * 60_000);
+  fs.utimesSync(stale, old, old);
+  const fresh = path.join(dir, `.aliyun-staging-888888${ext}`);
+  fs.writeFileSync(fresh, 'fresh');
+  const unrelated = path.join(dir, 'notes.txt');
+  fs.writeFileSync(unrelated, 'x');
+  const own = stagingCliPath(target);
+  fs.writeFileSync(own, 'own');
+  fs.utimesSync(own, old, old);
+  reclaimStaleStaging(target);
+  assert.equal(fs.existsSync(stale), false, '过期暂存要回收');
+  assert.equal(fs.existsSync(fresh), true, '可能还在写的新暂存不动');
+  assert.equal(fs.existsSync(unrelated), true, '不碰无关文件');
+  assert.equal(fs.existsSync(own), true, '不删本进程自己的暂存');
+  const prepare = read('lib', 'agent', 'setup-prepare.js');
+  assert.match(prepare, /reclaimStaleStaging\(preparedCliPath\(\)\)/, '下次预取开头就顺手回收');
 });
 
 test('CLI 预取失败只通知不占部署 notice，换正式名短重试并给人话', () => {
@@ -766,6 +840,40 @@ test('部署口：协议 v2 已解开的 req.body 对象照旧生效，不再读
   assert.equal(sent[0].payload.ok, true);
   assert.equal(sent[0].payload.state.status, 'idle');
   assert.ok(sent[0].payload.state.generation > 7, 'req.body 的 reset 必须真生效');
+});
+
+test('CDT 未开通只提醒、不挡下一步；其他权限项未通过仍拦住', async () => {
+  const gatePath = path.join(ROOT, 'React', 'src', 'lib', 'setup-permissions.ts');
+  const gate = await import(pathToFileURL(gatePath).href);
+  const ok = (id) => ({ id, label: id, ok: true, detail: '' });
+  const fail = (id, code) => ({ id, label: id, ok: false, code, detail: '' });
+
+  assert.equal(gate.permissionChecksPass([ok('ecs'), ok('vpc')]), true, '全绿放行');
+  assert.equal(gate.permissionChecksPass([ok('ecs'), fail('cdt', 'cdt-disabled')]), true,
+    '只有 CDT 没通过时下一步必须可点');
+  assert.equal(gate.cdtPending([ok('ecs'), fail('cdt', 'cdt-disabled')]), true,
+    'CDT 没通过仍要在页面上留提醒');
+  assert.equal(gate.permissionChecksPass([ok('cdt'), fail('oss', 'oss-disabled')]), false,
+    'OSS 没通过仍要拦');
+  assert.equal(gate.permissionChecksPass([fail('cdt', 'cdt-disabled'), fail('ecs', 'denied')]), false,
+    'CDT 之外任何一项没通过都不能放行');
+  assert.equal(gate.permissionChecksPass([]), false, '还没拿到检查结果时不能放行');
+
+  // 变异证明：把门槛退回旧的 `every(check.ok)`，CDT-only 那条立刻红。
+  const source = fs.readFileSync(gatePath, 'utf8');
+  const oldGate = source
+    .replace("const blocking = checks.filter((check) => check.code !== 'cdt-disabled');", 'const blocking = checks;');
+  assert.notEqual(oldGate, source, '变异必须真的改到判据');
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-cdt-gate-'));
+  try {
+    const mutated = path.join(tempDir, 'setup-permissions.ts');
+    fs.writeFileSync(mutated, oldGate);
+    const old = await import(pathToFileURL(mutated).href);
+    assert.equal(old.permissionChecksPass([ok('ecs'), fail('cdt', 'cdt-disabled')]), false,
+      '退回旧行为后 CDT-only 必须重新拦住');
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 });
 
 test.after(() => {

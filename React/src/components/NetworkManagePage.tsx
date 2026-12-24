@@ -1,6 +1,7 @@
 // 2026-12-17：「我的网络」页。配好之后从这里看服务器、给其他设备生成 frpc 配置、重新走引导。
 // 设备配置生成完后按「我在旁边自己导入 / 让那台设备的 AI 代装」两条路走；
 // 配置正文放进单独的弹窗，复制为主、文字按钮查看。
+// 2026-12-21：反馈 6115 —— 服务器连不上的排查提示词只按真实现象说，不再写死 7000/frps。
 import { useEffect, useRef, useState } from 'react'
 
 import { apiGet, apiPost, panelApiUrl } from '../lib/api.ts'
@@ -46,10 +47,10 @@ function troublePrompt(serverIp: string, port: number, detail: string) {
 /** 连不上服务器本身时的排查话术。 */
 function serverTroublePrompt(serverIp: string, detail: string) {
   return [
-    '这台电脑连不上中转服务器的 7000 端口，一键搭建的隧道可能断了，请帮我排查并修好。',
-    `- 服务器：${serverIp}:7000`,
+    '这台电脑连不上服务器，请帮我排查。',
+    `- 服务器：${serverIp}`,
     `- 现象：${detail}`,
-    '请检查服务器上的 frps 是否在运行、阿里云安全组有没有放行 7000，修好后告诉我。',
+    '按上面的现象排查后再告诉我。',
   ].join('\n')
 }
 

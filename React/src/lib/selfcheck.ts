@@ -1,3 +1,4 @@
+// 2026-12-21：防火墙端口规则读不到时单独补一句提示，程序级结论照旧显示。
 // 2026-12-07：回环探针契约加 browser-disabled，宿主禁止浏览器访问与端口被抢分开。
 /**
  * 连接自检（`GET /api/relay/selfcheck`）的取数层：什么时候发、发几次、结论怎么读。
@@ -244,10 +245,15 @@ export function selfCheckRow(view: Pick<SelfCheckView, 'data' | 'checking' | 'mi
 }
 
 /** 引导页清单里那一行「防火墙放不放行」。 */
-export function firewallRow(check: SelfCheck | null): { tone: Tone; text: string; detail?: string } {
+export function firewallRow(check: SelfCheck | null): { tone: Tone; text: string; detail?: string; note?: string } {
   if (!check) return { tone: 'off', text: t('panel.selfcheck.notChecked') }
   const firewall = check.firewall
   const name = fileName(firewall.appPath)
+  // Windows 非管理员读不到端口规则：程序级结论仍然作数，但得把「端口这半截没看到」说清楚。
+  const port = check.listening?.port || 51887
+  const note = firewall.portRulesUnreadable === true
+    ? t('panel.selfcheck.portRulesUnreadable', { port })
+    : undefined
   // 问系统没拿到，或者这台系统上根本没有可查的防火墙：如实说查不到，别写成正常。
   if (!firewall.supported || firewall.enabled === null) {
     return { tone: 'warn', text: t('panel.selfcheck.unknown') }
@@ -261,10 +267,20 @@ export function firewallRow(check: SelfCheck | null): { tone: Tone; text: string
     return { tone: 'ok', text: t('panel.selfcheck.firewallOff'), ...(name ? { detail: name } : {}) }
   }
   if (firewall.allowsApp === false) {
-    return { tone: 'error', text: t('panel.selfcheck.blocked'), ...(name ? { detail: name } : {}) }
+    return {
+      tone: 'error',
+      text: t('panel.selfcheck.blocked'),
+      ...(name ? { detail: name } : {}),
+      ...(note ? { note } : {}),
+    }
   }
   if (firewall.allowsApp === true) {
-    return { tone: 'ok', text: t('panel.selfcheck.allowed'), ...(name ? { detail: name } : {}) }
+    return {
+      tone: 'ok',
+      text: t('panel.selfcheck.allowed'),
+      ...(name ? { detail: name } : {}),
+      ...(note ? { note } : {}),
+    }
   }
   return { tone: 'warn', text: t('panel.selfcheck.unknown') }
 }

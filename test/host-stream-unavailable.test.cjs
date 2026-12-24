@@ -193,6 +193,71 @@ test('abort 取消两路常驻宿主流并收回迭代器', () => deviceCleanupC
 
 test('结束消费时取消两路宿主订阅并收回迭代器', () => deviceCleanupContract(muxFrames, true));
 
+async function typeOverrideContract(openMux = muxFrames) {
+  const controller = new AbortController();
+  const gateway = {
+    async stream(request) {
+      const name = `${request.namespace}/${request.method}`;
+      const stopped = new Promise(resolve => {
+        const finish = () => { request.signal.removeEventListener('abort', finish); resolve(); };
+        request.signal.addEventListener('abort', finish, { once: true });
+        if (request.signal.aborted) finish();
+      });
+      return (async function* () {
+        try {
+          if (name === 'workspace/follow') {
+            // value 自带 type：修复前 ...frame.value 会把 host/workspace 顶掉。
+            yield { type: 'change', value: { type: 'environment', environment: { environmentId: 'e1', resources: [{ kind: 'dir', path: '/extra' }] } } };
+          } else {
+            yield { type: 'baseline', value: { projections: {} } };
+          }
+          await stopped;
+        } finally {
+          // 取消时由 deviceFrames 收回这一路迭代器。
+        }
+      })();
+    },
+  };
+  const ctx = { get: key => key === 'typertGateway' ? gateway : undefined, logger: { warn() {} } };
+  const iterator = openMux(ctx, {}, controller.signal)[Symbol.asyncIterator]();
+  let signal = null;
+  let pending = null;
+  try {
+    // workspace/follow 是这条假网关唯一产帧的源，第一帧就是要验的增量。
+    for (let i = 0; i < 1 && !signal; i += 1) {
+      pending = iterator.next();
+      const step = await pending;
+      pending = null;
+      if (step.done) break;
+      const payload = step.value.payload;
+      if (payload?.type === 'host/workspace' && payload.environment) signal = payload;
+    }
+    assert.ok(signal, '0.4 环境增量没有产出 host/workspace 信号帧');
+    assert.equal(signal.environment.environmentId, 'e1');
+  } finally {
+    // 与 deviceCleanupContract 同一收尾：abort 后先让在途的 next() 落定，再收迭代器。
+    pending = iterator.next();
+    controller.abort();
+    await pending;
+    await iterator.return();
+  }
+}
+
+test('0.4 环境增量也产出 host/workspace 信号帧，type 不被帧内 type 覆盖', () => typeOverrideContract());
+
+test('变异证明：把 type 挪回展开之前会被帧内 type 覆盖守卫抓住', async () => {
+  const before = [
+    "            ...(frame.value && typeof frame.value === 'object' ? frame.value : { change: frame }),",
+    "            type: 'host/workspace',",
+  ].join('\n');
+  const after = [
+    "            type: 'host/workspace',",
+    "            ...(frame.value && typeof frame.value === 'object' ? frame.value : { change: frame }),",
+  ].join('\n');
+  const broken = memoryMux(before, after);
+  await assert.rejects(typeOverrideContract(broken), error => error instanceof assert.AssertionError);
+});
+
 test('变异：控制订阅等工作区结束会被同一并发断言拒绝', async () => {
   const broken = memoryMux('    sources.push(projectionFrames(ctx, null, childSignal));', `    sources.push((async function* () {
       await new Promise(resolve => childSignal.addEventListener('abort', resolve, { once: true }));

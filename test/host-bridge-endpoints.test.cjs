@@ -1,5 +1,6 @@
 // 2026-12-18：宿主凭据三条（describe/set/unset）回到金标准 —— 移动端 Key 管理恢复，
 //   桥上没有这个命名空间时 `ctx.apiProxy.credentials` 是 undefined，渠道清单一进就 500。
+// 2026-12-21：读历史先打 session/page，宿主只注册 session/events 时回退（两者同 descriptor）。
 // 2026-11-27：金标准里不再包含宿主凭据的 describe/resolve/set/unset。
 // 手机模型选择改走会话能力，与桌面默认保存解耦。
 // rc.5 子代理 wire、根可用性与显式 follow 激活兼容用例。
@@ -58,6 +59,7 @@ const GOLDEN = {
   'agentPresets.remove': null, // 宿主 0.2.0 没有这个端点，如实报不支持
   'workspace.list': null, // 合成：走 workspace/follow 的 baseline 流
   'workspace.create': ['workspace', 'create', ['request']],
+  'workspace.updateEnvironment': ['workspace', 'updateEnvironment', ['request']], // 0.4 多目录：完整资源列表包在 request 里
   'workspace.rename': ['workspace', 'rename', ['request']],
   'workspace.delete': ['workspace', 'delete', ['request']],
   'workspace.archiveSession': ['workspace', 'archiveSession', ['request']],
@@ -596,6 +598,60 @@ test('external：没有本地 Session，不会打开历史与 follow 流', async
   assert.deepEqual(calls, []);
 });
 
+/**
+ * 历史读页的假网关：follow 流给出游标，`page` / `events` 按 `handlers` 回答；没列进
+ * handlers 的方法按宿主网关的真实行为抛 `gateway/method-unavailable`（收敛成 host-unavailable）。
+ */
+function historyCtx(handlers, cursor = 7) {
+  const calls = [];
+  const ctx = {
+    calls,
+    get: key => key === 'typertGateway' ? {
+      stream: async () => Readable.from([{ type: 'snapshot', cursor }]),
+      invoke: async (request) => {
+        calls.push({ method: request.method, args: request.args });
+        const handler = handlers[request.method];
+        if (!handler) throw Object.assign(new Error(`gateway 没有注册 ${request.namespace}/${request.method}`), { code: 'gateway/method-unavailable' });
+        return handler(request.args);
+      },
+    } : undefined,
+    logger: { warn() {} },
+  };
+  return ctx;
+}
+
+test('宿主只注册 session/events 时读历史回退到它，返回结构与 page 一致', async () => {
+  const event = { type: 'assistant/message', seq: 2, data: { message: { id: 'r1', role: 'assistant', content: [] } } };
+  const ctx = historyCtx({
+    events: () => ({ records: [{ type: 'event', event }], hasMore: true }),
+  });
+  const { result } = await createApiProxy(ctx).sessions.history({ payload: { sessionId: 's', maxMessages: 5, beforeSeq: 9 } });
+  assert.equal(result.ok, true, result.error && result.error.message);
+  assert.deepEqual(result.value, { events: [event], hasMore: true, cursor: 7 });
+  // 先 page（不存在）再 events；退回时带去的是同一份请求体，不需要为新名字改参数。
+  assert.deepEqual(ctx.calls.map(call => call.method), ['page', 'events']);
+  assert.deepEqual(ctx.calls[1].args.request, ctx.calls[0].args.request);
+  assert.equal(ctx.calls[1].args.request.throughSeq, 7);
+  assert.equal(ctx.calls[1].args.request.maxMessages, 5);
+  assert.equal(ctx.calls[1].args.request.beforeSeq, 9);
+});
+
+test('page 与 events 都没注册时照常报错，不静默成功', async () => {
+  const ctx = historyCtx({});
+  const { result } = await createApiProxy(ctx).sessions.history({ payload: { sessionId: 's' } });
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'host-unavailable');
+  assert.match(result.error.message, /session\/events/);
+  assert.deepEqual(ctx.calls.map(call => call.method), ['page', 'events']);
+});
+
+test('page 可用时不额外打 events', async () => {
+  const ctx = historyCtx({ page: () => ({ records: [], hasMore: false }) });
+  const { result } = await createApiProxy(ctx).sessions.history({ payload: { sessionId: 's' } });
+  assert.equal(result.ok, true);
+  assert.deepEqual(ctx.calls.map(call => call.method), ['page']);
+});
+
 function mutatedBridge(fileName, before, after) {
   const fs = require('node:fs');
   const path = require('node:path');
@@ -632,4 +688,13 @@ test('变异证明：移除显式 activate 条件会被被动流断言抓住', a
   const ctx = { get: key => key === 'typertGateway' ? { stream: async call => { calls.push(call); return Readable.from([]); } } : undefined };
   for await (const _ of broken.muxFrames(ctx, { payload: { sessionId: 's' } })) {}
   assert.throws(() => assert.equal(calls.find(call => call.method === 'follow').args.request.activate, undefined));
+});
+
+test('变异证明：去掉事件回退会让只有 events 的宿主读历史失败', async () => {
+  const broken = mutatedBridge('shims.js', "page.error.code !== 'host-unavailable'", 'true');
+  const event = { type: 'assistant/message', seq: 2, data: { message: { id: 'r1', role: 'assistant', content: [] } } };
+  const ctx = historyCtx({ events: () => ({ records: [{ type: 'event', event }], hasMore: true }) });
+  const { result } = await broken.historyViaPage(ctx, { sessionId: 's' });
+  assert.throws(() => assert.deepEqual(result.result, { ok: true, value: { events: [event], hasMore: true, cursor: 7 } }));
+  assert.deepEqual(ctx.calls.map(call => call.method), ['page']);
 });

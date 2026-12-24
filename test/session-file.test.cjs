@@ -269,6 +269,69 @@ test('工作区外的一条都不给：403 outside-workspace，且一次盘都�
   });
 });
 
+test('收件目录的日期子目录：另一台设备发来的视频能取回，别处仍 403', async (t) => {
+  const dir = await workspace(t);
+  const inbox = await workspace(t);
+  // 只建当天目录，不建隔壁日期目录：让 `inboxDays` 认定的范围与「确实存过」对齐。
+  const day = path.join(inbox, '2026-12-23');
+  await fs.mkdir(day, { recursive: true });
+  const video = path.join(day, '1000001776.mp4');
+  await fs.writeFile(video, Buffer.from([0, 0, 0, 24, 102, 116, 121, 112]));
+  // 收件根下的散文件与空日期目录不算放过。
+  await fs.writeFile(path.join(inbox, 'loose.mp4'), 'nope', 'utf8');
+  const otherDay = path.join(inbox, '2026-12-22');
+  await fs.mkdir(otherDay, { recursive: true });
+
+  const previous = process.env.DSH_MOBILE_INBOX;
+  process.env.DSH_MOBILE_INBOX = inbox;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_MOBILE_INBOX;
+    else process.env.DSH_MOBILE_INBOX = previous;
+  });
+
+  await withHost({ cwd: dir, events: [] }, async (host) => {
+    const got = await host.post({ sessionId: 's1', path: video });
+    assert.equal(got.status, 200);
+    assert.equal(got.type, 'video/mp4');
+    assert.deepEqual([...got.bytes], [0, 0, 0, 24, 102, 116, 121, 112]);
+    assert.equal(host.calls.history, 0);
+
+    const ranged = await host.post({ sessionId: 's1', path: video, offset: 0, length: FILE_CHUNK_BYTES });
+    assert.equal(ranged.status, 206);
+    assert.deepEqual([...ranged.bytes], [0, 0, 0, 24, 102, 116, 121, 112]);
+
+    for (const denied of [path.join(inbox, 'loose.mp4'), path.join(otherDay, 'secret.mp4')]) {
+      const res = await host.post({ sessionId: 's1', path: denied });
+      assert.equal(res.status, 403);
+      assert.equal(res.body.error.code, 'outside-workspace');
+    }
+  });
+});
+
+test('收件目录里的软链指到区外：403 outside-workspace', async (t) => {
+  const dir = await workspace(t);
+  const inbox = await workspace(t);
+  const outside = await workspace(t);
+  const day = path.join(inbox, '2026-12-23');
+  await fs.mkdir(day, { recursive: true });
+  const secret = path.join(outside, 'secret.txt');
+  await fs.writeFile(secret, 'nope', 'utf8');
+  await fs.symlink(secret, path.join(day, 'link.txt'));
+
+  const previous = process.env.DSH_MOBILE_INBOX;
+  process.env.DSH_MOBILE_INBOX = inbox;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_MOBILE_INBOX;
+    else process.env.DSH_MOBILE_INBOX = previous;
+  });
+
+  await withHost({ cwd: dir, events: [] }, async (host) => {
+    const res = await host.post({ sessionId: 's1', path: path.join(day, 'link.txt') });
+    assert.equal(res.status, 403);
+    assert.equal(res.body.error.code, 'outside-workspace');
+  });
+});
+
 test('声明过、盘上没有：404 missing', async (t) => {
   const dir = await workspace(t);
   await withHost({ cwd: dir, events: [presented(1, ['out/gone.png'])] }, async (host) => {

@@ -66,3 +66,30 @@ test('行差异处理空文件、尾换行和替换', () => {
   assert.deepEqual(facts.lineChanges('a\nb\n', 'a\nc\n'), { added: 1, removed: 1 });
   assert.deepEqual(facts.lineChanges('a', 'a\n'), { added: 1, removed: 1 });
 });
+
+test('落定正文不再带整份流式回放包与模型原始回执', () => {
+  const names = createToolNameIndex();
+  const settled = event('assistant/message', 7, {
+    step: 2,
+    stream: { 0: { type: 'chunk' }, 1: { type: 'reasoning-chunks', texts: ['推理全文'.repeat(200)] } },
+    message: {
+      role: 'assistant',
+      content: [{ type: 'text', text: '答案' }],
+      source: { kind: 'model', provider: 'p', replayState: { response: { body: '原始回执'.repeat(200) } } },
+    },
+  });
+  const cut = cutEvent(settled, names);
+  assert.equal(cut.data.stream, undefined, '回放包不上线路');
+  assert.equal(cut.data.message.source, undefined, '模型原始回执不上线路');
+  assert.deepEqual(cut.data.message.content, [{ type: 'text', text: '答案' }], '正文照旧');
+  assert.equal(JSON.stringify(cut).includes('推理全文'), false);
+  assert.equal(JSON.stringify(cut).includes('原始回执'), false);
+});
+
+test('手机没有消费者的后台事件整条不上线路，别的照常', () => {
+  const names = createToolNameIndex();
+  for (const type of ['job/registered', 'job/settled', 'agent/inbox/spliced', 'tool/ptc-dispatch', 'tool/ptc-dispatch-start']) {
+    assert.equal(cutEvent(event(type, 8, { big: 'x'.repeat(2000) }), names), null, type);
+  }
+  assert.notEqual(cutEvent(event('turn/end', 9), names), null, '对话事件照旧');
+});

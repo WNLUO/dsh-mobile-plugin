@@ -2,6 +2,7 @@
 // 本次改动：换入缓存被安全软件/索引占着（EACCES 等）时短重试、不换源重下，仍失败报「缓存装不进去」。
 // 本次改动：硬上限触发时报硬上限时长；把文案改回空闲时长必须转红。
 // FRP 镜像坏响应逐源隔离，首源与响应体超时不能吃掉后源预算。
+// 2026-12-21：反馈 6012 —— 下载链路优先 IPv4；去掉这个偏好，新断言必须转红。
 'use strict';
 
 /**
@@ -18,6 +19,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const zlib = require('node:zlib');
+const http = require('node:http');
 
 const {
   FRP_VERSION,
@@ -612,6 +614,75 @@ test('硬上限触发时报硬上限时长而不是空闲时长', async () => {
 test('变异：硬上限报错改回空闲时长必须转红', async () => {
   const result = await hardTimeoutResult((source) => source.replace('hardMs / 1000', 'idleMs / 1000'));
   assert.doesNotMatch(result.message, /600 秒/, '改回 idleMs 后不该再出现硬上限时长');
+});
+
+// ── 反馈 6012：下载链路优先 IPv4，宿主全局 DNS 顺序不动 ────────────────────
+
+test('下载连接选项：每条请求自带 IPv4 优先 lookup，全局 DNS 顺序不变', () => {
+  const dns = require('node:dns');
+  const { ipv4FirstLookup, requestOptionsFor } = require('../lib/shared/ipv4-first-fetch.cjs');
+  const orderBefore = dns.getDefaultResultOrder();
+  const options = requestOptionsFor(new URL('https://example.invalid/x.tar.gz'));
+  assert.equal(options.lookup, ipv4FirstLookup, '连接必须挂这条链路自己的 lookup');
+  assert.equal(options.autoSelectFamily, true, 'IPv4 连不上时仍由 Happy Eyeballs 试 IPv6');
+  assert.equal(dns.getDefaultResultOrder(), orderBefore, '不许改整个宿主的 DNS 顺序');
+});
+
+test('IPv4 优先 lookup：A 记录排最前，AAAA 留着兜底', async () => {
+  const { makeIpv4FirstLookup } = require('../lib/shared/ipv4-first-fetch.cjs');
+  const asked = [];
+  const fakeDns = {
+    lookup(hostname, options, callback) {
+      asked.push({ hostname, options });
+      callback(null, [
+        { address: '2001:db8::1', family: 6 },
+        { address: '203.0.113.9', family: 4 },
+      ]);
+    },
+  };
+  const lookup = makeIpv4FirstLookup(fakeDns);
+  const addresses = await new Promise((resolve, reject) => {
+    lookup('example.invalid', { all: true, family: 0 }, (error, list) => (error ? reject(error) : resolve(list)));
+  });
+  assert.deepEqual(addresses.map((item) => item.family), [4, 6], 'IPv4 先试，IPv6 仍留在候选里');
+  assert.equal(asked[0].options.all, true);
+});
+
+test('没注入 fetch 时下载走 IPv4 优先传输：跟随重定向、不退回全局 fetch', async () => {
+  const archive = makeTarGz([{ name: `frp_${FRP_VERSION}_linux_amd64/frpc`, content: 'IPV4-FIRST-BIN' }]);
+  const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: sha256(archive) };
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    requests.push(req.url);
+    if (requests.length === 1) {
+      res.writeHead(302, { location: '/blob' });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'content-length': archive.length });
+    res.end(archive);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const realFetch = globalThis.fetch;
+  let globalCalls = 0;
+  globalThis.fetch = async () => {
+    globalCalls += 1;
+    throw new Error('下载链路不该退回全局 fetch');
+  };
+  try {
+    const r = await ensureFrpc({
+      platformId: 'linux-x64', env: noPath, cacheRoot: tempDir(), asset,
+      baseUrl: `http://127.0.0.1:${port}`,
+    });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.source, 'downloaded');
+    assert.deepEqual(requests, ['/x.tar.gz', '/blob']);
+  } finally {
+    globalThis.fetch = realFetch;
+    await new Promise((resolve) => server.close(resolve));
+  }
+  assert.equal(globalCalls, 0, 'IPv4 优先传输必须在下载链路上生效');
 });
 
 // ── 反馈 3113：暂存跨 ensure 保留，慢链路下次接着续传 ──────────────────────

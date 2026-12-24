@@ -201,6 +201,40 @@ test('工作区外一条都不给：403 outside-allowed，前缀相同的隔壁�
   });
 });
 
+// 手机自己转发上来的那批文件落在收件目录里，不在任何工作区里 —— 消息正文里的 `@/…/mobile-inbox/…`
+// 要画预览、点开播放就得读得到。所以允许区多这一个根，且只多这一个。
+test('收件目录可读（手机转发上来的文件），别处仍照样 403', async (t) => {
+  const ws = await tempDir(t, 'dsh-file-read-ws-');
+  const inbox = await tempDir(t, 'dsh-file-read-inbox-');
+  const outside = await tempDir(t, 'dsh-file-read-outside-');
+  await fs.mkdir(path.join(inbox, '2026-12-21'), { recursive: true });
+  const shared = path.join(inbox, '2026-12-21', '1000001724.mp4');
+  await fs.writeFile(shared, 'video-bytes', 'utf8');
+  await fs.writeFile(path.join(outside, 'secret.txt'), 'nope', 'utf8');
+
+  const previous = process.env.DSH_MOBILE_INBOX;
+  process.env.DSH_MOBILE_INBOX = inbox;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_MOBILE_INBOX;
+    else process.env.DSH_MOBILE_INBOX = previous;
+  });
+
+  await withHost({ workspaces: [ws] }, async (host) => {
+    const got = await host.post({ path: shared });
+    assert.equal(got.status, 200);
+    assert.equal(got.bytes.toString('utf8'), 'video-bytes');
+    assert.equal(got.headers.get('content-type'), 'video/mp4');
+
+    const escape = await host.post({ path: path.join(inbox, '..', path.basename(outside), 'secret.txt') });
+    assert.equal(escape.status, 403);
+    assert.equal(escape.body.error.code, 'outside-allowed');
+
+    const elsewhere = await host.post({ path: path.join(outside, 'secret.txt') });
+    assert.equal(elsewhere.status, 403);
+    assert.equal(elsewhere.body.error.code, 'outside-allowed');
+  });
+});
+
 test('缺 path 或相对路径：400，且不去问宿主', async () => {
   await withHost({ workspaces: [] }, async (host) => {
     const missing = await host.post({ sessionId: 's1' });

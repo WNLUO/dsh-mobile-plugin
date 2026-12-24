@@ -8,6 +8,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const http = require('node:http');
+const { IMAGE_SOURCES } = require('../lib/agent/setup-image.js');
 
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-image-bucket-'));
 const BIN = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-image-bucket-bin-'));
@@ -20,25 +22,18 @@ const SETUP_FILE = path.join(HOME, 'mobile-setup-state.json');
 const DEPLOY_FILE = path.join(HOME, 'mobile-deploy-state.json');
 const STEP_IDS = ['precheck', 'image', 'instance', 'network', 'frps', 'writeback'];
 
-/**
- * 2026-12-20：镜像改 Node fetch 多源下载后，测试里把它换成只回一小段错误页的假体，
- * 既不碰真网，也能让「下载开始过了」这条路径走到。
- */
-async function withFetch(stub, run) {
-  const original = globalThis.fetch;
-  globalThis.fetch = stub;
-  try { return await run(); } finally { globalThis.fetch = original; }
-}
-
-function tinyHtml() {
-  const body = Buffer.from('<!DOCTYPE html><html>not a qcow2</html>');
-  return {
-    ok: true,
-    status: 200,
-    headers: { get: (name) => (name.toLowerCase() === 'content-length' ? String(body.length) : null) },
-    body: new ReadableStream({ start(controller) { controller.enqueue(body); controller.close(); } }),
-    arrayBuffer: async () => body,
-  };
+/** 下载走 IPv4 优先传输，测试把镜像源临时指到本机只回 503 的服务，既断真网也让下载必然失败。 */
+async function withFetch(_stub, run) {
+  const original = IMAGE_SOURCES.slice();
+  const server = http.createServer((_req, res) => { res.writeHead(503); res.end('not available'); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  IMAGE_SOURCES.length = 0;
+  IMAGE_SOURCES.push(`http://127.0.0.1:${server.address().port}/alpine.qcow2`);
+  try { return await run(); } finally {
+    IMAGE_SOURCES.length = 0;
+    IMAGE_SOURCES.push(...original);
+    await new Promise((resolve) => server.close(resolve));
+  }
 }
 
 // rm 假体：ok 全成功；objects 清对象/分片就失败；bucket 只在删桶那一步报 BucketNotEmpty。

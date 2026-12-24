@@ -1,3 +1,5 @@
+// 2026-12-23：修首次引导第 4 步死锁——远程控制已开就算有可用线路；自动开启失败后按次数重试并留手动入口（反馈 6600:19713）。
+// 2026-12-21：防火墙行下方补一句「端口规则读不到、需要管理员权限」的提示，跟随自检返回的标记。
 // 本次改动：进页地址清单拉取失败会重试并补触发自动开直连；自检接口没通时如实说「自检没做成」，不再冒充「读不到防火墙状态」。
 // 2026-12-15：引导页自适应：内容只在有富余空间时垂直居中，二维码与放大图按可用宽度保持方形。
 // 2026-12-15：整页不显示右侧赞助合作入口；第一页标题/提示换成「下载APP」与「你得先下载APP然后才可以绑定设备」，下载区换成官网三端链接。
@@ -248,6 +250,21 @@ export function Onboarding({ onDone }: Props) {
   }, [addressesSettled, status])
 
   /**
+   * 进页那一发自动开远程控制可能撞上宿主刚起来，失败后按次数重试；
+   * 不补这一轮，一次性 connect() 失败就把人钉在没有二维码也没有开启入口的第 4 步。
+   */
+  const connectRetries = useRef(0)
+  useEffect(() => {
+    if (!error || status?.enabled || connectRetries.current >= 3) return
+    const timer = window.setTimeout(() => {
+      connectRetries.current += 1
+      void connect()
+    }, 2000)
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在自动开启失败后重试，最多三次
+  }, [error, status?.enabled])
+
+  /**
    * 国际：Cloudflare 快隧道自动开（用户点进引导页就该能扫）。
    * 国内：只露 ZeroNews 一家，由用户在卡片里自己接上。
    */
@@ -310,9 +327,16 @@ export function Onboarding({ onDone }: Props) {
   /** 服务商清单（主推排最前）+ 当前地区是否已有能用的线路。 */
   const providers = onboardingProvidersOf(region)
   const readyCtx = { status: status as StatusView }
+  /**
+   * 远程控制已开本身就够了：宿主 `/api/relay/pairing` 会从中转 / 局域网 / 兜底里选地址出码。
+   * 中转一连上，Cloudflare 兜底会按「别处线路可用」停掉，若还只看服务商线路，这里会变 false，
+   * 与出码、下一步互斥，明明手动开完远程控制就能出码却卡死在引导页。
+   */
   const anyReady =
     status !== null &&
-    (regionHasReadyRoute(region, readyCtx) || (status.frp?.running === true && Boolean(status.frp?.remoteAddress)))
+    (status.enabled ||
+      regionHasReadyRoute(region, readyCtx) ||
+      (status.frp?.running === true && Boolean(status.frp?.remoteAddress)))
   /** 只有还需要整页配置的服务商才会占满一屏；能原地接上的（ZeroNews）不在这里。 */
   const ActivePage = providers.find((entry) => entry.provider === providerOpen && entry.Page)?.Page ?? null
 
@@ -873,6 +897,10 @@ export function Onboarding({ onDone }: Props) {
                 </InfoRow>
               </InfoList>
 
+              {firewallInfo.note ? (
+                <p className={`mt-2 text-sm leading-relaxed break-words ${toneText.warn}`}>{firewallInfo.note}</p>
+              ) : null}
+
               {/* 自检的结论单独说一句：只有外部线路通了才配得上「可以扫码了」，
                   只有拨自己通则必须说清「手机能不能连上还没验证」。 */}
               {checkSummary?.remoteOk ? (
@@ -922,6 +950,11 @@ export function Onboarding({ onDone }: Props) {
             <Button variant="ghost" size="sm" disabled={checkRunning} onClick={() => void startCheck()}>
               {t('panel.onboarding.check.retry')}
             </Button>
+            {!status?.enabled ? (
+              <Button variant="ghost" size="sm" disabled={busy || connecting} onClick={() => void connect()}>
+                {t('panel.onboarding.connectRelay')}
+              </Button>
+            ) : null}
             <Button variant="primary" disabled={!anyReady} onClick={enterNow}>
               {anyReady ? t('panel.onboarding.enterPlugin') : t('panel.onboarding.providerNotReady')}
             </Button>

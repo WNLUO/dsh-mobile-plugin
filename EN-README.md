@@ -207,3 +207,5 @@ If a web plugin needs to keep the web top bar on the phone's chat page, see [kee
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+> 2026-12-22 fix: the stats worker now decompresses multi-frame zstd session logs frame by frame (Node only decoded the first header frame, dropping all events and leaving per-day usage empty); ledgers backfill automatically.

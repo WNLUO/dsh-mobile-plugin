@@ -63,7 +63,7 @@
 - 配对码与配对策略可选，设备凭据能单独吊销，也能一次全撤。
 - 离线推送随地址目录服务一并停用；电脑在线时任务完成与交互卡提醒仍正常送到手机。
 - 自建中转要配 `TUNNEL_REGISTER_SECRET`（电脑侧填同一个值），否则谁都能把隧道注册成你的实例、顶掉你的连接；中转会在注册回执里告诉电脑有没有校验，`/api/relay/status` 的 `tunnelGuard` 显示 `enforced` / `open` / `unknown`（老中转不发就是 `unknown`）。
-- 不想用公用中转保底线路的话：在 `~/.dsh/relay.json` 里加 `"publicRelayFallback": false` 再重启，插件就不拉公用中转清单、也不连任何公用中转服务器。缺省为开。
+- 公用中转保底开关 `"publicRelayFallback"` 缺省为开（装配会按清单源拉签名清单），但当前签名清单为空、官方公用中转已退役休眠，没有可用的公用线路，别把它当出门在外的保底；不想拉清单也不想连公用中转服务器的话，在 `~/.dsh/relay.json` 里加 `"publicRelayFallback": false` 再重启。
 
 移动 API 只开手机需要的口子（`/api/mobile/v1/*`）—— 不暴露 shell、系统设置与任意文件写入。
 
@@ -226,3 +226,5 @@ npm test
 ## License
 
 MIT，见 [LICENSE](LICENSE)。
+
+> 2026-12-22 修复：统计 worker 读取多帧 zstd 会话日志时逐帧解压（此前 Node 只解首帧 header，事件全丢、按天用量恒空、用量落 history 桶）；修复后账本自动回填。

@@ -1,3 +1,7 @@
+// 本次改动：反馈 6127 —— 本机 OAuth 回调端口被排除/占用时自动切 --no-browser 重试，并在当前页露出贴回回调地址入口。
+// 本次改动：按量付费的余额门槛改由服务端预检唯一判定；第 7 步余额不足只提示、不再硬拦，文案写清预检会拦下且不建资源。
+// 本次改动：反馈 5953 —— 带宽只在还没分配机器（无 allocationId）时由页面回写；第 8→9 步读回云端实际带宽，
+// 部署脚本降档开通后页面不再用申请前选的旧值盖回去。
 // 本次改动：反馈 5820 —— 付款超时时页面原样显示超时提示（指向账单页、别点重试），不再另劝「重试这一步」。
 // 2026-12-19：无浏览器宿主可在第 4 步贴回授权回调地址完成主账号授权。
 // 2026-12-19：权限自检失败先按网络类提示重试，不再把本机 CLI 抢网导致的超时报成 CDT 未开通。
@@ -11,9 +15,11 @@
 // 2026-12-18：启动首句的续跑 POST 写清要带 Content-Type: application/json 和 body {}，不再只说「空 body」。
 // 2026-12-18：本机部署状态被清空后不再自动开跑，点「继续配置」才重新开始，删掉的文件不被写回。
 // 2026-12-19：写回前总开关关着时先提示，并在页面上给「打开远程访问并重试」；不替用户自动打开。
+// 2026-12-21：CDT 未开通只提醒、不再锁「下一步」，与手机端同口径；其余权限项仍必过。
 import { useEffect, useRef, useState } from 'react'
 
 import { apiGet, apiPost, errorText, panelApiUrl, replyErrorText } from '../lib/api.ts'
+import { cdtPending, permissionChecksPass } from '../lib/setup-permissions.ts'
 import { SetupRelaySwitchPrompt } from './SetupRelaySwitchPrompt.tsx'
 
 import networkPlans from '../assets/network-plans.jpg'
@@ -39,6 +45,8 @@ type State = {
   serverIp: string
   frpPorts: number[]
   bandwidth: number
+  /** 云端 EIP 申请号：一旦有了它，实际带宽由部署脚本写回，页面不再拥有这一项。 */
+  allocationId?: string
   term: string
   sessionId: string
   done: boolean
@@ -74,7 +82,7 @@ const NEXT_LABELS = [
   '下一步',
   '下一步',
   '已完成授权，下一步',
-  '权限检查通过，下一步',
+  '权限检查已完成，下一步',
   '下一步',
   '下一步',
   '下一步',
@@ -82,6 +90,9 @@ const NEXT_LABELS = [
 ]
 
 type OAuthReply = { status: string; signInUrl: string; detail: string; logs?: string[] }
+
+/** 只认 CLI 报「没有可用 OAuth 回调端口」这一个 signature，别把其它授权错误也误切成无浏览器模式。 */
+const CALLBACK_PORT_ERROR_RE = /no available OAuth callback port/i
 
 const OAUTH_STATUS_LABEL: Record<string, string> = {
   idle: '还没开始授权',
@@ -274,6 +285,8 @@ export function AISetupPage() {
   const [callbackUrl, setCallbackUrl] = useState('')
   const [callbackBusy, setCallbackBusy] = useState(false)
   const [callbackError, setCallbackError] = useState('')
+  const [noBrowserFallback, setNoBrowserFallback] = useState(false)
+  const callbackPortRetried = useRef(false)
   const oauthStarted = useRef(false)
   const [credStatus, setCredStatus] = useState('')
   const [credTone, setCredTone] = useState<'info' | 'success' | 'error'>('info')
@@ -435,12 +448,12 @@ export function AISetupPage() {
     ? 'connecting'
     : (aiHasSession && !aiLost ? 'online' : 'offline')
 
-  // 第 7 步做完自动进第 8 步：包年包月等付款确认，按量等余额检查通过。
+  // 第 7 步做完自动进第 8 步：包年包月等付款确认，按量等余额查询结束即可（余额够不够由服务端预检判定）。
   useEffect(() => {
     if (state.step !== 7) return
     const ready = state.billing === 'five-years'
       ? (Boolean(state.orderId) && Boolean(deployState) && !['awaiting-payment', 'error'].includes(deployState?.status || ''))
-      : (balanceChecked && (balance !== null ? balance >= 100 : balanceCode === 'network'))
+      : (balanceChecked && (balance !== null || balanceCode === 'network'))
     if (!ready || autoAdvance.current === 'order') return
     autoAdvance.current = 'order'
     patch({ step: 8 })
@@ -458,7 +471,14 @@ export function AISetupPage() {
       .then((reply) => {
         if (stepRef.current !== 8) return
         const saved = reply.ok && reply.state ? reply.state : {}
-        patch({ step: 9, done: true, serverIp: saved.serverIp || state.serverIp, frpPorts: saved.frpPorts || state.frpPorts })
+        patch({
+          step: 9, done: true,
+          serverIp: saved.serverIp || state.serverIp,
+          frpPorts: saved.frpPorts || state.frpPorts,
+          // 带宽可能被部署脚本降档开出来，以云端实际值为准，页面手里的申请前旧值不再用。
+          bandwidth: saved.bandwidth || state.bandwidth,
+          allocationId: saved.allocationId || state.allocationId,
+        })
       })
       .catch(() => { if (stepRef.current === 8) patch({ step: 9, done: true }) })
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -472,7 +492,12 @@ export function AISetupPage() {
     void apiGet<StateReply>('/api/relay/agent/setup-state')
       .then((reply) => {
         if (!alive || !reply.ok || !reply.state?.serverIp) return
-        patch({ serverIp: reply.state.serverIp, frpPorts: reply.state.frpPorts || state.frpPorts })
+        patch({
+          serverIp: reply.state.serverIp,
+          frpPorts: reply.state.frpPorts || state.frpPorts,
+          bandwidth: reply.state.bandwidth || state.bandwidth,
+          allocationId: reply.state.allocationId || state.allocationId,
+        })
       })
       .catch(() => {})
     return () => { alive = false }
@@ -504,11 +529,13 @@ export function AISetupPage() {
       region: state.region,
       workspace: state.workspace,
       model: state.model,
-      bandwidth: state.bandwidth,
       term: state.term,
       sessionId: state.sessionId,
       done: state.done,
     }
+    // 带宽只在还没分配机器时归页面：EIP 一旦申请下来，实际开出的带宽由部署脚本写回
+    // （账号开不出所选值时脚本会降档），页面手里的可能还是申请前选的旧值，回写会把它盖掉。
+    if (!state.allocationId) payload.bandwidth = state.bandwidth
     void apiPost<StateReply>('/api/relay/agent/setup-state', payload as Partial<State>).catch(() => {})
   }, [state])
 
@@ -553,7 +580,6 @@ export function AISetupPage() {
   const selectedPrices = selectedRegion?.prices
   const termPrice = selectedPrices?.terms?.[state.term]
   const hourlyPrice = selectedPrices?.hourly
-  const paygBalanceOk = balanceChecked && (balance !== null ? balance >= 100 : balanceCode === 'network')
   const noRegions = !regionsLoading && catalog !== null && (!currentRegions || currentRegions.length === 0)
   const awaitingPayment = deployState?.status === 'awaiting-payment'
   const doneCount = deployState?.steps?.filter((step) => step.status === 'done').length || 0
@@ -564,17 +590,20 @@ export function AISetupPage() {
   const priceMissing = !!selectedRegion && (state.billing === 'payg' ? hourlyPrice == null : termPrice == null)
   const planBlocked = !selectedRegion || regionsLoading || priceMissing
   const credToneClass = credTone === 'success' ? 'text-success' : credTone === 'error' ? 'text-error' : 'text-foreground-muted'
-  const permissionsOk = permChecks.length > 0 && permChecks.every((check) => check.ok)
+  // CDT 未开通 / 未升级只影响流量计费，不再作为进下一步的门槛；其余项仍要全绿。
+  const permissionsOk = permissionChecksPass(permChecks)
+  const cdtStillPending = cdtPending(permChecks)
   const authLogs = [...prepareLogs, ...(oauth?.logs || [])].sort((a, b) => a.localeCompare(b))
   // 预取没完成或失败时先别让「开始授权」白点：失败会顺带通知 AI，提示音会变成噪音。
   const prepareBlocked = Boolean(prepareHint.text)
   // 包年包月只认已付款：订单号生成但还停在 awaiting-payment 时，不能拿「下一步」绕过付款。
+  // 按量付费不按余额数字硬拦：门槛由服务端预检判定；查询失败里只有 network 放行，其余先按提示处理。
   const paymentReady = state.billing === 'payg'
-    ? paygBalanceOk
+    ? (balanceChecked && (balance !== null || balanceCode === 'network'))
     : Boolean(state.orderId) && Boolean(deployState) && !['awaiting-payment', 'error'].includes(deployState?.status || '')
   const nextLabel = state.step === 7 && !paymentReady
     ? (state.billing === 'payg'
-      ? (balanceChecked ? '余额不足' : '检查余额…')
+      ? (balanceChecked ? '先处理提示' : '检查余额…')
       : (deployState?.status === 'awaiting-payment' ? '等待付款' : deployState?.status === 'error' ? '订单异常' : '准备订单…'))
     : NEXT_LABELS[state.step]
 
@@ -1154,7 +1183,7 @@ export function AISetupPage() {
     try { localStorage.setItem(MAX_KEY, '0') } catch { /* 隐私模式 */ }
     setIntroExpanded(false)
     setAccountMode('')
-    patch({ step: 0, done: false, instanceId: '', orderId: '', imageId: '', serverIp: '', sessionId: '' })
+    patch({ step: 0, done: false, instanceId: '', orderId: '', imageId: '', serverIp: '', sessionId: '', allocationId: '' })
     void apiPost<{ ok: boolean; state?: typeof deployState; error?: { message?: string } }>('/api/relay/agent/setup-deploy', { action: 'reset' })
       .then((reply) => {
         if (reply.ok && reply.state) { setDeployState(reply.state); return }
@@ -1170,20 +1199,37 @@ export function AISetupPage() {
     setCredTone(next.status === 'error' ? 'error' : next.status === 'done' ? 'success' : 'info')
   }
 
-  /** 点「开始授权」：本机拉起 CLI 的浏览器授权，返回状态后立即转轮询。 */
-  const startOAuth = async () => {
+  /** start 请求单独抽出：端口错误自动重试时复用，同一次忙碌窗口内顺序发起，不受 oauthBusy 状态阻挡。 */
+  const requestStart = async (noBrowser: boolean) => {
+    const reply = await apiPost<{ ok: boolean; state?: OAuthReply; error?: { message?: string } }>(
+      '/api/relay/agent/aliyun-oauth', { action: 'start', noBrowser }, { timeoutMs: 30_000 },
+    )
+    if (!reply.ok || !reply.state) throw new Error(reply.error?.message || '授权没能启动')
+    return reply.state
+  }
+
+  /** 点「开始授权」：本机拉起 CLI 的浏览器授权，返回状态后立即转轮询。
+   *  noBrowser：本机回环端口绑不上时改走无浏览器模式，回调由用户贴回。 */
+  const startOAuth = async (noBrowser = false) => {
     if (oauthBusy) return
+    callbackPortRetried.current = noBrowser
+    setNoBrowserFallback(noBrowser)
     oauthStarted.current = true
     setOauthBusy(true)
     setCredStatus('正在准备授权…')
     setCredTone('info')
     setPermChecks([])
     try {
-      const reply = await apiPost<{ ok: boolean; state?: OAuthReply; error?: { message?: string } }>(
-        '/api/relay/agent/aliyun-oauth', { action: 'start' }, { timeoutMs: 30_000 },
-      )
-      if (!reply.ok || !reply.state) throw new Error(reply.error?.message || '授权没能启动')
-      applyOAuthState(reply.state)
+      let next = await requestStart(noBrowser)
+      const portBlocked = !noBrowser && CALLBACK_PORT_ERROR_RE.test(next.detail || '')
+      if (portBlocked) {
+        // CLI 在启动阶段就因回环端口绑不上退出、状态直接到 error：当场切 --no-browser 重来，不等轮询。
+        callbackPortRetried.current = true
+        setNoBrowserFallback(true)
+        next = await requestStart(true)
+      }
+      applyOAuthState(next)
+      if (portBlocked) setCredStatus('本机回调端口被系统占用，已改用无浏览器授权：打开授权页后把回调地址贴回来。')
     } catch (error) {
       const message = `没能启动授权：${errorText(error)}`
       setCredStatus(message)
@@ -1250,7 +1296,14 @@ export function AISetupPage() {
         const reply = await apiGet<{ ok: boolean; state?: OAuthReply }>('/api/relay/agent/aliyun-oauth', { timeoutMs: 5000 })
         if (!alive || !reply.ok || !reply.state) return
         applyOAuthState(reply.state)
-        if (reply.state.status === 'error') void notifyFailure(`主账号授权失败：${reply.state.detail || '未知原因'}`, true)
+        if (reply.state.status === 'error') {
+          if (CALLBACK_PORT_ERROR_RE.test(reply.state.detail || '') && !callbackPortRetried.current) {
+            // 端口错误在轮询里才到：自动切无浏览器模式重来，并露出贴回回调入口。
+            void startOAuth(true)
+            return
+          }
+          void notifyFailure(`主账号授权失败：${reply.state.detail || '未知原因'}`, true)
+        }
       } catch { /* 轮询失败下一次再来，不打断用户授权 */ }
     }
     const timer = window.setInterval(() => { void poll() }, 3000)
@@ -1275,25 +1328,23 @@ export function AISetupPage() {
         return
       }
       setPermChecks(checks)
-      if (reply.ok) return
-      const missing = checks.filter((check) => !check.ok)
-      const denied = missing.filter((check) => check.code === 'denied')
-      const oss = missing.filter((check) => check.code === 'oss-disabled')
-      const cdt = missing.filter((check) => check.code === 'cdt-disabled')
-      const cliMissing = missing.filter((check) => check.code === 'cli-missing')
-      const network = missing.filter((check) => check.code === 'network')
+      // 只有 CDT 没过时不发失败通知：页面上那一行提醒和开通入口就够了。
+      const blocking = checks.filter((check) => !check.ok && check.code !== 'cdt-disabled')
+      if (reply.ok || blocking.length === 0) return
+      const denied = blocking.filter((check) => check.code === 'denied')
+      const oss = blocking.filter((check) => check.code === 'oss-disabled')
+      const cliMissing = blocking.filter((check) => check.code === 'cli-missing')
+      const network = blocking.filter((check) => check.code === 'network')
       // 网络类优先：本机七条 CLI 并发时很容易超时 / DNS 失败，先让人重试，别误报成 CDT 没开通。
       const reason = network.length
         ? '网络不通，先重试一次'
-        : cdt.length
-          ? 'CDT 还没开通或还没升级：去 CDT 控制台把所有子项升级，回来点「我已开通，重新检查」'
-          : oss.length
-            ? 'OSS 服务还没开通：用主账号到 OSS 控制台开通，回来点「我已开通，重新检查」'
-            : cliMissing.length
-              ? '本机 CLI 还没装好，正在后台准备，稍等再点下一步'
-              : denied.length
-                ? `当前授权账号缺权限：${denied.map((check) => check.label).join('、')}，换有权限的主账号重新授权`
-                : '网络不通，先重试一次'
+        : oss.length
+          ? 'OSS 服务还没开通：用主账号到 OSS 控制台开通，回来点「我已开通，重新检查」'
+          : cliMissing.length
+            ? '本机 CLI 还没装好，正在后台准备，稍等再点下一步'
+            : denied.length
+              ? `当前授权账号缺权限：${denied.map((check) => check.label).join('、')}，换有权限的主账号重新授权`
+              : '网络不通，先重试一次'
       void notifyFailure(`权限检查页没通过（${reason}）。`, true)
     } catch {
       setPermChecks([{ id: 'network', label: '权限检查', ok: false, detail: '连不上本机检查口，稍后重试' }])
@@ -1522,33 +1573,35 @@ export function AISetupPage() {
                           <button type="button" className="rounded-lg bg-primary px-4 py-2 text-xs text-primary-foreground" onClick={openAuthUrl}>重新打开授权页</button>
                         ) : null}
                         <button type="button" className="ml-2 rounded-lg border border-border px-3 py-2 text-xs" onClick={() => { void retryOAuth() }}>等太久、没反应？重新授权</button>
-                        <div className="mt-3 border-t border-border pt-3">
-                          <p>这台机器没有浏览器、或者你是从别的电脑上点开的授权页：同意完之后，把浏览器地址栏里那条以 http://127.0.0.1:12345/ 开头的链接复制下来，贴到这里。链接里要带着 code 和 state 才能用。</p>
-                          <div className="mt-2 flex flex-wrap items-center gap-2">
-                            <input
-                              type="url"
-                              inputMode="url"
-                              aria-label="粘贴授权回调地址"
-                              spellCheck={false}
-                              autoComplete="off"
-                              className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground-strong"
-                              placeholder="http://127.0.0.1:12345/cli/callback?code=..."
-                              value={callbackUrl}
-                              onChange={(event) => { setCallbackUrl(event.target.value); setCallbackError('') }}
-                              onKeyDown={(event) => { if (event.key === 'Enter' && callbackUrl.trim() && !callbackBusy) { event.preventDefault(); void submitCallbackUrl() } }}
-                              disabled={callbackBusy}
-                            />
-                            <button
-                              type="button"
-                              className="rounded-lg border border-border px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-50"
-                              onClick={() => { void submitCallbackUrl() }}
-                              disabled={callbackBusy || !callbackUrl.trim()}
-                            >
-                              {callbackBusy ? '提交中…' : '用这条地址完成授权'}
-                            </button>
-                          </div>
-                          {callbackError ? <p className="mt-2 text-xs text-error">{callbackError}</p> : null}
+                      </div>
+                    ) : null}
+                    {(oauth?.status === 'awaiting-auth' || noBrowserFallback) ? (
+                      <div className="mt-3 border-t border-border pt-3 text-xs text-foreground-muted">
+                        <p>这台机器没有浏览器、或者你是从别的电脑上点开的授权页：同意完之后，把浏览器地址栏里那条以 http://127.0.0.1:12345/ 开头的链接复制下来，贴到这里。链接里要带着 code 和 state 才能用。</p>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <input
+                            type="url"
+                            inputMode="url"
+                            aria-label="粘贴授权回调地址"
+                            spellCheck={false}
+                            autoComplete="off"
+                            className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground-strong"
+                            placeholder="http://127.0.0.1:12345/cli/callback?code=..."
+                            value={callbackUrl}
+                            onChange={(event) => { setCallbackUrl(event.target.value); setCallbackError('') }}
+                            onKeyDown={(event) => { if (event.key === 'Enter' && callbackUrl.trim() && !callbackBusy) { event.preventDefault(); void submitCallbackUrl() } }}
+                            disabled={callbackBusy}
+                          />
+                          <button
+                            type="button"
+                            className="rounded-lg border border-border px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+                            onClick={() => { void submitCallbackUrl() }}
+                            disabled={callbackBusy || !callbackUrl.trim()}
+                          >
+                            {callbackBusy ? '提交中…' : '用这条地址完成授权'}
+                          </button>
                         </div>
+                        {callbackError ? <p className="mt-2 text-xs text-error">{callbackError}</p> : null}
                       </div>
                     ) : null}
                   </div>
@@ -1571,7 +1624,7 @@ export function AISetupPage() {
 
             {state.step === 5 && (
               <>
-                <p className="leading-7 text-foreground-muted">部署会用到下面这些云产品权限。页面会自动检查；没通过的按提示去开通或授权，回来点「我已开通，重新检查」，全部通过再进下一步。</p>
+                <p className="leading-7 text-foreground-muted">部署会用到下面这些云产品权限。页面会自动检查；除 CDT 外的项目没通过时按提示去开通或授权，回来点「我已开通，重新检查」。CDT 没开通或没升级不影响进下一步，可以之后再去开通。</p>
                 <div className="rounded-lg border border-border p-4">
                   {permChecks.length === 0 ? (
                     <p className="text-sm text-foreground-muted">{permChecking ? '正在检查权限…' : '还没拿到检查结果，点下面重新检查。'}</p>
@@ -1613,7 +1666,11 @@ export function AISetupPage() {
                   )}
                   <div className="flex flex-wrap items-center gap-2 pt-3">
                     {permissionsOk ? (
-                      <p className="text-sm text-success">全部通过，可以进下一步。</p>
+                      cdtStillPending ? (
+                        <p className="text-sm text-success">其余权限都通过了，可以进下一步；CDT 还没开通，之后补上即可。</p>
+                      ) : (
+                        <p className="text-sm text-success">全部通过，可以进下一步。</p>
+                      )
                     ) : (
                       <>
                         {permChecks.length > 0 ? (
@@ -1892,7 +1949,7 @@ export function AISetupPage() {
                       </>
                     ) : balance < 100 ? (
                       <>
-                        <p className="font-semibold text-error">当前余额 {balance} 元，不够开按量付费的机器。请先去阿里云充值，充完回来重新检查，再从这一步继续。</p>
+                        <p className="font-semibold text-error">当前余额 {balance} 元，不够开按量付费的机器。可以先去阿里云充值，再到下一步；余额不足时自动配置的预检会直接拦下，不会创建任何资源，充值后点「重试这一步」接着来。</p>
                         <div className="mt-3 flex flex-wrap gap-3">
                           <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={RECHARGE_LINK} target="_blank" rel="noreferrer">去阿里云充值</a>
                           <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={runBillingFlow}>充好了，重新检查</button>

@@ -20,7 +20,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { handleStream } = require('../lib/mobile/stream.js');
+const { handleStream, bodyFrameFromEvent } = require('../lib/mobile/stream.js');
 
 function response() {
   const chunks = [];
@@ -61,6 +61,9 @@ const chunkFrame = (chunk, extra = {}) => ({
     sessionId,
     event: { type: 'assistant/chunk', time: 1, data: { turn: 1, step: 1, chunk, ...extra } },
   },
+});
+const sessionEvent = (event, seq) => ({
+  payload: { type: 'session/event', sessionId, event: { seq, time: 2, ...event } },
 });
 const textDelta = (text, index = 0) => chunkFrame({ type: 'text-delta', index, text });
 const reasoningDelta = (text) => chunkFrame({ type: 'reasoning-delta', index: 0, text });
@@ -434,4 +437,58 @@ test('同一 callId 的重复帧不重复 stat', async (t) => {
   } finally {
     artifacts.__setStatForTests(null);
   }
+});
+
+test('落定正文不再把整段流式回放包带上线路', async () => {
+  // 现场：一条长任务在线上十七兆，其中九兆是宿主写在 assistant/message 里的 `data.stream`
+  // ——这一步的推理全文、逐字时序与每块 texts。手机只从 `message.content` 取正文，从来不读它。
+  const res = await runStream([sessionEvent({
+    type: 'assistant/message',
+    data: {
+      turn: 1,
+      step: 1,
+      stream: { 0: { type: 'chunk' }, 1: { type: 'reasoning-chunks', texts: ['推理'.repeat(2000)] } },
+      message: {
+        role: 'assistant',
+        content: [{ type: 'text', text: '答案' }],
+        source: { kind: 'model', replayState: { response: { body: '原始回执'.repeat(2000) } } },
+      },
+    },
+  }, 2)]);
+  const frames = contentFrames(res);
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].data.stream, undefined, '回放包一帧都不带');
+  assert.equal(frames[0].data.message.source, undefined, '模型原始回执也不带');
+  assert.deepEqual(frames[0].data.message.content, [{ type: 'text', text: '答案' }], '正文一字不少');
+  assert.equal(JSON.stringify(frames).includes('推理'), false);
+  assert.equal(res.chunks.join('').includes('原始回执'), false);
+});
+
+test('手机没有消费者的后台事件不上线路', async () => {
+  const res = await runStream([
+    sessionEvent({ type: 'job/registered', data: { job: { id: 'j1', spec: { big: 'z'.repeat(2000) } } } }, 3),
+    sessionEvent({ type: 'job/settled', data: { job: { id: 'j1', output: 'z'.repeat(2000) } } }, 4),
+  ]);
+  assert.equal(contentFrames(res).length, 0, '这两类事件在手机上没有消费者');
+  assert.equal(res.chunks.join('').includes('zzzz'), false);
+});
+
+test('设备流补发的落定正文也摘掉回放包', () => {
+  const frame = bodyFrameFromEvent({
+    type: 'session/event',
+    sessionId,
+    event: {
+      type: 'assistant/message',
+      seq: 5,
+      time: 3,
+      data: {
+        turn: 1,
+        stream: { 0: { type: 'chunk' }, 1: { texts: ['推理'.repeat(100)] } },
+        message: { role: 'assistant', content: [{ type: 'text', text: '答案' }], source: { kind: 'model' } },
+      },
+    },
+  });
+  assert.equal(frame.delta.data.stream, undefined);
+  assert.equal(frame.delta.data.message.source, undefined);
+  assert.deepEqual(frame.delta.data.message.content, [{ type: 'text', text: '答案' }]);
 });

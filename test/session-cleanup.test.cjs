@@ -1,4 +1,5 @@
 // 会话清理覆盖 JSONL 启动删除与 SQLite 拒绝、留队及不解档。
+// 2026-12-23：补目录名被 encodeSegment 转义时的归档孤儿修剪回归与变异证明。
 'use strict';
 
 /**
@@ -322,6 +323,44 @@ test('启动修剪：日志读不出来也算还在，不许把一条还有日�
   assert.deepEqual(unarchived, []);
 }));
 
+async function expectEncodedArchivedSessionKept(implementation = {
+  pruneOrphanedArchivedSessions,
+  pruneOrphanedArchivedSessionsOnce,
+}) {
+  await withHome(async (home) => {
+    // 宿主 encodeSegment 把 id 里的 `@` 转成 `~0040` 写进目录名，header.id 仍是原始 id。
+    const sessionId = 'session-bot@im.wechat';
+    const directory = path.join(home, 'sessions', '--home-node--', 'session-bot~0040im.wechat');
+    fs.mkdirSync(directory, { recursive: true });
+    const header = Buffer.from(`${JSON.stringify({ id: sessionId, cwd: '/home/node' })}\n`);
+    fs.writeFileSync(path.join(directory, 'session.v4.jsonl.zstd'), zstdCompressSync(header));
+    const unarchived = [];
+    const ctx = {
+      apiProxy: {
+        workspace: {
+          list: async () => envelope({ archivedSessionIds: [sessionId] }),
+          unarchiveSession: async (request) => {
+            unarchived.push(request.payload.sessionId);
+            return envelope({});
+          },
+        },
+      },
+    };
+
+    delete globalThis[Symbol.for('dsh-mobile-plugin.archived-prune')];
+    try {
+      assert.equal(await implementation.pruneOrphanedArchivedSessions(ctx), 0, '编码目录名会话不能被算成孤儿');
+      assert.deepEqual(unarchived, [], 'unarchiveSession 零调用');
+      await implementation.pruneOrphanedArchivedSessionsOnce(ctx, () => {});
+      assert.deepEqual(unarchived, [], '启动收尾同样不许擦掉仍有日志的编码目录名会话');
+    } finally {
+      delete globalThis[Symbol.for('dsh-mobile-plugin.archived-prune')];
+    }
+  })();
+}
+
+test('启动修剪：目录名被 encodeSegment 转义的归档会话不许误判成孤儿', () => expectEncodedArchivedSessionKept());
+
 test('启动修剪：擦不动的不算修剪成功', withHome(async () => {
   const ctx = {
     apiProxy: {
@@ -639,4 +678,10 @@ test('变异证明：移除SQLite孤儿保护会被不解档断言抓住', async
   const mutant = cleanupMutant([['try { await assertSessionCleanupSupported(ctx, archived) } catch { return 0 }', '']]);
   await assert.rejects(() => expectSqliteQueueKept(mutant), (error) => error instanceof assert.AssertionError
     && error.message.includes('SQLite跳过孤儿修剪'));
+});
+
+test('变异证明：去掉未命中日志的 header 兜底会被转义目录名用例抓住', async () => {
+  const mutant = cleanupMutant([['if (header && typeof header.id === \'string\') orphans.delete(header.id)', '']]);
+  await assert.rejects(() => expectEncodedArchivedSessionKept(mutant), (error) => error instanceof assert.AssertionError
+    && error.message.includes('编码目录名会话不能被算成孤儿'));
 });
