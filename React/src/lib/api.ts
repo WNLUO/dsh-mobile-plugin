@@ -1106,6 +1106,20 @@ export type CloudflareNamedStatus = {
   hostname: string
   tunnelId: string
   localPort: number
+  /** 只读探测到的系统级（systemd）托管隧道；老宿主没有这一格。 */
+  external?: ExternalTunnelStatus | null
+}
+
+export type ExternalTunnelStatus = {
+  supported: boolean
+  unit: string
+  active: boolean
+  state: string
+  subState: string
+  pid: number | null
+  since: string | null
+  cachedAt: number
+  error: string | null
 }
 
 /** 命名隧道的回复：成功摊状态，失败给 { code, message }。 */

@@ -93,4 +93,20 @@ test('i18n：11 门语言都配齐命名隧道文案', () => {
   assert.equal(titles, 11, `title 份数 ${titles}`);
   assert.equal(saves, 11, `save 份数 ${saves}`);
   assert.equal(hints, 11, `tokenHint 份数 ${hints}`);
+  const running = (src.match(/'panel\.cfNamed\.externalRunning':/g) || []).length;
+  const hint = (src.match(/'panel\.cfNamed\.externalHint':/g) || []).length;
+  assert.equal(running, 11, `externalRunning 份数 ${running}`);
+  assert.equal(hint, 11, `externalHint 份数 ${hint}`);
+});
+
+test('外部托管：只读显示 external 状态并隐藏会动服务的按钮', () => {
+  const src = strip(read(SECTION));
+  assert.match(src, /cloudflareNamed\?\.external\?\.active/);
+  assert.match(src, /panel\.cfNamed\.externalRunning/);
+  assert.match(src, /panel\.cfNamed\.externalHint/);
+  assert.match(src, /externalActive \? null :/);
+  assert.ok((src.match(/externalActive \? null :/g) || []).length >= 2, '状态按钮和配置表单都要被挡');
+  const card = strip(read('React/src/components/ConnectionCard.tsx'));
+  assert.match(card, /cf\.external\?\.active/);
+  assert.match(card, /panel\.cfNamed\.externalRunning/);
 });
