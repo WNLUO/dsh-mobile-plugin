@@ -1,6 +1,7 @@
 // 本次改动：反馈 5752:17351 —— 清桶改两阶段（先删对象并清未完成分片、再删空桶），守卫钉住分片清理参数与带真原因的失败文案。
 // 2026-12-18：导入镜像的临时 OSS 桶在建桶成功时就要落盘，上传断线后重试要能按记录清掉，
 // 不能等 ImportImage 成功才记——否则旧桶和残留分片留在用户账号里没人知道。
+// 本次改动：反馈 7123:21417 —— 建桶落盘改为只合入本步字段，钉住落盘顺序与步骤级地域。
 'use strict';
 
 const test = require('node:test');
@@ -194,9 +195,9 @@ test('reset 只清部署状态，临时桶记录留给下一次镜像步骤清',
 test('建桶成功立刻落桶名与地域，且在上传命令之前', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js'), 'utf8');
   const mb = source.indexOf("ossArgs('mb'");
-  const record = source.indexOf('current.imageBucket = bucket', mb);
-  const regionAt = source.indexOf('current.imageBucketRegion = region()', record);
-  const write = source.indexOf('writeSetup(current)', regionAt);
+  const record = source.indexOf('patchSetup({ imageBucket: bucket', mb);
+  const regionAt = source.indexOf('imageBucketRegion: stepRegion', record);
+  const write = source.indexOf('})', regionAt);
   const cp = source.indexOf("ossArgs('cp'", mb);
   assert.ok(mb >= 0, '镜像步骤要先建临时桶');
   assert.ok(record > mb, '建桶成功后立刻落桶名');

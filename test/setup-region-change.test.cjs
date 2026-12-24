@@ -3,6 +3,7 @@
 // 这里锁住：镜像导入时记下 deployRegion，发现地域变了就清空地域级产物、部署步骤退回起点。
 // 2026-12-18：导入镜像的临时桶记录不跟着地域清掉，留给下一次镜像步骤按记录的地域删，
 // 否则换地域后旧桶和残留分片就再没人知道。
+// 本次改动：反馈 7123:21417 —— 导入结果按步骤级地域局部写回，钉住 imageId/deployRegion 同处落盘。
 'use strict';
 
 const test = require('node:test');
@@ -158,12 +159,14 @@ test('resetState 与换地域共用同一份清空清单，不再各写一份', 
 
 test('镜像导入成功时同时落 imageId 与 deployRegion，且先于写回', () => {
   const source = fs.readFileSync(SOURCE, 'utf8');
-  const image = source.indexOf('current.imageId = imported.ImageId');
-  const regionAt = source.indexOf('current.deployRegion = region()', image);
-  const write = source.indexOf('writeSetup(current)', regionAt);
+  const image = source.indexOf('imageId: imported.ImageId');
+  const regionAt = source.indexOf('deployRegion: stepRegion', image);
+  const objectAt = source.indexOf('imageObject: object', regionAt);
+  const write = source.indexOf('})', source.indexOf('imageBucketRegion: stepRegion', objectAt));
   assert.ok(image >= 0, 'ImportImage 成功后必须落 imageId');
   assert.ok(regionAt > image, 'deployRegion 要跟 imageId 一起落');
-  assert.ok(write > regionAt, '两个字段写回前都要赋值');
+  assert.ok(objectAt > regionAt, 'imageObject 也要跟导入结果一起落');
+  assert.ok(write > objectAt, '各字段写回前都要赋值');
   assert.match(source, /早于 deployRegion 落盘的老状态也补记一次/, '复用可用镜像时补记地域，老状态也能认出来');
 });
 
