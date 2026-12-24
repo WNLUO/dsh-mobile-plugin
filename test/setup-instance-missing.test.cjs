@@ -1,3 +1,4 @@
+// 本次改动：反馈 7033:21112 —— 账号欠费 Account.Arrearage 也翻成人话，指引主账号充值后点「重试这一步」，原始 SDK 文本只留在 detail。
 // 2026-12-18：反馈 4990 —— 包年包月付款成功但实例没创建出来（多半库存不足被阿里云自动退款），
 // 原来还空等 40×3 秒再给一句「实例迟迟没进入运行中」，用户只能 reset。
 // 这里锁住：付款后连续几次查不到实例就按自动退款报清楚并清掉失效订单/交换机；
@@ -167,4 +168,21 @@ test('其它 InvalidAccountStatus 也给处理方向，不直出错误码；无�
 
   const source = fs.readFileSync(SOURCE, 'utf8');
   assert.match(source, /const created = await runInstanceCreate\(args\);/, '创建实例必须走这层翻译');
+});
+
+test('账号欠费 Account.Arrearage：指引主账号充值后重试这一步，不直出原始 SDK 文本', async () => {
+  const { runInstanceCreate } = await deploy;
+  const raw = '\u001b[31mERROR: SDK.ServerError\u001b[0m\nErrorCode: Account.Arrearage\nRespHeaders: {"x-acs-request-id":"1-2-3"}\nMessage: Your account is in arrears.';
+
+  await assert.rejects(runInstanceCreate(['ecs', 'RunInstances'], async () => { throw new Error(raw); }), (error) => {
+    assert.match(error.message, /主账号/, '要点明由主账号处理');
+    assert.match(error.message, /欠费/, '要说清欠费');
+    assert.match(error.message, /不低于 100 元/, '要与现有余额不足门槛一致');
+    assert.match(error.message, /充值/, '要指引充值');
+    assert.match(error.message, /重试这一步/, '要说清充完点重试这一步');
+    assert.doesNotMatch(error.message, /Account\.Arrearage/, '原始错误码不直接给用户');
+    assert.doesNotMatch(error.message, /RespHeaders|SDK\.ServerError|\u001b\[/, '原始 SDK 文本不直接给用户');
+    assert.equal(error.detail, raw, '原始错误码与响应头留在 detail 供取证');
+    return true;
+  });
 });
