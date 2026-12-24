@@ -138,6 +138,24 @@ test('ssh 参数构造：known_hosts 取平台空设备，含单引号的用户�
   assert.ok(call.args.includes(path.join(process.env.DSH_HOME, 'mobile-deploy-key.pem')), 'identityfile 仍走真实私钥路径');
 });
 
+test('setup 记下独立私钥路径后，ssh / scp / sshLogin 三处 identityfile 一致走这份私钥', async () => {
+  const setupFile = path.join(process.env.DSH_HOME, 'mobile-setup-state.json');
+  const custom = path.join(process.env.DSH_HOME, 'mobile-deploy-key-dsh-mobile-beijing.pem');
+  fs.writeFileSync(setupFile, JSON.stringify({ keyPairName: 'dsh-mobile-beijing', keyFile: custom }));
+  try {
+    const server = loadWithExecFile('lib/agent/setup-deploy-server.js', (src) => src, ['ssh', 'scp']);
+    await server.exports.ssh('192.0.2.10', 'id -un');
+    await server.exports.scp('192.0.2.10', ['frps']);
+    const frpc = loadWithExecFile('lib/agent/setup-frpc.js', (src) => src, ['sshLogin']);
+    await frpc.exports.sshLogin('192.0.2.10');
+    for (const call of [...server.calls, ...frpc.calls]) {
+      assert.ok(call.args.includes(custom), `${call.bin} 的 identityfile 必须走 setup 当前私钥`);
+    }
+  } finally {
+    fs.rmSync(setupFile, { force: true });
+  }
+});
+
 test('scp 参数构造：同样不把含单引号的 known_hosts 路径交给 OpenSSH', async () => {
   const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', (src) => src, ['scp']);
   await loaded.exports.scp('192.0.2.10', ['frps']);
