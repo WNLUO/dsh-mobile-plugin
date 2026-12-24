@@ -1,3 +1,4 @@
+// 2026-12-24：补正文裸盘符链接（%20 编码与 #L 行号锚）的放行与越界守卫。
 // 验证会话文件权限、交付声明与字节响应兼容。
 'use strict';
 
@@ -246,6 +247,91 @@ test('归一规则：只认 file:// 开头，POSIX 不摘盘符斜杠，非法�
   assert.equal(normalizeRequestedPath('notes/file:1.txt', 'win32'), 'notes/file:1.txt');
   // 非法百分号退回原串，不抛。
   assert.equal(normalizeRequestedPath('file:///tmp/100%zz.docx', 'win32'), 'file:///tmp/100%zz.docx');
+});
+
+test('归一规则：编辑器行号锚与裸盘符 URL 编码', () => {
+  const encoded = `E:/project/workspace/Documents/${encodeURIComponent('某论文 修改稿.docx')}`;
+  // 裸盘符 %20 + 行号锚：先剥锚、再解码一次。
+  assert.equal(normalizeRequestedPath(`${encoded}#L10-L20`, 'win32'), 'E:/project/workspace/Documents/某论文 修改稿.docx');
+  assert.equal(normalizeRequestedPath(`${encoded}#L10`, 'win32'), 'E:/project/workspace/Documents/某论文 修改稿.docx');
+  assert.equal(normalizeRequestedPath(`${encoded}#L10C1-L20C3`, 'win32'), 'E:/project/workspace/Documents/某论文 修改稿.docx');
+  // 整串 encodeURI（空格、中文与锚一起交上来）。
+  assert.equal(
+    normalizeRequestedPath(encodeURI('E:/project/workspace/Documents/某论文 修改稿.docx#L10-L20'), 'win32'),
+    'E:/project/workspace/Documents/某论文 修改稿.docx',
+  );
+  // file:/// 与前导 /E:/ 也带锚。
+  assert.equal(normalizeRequestedPath(`file:///${encoded}#L10-L20`, 'win32'), 'E:/project/workspace/Documents/某论文 修改稿.docx');
+  assert.equal(normalizeRequestedPath(`/${encoded}#L10-L20`, 'win32'), 'E:/project/workspace/Documents/某论文 修改稿.docx');
+  // 相对路径只剥锚、不解码；文件名里普通 # 原样保留。
+  assert.equal(normalizeRequestedPath('notes/a%20b.md#L10-L20', 'win32'), 'notes/a%20b.md');
+  assert.equal(normalizeRequestedPath('notes/foo#bar.md', 'win32'), 'notes/foo#bar.md');
+  assert.equal(normalizeRequestedPath('notes/foo#bar.md#L10-L20', 'win32'), 'notes/foo#bar.md');
+  // 非法百分号仍退回整串（含锚），不抛。
+  assert.equal(normalizeRequestedPath('E:/project/100%zz.docx#L10-L20', 'win32'), 'E:/project/100%zz.docx#L10-L20');
+});
+
+test('正文里的 Windows 裸盘符链接：%20 与 #L 锚归一后按工作区放行，越界仍 403', async () => {
+  const cwd = 'E:\\project\\workspace';
+  const name = '某论文 修改稿.docx';
+  const expected = path.win32.join(cwd, 'Documents', name);
+  const base = 'E:/project/workspace/Documents/';
+  const encoded = `${base}${encodeURIComponent(name)}`;
+
+  await withPlatform('win32', async () => {
+    const scope = createSessionFileScope(scopeCtx({ cwd }), 's1');
+
+    for (const requested of [
+      `${encoded}#L10-L20`,
+      `${encoded}#L10`,
+      `${encoded}#L10C1-L20C3`,
+      encodeURI(`E:/project/workspace/Documents/${name}#L10-L20`),
+      `file:///${encoded}#L10-L20`,
+      `/${encoded}#L10-L20`,
+    ]) {
+      const fromLink = await scope.resolve(requested);
+      assert.equal(fromLink.ok, true, `${requested} 应当落在工作区里`);
+      assert.equal(fromLink.target, expected);
+    }
+
+    // 归一不放宽放行：解码后的 ..、区外绝对路径、畸形百分号一律 403。
+    for (const denied of [
+      'E:/project/workspace/%2e%2e/secret/a.docx#L10-L20',
+      'E:/project/workspace/%2F..%2Fsecret/a.docx#L10-L20',
+      'D:/secret/a.docx#L10-L20',
+      'file:///D:/secret/a.docx#L10-L20',
+      'E:/project/100%zz.docx#L10-L20',
+    ]) {
+      const res = await scope.resolve(denied);
+      assert.equal(res.ok, false, `${denied} 不该放行`);
+      assert.equal(res.status, 403);
+      assert.equal(res.code, 'outside-workspace');
+    }
+  });
+});
+
+test('正文里的行号锚与文件名普通 #：相对路径与 file:/// 都能取回原件', async (t) => {
+  const dir = await workspace(t);
+  await fs.mkdir(path.join(dir, 'docs'), { recursive: true });
+  const content = '# 星尘笔记\n正文\n';
+  const name = 'foo#bar 说明.md';
+  const file = path.join(dir, 'docs', name);
+  await fs.writeFile(file, content, 'utf8');
+
+  await withHost({ cwd: dir, events: [] }, async (host) => {
+    for (const requested of [
+      `docs/${name}`,
+      `docs/${name}#L10-L20`,
+      `docs/${name}#L10`,
+      `docs/${name}#L10C1-L20C3`,
+      `file://${encodeURI(file)}#L10-L20`,
+    ]) {
+      const res = await host.post({ sessionId: 's1', path: requested });
+      assert.equal(res.status, 200, `${requested} 应当 200`);
+      assert.equal(res.bytes.toString('utf8'), content);
+    }
+    assert.equal(host.calls.history, 0);
+  });
 });
 
 test('工作区外的一条都不给：403 outside-workspace，且一次盘都不碰', async (t) => {
