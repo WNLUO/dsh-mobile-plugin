@@ -17,11 +17,14 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { EventEmitter } = require('node:events');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   createSessionStatusSignal, statusOf, REPLAY_LIMIT, REPLAY_WINDOW_MS,
 } = require('../lib/shared/session-status-signal.js');
+const { statusSignal } = require('../lib/shared/session-status-signal.js');
+const { handleDeviceStream } = require('../lib/mobile/events.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -152,4 +155,54 @@ test('设备流：订阅状态总线、按 device/session-state 写帧、连上�
     '这条流没有 Last-Event-ID，重连必须补发，但只补最近一段并封顶',
   );
   assert.match(EVENTS, /unsubscribeStatus\(\);/, '收尾不退订会让断掉的连接继续被回调');
+});
+
+test('重连补发保留变化时刻并按时间正序发送：旧 running:true 不冒充刚刚确认', () => {
+  assert.match(
+    EVENTS,
+    /sharedStatusSignal\.recent\(\{[\s\S]{0,120}\}\)\.reverse\(\)[\s\S]{0,200}at: entry\.at/,
+    '补发帧的 at 必须取 entry.at，并按正序发送；用 Date.now() 会让几分钟前的旧状态压掉已收尾的清单',
+  );
+});
+
+test('实跑设备流重连：补发帧带着各自原本的变化时刻，且按时间正序到达', async () => {
+  const realNow = Date.now;
+  const t0 = realNow() - 180_000;
+  const t1 = realNow() - 120_000;
+  const t2 = realNow() - 40_000;
+  try {
+    statusSignal.reset();
+    Date.now = () => t0;
+    statusSignal.sync([row('older', { running: false }), row('newer', { running: true })]);
+    Date.now = () => t1;
+    statusSignal.sync([row('older', { running: true }), row('newer', { running: true })]);
+    Date.now = () => t2;
+    statusSignal.sync([row('older', { running: true }), row('newer', { running: false })]);
+  } finally {
+    Date.now = realNow;
+  }
+  const written = [];
+  const res = new EventEmitter();
+  res.writeHead = () => {};
+  res.write = (chunk) => { written.push(String(chunk)); return true; };
+  res.end = () => {};
+  const req = { headers: {}, __dshRecord: { deviceId: 'dev' } };
+  const ctx = { apiProxy: { events: {
+    mux: async function* () {},
+    host: async function* () {},
+  } } };
+  await handleDeviceStream(ctx, req, res);
+  const states = written
+    .filter((chunk) => chunk.includes('"type":"device/event"'))
+    .map((chunk) => {
+      const line = chunk.split('\n').find((l) => l.startsWith('data: '));
+      return line && JSON.parse(line.slice(6)).payload;
+    })
+    .filter((payload) => payload && payload.type === 'device/session-state');
+  assert.deepEqual(
+    states.map((entry) => [entry.sessionId, entry.at]),
+    [['older', t1], ['newer', t2]],
+    '补发按变化时刻正序，且 at 是各自变化时的宿主时刻，不是重连当下',
+  );
+  statusSignal.reset();
 });
