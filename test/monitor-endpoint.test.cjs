@@ -1,3 +1,4 @@
+// 2026-12-25：补 turn/end 唤醒长轮询的用例，收尾信号按 turn + seq 幂等。
 'use strict';
 
 /**
@@ -29,14 +30,14 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-monitor-'));
 process.env.DSH_HOME = home;
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 
-const { handleMonitor } = require('../lib/mobile/monitor.js');
+const { handleMonitor, turnEndedSignal } = require('../lib/mobile/monitor.js');
 const { resetArchivedSessionIdsForTest } = require('../lib/mobile/session-flags.js');
 const { recordLastTurn, recordSessionRead } = require('../lib/mobile/session-last-turn.js');
 const { markDeviceRead, dropSessionListCache, sessionListProjectionOf } = require('../lib/mobile/session-cache.js');
 const { applySessionListEvent } = require('../lib/mobile/session-list-snapshot.js');
 const { rememberSessionPreview } = require('../lib/mobile/session-preview.js');
-const { listSignal } = require('../lib/shared/list-signal.js');
-const { sessionSignal } = require('../lib/shared/session-signal.js');
+const { listSignal, createListSignal } = require('../lib/shared/list-signal.js');
+const { sessionSignal, createSessionSignal } = require('../lib/shared/session-signal.js');
 const questions = require('../lib/mobile/questions.js');
 
 const FUTURE = Date.now() + 100_000;
@@ -134,6 +135,15 @@ async function get(ctx, url, deviceKey) {
   await handleMonitor(ctx, makeReq(url, deviceKey), res);
   assert.equal(res.status, 200, `${url} 应返回 200，实际 ${res.status}：${JSON.stringify(res.body)}`);
   return res.body;
+}
+
+async function waitUntil(predicate, timeoutMs = 2_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) return Boolean(predicate());
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  return true;
 }
 
 /** 宿主摘要变了：模拟摘要帧 / 推送把全局清单投影失效，下一次监控读会重建它。 */
@@ -694,4 +704,127 @@ test('投影留着 rebuildNeeded 时 monitor 也回源重建，不拿旧运行�
   assert.equal(ctx.state.listCalls, 2, 'rebuildNeeded 必须触发回源重建');
   assert.equal(body.items[0].running, false);
   assert.equal(body.items[0].completed, true);
+});
+
+/**
+ * 局域网-only（隧道没连）时，`turn/end` 写完完成事实必须直接唤醒 `/monitor` 的长轮询。
+ *
+ * 真机现场：失败 / 中断 / 没落定助手消息的收尾不涨正文水位，旧的 20 秒挂起只能等超时；
+ * 用户看到推送或列表已经变了，后台提醒却慢半拍。这里跑真 pusher：喂一帧 turn/end，长轮询
+ * 必须在 2 秒内回来，并且带回刚写下的失败事实。同一 turn/end 重放不许再唤醒。
+ */
+test('turn/end 写完完成事实就唤醒 monitor 长轮询，重放幂等', async () => {
+  const { createMirrorPusher } = require('../lib/mirror/pusher.cjs');
+  turnEndedSignal.reset();
+  const sid = 's-turn-end-wake';
+  const state = { items: [session(sid)], listCalls: 0 };
+  const queue = [];
+  const waiters = new Set();
+  const wake = () => { for (const resolve of [...waiters]) resolve(); waiters.clear(); };
+  const mux = async function* (_request, signal) {
+    for (;;) {
+      if (signal?.aborted) return;
+      if (queue.length === 0) {
+        await new Promise((resolve) => {
+          waiters.add(resolve);
+          if (signal) signal.addEventListener('abort', resolve, { once: true });
+        });
+        continue;
+      }
+      if (signal?.aborted) return;
+      yield queue.shift();
+    }
+  };
+  const passthrough = (overrides) => new Proxy(overrides, {
+    get(target, prop) {
+      if (prop in target || typeof prop !== 'string') return target[prop];
+      return async () => ({ result: { ok: true, value: {} } });
+    },
+  });
+  const ctx = {
+    apiProxy: {
+      sessions: passthrough({
+        list: async () => {
+          state.listCalls += 1;
+          return { result: { ok: true, value: { items: state.items } } };
+        },
+        history: async () => ({ result: { ok: true, value: { events: [] } } }),
+        projections: async () => ({ result: { ok: true, value: { values: {} } } }),
+      }),
+      workspace: passthrough({
+        list: async () => ({ result: { ok: true, value: { items: [], archivedSessionIds: [] } } }),
+      }),
+      events: { mux },
+    },
+  };
+  // pusher 自己的 list/session 信号用独立实例：本用例只允许 turnEndedSignal 把 monitor 叫醒。
+  const pusherListSignal = createListSignal();
+  // 局域网有读者：pusher 才会在无隧道时构建清单（见 runPushMirror 的第一道门）。
+  const unwatch = pusherListSignal.watch();
+  const pusher = createMirrorPusher({
+    ctx,
+    tunnelConnected: () => false,
+    getSidecar: () => ({ pushSync: async () => {} }),
+    listSignal: pusherListSignal,
+    sessionSignal: createSessionSignal(),
+  });
+  const stop = pusher.start();
+  try {
+    assert.equal(await waitUntil(() => state.listCalls >= 1), true, '启动首推没跑起来，后面的唤醒就不成立');
+    const baseline = await get(ctx, URL_);
+    assert.equal(baseline.items[0].completed, false);
+
+    let resolved = false;
+    const pending = get(ctx, `${URL_}?rev=${encodeURIComponent(baseline.revision)}&wait=20`)
+      .then((body) => { resolved = true; return body; });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(resolved, false, '状态位没变，长轮询应挂住');
+
+    // 普通落定消息只走正文水位（本用例注入了独立 sessionSignal），不该触发收尾信号。
+    queue.push({
+      payload: {
+        type: 'session/event',
+        sessionId: sid,
+        event: {
+          type: 'assistant/message',
+          seq: 6,
+          time: FUTURE + 400,
+          data: { turn: 1, message: { id: 'm-wake', role: 'assistant', content: [{ type: 'text', text: '跑完了' }] } },
+        },
+      },
+    });
+    wake();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(resolved, false, 'assistant/message 不该把 monitor 提前叫醒（收尾事实还没写）');
+    assert.equal(turnEndedSignal.peek(sid), null, '普通消息不进收尾信号');
+
+    const started = Date.now();
+    queue.push({
+      payload: {
+        type: 'session/event',
+        sessionId: sid,
+        event: {
+          type: 'turn/end',
+          seq: 7,
+          time: FUTURE + 500,
+          data: { turn: 1, reason: { kind: 'error', error: { code: 'E-WAKE', message: '炸了' } } },
+        },
+      },
+    });
+    wake();
+    const body = await pending;
+    const elapsed = Date.now() - started;
+    assert.notEqual(body.unchanged, true, 'turn/end 之后不能还回 unchanged');
+    assert.equal(body.items[0].lastTurnError.code, 'E-WAKE');
+    assert.ok(elapsed < 2_000, `turn/end 应立刻唤醒，实际等了 ${elapsed}ms`);
+
+    assert.equal(turnEndedSignal.bump(sid, 1, 7), false, '同一条 turn/end 重放不再唤醒');
+  } finally {
+    unwatch();
+    stop();
+    queue.length = 0;
+    wake();
+    await new Promise((resolve) => setImmediate(resolve));
+    turnEndedSignal.reset();
+  }
 });
