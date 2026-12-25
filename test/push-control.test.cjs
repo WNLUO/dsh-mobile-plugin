@@ -1,3 +1,5 @@
+// 2026-12-26：断言完成 / 失败推送的 endedAt 透传（没有有效值时不许出现该字段）。
+// 2026-12-26：补结算卡 forgetCard（清盘 + 挡在途失败回灌）与重复入队不续 TTL 的用例。
 // 2026-12-25：补 eventId 形状、落盘 outbox 的入队 / 重放 / 幂等 / 有界，以及 target-not-ready 补发。
 // 2026-12-19：补授权卡的载荷上限断言（多语言题面与图标不进 APNs）。
 // 2026-12-17：离线推送出口的守卫——触发点、请求形状、失败退避、无令牌静默跳过。
@@ -94,8 +96,8 @@ test('完成 / 失败 / 审批 / 提问都打 /push/send，且带设备令牌', 
   const { posts, notifier } = fixture(t);
   await notifier.notifyInteraction('session-1', approval);
   await notifier.notifyInteraction('session-1', question);
-  await notifier.notifyTurnEnded('session-1', { turn: 1, status: 'completed' }, 'Task');
-  await notifier.notifyTurnEnded('session-1', { turn: 2, status: 'failed' }, 'Task');
+  await notifier.notifyTurnEnded('session-1', { turn: 1, status: 'completed', endedAt: 1_765_000_000_123 }, 'Task');
+  await notifier.notifyTurnEnded('session-1', { turn: 2, status: 'failed', endedAt: Number.NaN }, 'Task');
   await drain();
 
   assert.equal(posts.length, 4);
@@ -118,6 +120,8 @@ test('完成 / 失败 / 审批 / 提问都打 /push/send，且带设备令牌', 
   assert.equal(posts[0].payload.interaction.approvalId, 'a-1');
   assert.equal(posts[1].payload.interaction.questions[0].question, 'Choose one');
   assert.deepEqual(posts.slice(2).map(p => p.payload.body), ['✓', '✗']);
+  assert.equal(posts[2].payload.endedAt, 1_765_000_000_123, '完成推送要带事实里的 endedAt（Unix 毫秒）');
+  assert.equal('endedAt' in posts[3].payload, false, '没有有限正数的 endedAt 时不许把 undefined / NaN 序列化进去');
 });
 
 test('审批卡占位 approvalId 换真 id 时换 eventId 重发，不被去重吃掉', async (t) => {
@@ -433,6 +437,146 @@ test('outbox 队列有界且同 eventId 幂等：覆盖载荷、按 TTL / 条数
   assert.equal(sent.length, 3, '过期条目不能再发');
   assert.equal(box.size(), 0);
   assert.ok(MAX_OUTBOX_ENTRIES > 0 && OUTBOX_TTL_MS > 0, '生产默认也要有界');
+});
+
+test('同 eventId 重复入队不把 24h TTL 往后推', () => {
+  let at = 1_000;
+  const box = createPushOutbox({ now: () => at, ttlMs: 10_000 });
+  const enqueue = (body) => box.enqueue({
+    eventId: 'session-1:card:rpc-1:a-1',
+    instanceId: 'i',
+    payload: { eventId: 'session-1:card:rpc-1:a-1', body },
+  });
+  enqueue('占位');
+  const first = box.snapshot()[0];
+  at = 6_000;
+  enqueue('真 id');
+  const second = box.snapshot()[0];
+  assert.equal(second.eventId, first.eventId, '同 eventId 只留一条');
+  assert.equal(second.createdAt, first.createdAt, '入队时间保留');
+  assert.equal(second.expiresAt, first.expiresAt, '重复入队不能把到期时间往后推');
+  assert.equal(second.payload.body, '真 id', '载荷照旧覆盖');
+});
+
+test('卡片结算后 forgetCard 清掉盘上条目，flush 不再发那张卡', async (t) => {
+  const outboxFile = tempOutboxFile(t);
+  const posts = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    posts.push(JSON.parse(init.body));
+    return { ok: true };
+  });
+  t.mock.method(console, 'warn', () => {});
+  const state = { instanceId: 'instance-1' }; // 目标未就绪：这张卡先进 outbox
+  const notifier = notifierFor(state, outboxFile);
+  t.after(() => notifier.stopOutbox());
+  notifier.startOutbox();
+
+  await notifier.notifyInteraction('session-settled', approval);
+  assert.equal(await waitFor(() => readOutbox(outboxFile).entries.length === 1), true, '卡片要先落盘');
+  assert.equal(notifier.forgetCard('session-settled', approval.rpcId), true);
+  assert.equal(notifier.outbox.size(), 0, '结算后盘上同卡条目立刻清掉');
+  assert.equal(readOutbox(outboxFile).entries.length, 0);
+
+  state.controlToken = TOKEN;
+  await notifier.flushOutbox({ force: true });
+  assert.equal(posts.length, 0, '结算过的卡不许再重放');
+
+  await notifier.notifyInteraction('session-settled', approval);
+  await notifier.flushOutbox({ force: true });
+  assert.equal(posts.length, 0, '结算后迟到的同一张卡也不再上路');
+});
+
+test('结算时还在途的发送随后失败，不把已结算的卡塞回 outbox', async (t) => {
+  const outboxFile = tempOutboxFile(t);
+  let releaseFetch = () => {};
+  let markStarted = () => {};
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  t.mock.method(globalThis, 'fetch', async () => {
+    markStarted();
+    await new Promise((resolve) => { releaseFetch = resolve; });
+    return { ok: false, status: 503 };
+  });
+  t.mock.method(console, 'warn', () => {});
+  const state = { controlToken: TOKEN, instanceId: 'instance-1' };
+  const notifier = createPushNotifier({
+    controlTarget: () => controlPushTargetOf(state, BASE),
+    instanceId: () => state.instanceId,
+    retryDelaysMs: [], // 只试一次，失败就落到「要不要入队」那一步
+    outboxFile,
+  });
+  t.after(() => notifier.stopOutbox());
+
+  const pending = notifier.notifyInteraction('session-inflight', approval);
+  await started;
+  assert.equal(notifier.forgetCard('session-inflight', approval.rpcId), true, '结算发生在发送在途时');
+  releaseFetch();
+  await pending;
+  assert.equal(notifier.outbox.size(), 0, '在途失败的那一发不许再把卡塞回 outbox');
+  assert.equal(readOutbox(outboxFile).entries.length, 0);
+});
+
+test('审批卡先入 outbox，结算后 flush 不再发这张卡（装配壳形状）', async (t) => {
+  const outboxFile = tempOutboxFile(t);
+  const posts = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    posts.push(JSON.parse(init.body));
+    return { ok: true };
+  });
+  t.mock.method(console, 'warn', () => {});
+  const state = { instanceId: 'instance-1' }; // 目标未就绪：卡先进 outbox
+  const notifier = notifierFor(state, outboxFile);
+  t.after(() => notifier.stopOutbox());
+  notifier.startOutbox();
+
+  // 装配层的晚绑定壳：卡照常推，结算清理走同一出口的 forgetCard。
+  const cards = [];
+  const notify = (sessionId, card, hints) => {
+    cards.push(card);
+    void notifier.notifyInteraction(sessionId, card, hints);
+  };
+  notify.forgetCard = (sessionId, rpcId) => notifier.forgetCard(sessionId, rpcId);
+
+  const approvals = require('../lib/mobile/approvals.js');
+  approvals.resetForTest();
+  t.after(() => approvals.resetForTest());
+  const listeners = new Map();
+  const ctx = {
+    listeners,
+    apiProxy: { respond: async () => ({ accepted: false }) },
+    on(name, listener, options) {
+      const list = listeners.get(name) || [];
+      list.push({ listener, options });
+      listeners.set(name, list);
+      return () => {
+        const index = list.findIndex((entry) => entry.listener === listener);
+        if (index >= 0) list.splice(index, 1);
+      };
+    },
+  };
+  approvals.installApprovalBridge(ctx, notify);
+  const runHook = (request) => {
+    const chain = (ctx.listeners.get('approval/request') || []).map((entry) => entry.listener);
+    const step = (index) => (index < chain.length
+      ? chain[index](request, () => step(index + 1))
+      : new Promise(() => {}));
+    return Promise.resolve(step(0));
+  };
+  const session = { id: 'session-settle-outbox' };
+  void runHook({ agent: { session }, toolName: 'bash', callId: 'call-1', reason: 'escalate sandbox: x' });
+  assert.equal(await waitFor(() => readOutbox(outboxFile).entries.length === 1), true, '卡片要先落盘');
+  const card = cards.find((frame) => frame && frame.type === 'approval/requested');
+  assert.ok(card, '钩子绑上后应先出卡');
+
+  // 结算：approval/decided 会让桥收掉挂起项，并通过装配壳的 forgetCard 清掉盘上这张卡。
+  for (const { listener } of ctx.listeners.get('session/event') || []) {
+    listener(session, { type: 'approval/decided', data: { id: card.approvalId, outcome: 'allowed-once' } });
+  }
+  assert.equal(notifier.outbox.size(), 0, '结算后 outbox 里不许再留着这张卡');
+  assert.equal(readOutbox(outboxFile).entries.length, 0);
+
+  state.controlToken = TOKEN;
+  await notifier.flushOutbox({ force: true });
+  assert.equal(posts.length, 0, '结算过的审批卡不许再重放成幽灵通知');
 });
 
 /** 后台退避：第一次失败不删，按 nextAt 再试，成功后才从盘上消失。 */

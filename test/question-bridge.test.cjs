@@ -1,3 +1,4 @@
+// 2026-12-26：补「提问结算后通知推送出口忘掉这张卡」的用例。
 'use strict';
 
 /**
@@ -584,4 +585,30 @@ test('挂起项没了（插件重载 / 宿主重启）时：如实 409 + 一句�
   // 一收卡就跟着卸载，用户又变成「点了没反应」。
   assert.equal(frames.filter((frame) => frame.type === 'question/resolved').length, 0, '失败时不许收卡，否则失败原因没地方显示');
   watch();
+});
+
+test('提问结算后通知推送出口忘掉这张卡', async () => {
+  questions.resetForTest();
+  const ctx = fakeCtx();
+  const cards = [];
+  const forgotten = [];
+  const notify = (sessionId, card) => { cards.push({ sessionId, card }); };
+  notify.forgetCard = (sessionId, rpcId) => { forgotten.push({ sessionId, rpcId }); };
+  questions.installQuestionBridge(ctx, notify);
+
+  void runHook(ctx, ask(), HOLD);
+  await flush();
+  const card = cards.find((item) => item.card && item.card.type === 'question/requested');
+  assert.ok(card, '绑定钩子后应先出卡');
+
+  const res = jsonResponse();
+  await questions.handleQuestionRespond(ctx, jsonRequest({
+    rpcId: card.card.rpcId,
+    sessionId: 's-1',
+    answer: { answers: [{ id: 'q1', selected: ['8787'] }] },
+  }), res);
+  assert.equal(res.status, 200);
+  assert.deepEqual(forgotten, [{ sessionId: 's-1', rpcId: card.card.rpcId }],
+    '结算要带着这张卡的 rpcId 去清推送 outbox');
+  questions.resetForTest();
 });

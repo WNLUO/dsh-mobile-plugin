@@ -1,3 +1,4 @@
+// 2026-12-26：补「结算后通知推送出口忘掉这张卡」的用例。
 'use strict';
 
 /**
@@ -211,4 +212,29 @@ test('已下线的 allowed-class 不再被认（400）', async () => {
   }), res);
   assert.equal(res.status, 400);
   void held;
+});
+
+test('卡片结算后通知推送出口忘掉这张卡', async () => {
+  approvals.resetForTest();
+  const ctx = fakeCtx();
+  const cards = [];
+  const forgotten = [];
+  const notify = (sessionId, card) => { cards.push({ sessionId, card }); };
+  notify.forgetCard = (sessionId, rpcId) => { forgotten.push({ sessionId, rpcId }); };
+  approvals.installApprovalBridge(ctx, notify);
+
+  const session = fakeSession('s-forget', []);
+  void runHook(ctx, approvalReq(session), HOLD);
+  await flush();
+  const card = cards.find((item) => item.card && item.card.type === 'approval/requested');
+  assert.ok(card, '绑定钩子后应先出卡');
+
+  fire(ctx, 'session/event', session, {
+    type: 'approval/decided',
+    data: { id: card.card.approvalId, outcome: 'allowed-once' },
+  });
+  await flush();
+  assert.deepEqual(forgotten, [{ sessionId: 's-forget', rpcId: card.card.rpcId }],
+    '结算要带着这张卡的 rpcId 去清推送 outbox');
+  approvals.resetForTest();
 });

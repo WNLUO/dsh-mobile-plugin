@@ -1,3 +1,4 @@
+// 2026-12-26：补 0.3.x 兼容桥直接订 session/event 的 turn/end 用例（推送 + 收尾信号）。
 // 2026-12-25：补 turn/end 唤醒长轮询的用例，收尾信号按 turn + seq 幂等。
 'use strict';
 
@@ -32,7 +33,7 @@ test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 
 const { handleMonitor, turnEndedSignal } = require('../lib/mobile/monitor.js');
 const { resetArchivedSessionIdsForTest } = require('../lib/mobile/session-flags.js');
-const { recordLastTurn, recordSessionRead } = require('../lib/mobile/session-last-turn.js');
+const { recordLastTurn, recordSessionRead, lastTurnOf } = require('../lib/mobile/session-last-turn.js');
 const { markDeviceRead, dropSessionListCache, sessionListProjectionOf } = require('../lib/mobile/session-cache.js');
 const { applySessionListEvent } = require('../lib/mobile/session-list-snapshot.js');
 const { rememberSessionPreview } = require('../lib/mobile/session-preview.js');
@@ -445,6 +446,47 @@ test('会话水位涨了也能唤醒（正文变化不一定改清单）', async
   assert.equal(body.unchanged, true, '醒来先如实回一次，手机自己再挂');
 });
 
+test('带 sessionId 的长轮询只被自己那条 turn/end 唤醒', async () => {
+  // 对话页对账只关心自己那条会话；别的会话（含子代理）收尾不该把它白叫起来重算一遍。
+  // 两条都在跑：不走「空闲补读 history」那条慢路径，用例只测唤醒范围。
+  const ctx = makeCtx([session('wake-a', { running: true, updatedAt: 2_000 }), session('wake-b', { running: true, updatedAt: 2_100 })]);
+  turnEndedSignal.reset();
+  const baseA = await get(ctx, `${URL_}?sessionId=wake-a`);
+  const baseB = await get(ctx, `${URL_}?sessionId=wake-b`);
+  let aDone = false;
+  let bDone = false;
+  /** 等到响应头写出去 = waitForChange 已经挂上，避免用例在订阅前就 bump。 */
+  const waitingReq = (rev, over) => {
+    const res = makeRes();
+    let markReady = () => {};
+    const ready = new Promise((resolve) => { markReady = resolve; });
+    res.writeHead = (status) => { res.status = status; markReady(); };
+    const req = makeReq(`${URL_}?sessionId=${over}&rev=${encodeURIComponent(rev)}&wait=20`);
+    return { ready, promise: handleMonitor(ctx, req, res) };
+  };
+  const a = waitingReq(baseA.revision, 'wake-a');
+  const b = waitingReq(baseB.revision, 'wake-b');
+  const pendingA = a.promise.then((body) => { aDone = true; return body; });
+  const pendingB = b.promise.then((body) => { bDone = true; return body; });
+  try {
+    await Promise.all([a.ready, b.ready]);
+    assert.equal(aDone, false, '没变化时 A 应挂住');
+    assert.equal(bDone, false, '没变化时 B 应挂住');
+
+    turnEndedSignal.bump('wake-a', 1, 1);
+    await pendingA;
+    assert.equal(aDone, true, 'A 的收尾应唤醒 A');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(bDone, false, 'A 的收尾不许唤醒 scope B');
+
+    turnEndedSignal.bump('wake-b', 1, 1);
+    await pendingB;
+    assert.equal(bDone, true, 'B 的收尾应唤醒 B');
+  } finally {
+    turnEndedSignal.reset();
+  }
+});
+
 test('挂满就回，不留一个转不停的请求', async () => {
   const ctx = makeCtx([session('s1')]);
   const first = await get(ctx, URL_);
@@ -825,6 +867,205 @@ test('turn/end 写完完成事实就唤醒 monitor 长轮询，重放幂等', as
     queue.length = 0;
     wake();
     await new Promise((resolve) => setImmediate(resolve));
+    turnEndedSignal.reset();
+  }
+});
+
+/**
+ * 0.3.x 的兼容桥不产出带 `.event` 的设备级 mux 帧，`turn/end` 只能从宿主直接派发的
+ * `session/event` 上收到。这里用真实兼容桥的形状（`ctx.on('session/event', …)`）驱动一次，
+ * 断言完成推送与收尾信号都走了；同一条从两路同时到也只处理一次。
+ */
+test('0.3.x 兼容桥：直接订 session/event 也能在 turn/end 推送并唤醒 monitor', async () => {
+  const { createMirrorPusher } = require('../lib/mirror/pusher.cjs');
+  turnEndedSignal.reset();
+  const sid = 's-turn-end-direct';
+  const listeners = new Map();
+  const ctx = {
+    on(name, listener, options) {
+      const list = listeners.get(name) || [];
+      list.push({ listener, options });
+      listeners.set(name, list);
+      return () => {
+        const index = list.findIndex((entry) => entry.listener === listener);
+        if (index >= 0) list.splice(index, 1);
+      };
+    },
+    apiProxy: { events: { mux: async function* () {} } },
+  };
+  const notified = [];
+  const pusher = createMirrorPusher({
+    ctx,
+    tunnelConnected: () => false,
+    getSidecar: () => ({ pushSync: async () => {} }),
+    listSignal: createListSignal(),
+    sessionSignal: createSessionSignal(),
+    notifyTurnEnded: async (sessionId, fact, title) => { notified.push({ sessionId, fact, title }); },
+  });
+  const event = {
+    type: 'turn/end',
+    seq: 11,
+    time: FUTURE + 100,
+    data: { turn: 1, reason: { kind: 'error', error: { code: 'E-DIRECT', message: '炸了' } } },
+  };
+  const fireDirect = () => {
+    for (const { listener } of listeners.get('session/event') || []) listener({ id: sid }, event);
+  };
+  const stop = pusher.start();
+  try {
+    const [registration] = listeners.get('session/event') || [];
+    assert.ok(registration, '兼容桥不产 mux 事件，镜像必须直接订 session/event');
+    assert.equal(registration.options && registration.options.global, true, '宿主事件要按 global 订');
+
+    fireDirect();
+    fireDirect(); // mux 与直接订阅同时到同一条 turn/end
+    assert.equal(await waitUntil(() => notified.length >= 1), true, 'turn/end 没有交给推送出口');
+    assert.equal(notified.length, 1, '同一条 turn/end 只处理一次');
+    assert.equal(notified[0].sessionId, sid);
+    assert.equal(notified[0].fact.turn, 1);
+    assert.equal(notified[0].fact.status, 'failed');
+    const seen = turnEndedSignal.peek(sid);
+    assert.equal(seen && seen.turn, 1, 'turn/end 要 bump 收尾信号，/monitor 才能被叫醒');
+    assert.equal(seen && seen.seq, 11);
+  } finally {
+    stop();
+    assert.equal((listeners.get('session/event') || []).length, 0, 'cleanup 要退订直接订阅');
+    turnEndedSignal.reset();
+  }
+});
+
+/**
+ * 兼容桥不产 mux 事件时，完成事实需要本轮的 turn/start 与 assistant/message 一起喂进来；
+ * 只补 turn/end 会让 lastTurnOf 拿到空或上一轮。这里按真实顺序只走直接订阅驱动一整轮。
+ */
+test('0.3.x 兼容桥：直接订阅补齐 turn/start 与 assistant/message，完成事实不丢', async () => {
+  const { createMirrorPusher } = require('../lib/mirror/pusher.cjs');
+  turnEndedSignal.reset();
+  const sid = 's-turn-end-direct-complete';
+  const listeners = new Map();
+  const ctx = {
+    on(name, listener, options) {
+      const list = listeners.get(name) || [];
+      list.push({ listener, options });
+      listeners.set(name, list);
+      return () => {
+        const index = list.findIndex((entry) => entry.listener === listener);
+        if (index >= 0) list.splice(index, 1);
+      };
+    },
+    apiProxy: { events: { mux: async function* () {} } },
+  };
+  const notified = [];
+  const pusher = createMirrorPusher({
+    ctx,
+    tunnelConnected: () => false,
+    getSidecar: () => ({ pushSync: async () => {} }),
+    listSignal: createListSignal(),
+    sessionSignal: createSessionSignal(),
+    notifyTurnEnded: async (sessionId, fact, title) => { notified.push({ sessionId, fact, title }); },
+  });
+  const stop = pusher.start();
+  const fire = (event) => {
+    for (const { listener } of listeners.get('session/event') || []) listener({ id: sid }, event);
+  };
+  try {
+    fire({ type: 'turn/start', seq: 9, time: FUTURE, data: { turn: 1 } });
+    fire({
+      type: 'assistant/message',
+      seq: 10,
+      time: FUTURE + 50,
+      data: {
+        turn: 1,
+        message: { id: 'm-direct', role: 'assistant', content: [{ type: 'text', text: '跑完了' }] },
+      },
+    });
+    fire({ type: 'turn/end', seq: 11, time: FUTURE + 100, data: { turn: 1, reason: { kind: 'completed' } } });
+
+    assert.equal(await waitUntil(() => notified.length >= 1), true, '完整一轮的 turn/end 没有交给推送出口');
+    const fact = lastTurnOf(ctx, sid);
+    assert.equal(fact && fact.turn, 1, '完成事实必须来自本轮，不能为空或上一轮');
+    assert.equal(fact && fact.status, 'completed', '有本轮 assistant 时完成事实应为 completed');
+    assert.equal(notified.length, 1);
+    assert.equal(notified[0].fact.turn, 1);
+    assert.equal(notified[0].fact.status, 'completed');
+
+    fire({ type: 'turn/end', seq: 11, time: FUTURE + 100, data: { turn: 1, reason: { kind: 'completed' } } });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(notified.length, 1, '同一条 turn/end 重放不许再通知');
+  } finally {
+    stop();
+    turnEndedSignal.reset();
+  }
+});
+
+/**
+ * max-tokens 截断后的「继续」原先只挂在 mux 分支；兼容桥不产 mux 事件时这条路径是哑的。
+ * 现在它随共享 handleTurnEnd 一起走直接订阅，重放（同 turn 再喂一次）也只续一次。
+ */
+test('0.3.x 兼容桥：直接订阅下 turn/end 也触发 max-tokens 自动续跑，重放只续一次', async () => {
+  const { createMirrorPusher } = require('../lib/mirror/pusher.cjs');
+  turnEndedSignal.reset();
+  const sid = 's-direct-auto-continue';
+  const listeners = new Map();
+  const prompts = [];
+  const ctx = {
+    on(name, listener, options) {
+      const list = listeners.get(name) || [];
+      list.push({ listener, options });
+      listeners.set(name, list);
+      return () => {
+        const index = list.findIndex((entry) => entry.listener === listener);
+        if (index >= 0) list.splice(index, 1);
+      };
+    },
+    apiProxy: {
+      events: { mux: async function* () {} },
+      sessions: {
+        history: async () => ({
+          result: {
+            ok: true,
+            value: {
+              events: [{
+                type: 'user/message',
+                data: { source: { kind: 'user', rpcId: 'mobile:direct-auto' }, content: [] },
+              }],
+            },
+          },
+        }),
+        prompt: async (request) => { prompts.push(request); return { result: { ok: true, value: {} } }; },
+      },
+    },
+  };
+  const pusher = createMirrorPusher({
+    ctx,
+    tunnelConnected: () => false,
+    getSidecar: () => ({ pushSync: async () => {} }),
+    listSignal: createListSignal(),
+    sessionSignal: createSessionSignal(),
+    notifyTurnEnded: async () => {},
+  });
+  const stop = pusher.start();
+  const fire = (event) => {
+    for (const { listener } of listeners.get('session/event') || []) listener({ id: sid }, event);
+  };
+  try {
+    const end = {
+      type: 'turn/end',
+      seq: 21,
+      time: FUTURE,
+      data: { turn: 2, reason: { kind: 'max-tokens' } },
+    };
+    fire(end);
+    assert.equal(await waitUntil(() => prompts.length >= 1), true, 'max-tokens 的 turn/end 没有代发「继续」');
+    assert.equal(prompts.length, 1);
+    assert.equal(prompts[0].payload.content[0].text, '继续');
+
+    fire(end); // 同一事件重放（mux / 直接订阅两路同到）
+    fire({ ...end, seq: 22 }); // 同一轮换 seq 再来一条，也不能续第二次
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(prompts.length, 1, '同一轮的自动续跑只许发一次');
+  } finally {
+    stop();
     turnEndedSignal.reset();
   }
 });

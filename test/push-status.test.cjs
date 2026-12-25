@@ -1,3 +1,4 @@
+// 2026-12-26：加 since 断言：last* 只代表本次进程启动以来。
 // 2026-12-26：推送链路只读状态守卫：controlReady、outbox 快照、不触发网络、路由鉴权与诊断段可选。
 'use strict';
 
@@ -52,6 +53,16 @@ test('controlReady 四种缺失都判否，四项齐全才为真', () => {
     retryDelaysMs: [],
   });
   assert.equal(getPushStatus(throwing).controlReady, false);
+});
+
+test('status 带进程起点 since：last* 只代表本次进程启动以来', () => {
+  const before = Date.now();
+  const notifier = notifierWithTarget(READY_TARGET);
+  const after = Date.now();
+  const status = getPushStatus(notifier);
+  assert.equal(typeof status.since, 'number', 'since 必须随状态一起下发');
+  assert.ok(status.since >= before && status.since <= after, 'since 取创建时刻');
+  assert.equal(getPushStatus(notifier).since, status.since, '同一进程内起点不变');
 });
 
 test('outbox 状态快照：条数、最老入队时间、最近错误都从内存读，成功一发后清掉错误', async (t) => {
@@ -146,6 +157,7 @@ test('getPushStatus 把坏形状收成可序列化的窄对象，读不到就回
   assert.equal(getPushStatus(null), null);
   assert.equal(getPushStatus(() => { throw new Error('boom'); }), null);
   assert.deepEqual(getPushStatus({
+    since: Number.NaN,
     controlReady: 'yes',
     outbox: { size: -3, oldestAt: Number.NaN, lastError: '  ' },
     lastAttemptAt: Infinity,
@@ -153,6 +165,7 @@ test('getPushStatus 把坏形状收成可序列化的窄对象，读不到就回
     lastFailureAt: 'yesterday',
     lastFailureReason: '   ',
   }), {
+    since: null,
     controlReady: false,
     outbox: { size: 0, oldestAt: null, lastError: null },
     lastAttemptAt: null,
@@ -214,6 +227,7 @@ function mountPushStatusRoute(pushStatus) {
 
 test('路由注册与鉴权接线：走 guarded、声明匿名、GET 回status', async () => {
   const expected = {
+    since: 1_765_000_000_000,
     controlReady: true,
     outbox: { size: 2, oldestAt: 1_765_000_000_000, lastError: 'http-503' },
     lastAttemptAt: 1_765_000_000_100,
