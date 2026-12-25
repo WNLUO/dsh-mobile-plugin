@@ -1,3 +1,4 @@
+// 2026-12-25：公网体检 null 不累计 public-dead（上传占满隧道时的超时不该停客户端），明确 false 仍按宽限判死。
 // 2026-12-25：登录前旧守护进程与 CLI status 矛盾时官方 shutdown 后重 spawn（7355:22121）。
 // 本次改动：公网入口真探守卫——连续打不通才判 public-dead，探不了不累计，通了不误判。
 // 本次改动：等云端超时守卫补一条——status 无原文、只有客户端日志写原因时也要带出来（feedback 5836）。
@@ -1877,6 +1878,25 @@ test('公网真探：探不了（null）当不知道，不累计失败也不误�
   for (let i = 0; i < 5; i += 1) await runner.checkLocalAlive();
   assert.equal(runner.status().phase, 'connected');
   assert.equal(runner.status().publicReachable, null, '没有结论就保持未知');
+});
+
+test('公网真探：连续超时 / 传输异常（null）不判 public-dead，明确拒绝仍按宽限判死', async () => {
+  const { runner } = publicProbeHarness({ publicResults: [null, null, null, null, false, false, false] });
+  assert.equal((await runner.start()).phase, 'connected');
+  for (let i = 0; i < 4; i += 1) await runner.checkLocalAlive();
+  const afterNulls = runner.status();
+  assert.equal(afterNulls.phase, 'connected', '上传占满隧道时连续 4 拍探不了也不能把客户端停掉');
+  assert.equal(afterNulls.url, 'https://x.example.com', '地址继续留着，不撤址');
+  assert.equal(afterNulls.publicReachable, null);
+  assert.equal(afterNulls.errorReason, '');
+  await runner.checkLocalAlive();
+  await runner.checkLocalAlive();
+  assert.equal(runner.status().phase, 'connected', 'null 不占 publicFailStreak，前两次明确失败仍不判死');
+  await runner.checkLocalAlive();
+  const dead = runner.status();
+  assert.equal(dead.phase, 'error');
+  assert.equal(dead.errorReason, 'public-dead', '明确打不通累计满 3 次才交接线层有界重启');
+  assert.equal(dead.url, '');
 });
 
 test('变异证明：体检里真的拨公网入口，判死打 public-dead 而不是继续报已连接', () => {

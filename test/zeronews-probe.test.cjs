@@ -1,3 +1,4 @@
+// 2026-12-25：公网体检三态细化——超时 / 传输层异常返回 null 不累计 public-dead，明确非 2xx / 坏包仍返回 false。
 // 本次改动：补公网入口真探守卫——只认本插件 health 的 ok/service，404 与未知地址分开。
 // 2026-11-30：需求变为不接外部组件老形状，断言改为拒绝老响应并提示升级。
 // ZeroNews 本地 API 读取：只认 active 的 HTTPS 隧道，读不到如实说，绝不建隧道/碰账号。
@@ -142,7 +143,41 @@ test('公网真探：只有本插件 health 的 ok + service 才算通', async (
 
 test('公网真探：连不上 / 坏地址 / 没有 fetch 分三态，不把「不知道」当失败', async () => {
   const refused = async () => { throw new Error('ECONNREFUSED'); };
-  assert.equal(await probePublicHealth('https://zn.example.com', { fetchImpl: refused }), false);
+  // 需求本身变了：隧道占满导致的 6 秒超时和 ECONNREFUSED 一样是「没法判断」，
+  // 不再当明确打不通累计 public-dead，免得把正在上传的客户端停掉；明确拒绝 / 坏包才判 false。
+  assert.equal(await probePublicHealth('https://zn.example.com', { fetchImpl: refused }), null);
   assert.equal(await probePublicHealth('not a url', { fetchImpl: async () => ({ ok: true }) }), null);
   assert.equal(await probePublicHealth('', { fetchImpl: async () => ({ ok: true }) }), null);
+});
+
+test('公网真探：AbortError / 超时 / 传输层异常返回 null，不把「不知道」算成失败', async () => {
+  const aborted = Object.assign(new Error('aborted'), { name: 'AbortError' });
+  assert.equal(await probePublicHealth('https://zn.example.com', { fetchImpl: async () => { throw aborted; } }), null);
+  const timedOut = Object.assign(new Error('timeout'), { name: 'TimeoutError' });
+  assert.equal(await probePublicHealth('https://zn.example.com', {
+    fetchImpl: () => new Promise((_resolve, reject) => setTimeout(() => reject(timedOut), 10)),
+  }), null);
+  // 真超时：fetch 一直挂着，只认 AbortSignal；6 秒超时把隧道占满时就是这一形状。
+  const hanging = (_url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => reject(aborted));
+  });
+  assert.equal(await probePublicHealth('https://zn.example.com', { fetchImpl: hanging, timeoutMs: 20 }), null);
+  // 响应头已经 200、读响应体时才被超时掐断，同样没法判断。
+  const bodyTimeout = async (_url, init) => ({
+    ok: true, status: 200,
+    json: () => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(aborted));
+    }),
+  });
+  assert.equal(await probePublicHealth('https://zn.example.com', { fetchImpl: bodyTimeout, timeoutMs: 20 }), null);
+  assert.equal(await probePublicHealth('https://zn.example.com', { fetchImpl: async () => undefined }), null);
+});
+
+test('公网真探：明确非 2xx 与坏包仍返回 false，不交给「不知道」', async () => {
+  const rejection = fetchJson({ ok: true, service: 'dsh-mobile-plugin' }, 503);
+  assert.equal(await probePublicHealth('https://zn.example.com', { fetchImpl: rejection }), false,
+    '体长得像 health 也不是 2xx，明确判不通');
+  const badJson = async () => ({ ok: true, status: 200, json: async () => { throw new Error('bad json'); } });
+  assert.equal(await probePublicHealth('https://zn.example.com', { fetchImpl: badJson }), false,
+    '响应体不是 health JSON 算坏包，明确判不通');
 });
