@@ -1,3 +1,4 @@
+// 2026-12-25：默认收件桶按会话分，begin 必须带 sessionId，别的工作区/对话的文件不再混在一个目录。
 // 验证真实上传落盘、串行收片、累计字节确认与收口回放。
 'use strict';
 
@@ -8,7 +9,7 @@
  * base64 内容块，其它格式一律进不去。每条断言都对着一个真会出事的写法：
  *
  *  1. 文件名必须清成安全名 —— 手机侧的名字来自别的 App，带 `../`、斜杠、控制字符都
- *     可能，直接 join 就是往收件目录外写。落盘后必须仍带日期子目录。
+ *     可能，直接 join 就是往收件目录外写。落盘后必须仍带本会话的收件桶。
  *  2. chunk 只吃「下一片」：跳号必须 409（否则会拼出一个静默缺段的文件），重复送达
  *     同一片按重传处理（回当前 received、不重复追加）—— 客户端因此不必先问进度。
  *  3. finish 之后暂存文件必须消失（同卷改名，跨卷复制后删除），abort 必须把暂存删掉，否则
@@ -16,7 +17,7 @@
  *  4. 认不出的 uploadId 一律 404，不能靠「新建一个空上传」蒙过去。
  *  5. 路由表必须真的挂上这四条，且 handler 模块被引入（接线漏了 App 必然 404）。
  *  6. 带 `destPath` 时落点跟着它走（右栏的「传到这里」）：越界 403 且不留暂存残片、不是
- *     目录 400、重名照样加后缀；不带时行为与从前逐字相同 —— 仍进收件箱。
+ *     目录 400、重名照样加后缀；不带时仍进本会话的收件桶，别的会话的桶不混进来。
  *  7. 内联图片不按体积拒：超过 10MB 的图也得换成 base64 交出去，单张上限归桌面端管。
  *  8. 跨卷落盘仅在 EXDEV 时复制；暂停或慢落盘中的 finish 重试共用结果，不丢身份与暂存。
  *
@@ -100,10 +101,13 @@ async function serve(inbox, options = {}) {
     base,
     calls,
     post: async (route, body) => {
+      // 除显式指定会话的用例外，统一按 s1 发；真实 App 每条上传都会带 sessionId。
+      const payload = route === '/upload/begin' && body && typeof body === 'object'
+        ? { sessionId: 's1', ...body } : body;
       const response = await fetch(base + route, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: typeof body === 'string' ? body : JSON.stringify(body),
+        body: typeof payload === 'string' ? payload : JSON.stringify(payload),
       });
       return { status: response.status, body: await response.json() };
     },
@@ -164,12 +168,46 @@ test('分片上传：begin → chunk → finish 落盘成收件目录下的真�
     assert.equal(finish.body.bytes, Buffer.byteLength('第一段\n第二段\n第三段\n'));
     assert.equal(fs.readFileSync(finish.body.path, 'utf8'), '第一段\n第二段\n第三段\n');
 
-    // 落点是 <收件根>/<日期>/<文件名>，且暂存残片已随改名消失。
+    // 落点是 <收件根>/<会话桶>/<文件名>，且暂存残片已随改名消失。
     const rel = path.relative(inbox, finish.body.path).split(path.sep);
     assert.equal(rel.length, 2);
-    assert.match(rel[0], /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(rel[0], encodeURIComponent('s1'));
     assert.equal(rel[1], '会议记录.txt');
     assert.deepEqual(fs.readdirSync(path.join(inbox, '.staging')), []);
+  } finally {
+    await api.close();
+    fs.rmSync(inbox, { recursive: true, force: true });
+  }
+});
+
+test('默认收件桶按会话分：两个会话传同名文件各落各的，老 App 不带会话号落兼容桶', async () => {
+  const inbox = tempInbox();
+  const api = await serve(inbox);
+  const uploadOnce = async (sessionId, text) => {
+    const begin = await api.post('/upload/begin', { name: '方案.zip', sessionId });
+    assert.equal(begin.status, 200);
+    await api.post('/upload/chunk', {
+      uploadId: begin.body.uploadId,
+      index: 0,
+      data: Buffer.from(text, 'utf8').toString('base64'),
+    });
+    return api.post('/upload/finish', { uploadId: begin.body.uploadId });
+  };
+  try {
+    // 需求变更（2026-12-25）：原来所有会话共用一个收件目录，一个工作区能看到别的工作区传的文件；
+    // 现在落点按会话分桶，不带会话号的老 App 落 _compat，不碰任何新会话的桶。
+    const legacy = await uploadOnce('', 'C');
+    assert.equal(path.dirname(legacy.body.path), path.join(inbox, '_compat'));
+    assert.equal(fs.readFileSync(legacy.body.path, 'utf8'), 'C');
+
+    const first = await uploadOnce('sess-A', 'A');
+    const second = await uploadOnce('sess-B', 'B');
+    assert.equal(path.basename(first.body.path), '方案.zip');
+    assert.equal(path.basename(second.body.path), '方案.zip');
+    assert.equal(path.dirname(first.body.path), path.join(inbox, encodeURIComponent('sess-A')));
+    assert.equal(path.dirname(second.body.path), path.join(inbox, encodeURIComponent('sess-B')));
+    assert.equal(fs.readFileSync(first.body.path, 'utf8'), 'A');
+    assert.equal(fs.readFileSync(second.body.path, 'utf8'), 'B');
   } finally {
     await api.close();
     fs.rmSync(inbox, { recursive: true, force: true });
@@ -540,8 +578,12 @@ test('destPath 在会话的项目目录里：带了 sessionId 才放行', async 
   const ws = tempDir(t, 'dsh-upload-ws-');
   const api = await serve(inbox, { workspaces: [ws], cwd });
   try {
-    // cwd 没登记成工作区：不带 sessionId 时它就在允许区之外。
-    const narrow = await api.post('/upload/begin', { name: 'main.c', destPath: cwd });
+    // 需求变更（2026-12-25）：不带会话号时允许区只剩工作区与 _compat，仍进不了 s1 的项目目录；
+    // 带别的会话号也一样。
+    const missing = await api.post('/upload/begin', { name: 'main.c', destPath: cwd, sessionId: '' });
+    assert.equal(missing.status, 403);
+    assert.equal(missing.body.error.code, 'outside-allowed');
+    const narrow = await api.post('/upload/begin', { name: 'main.c', destPath: cwd, sessionId: 's2' });
     assert.equal(narrow.status, 403);
     assert.equal(narrow.body.error.code, 'outside-allowed');
 

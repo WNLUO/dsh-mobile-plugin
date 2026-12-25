@@ -1,3 +1,4 @@
+// 2026-12-25：默认收件桶按会话分，begin 必须带 sessionId。
 // v2 begin 回执补上契约里的 receivedBytes:0（字节 ACK 能力声明）。
 'use strict';
 
@@ -167,14 +168,18 @@ async function serve(inbox) {
   return {
     // 老客户端：明文 JSON，一个信封头都不带。
     postPlain: async (routePath, body) => {
+      const payload = routePath === '/upload/begin' && body && typeof body === 'object'
+        ? { sessionId: 's1', ...body } : body;
       const response = await fetch(base + API_PREFIX + routePath, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: typeof body === 'string' ? body : JSON.stringify(body),
+        body: typeof payload === 'string' ? payload : JSON.stringify(payload),
       });
       return { status: response.status, body: await response.json() };
     },
-    post: async (routePath, body) => send(routePath, sealJsonRequest(API_PREFIX + routePath, body)),
+    // 除显式指定会话的用例外，统一按 s1 发；真实 App 每条上传都会带 sessionId。
+    post: async (routePath, body) => send(routePath, sealJsonRequest(API_PREFIX + routePath,
+      routePath === '/upload/begin' && body && typeof body === 'object' ? { sessionId: 's1', ...body } : body)),
     postBin: async (routePath, uploadId, offset, piece, options) =>
       send(routePath, sealBinChunk(API_PREFIX + routePath, uploadId, offset, piece, options)),
     close: () => new Promise((resolve) => server.close(resolve)),

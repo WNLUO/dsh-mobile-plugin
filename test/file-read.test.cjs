@@ -1,3 +1,4 @@
+// 2026-12-25：收件目录按会话分桶，只放行本会话那份；别的会话/工作区传的文件不再串进来。
 // 验证允许区内文件读取、范围透传与协议响应。
 'use strict';
 
@@ -7,7 +8,7 @@
  * 这条路由存在的理由是右栏文件浏览器：手里只有一串路径，而 `/session/file` 只认「本会话
  * 工作区 ∪ 本轮交付声明」。它的边界比实现重要，所以逐条钉住：
  *
- *  1. **允许区 = 宿主已登记的工作区 ∪ （给了 sessionId 时）这条会话的项目目录**，判的是
+ *  1. **允许区 = 宿主已登记的工作区 ∪ （给了 sessionId 时）这条会话的项目目录与本会话收件桶**，判的是
  *     resolve 之后的落点：`..` 爬出去、以及名字只是**前缀相同**的隔壁目录都不认，回 403
  *     `outside-allowed`，且一次盘都不碰 —— 这是「移动 API 不暴露任意读」的执行点。
  *  2. `path` 必须绝对：相对路径没有可信基准，回 400 而不是去猜。
@@ -201,15 +202,24 @@ test('工作区外一条都不给：403 outside-allowed，前缀相同的隔壁�
   });
 });
 
-// 手机自己转发上来的那批文件落在收件目录里，不在任何工作区里 —— 消息正文里的 `@/…/mobile-inbox/…`
-// 要画预览、点开播放就得读得到。所以允许区多这一个根，且只多这一个。
-test('收件目录可读（手机转发上来的文件），别处仍照样 403', async (t) => {
+// 需求变更（2026-12-25）：原来整台电脑的收件目录按日期全放行，一个会话能读到别的会话/工作区
+// 传上来的文件；现在按会话分桶，只多放行本会话那一个根。
+test('本会话的收件桶可读，别的会话的桶与别处仍 403', async (t) => {
   const ws = await tempDir(t, 'dsh-file-read-ws-');
   const inbox = await tempDir(t, 'dsh-file-read-inbox-');
   const outside = await tempDir(t, 'dsh-file-read-outside-');
-  await fs.mkdir(path.join(inbox, '2026-12-21'), { recursive: true });
-  const shared = path.join(inbox, '2026-12-21', '1000001724.mp4');
+  const own = path.join(inbox, encodeURIComponent('s1'));
+  const other = path.join(inbox, encodeURIComponent('s2'));
+  await fs.mkdir(own, { recursive: true });
+  await fs.mkdir(other, { recursive: true });
+  const shared = path.join(own, '1000001724.mp4');
+  const sibling = path.join(other, 'secret.mp4');
   await fs.writeFile(shared, 'video-bytes', 'utf8');
+  await fs.writeFile(sibling, 'other-bytes', 'utf8');
+  const legacyDir = path.join(inbox, '_compat');
+  await fs.mkdir(legacyDir, { recursive: true });
+  const legacyFile = path.join(legacyDir, 'legacy.mp4');
+  await fs.writeFile(legacyFile, 'legacy-bytes', 'utf8');
   await fs.writeFile(path.join(outside, 'secret.txt'), 'nope', 'utf8');
 
   const previous = process.env.DSH_MOBILE_INBOX;
@@ -220,16 +230,27 @@ test('收件目录可读（手机转发上来的文件），别处仍照样 403'
   });
 
   await withHost({ workspaces: [ws] }, async (host) => {
-    const got = await host.post({ path: shared });
+    const got = await host.post({ path: shared, sessionId: 's1' });
     assert.equal(got.status, 200);
     assert.equal(got.bytes.toString('utf8'), 'video-bytes');
     assert.equal(got.headers.get('content-type'), 'video/mp4');
 
-    const escape = await host.post({ path: path.join(inbox, '..', path.basename(outside), 'secret.txt') });
+    const otherSession = await host.post({ path: sibling, sessionId: 's1' });
+    assert.equal(otherSession.status, 403, '别的会话的收件桶不能读');
+    const wrongOwner = await host.post({ path: shared, sessionId: 's2' });
+    assert.equal(wrongOwner.status, 403, '同一份收件文件换到别的会话也不能读');
+    const legacyCannotReadOwn = await host.post({ path: sibling, sessionId: '' });
+    assert.equal(legacyCannotReadOwn.status, 403, '老 App 也读不到新会话的收件桶');
+    const ownCannotReadLegacy = await host.post({ path: legacyFile, sessionId: 's1' });
+    assert.equal(ownCannotReadLegacy.status, 403, '新会话读不到老 App 的兼容桶');
+    const legacyCanReadOwn = await host.post({ path: legacyFile, sessionId: '' });
+    assert.equal(legacyCanReadOwn.status, 200, '老 App 照旧能取自己传的文件');
+
+    const escape = await host.post({ path: path.join(inbox, '..', path.basename(outside), 'secret.txt'), sessionId: 's1' });
     assert.equal(escape.status, 403);
     assert.equal(escape.body.error.code, 'outside-allowed');
 
-    const elsewhere = await host.post({ path: path.join(outside, 'secret.txt') });
+    const elsewhere = await host.post({ path: path.join(outside, 'secret.txt'), sessionId: 's1' });
     assert.equal(elsewhere.status, 403);
     assert.equal(elsewhere.body.error.code, 'outside-allowed');
   });

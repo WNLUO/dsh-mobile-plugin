@@ -355,18 +355,21 @@ test('工作区外的一条都不给：403 outside-workspace，且一次盘都�
   });
 });
 
-test('收件目录的日期子目录：另一台设备发来的视频能取回，别处仍 403', async (t) => {
+test('本会话的收件桶：另一台设备发来的视频能取回，别的会话的桶仍 403', async (t) => {
   const dir = await workspace(t);
   const inbox = await workspace(t);
-  // 只建当天目录，不建隔壁日期目录：让 `inboxDays` 认定的范围与「确实存过」对齐。
-  const day = path.join(inbox, '2026-12-23');
-  await fs.mkdir(day, { recursive: true });
-  const video = path.join(day, '1000001776.mp4');
+  // 需求变更（2026-12-25）：原来整台电脑按日期放行收件目录，一个工作区能看到别的工作区
+  // 传上来的附件；现在按会话分桶，只认当前会话那一个桶。
+  const own = path.join(inbox, encodeURIComponent('s1'));
+  const other = path.join(inbox, encodeURIComponent('s2'));
+  await fs.mkdir(own, { recursive: true });
+  await fs.mkdir(other, { recursive: true });
+  const video = path.join(own, '1000001776.mp4');
   await fs.writeFile(video, Buffer.from([0, 0, 0, 24, 102, 116, 121, 112]));
-  // 收件根下的散文件与空日期目录不算放过。
+  // 收件根下的散文件与别的会话的桶不算放过。
   await fs.writeFile(path.join(inbox, 'loose.mp4'), 'nope', 'utf8');
-  const otherDay = path.join(inbox, '2026-12-22');
-  await fs.mkdir(otherDay, { recursive: true });
+  const secret = path.join(other, 'secret.mp4');
+  await fs.writeFile(secret, 'nope', 'utf8');
 
   const previous = process.env.DSH_MOBILE_INBOX;
   process.env.DSH_MOBILE_INBOX = inbox;
@@ -386,7 +389,7 @@ test('收件目录的日期子目录：另一台设备发来的视频能取回�
     assert.equal(ranged.status, 206);
     assert.deepEqual([...ranged.bytes], [0, 0, 0, 24, 102, 116, 121, 112]);
 
-    for (const denied of [path.join(inbox, 'loose.mp4'), path.join(otherDay, 'secret.mp4')]) {
+    for (const denied of [path.join(inbox, 'loose.mp4'), secret]) {
       const res = await host.post({ sessionId: 's1', path: denied });
       assert.equal(res.status, 403);
       assert.equal(res.body.error.code, 'outside-workspace');
@@ -398,7 +401,7 @@ test('收件目录里的软链指到区外：403 outside-workspace', async (t) =
   const dir = await workspace(t);
   const inbox = await workspace(t);
   const outside = await workspace(t);
-  const day = path.join(inbox, '2026-12-23');
+  const day = path.join(inbox, encodeURIComponent('s1'));
   await fs.mkdir(day, { recursive: true });
   const secret = path.join(outside, 'secret.txt');
   await fs.writeFile(secret, 'nope', 'utf8');
