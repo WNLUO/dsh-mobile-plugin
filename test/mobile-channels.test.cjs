@@ -669,7 +669,8 @@ test('获取模型：宿主没有 llm 服务时回 503，不假装成功', async
 test('新增模型自动匹配公开参数，已有模型连扩展字段一起保留', () => {
   const channel = { id: 'x', name: 'X', protocol: 'openai-completions', baseUrl: 'https://a', models: [{ id: 'gpt-5', name: 'gpt-5' }, { id: 'gpt-4o', name: 'gpt-4o' }] };
   const fresh = profileOf(channel);
-  assert.equal(fresh.models[0].contextWindow, 400000);
+  // 2026-12-26：公开模型参数快照同步后 gpt-5 的 contextWindow 为 272000，按最新快照断言。
+  assert.equal(fresh.models[0].contextWindow, 272000);
   assert.equal(fresh.models[0].maxTokens, 128000);
   assert.deepEqual(fresh.models[0].input, ['text', 'image']);
   // 上游快照再次带回 minimal：按当前 models.dev 快照断言。
