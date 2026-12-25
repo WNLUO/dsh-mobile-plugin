@@ -1,3 +1,4 @@
+// 本次改动：反馈 7349 —— 付款页「放弃购买」停掉自愈下单并清云侧临时资源；自愈下单断言按需求变更加放弃例外并留理由。
 // 本次改动：反馈 7267:21847 —— 钉住权限检查通知点名 RAM 未开通并合并展示所有未开通服务，以及 OSS 文案与建临时空桶再删的真实行为一致。
 // 本次改动：反馈 5820 —— 付款超时文案改为指向账单页并明说重试会重新下单，旧断言随之换成新文案。
 // 本次改动：CLI 预取改成纯 Node 解包，补 store / deflate 两种 zip 的回归，钉住不再依赖系统 tar。
@@ -702,15 +703,39 @@ test('前端下单前先清陈旧 done：部署说完成但本轮无产物就 re
 test('付款页部署停在 idle 但实例没建时自动续推下单，不让日志停住订单空着', () => {
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
   assert.ok(page.includes('lastAutoOrderKick'), '要有自愈防抖标记');
-  // 轮询拿到状态后的自愈判据：包年包月 + idle + instance 未 done + 无 error/notice + 不在下单中。
+  // 需求变更（7349）：用户主动点「放弃购买」后不再自愈下单，故判据多两条放弃标记；其余自愈条件不动。
   const idx = page.indexOf('// 自愈：付款页包年包月');
-  const seg = page.slice(idx, idx + 600);
+  const seg = page.slice(idx, idx + 800);
   assert.match(seg, /state\.step === 7 && state\.billing === 'five-years' && status === 'idle'/, '付款页包年包月且 idle');
   assert.match(seg, /s\.id === 'instance' && s\.status === 'done'/, '实例还没建才续推');
   assert.match(seg, /!reply\.state\.error && !reply\.state\.notice/, '无报错才续推');
   assert.match(seg, /!orderRequested\.current/, '不在下单进行中');
+  assert.match(seg, /!abandonedRef\.current && !reply\.state\.abandoned/, '放弃购买后不自愈下单');
   assert.match(seg, /Date\.now\(\) - lastAutoOrderKick\.current > 10_000/, '10 秒防抖');
-  assert.match(seg, /void startOrder\(\)/, '续推下单');
+  assert.match(seg, /void startOrder\(true\)/, '续推下单（自动入口）');
+});
+
+test('付款页放弃购买：入口停自动下单、后端取消未付订单并清本轮临时资源，页面给重新下单', () => {
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  assert.match(page, /action: 'abandon'/, '放弃购买要打后端专用口');
+  assert.match(page, /abandonedRef\.current = true\s*\n\s*setAbandoned\(true\)/, '点了先本地停手，别等请求回来再自动下单');
+  assert.match(page, /onClick=\{retryOrder\} disabled=\{orderRunning\}>重新下单</, '放弃后可用重新下单恢复');
+  const startOrder = page.slice(page.indexOf('const startOrder'), page.indexOf('const retryOrder'));
+  assert.match(startOrder, /explicit: !auto/, '用户主动下单才允许解除放弃标记');
+  const source = read('lib', 'agent', 'setup-deploy.js');
+  const abandon = source.slice(source.indexOf('async function abandonSetup'), source.indexOf('async function runNext'));
+  assert.match(abandon, /stopPaymentWatch\(\)/, '先停付款检测');
+  assert.match(abandon, /bssopenapi', 'CancelOrder'/, '取消未支付订单');
+  assert.match(abandon, /ecs', 'DeleteImages'/, '删除本轮导入镜像');
+  assert.match(abandon, /cleanupImageBucket\(\)/, '清理临时 OSS 桶与分片');
+  assert.match(abandon, /ecs', 'DeleteKeyPairs'/, '删除本轮密钥对');
+  assert.match(abandon, /ecs', 'DeleteSecurityGroup'/, '删除本轮安全组');
+  assert.match(abandon, /patch\(reset, \{ abandoned: true, notice \}\)/, '清本机状态并打放弃标记');
+  const drive = source.slice(source.indexOf('async function driveToOrder'), source.indexOf('async function resumeAfterPayment'));
+  assert.match(drive, /if \(!explicit\) return \{ \.\.\.start, notice: '已放弃购买/, '自动下单被放弃标记挡住');
+  assert.match(drive, /delete setup\.abandoned/, '用户点重新下单才解除标记');
+  const mutated = abandon.replace("'CancelOrder'", "'NoSuchOrder'");
+  assert.doesNotMatch(mutated, /bssopenapi', 'CancelOrder'/, '变异证明：取消订单被换掉时守卫转红');
 });
 
 test('主账号授权的版本门槛与 RAM 应用前置：准备口与授权口同一门槛，文档无旧截图残留', () => {
@@ -862,6 +887,28 @@ test('部署口：协议 v2 已解开的 req.body 对象照旧生效，不再读
   assert.equal(sent[0].payload.ok, true);
   assert.equal(sent[0].payload.state.status, 'idle');
   assert.ok(sent[0].payload.state.generation > 7, 'req.body 的 reset 必须真生效');
+});
+
+test('部署口：放弃购买清本机状态并打标记，非显式自动下单不再重建订单', async () => {
+  // 这里不预置 awaiting-payment：注册路由会起付款定时器去查云端，测试环境没有 aliyun CLI。
+  writeDeploy({ status: 'idle', generation: 7 });
+  fs.writeFileSync(path.join(HOME, 'mobile-setup-state.json'), JSON.stringify({ step: 7, billing: 'five-years' }));
+  const { handler, sent } = mountDeployForRoute(loadDeployForRoute());
+
+  await handler({ method: 'POST', body: { action: 'abandon' } }, routeResponse());
+
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].status, 200);
+  assert.equal(sent[0].payload.ok, true);
+  assert.equal(sent[0].payload.state.abandoned, true, '放弃标记要落盘，刷新后也不会自动下单');
+  assert.match(sent[0].payload.state.notice, /已放弃购买/, '给用户一句明确结果');
+  assert.equal(sent[0].payload.state.status, 'idle');
+  assert.ok(sent[0].payload.state.generation > 7, '代次抬高，挡住在飞的下单回调');
+
+  await handler({ method: 'POST', body: { action: 'order' } }, routeResponse());
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].status, 200);
+  assert.match(sent[1].payload.state.notice, /已放弃购买，自动下单已停止/, '自动 order 不能再下单');
 });
 
 test('CDT 未开通只提醒、不挡下一步；其他权限项未通过仍拦住', async () => {

@@ -7,6 +7,7 @@
 // 本次改动：反馈 5820 —— 付款超时时页面原样显示超时提示（指向账单页、别点重试），不再另劝「重试这一步」。
 // 2026-12-19：无浏览器宿主可在第 4 步贴回授权回调地址完成主账号授权。
 // 2026-12-19：权限自检失败先按网络类提示重试，不再把本机 CLI 抢网导致的超时报成 CDT 未开通。
+// 本次改动：反馈 7349 —— 付款页给「放弃购买」入口，停掉自动下单，云侧取消未付订单并清理本轮临时资源。
 // 2026-12-15：一键搭建网络引导页：逐步引导布局，状态读写本机接口，截图点击放大。
 // 2026-12-15：失败通知正文固定取 state.notice，重试时状态字样变化不再换错误正文、不再重投。
 // 2026-12-15：网络审计修订：序号只回退、截图与走过的步留本机、凭证必填与只读验证、地域失败拦截、正向通知清理、重来二次确认。
@@ -316,7 +317,7 @@ export function AISetupPage() {
   const [balanceCode, setBalanceCode] = useState('')
   const [balanceChecked, setBalanceChecked] = useState(false)
   const [lanPort, setLanPort] = useState<number | null>(null)
-  const [deployState, setDeployState] = useState<{ status: string; steps: { id: string; label: string; status: string }[]; error: string; notice: string; generation?: number } | null>(null)
+  const [deployState, setDeployState] = useState<{ status: string; steps: { id: string; label: string; status: string }[]; error: string; notice: string; generation?: number; abandoned?: boolean } | null>(null)
   const [deploying, setDeploying] = useState(false)
   const [notifyStatus, setNotifyStatus] = useState('')
   const [aiLost, setAiLost] = useState(false)
@@ -330,6 +331,8 @@ export function AISetupPage() {
   const [relaySwitchError, setRelaySwitchError] = useState('')
   const [orderRunning, setOrderRunning] = useState(false)
   const [paymentChecking, setPaymentChecking] = useState(false)
+  const [abandoned, setAbandoned] = useState(false)
+  const [abandonRunning, setAbandonRunning] = useState(false)
   const [restartDialog, setRestartDialog] = useState(false)
   const lastDeployNotice = useRef('')
   const autoContinue = useRef(false)
@@ -357,6 +360,7 @@ export function AISetupPage() {
   const deployingRef = useRef(false)
   const orderStarted = useRef(false)
   const orderRequested = useRef(false)
+  const abandonedRef = useRef(false)
   const stepRef = useRef(state.step)
   stepRef.current = state.step
 
@@ -713,6 +717,11 @@ export function AISetupPage() {
           setDeployLogs(Array.isArray(reply.logs) ? reply.logs : [])
           setDeployPollError('')
           status = reply.state.status
+          if (reply.state.abandoned) {
+            abandonedRef.current = true
+            orderStarted.current = true
+            setAbandoned(true)
+          }
           // 用户删掉本机 setup / deploy 状态文件后，轮询会读回一份干净空态。见过非空态之后
           // 再读到它，就认定本机是被清理过的：别再自动开跑，也别把空态当「还没开始」。
           const steps = reply.state.steps || []
@@ -728,12 +737,14 @@ export function AISetupPage() {
           // 自愈：付款页包年包月，部署停在 idle 但 instance 还没建（如自动下单只跑了一半），
           // 没有报错时就再推一次下单，别让流程卡在「日志停住、订单没生成」。10 秒防抖，
           // 且不在下单进行中（orderRequested）时才推。
+          // 需求变更（7349）：用户主动放弃购买后，自动下单与自愈一律停手，点「重新下单」才恢复。
           if (state.step === 7 && state.billing === 'five-years' && status === 'idle'
             && !reply.state.error && !reply.state.notice
             && !reply.state.steps?.find((s: { id: string; status: string }) => s.id === 'instance' && s.status === 'done')
-            && !orderRequested.current && Date.now() - lastAutoOrderKick.current > 10_000) {
+            && !orderRequested.current && !abandonedRef.current && !reply.state.abandoned
+            && Date.now() - lastAutoOrderKick.current > 10_000) {
             lastAutoOrderKick.current = Date.now()
-            void startOrder()
+            void startOrder(true)
           }
         } else {
           setDeployPollError('连不上本机，请确认 DSH 开着后重试')
@@ -831,9 +842,10 @@ export function AISetupPage() {
   // 包年包月进这一页就自动生成未支付订单；按量付费不生成订单。
   useEffect(() => {
     if (state.step !== 7 || state.billing !== 'five-years') return
+    if (abandonedRef.current || deployState?.abandoned) return
     if (orderStarted.current) return
     orderStarted.current = true
-    void startOrder()
+    void startOrder(true)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.step, state.billing])
 
@@ -864,6 +876,7 @@ export function AISetupPage() {
 
   // 进第 8 步就自动开跑：按量付费没有任何已完成步骤，也必须自动开始，不能等用户点。
   useEffect(() => {
+    if (abandonedRef.current || deployState?.abandoned) return
     if (deployCleanedRef.current) return
     if (state.step !== 8 || !deployState || deployState.status !== 'idle') return
     if (!deployState.steps?.some((s) => s.status === 'pending')) return
@@ -877,8 +890,9 @@ export function AISetupPage() {
       .finally(() => { autoContinue.current = false; deployingRef.current = false })
   }, [state.step, deployState?.status, deployState?.steps?.map((s) => s.status).join(',')])
 
-  /** 第 7 步「生成订单」：后端只跑到下单就停，包年包月会停在等待付款。 */
-  const startOrder = async () => {
+  /** 第 7 步「生成订单」：后端只跑到下单就停，包年包月会停在等待付款。auto=true 是进页/自愈触发。 */
+  const startOrder = async (auto = false) => {
+    if (abandonedRef.current) return
     if (orderRequested.current) return
     orderRequested.current = true
     setOrderRunning(true)
@@ -903,7 +917,7 @@ export function AISetupPage() {
         if (reset.ok && reset.state) setDeployState(reset.state)
       }
       const reply = await apiPost<{ ok: boolean; state?: typeof deployState }>(
-        '/api/relay/agent/setup-deploy', { action: 'order' }, { timeoutMs: 20 * 60_000 },
+        '/api/relay/agent/setup-deploy', { action: 'order', explicit: !auto }, { timeoutMs: 20 * 60_000 },
       )
       if (reply.ok && reply.state) setDeployState(reply.state)
     } catch {
@@ -915,8 +929,34 @@ export function AISetupPage() {
   }
 
   const retryOrder = () => {
+    abandonedRef.current = false
+    setAbandoned(false)
     orderStarted.current = true
     void startOrder()
+  }
+
+  /** 用户主动放弃购买：停掉自动下单，云侧取消未付订单并清理本轮临时资源。 */
+  const abandonPurchase = async () => {
+    if (!window.confirm('放弃购买？会取消未支付订单，并清理本轮导入镜像、临时 OSS 桶、密钥对与安全组；已付款的订单不会被取消。')) return
+    if (abandonRunning || orderRunning) return
+    abandonedRef.current = true
+    setAbandoned(true)
+    setAbandonRunning(true)
+    try {
+      const reply = await apiPost<{ ok: boolean; state?: typeof deployState; error?: { message?: string } }>(
+        '/api/relay/agent/setup-deploy', { action: 'abandon' }, { timeoutMs: 5 * 60_000 },
+      )
+      if (reply.ok && reply.state) {
+        setDeployState(reply.state)
+        setDeployLogs([])
+      } else {
+        setDeployPollError(reply.error?.message || '放弃购买没执行完，请看一眼日志再试。')
+      }
+    } catch {
+      setDeployPollError('连接本机失败，放弃购买没执行完，请确认 DSH 开着后再试。')
+    } finally {
+      setAbandonRunning(false)
+    }
   }
 
   /** 用户点了「我已付款」：让后端复核一次订单状态。 */
@@ -1169,6 +1209,9 @@ export function AISetupPage() {
     setPermChecks([])
     orderStarted.current = false
     orderRequested.current = false
+    abandonedRef.current = false
+    setAbandoned(false)
+    setAbandonRunning(false)
     autoAdvance.current = ''
     sessionCreatedHere.current = false
     reportedStep.current = -1
@@ -1890,7 +1933,15 @@ export function AISetupPage() {
 
                 {state.billing === 'five-years' ? (
                   <div className="rounded-lg border border-border p-4 text-sm">
-                    {deployState?.status === 'error' ? (
+                    {abandoned ? (
+                      <>
+                        <p className="font-medium text-foreground-strong">已放弃购买</p>
+                        <p className="mt-1 text-foreground-muted">{deployState?.notice || '自动下单已停止，本轮云侧临时资源已清理。'}</p>
+                        <div className="mt-3">
+                          <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={retryOrder} disabled={orderRunning}>重新下单</button>
+                        </div>
+                      </>
+                    ) : deployState?.status === 'error' ? (
                       <>
                         <p className="font-semibold text-error">订单流程报错：{deployState.error || deployState.notice || '未知原因'}</p>
                         <p className="mt-1 text-foreground-muted">
@@ -1928,6 +1979,13 @@ export function AISetupPage() {
                         ) : null}
                       </>
                     )}
+                    {!abandoned && deployState?.status !== 'done' ? (
+                      <div className="mt-3">
+                        <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50" onClick={() => void abandonPurchase()} disabled={abandonRunning || orderRunning || deployState?.status === 'running'}>
+                          {abandonRunning ? '正在取消并清理…' : '放弃购买'}
+                        </button>
+                      </div>
+                    ) : null}
                     {notifyStatus ? <p className="mt-3 text-sm text-foreground-muted">{notifyStatus}</p> : null}
                     {deployPollError ? (
                       <div className="mt-3 rounded-lg border border-border p-3">
