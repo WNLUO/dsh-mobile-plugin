@@ -141,4 +141,75 @@ test('dsh-mobile-plugin market integration smoke', async () => {
     assert.equal(calls.setBundleEnabled.length, 0, '无 bundle 不得切换');
     effects.forEach((d) => d());
   }
+
+  // 用例 6:pluginMarket.setIndexes 抛错(桌面 HMR 被占用) → 回退 settings 通道
+  {
+    const calls = { settings: [] };
+    const effects = [];
+    let flags;
+    const pluginManager = {
+      async listBundles() { return [{ name: MARKET_BUNDLE, enabled: true }]; },
+      async setBundleEnabled() { throw new Error('不应切换已启用的 bundle'); },
+    };
+    const pluginMarket = {
+      config: { indexes: { get: () => [] } },
+      async setIndexes() { throw new Error('HMR transactions cannot be nested'); },
+    };
+    const settings = {
+      describe: () => [{ ns: 'plugin-market', value: { indexes: [] } }],
+      async update(ns, patch) { calls.settings.push([ns, patch]); },
+    };
+    const credentials = {
+      async readRecord() { return undefined; },
+      async modifyRecord(k, fn) { flags = fn(undefined).payload; },
+    };
+    const ctx = {
+      effect(fn) { effects.push(fn() || (() => {})); return () => {}; },
+      get(k) {
+        if (k === 'pluginManager') return pluginManager;
+        if (k === 'pluginMarket') return pluginMarket;
+        if (k === 'settings') return settings;
+        if (k === 'credentials') return credentials;
+        throw new Error('missing ' + k);
+      },
+    };
+    apply(ctx);
+    assert.ok(await until(() => calls.settings.length > 0), '应回退到 settings.update');
+    assert.deepEqual(calls.settings[0], ['plugin-market', { indexes: [FEATURED_INDEX_URL] }]);
+    assert.ok(await until(() => flags?.source === true), '兜底成功后也应记录 source');
+    effects.forEach((d) => d());
+  }
+
+  // 用例 7:pluginMarket 缺失但 settings 可用 → 直接走 settings 通道
+  {
+    const calls = { settings: [] };
+    const effects = [];
+    const pluginManager = {
+      async listBundles() { return [{ name: MARKET_BUNDLE, enabled: true }]; },
+      async setBundleEnabled() {},
+    };
+    const settings = {
+      describe: () => [{ ns: 'plugin-market', value: { indexes: ['https://example.com/index.json'] } }],
+      async update(ns, patch) { calls.settings.push([ns, patch]); },
+    };
+    const credentials = {
+      async readRecord() { return undefined; },
+      async modifyRecord() {},
+    };
+    const ctx = {
+      effect(fn) { effects.push(fn() || (() => {})); return () => {}; },
+      get(k) {
+        if (k === 'pluginManager') return pluginManager;
+        if (k === 'settings') return settings;
+        if (k === 'credentials') return credentials;
+        throw new Error('missing ' + k);
+      },
+    };
+    apply(ctx);
+    assert.ok(await until(() => calls.settings.length > 0), '应直接使用 settings 通道');
+    assert.deepEqual(calls.settings[0], ['plugin-market', {
+      indexes: ['https://example.com/index.json', FEATURED_INDEX_URL],
+    }]);
+    effects.forEach((d) => d());
+  }
 });
