@@ -151,11 +151,11 @@ const PERMISSION_GUIDES: Record<string, { text: string; shot?: string }> = {
     text: '进入弹性公网 IP 控制台；如果页面提示开通服务，先点「开通」或「立即开通」，开通本身免费，申请并绑定 IP 后才按量计费。没有开通提示就说明服务已开，回上一步用主账号重新授权再检查。',
   },
   cdt: {
-    text: '打开 CDT 控制台，看「升级状态」这一列：全是「已升级」或「默认已升级」就行；有「未升级」的，勾选对应子项后点「一键升级」。EIP、ECS 的流量才会走 CDT 免费额度。',
+    text: 'CDT 是账号级开通，要主账号本人进 CDT 控制台操作（子账号代办不了）。从「升级总览」→「未升级至CDT产品」→「升级为CDT」，弹窗里 5 项默认全选，点「确定」即可。EIP、ECS 的流量才会走 CDT 免费额度。',
     shot: shotCdt,
   },
   oss: {
-    text: '进入 OSS 控制台点「立即开通」，开通服务免费；检查时会临时建一个空桶再删掉，不存文件、不产生费用。开通完回来重新检查。',
+    text: 'OSS 也是账号级开通，要主账号本人进 OSS 控制台点「立即开通」，在 ¥0.00 的订单确认页点「立即购买」完成 0 元开通；刚开通时权限状态可能短暂还是未开通，回这页点「我已开通，重新检查」就行。检查时会临时建一个空桶再删掉，不存文件、不产生费用。',
     shot: shotOss,
   },
   ram: {
@@ -2129,7 +2129,7 @@ export function AISetupPage() {
             {state.step === 9 && state.serverIp ? (
               <div className="rounded-lg border border-border p-4 text-sm">
                 <p className="font-medium">全部配置完成</p>
-                <p className="mt-1 text-foreground-muted">服务器和专属隧道已经就绪，线路会自动下发到手机，不用重新扫码。凭证由阿里云 CLI 自动管理并续期，不用再手动维护。</p>
+                <p className="mt-1 text-foreground-muted">服务器和专属隧道已经就绪。已经配过对的手机会靠心跳自动收到这条线路，不用重新扫码；第一次配对的手机请在隧道就绪后回 App 点「重新扫」，扫面板上的最新二维码。凭证由阿里云 CLI 自动管理并续期，不用再手动维护。</p>
                 <div className="mt-3 flex flex-wrap justify-center gap-3">
                   <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-primary-foreground" onClick={() => window.location.assign(`${panelApiUrl(NETWORK_TARGET)}?welcome=1`)}>查看我的网络</button>
                 </div>

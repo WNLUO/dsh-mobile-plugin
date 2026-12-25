@@ -252,11 +252,19 @@ test('AI 教程要求收尾总结、失败也回反馈并提醒回 App 扫码', 
   assert.match(guide, /收尾：总结 → 反馈 → 停/);
   assert.match(guide, /修不好、卡住、需要用户去控制台处理/);
   // 2026-12-17 需求变更：线路靠心跳自动下发、完成页没有二维码，旧教程「提醒回 App 重新扫码
-  // 绑定」会误导用户做一次不需要的操作。改成明确禁止，故断言从「提醒扫码」改为「不要让用户扫码」。
-  assert.match(guide, /不要让用户重新扫码绑定/);
+  // 绑定」会误导已配对用户做一次不需要的操作，故断言从「提醒扫码」改为「不要让用户扫码」。
+  // 2026-12-25 需求变更：首次配对手机没有心跳通道，必须等隧道就绪后扫面板最新码；故补上
+  // 「仅未配对手机才重新扫」的区分，旧「一律不要让用户重新扫码绑定」断言随之收窄。
+  assert.match(guide, /已经配对过的手机.*不要让用户重新扫码绑定/);
+  assert.match(guide, /第一次配对.*重新扫.*扫面板最新一批二维码/);
   assert.doesNotMatch(guide, /并提醒他回手机 App 重新扫码绑定/);
   assert.match(guide, /OperationDenied\.InconsistentNetwork/);
   assert.match(guide, /AuthorizeSecurityGroup/);
+  const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  const doneStart = page.indexOf('<p className="font-medium">全部配置完成</p>');
+  const done = page.slice(doneStart, page.indexOf('?welcome=1', doneStart));
+  assert.match(done, /已经配过对的手机.*不用重新扫码/, '已配对手机仍旧不重扫');
+  assert.match(done, /第一次配对的手机.*重新扫.*最新二维码/, '未配对手机要提示扫最新码');
 });
 
 test('会话失效时 duplicate 不再被当成已送达，会手动补投一次叫醒 AI', () => {
@@ -316,9 +324,20 @@ test('权限检查通知合并点名 RAM/OSS/CDT 未开通，OSS 文案如实说
   assert.doesNotMatch(chain, /OSS 服务还没开通/, '不许只点名 OSS');
   const guides = page.slice(page.indexOf('const PERMISSION_GUIDES'), page.indexOf('const DEPLOY_STEPS'));
   const ramGuide = guides.slice(guides.indexOf('  ram: {'), guides.indexOf('  bss: {'));
-  assert.match(ramGuide, /先到 RAM 控制台开通服务/, 'RAM 指引要先引导开通服务，不能一律换主账号');
+  const cdtGuide = guides.slice(guides.indexOf('  cdt: {'), guides.indexOf('  oss: {'));
   const ossGuide = guides.slice(guides.indexOf('  oss: {'), guides.indexOf('  ram: {'));
+  assert.match(ramGuide, /先到 RAM 控制台开通服务/, 'RAM 指引要先引导开通服务，不能一律换主账号');
+  // 2026-12-25 需求变更：阿里云新版控制台下线了 CDT「升级状态」列与「一键升级」，改走
+  // 升级总览→升级为CDT→弹窗 5 项确定；OSS「立即开通」后还要确认 ¥0.00 订单。按「需求本身
+  // 变了」改钉新路径，并明确账号级开通需主账号本人操作；配图暂不换，旧图名断言照旧保留。
+  assert.match(cdtGuide, /CDT 是账号级开通，要主账号本人/, 'CDT 写清账号级开通需主账号本人');
+  assert.match(cdtGuide, /升级总览.*未升级至CDT产品.*升级为CDT/, 'CDT 引导按新版控制台路径');
+  assert.match(cdtGuide, /5 项默认全选.*确定/, 'CDT 写清弹窗 5 项全选后确定');
+  assert.doesNotMatch(cdtGuide, /一键升级/, '不许再让用户找已下线的「一键升级」');
+  assert.match(ossGuide, /OSS 也是账号级开通，要主账号本人/, 'OSS 写清账号级开通需主账号本人');
   assert.match(ossGuide, /立即开通/, 'OSS 仍保留「立即开通」入口');
+  assert.match(ossGuide, /¥0\.00.*立即购买/, 'OSS 写清 0 元订单要再点立即购买');
+  assert.match(ossGuide, /我已开通，重新检查/, 'OSS 刚开通状态未刷新时原地复查');
   assert.match(ossGuide, /检查时会临时建一个空桶再删掉，不存文件、不产生费用/, 'OSS 文案要与建桶再删的真实行为一致');
   assert.doesNotMatch(ossGuide, /不会建 Bucket/, '不许再声称不建桶');
 });
@@ -605,7 +624,11 @@ test('权限自检加 CDT 公网流量开通，CDT 与 OSS 的开通示意图随
   }
   const guide = read('config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md');
   assert.match(guide, /七个产品的只读权限自检/, '教程同步七项权限');
-  assert.match(guide, /CDT 控制台.*一键升级/, '教程写清 CDT 升级入口');
+  // 2026-12-25 需求变更：旧断言钉着已下线的「升级状态」列与「一键升级」。新版控制台改走
+  // 升级总览→升级为CDT→弹窗 5 项确定；配图暂不改，只更新文案断言，故图片名断言原样保留。
+  assert.match(guide, /升级总览.*未升级至CDT产品.*升级为CDT/, '教程写清 CDT 新版升级入口');
+  assert.match(guide, /账号级服务开通.*主账号本人操作/, '教程写清账号级开通需主账号本人');
+  assert.doesNotMatch(guide, /升级状态.*一键升级/, '教程不许再写已下线的旧路径');
 });
 
 test('盯流程通知发不出去时自动重建一次会话再补发', () => {
