@@ -1,3 +1,4 @@
+// 本次改动：反馈 7502 —— 补未选地域/空值回归守卫，确保不会把 undefined 喂给 CLI 的默认地域提问。
 // 本次改动：反馈 5720:17253 —— 授权超时的人话不被随后 CLI 进程 close 的原始输出覆盖，补回归守卫。
 // 2026-12-17：主账号浏览器授权替换建子账号 + 抄 AccessKey 的回归守卫。
 // 钉住：授权链接只从 CLI 输出抓、状态机推进、错误脱敏、版本门槛、取消清状态、白名单放行。
@@ -646,4 +647,39 @@ test('页面：只按本机回调端口 signature 自动切模式，并把贴回
   assert.match(page, /no available OAuth callback port/i, '只窄匹配 CLI 的端口错误原文');
   assert.match(page, /\{ action: 'start', noBrowser \}/, 'start 把 noBrowser 交给本机路由');
   assert.match(page, /oauth\?\.status === 'awaiting-auth' \|\| noBrowserFallback/, '贴回回调输入框不再只在 awaiting-auth 显示');
+});
+
+test('未选地域不把 undefined 喂给 CLI 默认地域，已选地域照旧使用', async () => {
+  const m = await load();
+  m.cancel();
+  const setupFile = path.join(HOME, 'mobile-setup-state.json');
+  const hadSetup = fs.existsSync(setupFile);
+  const before = hadSetup ? fs.readFileSync(setupFile, 'utf8') : '';
+  const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
+  try {
+    for (const [setup, expected] of [
+      [{ step: 4 }, 'cn-chengdu\n'],
+      [{ step: 4, region: null }, 'cn-chengdu\n'],
+      [{ step: 4, region: '' }, 'cn-chengdu\n'],
+      [{ step: 4, region: 123 }, 'cn-chengdu\n'],
+      [{ step: 4, region: 'cn-shanghai' }, 'cn-shanghai\n'],
+    ]) {
+      fs.writeFileSync(setupFile, JSON.stringify(setup));
+      let written = '';
+      const child = fakeChild();
+      child.stdin = { write(text) { written += text; } };
+      await m.start({ spawnFn: () => child, execFn: exec, openFn: () => {} });
+      child.stdout.emit('data', `Please open: ${SIGNIN}\n`);
+      await new Promise((r) => setImmediate(r));
+      child.stdout.emit('data', 'Default Region Id [cn-chengdu]: ');
+      await new Promise((r) => setImmediate(r));
+      assert.equal(written, expected, `setup=${JSON.stringify(setup)} 不能把无效地域写进 CLI`);
+      assert.ok(!written.includes('undefined'), '未选地域不得把 undefined 字符串化后喂给 CLI');
+      m.cancel();
+    }
+  } finally {
+    if (hadSetup) fs.writeFileSync(setupFile, before);
+    else fs.rmSync(setupFile, { force: true });
+    m.cancel();
+  }
 });
