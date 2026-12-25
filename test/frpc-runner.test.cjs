@@ -9,6 +9,7 @@
 // 2026-12-18：多代理配置下按代理名 / local_addr 认领插件自己那条，别把用户手加的其它服务报成 FRP 线路。
 // 2026-12-20：反馈 5647 —— 钉住 close 收到被杀特征码时 status.error 带安全软件加信任/排除项提示，普通退出码不带。
 // 2026-12-20：反馈 5794/5795 —— 钉住启动前接管残留 frpc：有 pid 记录先结束再启动，占着端口又无可结束进程时拒绝启动且不落重试。
+// 2026-12-25：钉住管理接口自有代理的代理级 status/error（start error / port unavailable）透传到页面写回报错。
 'use strict';
 
 // 2026-11-19：补一条断言——启动同步抛 UNKNOWN 时要翻译成能照着排查的提示，而不是原始 errno。
@@ -232,8 +233,8 @@ test('读管理接口：多代理配置下写回状态的也是插件自己那�
   const admin = adminFetch(async () => ({
     ok: true,
     json: async () => ({
-      http: [{ name: 'nas', local_addr: '127.0.0.1:5000', remote_addr: 'nas.example.com:1111' }],
-      tcp: [{ name: 'dsh', local_addr: '127.0.0.1:49906', remote_addr: '103.40.14.14:51543' }],
+      http: [{ name: 'nas', local_addr: '127.0.0.1:5000', remote_addr: 'nas.example.com:1111', status: 'start error', error: 'port unavailable' }],
+      tcp: [{ name: 'dsh', local_addr: '127.0.0.1:49906', remote_addr: '103.40.14.14:51543', status: 'running' }],
     }),
   }));
   const runner = createFrpcRunner({
@@ -249,7 +250,52 @@ test('读管理接口：多代理配置下写回状态的也是插件自己那�
   const addr = await runner.discoverRemoteAddress(2000);
   assert.equal(addr, '103.40.14.14:51543', '报给手机/配对码的必须是插件自己那条');
   assert.equal(runner.status().remoteAddress, '103.40.14.14:51543');
+  assert.equal(runner.status().error, '', '别人代理的代理级错误不能算到这条线路上');
   assert.deepEqual(published, ['103.40.14.14:51543'], '写回状态层的也只能是自己那条');
+  await runner.clear();
+});
+
+test('自有代理报 start error / port unavailable：透传进 status().error，页面报错带出原因不再落「没有给出原因」', async () => {
+  const payload = {
+    tcp: [
+      { name: 'dsh', local_addr: '127.0.0.1:49906', remote_addr: '', status: 'start error', error: 'port unavailable' },
+    ],
+  };
+  const admin = adminFetch(async () => ({ ok: true, json: async () => payload }));
+  const runner = createFrpcRunner({
+    root: tempDir(), portOf: () => 49906,
+    ensure: async () => ({ ok: true, path: '/x' }),
+    spawnImpl: () => fakeChild(),
+    fetchImpl: admin,
+  });
+  runner.saveConfig(TWO_PROXY_TOML);
+  await runner.start();
+  const addr = await runner.discoverRemoteAddress(2000);
+  const frp = runner.status();
+
+  assert.equal(addr, '', '自有代理起不来时不能把别人的地址写成这条线路');
+  assert.equal(frp.running, true, 'frpc 进程仍在跑');
+  assert.match(frp.error, /start error/, '带出代理级 status');
+  assert.match(frp.error, /port unavailable/, '带出代理级 error 原文');
+
+  const { waitFrpLinked } = await import('../lib/agent/setup-deploy-server.js');
+  await assert.rejects(
+    waitFrpLinked('127.0.0.1', 58782, '192.0.2.10', {
+      attempts: 2,
+      interval: 1,
+      pause: async () => {},
+      fetchImpl: async (url) => {
+        if (String(url).includes('/api/relay/status')) return { ok: true, json: async () => ({ frp }) };
+        throw new Error('health timeout');
+      },
+    }),
+    (error) => {
+      assert.match(error.message, /port unavailable/, '页面报错要带出代理级原因');
+      assert.match(error.message, /附注（原始状态）/, '原始状态附注仍在');
+      assert.doesNotMatch(error.message, /没有给出原因/, '不能再落「没有给出原因」');
+      return true;
+    },
+  );
   await runner.clear();
 });
 
