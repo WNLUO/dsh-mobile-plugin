@@ -3,6 +3,7 @@
 // 原来还空等 40×3 秒再给一句「实例迟迟没进入运行中」，用户只能 reset。
 // 这里锁住：付款后连续几次查不到实例就按自动退款报清楚并清掉失效订单/交换机；
 // 实例存在但一直 Pending 仍走原来的通用错误、不清状态。
+// 2026-12-25：按量档整体改为抢占式，余额不足文案随之改用抢占式口径。
 // 2026-12-20：反馈 5757:17367 —— 按量付费余额不足时 RunInstances 的原始错误码翻成人话，
 // 必须写清「可用余额不低于 100 元、充值后重试」，原始码只留在 detail。
 'use strict';
@@ -139,7 +140,7 @@ test('等待实例的运行/间隔/上限都是可注入参数，默认值写在
   assert.match(source, /const INSTANCE_MISSING_LIMIT = 3;/);
 });
 
-test('按量付费余额不足：说清 100 元门槛与充值后重试，原始错误码只留在 detail', async () => {
+test('抢占式余额不足：说清 100 元门槛与充值后重试，原始错误码只留在 detail', async () => {
   const { runInstanceCreate } = await deploy;
   const raw = 'ERROR: SDK.ServerError\nErrorCode: InvalidAccountStatus.NotEnoughBalance\nRequestId: 1-2-3\nMessage: Your account does not have enough balance.';
 

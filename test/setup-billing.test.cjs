@@ -128,7 +128,7 @@ test('本机没写入阿里云凭证：预检给页面口径的人话，且不�
 });
 
 /**
- * 按量付费的余额门槛收在预检：已知余额不足就停在这一步，后续任何建资源的命令都不发；
+ * 抢占式的余额门槛收在预检：已知余额不足就停在这一步，后续任何建资源的命令都不发；
  * 查不到余额（网络 / 解析失败）仍放行，交给真实的建机器请求去判。
  */
 function precheckWorkspace(balanceCommand) {
@@ -194,7 +194,7 @@ async function runPrecheckWith(balanceCommand) {
   }
 }
 
-test('按量付费余额已知不足：预检直接失败，不建任何资源', async () => {
+test('抢占式余额已知不足：预检直接失败，不建任何资源', async () => {
   const { after, calls, setup } = await runPrecheckWith("printf '{\"Data\":{\"AvailableAmount\":\"40.00\"}}\\n'\nexit 0");
   assert.equal(after.status, 'error');
   assert.match(after.error, /可用余额不低于 100 元/, '要用现成的余额不足文案');
@@ -206,7 +206,7 @@ test('按量付费余额已知不足：预检直接失败，不建任何资源',
   assert.equal(setup.serverIp, undefined, '没有公网地址');
 });
 
-test('按量付费余额查不到：仍放行预检，不拿网络抖动当余额不足', async () => {
+test('抢占式余额查不到：仍放行预检，不拿网络抖动当余额不足', async () => {
   const { after, calls } = await runPrecheckWith(
     "printf '{\"error_code\":\"InternalError\",\"message\":\"service temporarily unavailable\"}\\n' >&2; exit 1",
   );

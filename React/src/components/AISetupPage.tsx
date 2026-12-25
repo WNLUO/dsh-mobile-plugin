@@ -1,7 +1,7 @@
 // 本次改动：反馈 7267:21847 —— 权限检查通知点名 RAM/账号侧服务未开通并合并展示所有未开通服务；RAM 指引补「先到控制台开通服务」，OSS 文案如实说明检查会建临时空桶再删。
 // 本次改动：反馈 7265:21840 —— 通用状态回写不再带 region，只在用户明确选地域时单独提交，避免外部改过的新地域被页面旧值反复盖回。
 // 本次改动：反馈 6127 —— 本机 OAuth 回调端口被排除/占用时自动切 --no-browser 重试，并在当前页露出贴回回调地址入口。
-// 本次改动：按量付费的余额门槛改由服务端预检唯一判定；第 7 步余额不足只提示、不再硬拦，文案写清预检会拦下且不建资源。
+// 本次改动：按量档整体改为抢占式实例（SpotAsPriceGo），页面文案写清按秒计费与回收风险；余额门槛仍由服务端预检唯一判定。
 // 本次改动：反馈 5953 —— 带宽只在还没分配机器（无 allocationId）时由页面回写；第 8→9 步读回云端实际带宽，
 // 部署脚本降档开通后页面不再用申请前选的旧值盖回去。
 // 本次改动：反馈 5820 —— 付款超时时页面原样显示超时提示（指向账单页、别点重试），不再另劝「重试这一步」。
@@ -606,7 +606,7 @@ export function AISetupPage() {
   // 预取没完成或失败时先别让「开始授权」白点：失败会顺带通知 AI，提示音会变成噪音。
   const prepareBlocked = Boolean(prepareHint.text)
   // 包年包月只认已付款：订单号生成但还停在 awaiting-payment 时，不能拿「下一步」绕过付款。
-  // 按量付费不按余额数字硬拦：门槛由服务端预检判定；查询失败里只有 network 放行，其余先按提示处理。
+  // 抢占式不按余额数字硬拦：门槛由服务端预检判定；查询失败里只有 network 放行，其余先按提示处理。
   const paymentReady = state.billing === 'payg'
     ? (balanceChecked && (balance !== null || balanceCode === 'network'))
     : Boolean(state.orderId) && Boolean(deployState) && !['awaiting-payment', 'error'].includes(deployState?.status || '')
@@ -839,7 +839,7 @@ export function AISetupPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.step, state.billing, deployState?.status])
 
-  // 包年包月进这一页就自动生成未支付订单；按量付费不生成订单。
+  // 包年包月进这一页就自动生成未支付订单；抢占式不生成订单。
   useEffect(() => {
     if (state.step !== 7 || state.billing !== 'five-years') return
     if (abandonedRef.current || deployState?.abandoned) return
@@ -874,7 +874,7 @@ export function AISetupPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.step, deployState?.status, deployState?.steps?.filter((s) => s.status === 'done').length, deployState?.error, deployState?.notice])
 
-  // 进第 8 步就自动开跑：按量付费没有任何已完成步骤，也必须自动开始，不能等用户点。
+  // 进第 8 步就自动开跑：抢占式没有任何已完成步骤，也必须自动开始，不能等用户点。
   useEffect(() => {
     if (abandonedRef.current || deployState?.abandoned) return
     if (deployCleanedRef.current) return
@@ -1481,7 +1481,7 @@ export function AISetupPage() {
                     关于费用<span className="font-semibold text-error">（钱都交给阿里云，我们一分不收）</span>
                   </p>
                   <div className="mt-3 overflow-hidden rounded-lg border border-border">
-                    <img src={billingPlans} alt="包年包月：1 个月 9 元、1 年 71.4 元、2 年 120.6 元、3 年 140.58 元、5 年 168 元；按量付费需预充值 100 元，余额可提现、不用可退款；不满意可在阿里云「费用与成本 - 资源退订」申请退款" className="block w-full" />
+                    <img src={billingPlans} alt="包年包月：1 个月 9 元、1 年 71.4 元、2 年 120.6 元、3 年 140.58 元、5 年 168 元；按量档采用抢占式实例，按秒计费、需预充值 100 元，可能被阿里云回收，余额可提现、不用可退款；不满意可在阿里云「费用与成本 - 资源退订」申请退款" className="block w-full" />
                   </div>
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
@@ -1788,7 +1788,7 @@ export function AISetupPage() {
                           onClick={() => patch({ billing: 'payg' })}
                           className={`w-full rounded-lg border px-3 py-3 text-left text-sm transition-colors ${state.billing === 'payg' ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:border-primary'}`}
                         >
-                          <span className="block font-medium">按量付费</span>
+                          <span className="block font-medium">抢占式</span>
                         </button>
                       </div>
                     </div>
@@ -1863,7 +1863,7 @@ export function AISetupPage() {
                           </p>
                           <p className="mt-1 text-xs text-foreground-muted">
                             {state.billing === 'payg'
-                              ? '按实际用量计费，先充 100 元'
+                              ? '抢占式市场价按秒计费，先充 100 元'
                               : `${TERMS.find((t) => t.id === state.term)?.label || '1 个月'} · 一次性付清`}
                           </p>
                         </div>
@@ -1885,7 +1885,7 @@ export function AISetupPage() {
                 <p className="text-foreground-muted">
                   {state.billing === 'five-years'
                     ? '这一页会按刚才选的地区和套餐真实生成一笔未支付订单；付完款再进下一步开始配置。'
-                    : '按量付费不生成订单，开机器时直接从账户余额扣钱；先确认余额够用，再进下一步开始配置。'}
+                    : '抢占式不生成订单，开机器时按市场价从账户余额按秒扣钱；可能被阿里云回收，先确认余额够用，再进下一步开始配置。'}
                 </p>
                 <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
                   <div className="space-y-4">
@@ -1893,7 +1893,7 @@ export function AISetupPage() {
                       index={1}
                       title="确认地域与套餐"
                       ok
-                      detail={`${selectedRegion?.name || state.region || '待选'} · ${state.billing === 'payg' ? '按量付费' : (TERMS.find((t) => t.id === state.term)?.label || '1 个月')} · ${state.bandwidth} Mbps`}
+                      detail={`${selectedRegion?.name || state.region || '待选'} · ${state.billing === 'payg' ? '抢占式' : (TERMS.find((t) => t.id === state.term)?.label || '1 个月')} · ${state.bandwidth} Mbps`}
                     />
                     {state.billing === 'five-years' ? (
                       <>
@@ -1924,7 +1924,7 @@ export function AISetupPage() {
                         title="检查账户余额"
                         ok={balance !== null && balance >= 100}
                         active={!balanceChecked}
-                        detail={!balanceChecked ? '正在查询…' : balance === null ? '余额查询失败，稍后重试。' : `当前余额 ${balance} 元${balance < 100 ? '，不够开按量付费的机器。' : '，可以继续。'}`}
+                        detail={!balanceChecked ? '正在查询…' : balance === null ? '余额查询失败，稍后重试。' : `当前余额 ${balance} 元${balance < 100 ? '，不够开抢占式的机器。' : '，可以继续。'}`}
                       />
                     )}
                   </div>
@@ -2018,7 +2018,7 @@ export function AISetupPage() {
                       </>
                     ) : balance < 100 ? (
                       <>
-                        <p className="font-semibold text-error">当前余额 {balance} 元，不够开按量付费的机器。可以先去阿里云充值，再到下一步；余额不足时自动配置的预检会直接拦下，不会创建任何资源，充值后点「重试这一步」接着来。</p>
+                        <p className="font-semibold text-error">当前余额 {balance} 元，不够开抢占式的机器。可以先去阿里云充值，再到下一步；余额不足时自动配置的预检会直接拦下，不会创建任何资源，充值后点「重试这一步」接着来。</p>
                         <div className="mt-3 flex flex-wrap gap-3">
                           <a className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 font-medium text-primary-foreground" href={RECHARGE_LINK} target="_blank" rel="noreferrer">去阿里云充值</a>
                           <button type="button" className="rounded-lg border border-border px-5 py-2.5" onClick={runBillingFlow}>充好了，重新检查</button>
@@ -2027,7 +2027,7 @@ export function AISetupPage() {
                     ) : (
                       <>
                         <p className="font-medium text-foreground-strong">余额充足（{balance} 元），可以继续了。</p>
-                        <p className="mt-1 text-foreground-muted">按量付费不用先付款，下一步会直接开机器，按实际用量扣费。</p>
+                        <p className="mt-1 text-foreground-muted">抢占式不用先付款，下一步会按市场价开机器、按秒扣费；阿里云可能提前 5 分钟通知后回收实例，回收后隧道会断，想长期稳定可选包年包月。</p>
                       </>
                     )}
                   </div>
@@ -2183,10 +2183,10 @@ export function AISetupPage() {
             <div className="mt-4 rounded-lg bg-background-muted p-4 text-sm leading-7">
               <p>地区：{selectedRegion?.name || '-'}</p>
               <p>线路：{state.scope === 'cn' ? '国内' : '海外'}</p>
-              <p>模式：{state.billing === 'payg' ? '按量付费' : '包年包月'}</p>
+              <p>模式：{state.billing === 'payg' ? '抢占式' : '包年包月'}</p>
               {state.billing !== 'payg' ? <p>时长：{TERMS.find((t) => t.id === state.term)?.label || '-'}</p> : null}
               <p>带宽：{state.bandwidth} Mbps</p>
-              <p>价格：{state.billing === 'payg' ? (hourlyPrice ? `${hourlyPrice.toFixed(4)} 元/小时` : '按量计费') : (termPrice ? `${termPrice} 元` : '价格查询中')}</p>
+              <p>价格：{state.billing === 'payg' ? (hourlyPrice ? `${hourlyPrice.toFixed(4)} 元/小时（抢占式市场价，按秒计费）` : '抢占式价格查询中') : (termPrice ? `${termPrice} 元` : '价格查询中')}</p>
             </div>
             {!selectedRegion ? (
               <p className="mt-4 text-sm text-error">地区还没选好，先回去选一个再继续。</p>

@@ -168,11 +168,13 @@ test('页面序号只回退、授权进度可轮询且地域不可用拦截', ()
   assert.match(page, /const POSITIVE_NOTICES = \[/);
 });
 
-test('按量付费余额不足只在第 7 步提示，硬门槛由服务端预检判定', () => {
+test('抢占式余额不足只在第 7 步提示，硬门槛由服务端预检判定', () => {
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
+  // 需求变更（2026-12-25）：按量档整体改为抢占式，页面不再出现「按量付费」档位名，付款门禁逻辑本身不变。
   // 页面不再拿余额数字决定能不能翻页：查到具体数字就放行，够不够由预检说了算，避免两处口径。
   assert.match(page, /const paymentReady = state\.billing === 'payg'\s*\n\s*\? \(balanceChecked && \(balance !== null \|\| balanceCode === 'network'\)\)/,
-    '按量付费不再按余额数字硬拦，只保留查询失败时的处理分支');
+    '抢占式不再按余额数字硬拦，只保留查询失败时的处理分支');
+  assert.doesNotMatch(page, /<span className="block font-medium">按量付费<\/span>/, '档位名已换为抢占式');
   assert.match(page, /const ready = state\.billing === 'five-years'[\s\S]{0,240}?: \(balanceChecked && \(balance !== null \|\| balanceCode === 'network'\)\)/,
     '自动进第 8 步同样不再看余额数字');
   assert.doesNotMatch(page, /balance !== null \? balance >= 100 : balanceCode === 'network'/, '旧的硬拦判据不许回来');
