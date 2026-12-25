@@ -1,3 +1,4 @@
+// 2026-12-25：反馈 7652 —— 所选 5 Mbps 必须先尝试 5，降档日志只在所选带宽真的失败后出现。
 // 2026-12-21：反馈 5953 —— 按流量计费上限夹到 200、账号开不出时逐档降、实际带宽写回状态；
 // 页面回写只在没分配机器时带带宽，第 8→9 步读回云端实际值。
 // 2026-12-15：一键搭建两处确认缺陷的回归守卫。
@@ -19,6 +20,11 @@ const DEPLOY = path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js');
 const SERVER = path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy-server.js');
 const PAGE = path.join(__dirname, '..', 'React', 'src', 'components', 'AISetupPage.tsx');
 const SETUP_FILE = path.join(HOME, 'mobile-setup-state.json');
+const LOG_FILE = path.join(HOME, 'mobile-deploy.log');
+
+function readDeployLog() {
+  return fs.existsSync(LOG_FILE) ? fs.readFileSync(LOG_FILE, 'utf8') : '';
+}
 
 function withFetch(fake, fn) {
   const original = globalThis.fetch;
@@ -68,6 +74,44 @@ test('账号开不出所选带宽时按 200→100→50→10→1 逐档降，降�
   assert.deepEqual(attempted, [200, 100], '先夹到 200，再按档位降到 100');
   assert.equal(eip.AllocationId, 'eip-ladder');
   assert.equal(eip.EipAddress, '198.51.100.7');
+});
+
+test('所选 5 Mbps 先按 5 申请，只有 5 真失败后才降 1 并写降档日志', async () => {
+  const { eipBandwidthLadder, allocateEipAddress } = await import('../lib/agent/setup-deploy.js');
+  assert.deepEqual(eipBandwidthLadder(5), [5, 1]);
+  assert.deepEqual(eipBandwidthLadder(20), [20, 10, 1]);
+  assert.deepEqual(eipBandwidthLadder(200), [200, 100, 50, 10, 1]);
+  assert.deepEqual(eipBandwidthLadder(1), [1]);
+  const unavailable = () => {
+    const error = new Error('InvalidBandwidth.ValueNotSupported: The specified bandwidth is not supported by your account');
+    error.code = 'InvalidBandwidth.ValueNotSupported';
+    return error;
+  };
+
+  // 账号开得出 5：先试 5 就成功，不许出现「账号开不出 5 Mbps」的误导日志。
+  fs.rmSync(LOG_FILE, { force: true });
+  const accepted = [];
+  const eip = await allocateEipAddress({ instanceId: 'i-test', bandwidth: 5 }, async (args) => {
+    const bandwidth = Number(args[args.indexOf('--Bandwidth') + 1]);
+    accepted.push(bandwidth);
+    return { AllocationId: 'eip-5', EipAddress: '198.51.100.9' };
+  });
+  assert.deepEqual(accepted, [5], '先按所选 5 Mbps 申请，不直接降到 1');
+  assert.equal(eip.AllocationId, 'eip-5');
+  assert.equal(JSON.parse(fs.readFileSync(SETUP_FILE, 'utf8')).bandwidth, 5);
+  assert.doesNotMatch(readDeployLog(), /账号开不出 5 Mbps/);
+
+  // 账号只开得出 1：5 真失败后才降到 1，这时才写降档日志。
+  fs.rmSync(LOG_FILE, { force: true });
+  const rejected = [];
+  await allocateEipAddress({ instanceId: 'i-test', bandwidth: 5 }, async (args) => {
+    const bandwidth = Number(args[args.indexOf('--Bandwidth') + 1]);
+    rejected.push(bandwidth);
+    if (bandwidth > 1) throw unavailable();
+    return { AllocationId: 'eip-1', EipAddress: '198.51.100.10' };
+  });
+  assert.deepEqual(rejected, [5, 1], '5 失败后按梯次降到 1');
+  assert.match(readDeployLog(), /账号开不出 5 Mbps 的 EIP，实际按 1 Mbps 开通/);
 });
 
 test('凭证 / 地域这类错误照原样抛，不因为降档把真原因埋掉', async () => {
