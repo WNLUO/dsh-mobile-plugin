@@ -10,7 +10,7 @@
 // 2026-12-07：面板断开要把 attach 来的客户端交给官方 shutdown 停掉（kill 碰不到外部进程）。
 // 2026-12-05：2603 守卫——建隧道瞬时失败接线层排一次自愈重连；真配额原文仍停手。
 // 2026-11-30：连接前主动探目标回环端口、记判据后原地纠偏（老隧道空判据不再等二次重连）的守卫。
-// 2026-11-29：登录 CLI 显式带可写 --workdir 的守卫；clientLabel / NO_TTY / 链接提取照旧。
+// 2026-11-29：登录 CLI 显式带可写 --workdir 的守卫；clientLabel / 不设 NO_TTY / 链接提取照旧。
 // 2026-11-29：重载窗口静默退出要靠本地判活定时器发现（不打开面板、不跑官方 CLI）的守卫。
 // 2026-11-29：判活改由面板读账号快照触发，去掉 15 秒定时体检的用例。
 // 2026-11-28：退让时端口跟判据走，入口判据翻转就重连，让官方 set-local 原地改老隧道落点。
@@ -625,7 +625,7 @@ test('显式断开后不再自动重连', async () => {
   assert.equal(calls, afterCleanup, '清理/断开后不应再有新的重试');
 });
 
-// ── 登录兑换：login 必须留在后台轮询设备码，不能 NO_TTY 秒退、也不能拿到地址就杀 ──
+// ── 登录兑换：login 必须不设 NO_TTY 留在后台轮询设备码，不能秒退、也不能拿到地址就杀 ──
 
 const { EventEmitter } = require('node:events');
 
@@ -666,7 +666,7 @@ function mountLogin(overrides = {}) {
   return { facade, cleanup: () => cleanup && cleanup() };
 }
 
-test('首次登录：按官方 NO_TTY 语义拿到确认地址就打开，登录完成交给状态轮询', async () => {
+test('首次登录：不设 NO_TTY 拿到确认地址就打开，login 进程留着轮询兑换', async () => {
   const records = [];
   const opened = [];
   const { facade, cleanup } = mountLogin({
@@ -678,10 +678,17 @@ test('首次登录：按官方 NO_TTY 语义拿到确认地址就打开，登录
   assert.equal(result.loginPending, true);
   assert.deepEqual(opened, [AGENT_INVITE_URL, 'https://user.zeronews.cc/cli/login?code=abc&client=DSH-mobile'], '先开邀请链接埋归属，再开 login 给出的确认链接');
   assert.equal(records.length, 1, '发起了一次 login');
-  assert.equal(records[0].opts.env.NO_TTY, '1', '按官方规程带 NO_TTY：CLI 只打印确认地址，浏览器由我们打开');
-  assert.equal(records[0].child.killed, false, '拿到地址后先不杀，交给面板轮询状态确认登录');
+  assert.equal(records[0].opts.env.NO_TTY, undefined, 'CLI 4.1.2+ 要求交互终端，设了 NO_TTY 打完地址就秒退、不做兑换');
+  assert.equal(records[0].child.killed, false, '拿到地址后不能杀 login，它要留着轮询兑换');
   cleanup();
-  assert.equal(records[0].child.killed, true, '停止/卸载时把 login 进程收掉');
+  assert.equal(records[0].child.killed, true, '停止/卸载时把仍在轮询的 login 收掉');
+});
+
+test('变异证明：把 NO_TTY=1 加回 login 的 spawn 环境，就违背「进程常驻兑换」的守卫', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zeronews', 'wiring.cjs'), 'utf8');
+  assert.match(source, /env: \{ \.\.\.process\.env \}\s*\}\);/, 'login 不设 NO_TTY，继承宿主环境留着轮询兑换');
+  const mutated = source.replace('env: { ...process.env }', "env: { ...process.env, NO_TTY: '1' }");
+  assert.doesNotMatch(mutated, /env: \{ \.\.\.process\.env \}\s*\}\);/, '加回 NO_TTY 后守卫必须转红');
 });
 
 test('已登录：login 回 already，准备阶段不开浏览器', async () => {
@@ -1496,7 +1503,7 @@ test('变异证明：本地判活定时器只问本机 healthz，断开要撤掉
   assert.doesNotMatch(stripped, /phase === 'connected'\) \{ retryMs = retryBaseMs; deadRecoveryLeft = deadRecoveryMax; startLocalProbe\(\); \}/, '抹掉挂定时器那行守卫必须转红');
 });
 
-test('登录 CLI 显式带可写 --workdir，clientLabel / NO_TTY / 确认链接提取照旧', { timeout: 1000 }, async () => {
+test('登录 CLI 显式带可写 --workdir，clientLabel / 不设 NO_TTY / 确认链接提取照旧', { timeout: 1000 }, async () => {
   const BIN = '/home/u990/.dsh/zeronews-run/zeronews';
   const spawns = [];
   const opened = [];
@@ -1527,7 +1534,7 @@ test('登录 CLI 显式带可写 --workdir，clientLabel / NO_TTY / 确认链接
   assert.equal(spawns[0].bin, BIN);
   assert.deepEqual(spawns[0].args, ['login', '--workdir', path.dirname(BIN), '--client', 'my-client'], 'login 带用户可写的 workdir，clientLabel 照旧');
   assert.notEqual(spawns[0].args[2], '/etc/zeronews');
-  assert.equal(spawns[0].opts.env.NO_TTY, '1', 'NO_TTY 照旧');
+  assert.equal(spawns[0].opts.env.NO_TTY, undefined, '不设 NO_TTY，login 留在后台轮询兑换');
   assert.equal(spawns[0].opts.cwd, path.dirname(BIN), 'cwd 照旧');
   assert.deepEqual(opened, [AGENT_INVITE_URL, 'https://verify.zeronews.cc/abc'], '先邀请链接再确认页照旧');
 });
