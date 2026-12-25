@@ -647,6 +647,38 @@ test('v2 的 rrule 行：规则整段转发，时区从 DTSTART 里取出来补�
   });
 });
 
+test('宿主的可执行状态三格原样透传；宿主没给时不编造', async () => {
+  const row = {
+    id: 'schedule-rrule',
+    kind: 'rrule',
+    title: '工作日早盘',
+    prompt: 'p',
+    rrule: 'DTSTART;TZID=Asia/Shanghai:20261109T090000\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR',
+    scheduledAt: '2026-11-09T01:00:00.000Z',
+    status: 'active',
+    sessionId: 'session-a',
+    executable: false,
+    executionStatus: 'unsupported',
+    unsupportedReason: 'kind-unsupported',
+  };
+  await withHost({ catalog: () => [row] }, async (host) => {
+    const res = await host.get(`${BASE}/catalog`);
+    const entry = res.body.records[0];
+    assert.equal(entry.executable, false, '可执行与否不能被收敛掉');
+    assert.equal(entry.executionStatus, 'unsupported');
+    assert.equal(entry.unsupportedReason, 'kind-unsupported');
+  });
+
+  const bare = { id: 'schedule-bare', kind: 'every', title: 'B', prompt: 'p', everySeconds: 60, sessionId: 'session-a' };
+  await withHost({ catalog: () => [bare] }, async (host) => {
+    const res = await host.get(`${BASE}/catalog`);
+    const entry = res.body.records[0];
+    assert.equal('executable' in entry, false, '旧宿主没给的字段不能编一个默认值');
+    assert.equal('executionStatus' in entry, false);
+    assert.equal('unsupportedReason' in entry, false);
+  });
+});
+
 test('list：v2 行按 target 里的会话筛得出来', async () => {
   const rows = [
     { id: 'schedule-a', kind: 'every', title: 'A', prompt: 'p', everySeconds: 60, scheduledAt: '2026-11-08T01:00:00.000Z', status: 'active', target: { kind: 'session', sessionId: 'session-a' } },

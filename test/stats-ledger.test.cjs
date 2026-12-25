@@ -1773,3 +1773,34 @@ test('变异证明：改回静态JSONL跳过会被SQLite增长断言抓住', asy
   await assert.rejects(() => expectSqliteGrowth(mutant.exports.collectStats), (error) => error instanceof assert.AssertionError
     && error.message.includes('SQLite增长不能被静态JSONL冻结'));
 });
+
+test('桌面宿主：统计不从 ~/.dsh/sessions 找日志指纹，事件仍读桌面 history', async () => {
+  await withHome(async (home) => {
+    const log = eventLog(Date.now() - 130_000);
+    log.turn().step({ input: 100, output: 20 });
+    const items = [{ sessionId: 's1', title: 'x', updatedAt: Date.now() }];
+    const ctx = fakeCtx({
+      items,
+      projectionsById: { s1: projectionOf(log.events) },
+      historyById: { s1: historyOf(log.events) },
+    });
+    ctx.get = (name) => (name === 'desktopHistory' ? {} : undefined);
+    const sessionsDir = path.join(home, 'sessions');
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const original = fs.readdirSync;
+    const seen = [];
+    fs.readdirSync = (...args) => { seen.push(String(args[0])); return original(...args); };
+    try {
+      const book = await collectStats(ctx, { force: true });
+      assert.equal(book.sessions.s1.billed.uncachedInputTokens, 100, '事件要来自宿主 history');
+      assert.equal(book.sessions.s1.billed.outputTokens, 20);
+    } finally {
+      fs.readdirSync = original;
+    }
+    assert.equal(
+      seen.some((dir) => dir === sessionsDir || dir.startsWith(`${sessionsDir}${path.sep}`)),
+      false,
+      '桌面有 desktopHistory 时不该再扫 DSH 的 ~/.dsh/sessions（那是另一个产品的数据）',
+    );
+  });
+});
