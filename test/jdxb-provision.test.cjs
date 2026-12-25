@@ -12,6 +12,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const PROVISION = path.join(__dirname, '..', 'lib', 'jdxb', 'provision.cjs');
@@ -33,12 +34,35 @@ function fakeRun(result = { code: 0, stdout: '', stderr: '' }) {
   return { calls, run };
 }
 
-/** 从 Start-Process 的 -Command 里取回下载脚本写盘后的路径（参数经过两层单引号转义）。 */
-function writtenScriptPath(args) {
-  const wrapped = /-ArgumentList '((?:[^']|'')*)'/.exec(args.join(' '));
+function commandOf(args) {
+  return args.join(' ');
+}
+
+/** 从 -Command 里取回临时 wrapper 路径：外层 PowerShell 单引号，内层 Win32 双引号。 */
+function wrapperPath(args) {
+  const wrapped = /-ArgumentList '((?:[^']|'')*)'/.exec(commandOf(args));
   if (!wrapped) return '';
-  const file = /-File '([^']*)'/.exec(wrapped[1].replace(/''/g, "'"));
-  return file ? file[1] : '';
+  const m = /-File "([^"]+)"/.exec(wrapped[1].replace(/''/g, "'"));
+  return m ? m[1] : '';
+}
+
+/** 解析 wrapper.ps1：`& '<install.ps1>' > '<outFile>' 2> '<errFile>'; exit $LASTEXITCODE`。 */
+function wrapperParts(args) {
+  const wrapper = wrapperPath(args);
+  if (!wrapper) return null;
+  let content = '';
+  try { content = fs.readFileSync(wrapper, 'utf8'); } catch { return null; }
+  const m = /^& '((?:[^']|'')*)' > '((?:[^']|'')*)' 2> '((?:[^']|'')*)'; exit \$LASTEXITCODE\s*$/
+    .exec(content.replace(/^\uFEFF/, '').trim());
+  if (!m) return null;
+  const unquote = (s) => s.replace(/''/g, "'");
+  return { wrapper, file: unquote(m[1]), outFile: unquote(m[2]), errFile: unquote(m[3]) };
+}
+
+/** 从 wrapper 里取回下载脚本写盘后的路径（参数经过两层单引号转义）。 */
+function writtenScriptPath(args) {
+  const parts = wrapperParts(args);
+  return parts ? parts.file : '';
 }
 
 test('平台表：mac / Windows x64 / Linux 两种架构都有安装入口，别的平台如实说不支持', () => {
@@ -145,7 +169,9 @@ test('Windows：跑官方 PowerShell 脚本并经 UAC 提权，装完问它的�
   const ps = calls.find((call) => call.file === 'powershell.exe');
   assert.ok(ps, '必须经 PowerShell 提权，不能悄悄跑脚本');
   assert.match(ps.args.join(' '), /-Verb RunAs/, '必须弹 UAC');
-  assert.match(ps.args.join(' '), /-File/, '跑的是下载下来的官方脚本');
+  assert.match(commandOf(ps.args), /-Verb RunAs -Wait -PassThru/, '保留提权与退出码透传');
+  assert.doesNotMatch(commandOf(ps.args), /-RedirectStandard/, 'PS 5.1 下 -Verb RunAs 与输出重定向互斥');
+  assert.match(commandOf(ps.args), /-File ".*wrapper\.ps1"/, '-ArgumentList 指向临时 wrapper');
   assert.equal(probed[0].host, '127.66.36.18');
   assert.equal(probed[0].port, 2080);
 });
@@ -232,10 +258,79 @@ test('Windows：脚本写盘前补 UTF-8 BOM，原文照写（PowerShell 5.1 才
   assert.match(scriptBytes.toString('utf8'), /中文注释/, 'BOM 之后原文照写，中文没丢');
 });
 
-test('Windows：提权子进程的错误输出重定向回读后回填 error，不再只回「安装没成功」', async () => {
+test('Windows：wrapper 重定向的 stdout/stderr 临时日志回读后合并返回，临时目录随之清理', async () => {
+  let parts = null;
   const run = async (file, args) => {
-    const m = /-RedirectStandardError '([^']+)'/.exec(args.join(' '));
-    if (m) fs.writeFileSync(m[1], '中文注释解析失败：install.ps1 第 222 行', 'utf8');
+    parts = wrapperParts(args);
+    assert.ok(parts, '取得到 wrapper 与重定向日志路径');
+    fs.writeFileSync(parts.outFile, 'stdout from installer', 'utf8');
+    fs.writeFileSync(parts.errFile, '中文注释解析失败：install.ps1 第 222 行', 'utf8');
+    return { code: 1, stdout: 'outer ', stderr: '' };
+  };
+  const result = await provision.runWindowsScript('C:\\fake\\install.ps1', { run });
+  assert.equal(result.code, 1);
+  assert.match(result.stdout, /outer stdout from installer/);
+  assert.match(result.stderr, /中文注释解析失败/);
+  assert.equal(fs.existsSync(path.dirname(parts.errFile)), false, '临时目录已清理');
+});
+
+test('Windows：提权参数集不混重定向，wrapper 对含空格与单引号的路径正确转义', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "dsh jdxb 'quote' "));
+  const nativeTmpdir = os.tmpdir;
+  os.tmpdir = () => base;
+  let args = null;
+  let bom = null;
+  let parts = null;
+  try {
+    const installer = path.join(base, "install 'ps1'.ps1");
+    const result = await provision.runWindowsScript(installer, {
+      run: async (file, a) => {
+        args = a;
+        parts = wrapperParts(a);
+        bom = Array.from(fs.readFileSync(wrapperPath(a)).subarray(0, 3));
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    });
+    assert.equal(result.code, 0);
+  } finally {
+    os.tmpdir = nativeTmpdir;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+  assert.ok(args, '跑过 powershell.exe');
+  const command = commandOf(args);
+  assert.match(command, /-Verb RunAs -Wait -PassThru/);
+  assert.doesNotMatch(command, /-RedirectStandardOutput|-RedirectStandardError/, 'PS 5.1 参数集互斥');
+  assert.match(command, /if \(\$p\) \{ exit \$p\.ExitCode \} else \{ exit 1 \}/, '提权失败必须非零退出');
+  assert.ok(parts, 'wrapper 内容符合提权子进程内重定向格式');
+  assert.equal(parts.file, path.join(base, "install 'ps1'.ps1"), '单引号路径按 PowerShell 规则转义');
+  assert.equal(parts.outFile, path.join(path.dirname(parts.wrapper), 'stdout.log'));
+  assert.equal(parts.errFile, path.join(path.dirname(parts.wrapper), 'stderr.log'));
+  assert.deepEqual(bom, [0xef, 0xbb, 0xbf], 'wrapper 补 BOM，中文 Windows 下路径不乱码');
+  assert.equal(fs.existsSync(path.dirname(parts.errFile)), false, '临时目录已清理');
+});
+
+test('Windows：提权失败走真实报错分支，不落到「设备端装好了」的误报', async () => {
+  const { run } = fakeRun({ code: 1, stdout: '', stderr: '' });
+  let probed = false;
+  const result = await provision.install({
+    platform: 'win32',
+    arch: 'x64',
+    fetchImpl: async () => ({ ok: true, arrayBuffer: async () => Buffer.from('Write-Output "install"') }),
+    probeStatus: async () => ({ installed: false }),
+    probePort: async () => { probed = true; return { ok: true }; },
+    run,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.started, false);
+  assert.equal(probed, false, '提权失败不该去等管理口');
+  assert.doesNotMatch(result.error, /装好了|没起来/, '不能谎报已安装');
+  assert.match(result.error, /安装没成功/);
+});
+
+test('Windows：提权子进程的错误输出回读后回填 error，不再只回「安装没成功」', async () => {
+  const run = async (file, args) => {
+    const parts = wrapperParts(args);
+    if (parts) fs.writeFileSync(parts.errFile, '中文注释解析失败：install.ps1 第 222 行', 'utf8');
     return { code: 1, stdout: '', stderr: '' };
   };
   const result = await provision.install({
