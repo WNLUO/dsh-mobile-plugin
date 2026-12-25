@@ -271,6 +271,8 @@ test('GET 之外的 method 回 405，不误触状态读取', async () => {
 
 test('诊断段可选：有快照才输出 push 行，服务层不为了它联网', () => {
   const root = path.join(__dirname, '..', '..');
+  // CI 单独检出公开仓时没有主仓 app/，跨仓对账由主仓 release:check 负责（同 aliyun-oauth 用例）。
+  if (!fs.existsSync(path.join(root, 'app', 'src', 'utils', 'diagnosticBundle.ts'))) return;
   const util = fs.readFileSync(path.join(root, 'app', 'src', 'utils', 'diagnosticBundle.ts'), 'utf8');
   const service = fs.readFileSync(path.join(root, 'app', 'src', 'services', 'diagnostic-bundle.ts'), 'utf8');
   const appPaths = fs.readFileSync(path.join(root, 'app', 'src', 'services', 'viewmodels', 'apiPaths.ts'), 'utf8');
