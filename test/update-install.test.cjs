@@ -1,3 +1,4 @@
+/** 2026-12-26：hoisted workspace 下 filtered install 清掉聚合包顶层链接的收尾守卫。 */
 /** 2026-12-14：旧代留在进程上的失败账是 Set，新代不能因此每拍抛错。 */
 /** 2026-12-12：覆盖自动更新失败后退避重试——到点能装上、6 次封顶、成功销账。 */
 /** 2026-12-07：装载补登记——市场/手工装的版本不走自更新，也要把本体和平台包写进白名单。 */
@@ -218,6 +219,59 @@ function makeAgePolicyPnpm(label, optionalDependencies = {}) {
 function hostInvocation(binDir) {
   return { command: path.join(binDir, 'pnpm'), args: [], env: { FAKE_PNPM_FROM_HOST: '1' } };
 }
+
+/**
+ * 模拟 pnpm 11 在 hoisted workspace 根上 `pnpm add` 的副作用（issue #175）：
+ * 清掉聚合包通过 `workspace:*` 平铺到顶层的子插件链接，并在状态文件里写 `filteredInstall: true`；
+ * 随后全量 `pnpm install --frozen-lockfile` 把这些链接铺回来、状态写回 false。
+ */
+function makeFilteredWorkspacePnpm(label, { failRebuild = false } = {}) {
+  const binDir = path.join(TMP, `filtered-workspace-${label}`);
+  fs.mkdirSync(binDir, { recursive: true });
+  const log = path.join(binDir, 'calls.log');
+  const file = path.join(binDir, 'pnpm');
+  fs.writeFileSync(file, [
+    '#!/bin/sh',
+    'PATH=/usr/bin:/bin:$PATH',
+    `echo "$@" >> "${log}"`,
+    'if [ "$1" = "--version" ]; then echo "11.28.5"; exit 0; fi',
+    'if [ "$1" = "add" ]; then',
+    '  rm -f node_modules/dsh-sub-*',
+    '  echo "{\\"filteredInstall\\": true}" > node_modules/.pnpm-workspace-state-v1.json',
+    `  mkdir -p node_modules/${PLUGIN}`,
+    `  printf '{"name":"${PLUGIN}","version":"%s"}\\n' "$FAKE_PNPM_VERSION" > node_modules/${PLUGIN}/package.json`,
+    '  exit 0',
+    'fi',
+    'if [ "$1" = "install" ]; then',
+    failRebuild
+      ? '  echo "[ERR_PNPM_EPERM] 顶层链接重铺失败" >&2; exit 1'
+      : [
+          '  for i in 0 1 2; do ln -s "../local/dsh-sub-$i" "node_modules/dsh-sub-$i"; done',
+          '  echo "{\\"filteredInstall\\": false}" > node_modules/.pnpm-workspace-state-v1.json',
+          '  exit 0',
+        ].join('\n'),
+    'fi',
+    'exit 0',
+    '',
+  ].join('\n'));
+  fs.chmodSync(file, 0o755);
+  return { binDir, calls: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : []) };
+}
+
+function makeFilteredWorkspaceProfile(label, version) {
+  const profile = makeProfile(label, version);
+  const local = path.join(profile.profileDir, 'local');
+  for (let i = 0; i < 3; i += 1) {
+    const name = `dsh-sub-${i}`;
+    fs.mkdirSync(path.join(local, name), { recursive: true });
+    fs.writeFileSync(path.join(local, name, 'package.json'), JSON.stringify({ name, version: '1.0.0' }));
+    fs.symlinkSync(path.join('..', 'local', name), path.join(profile.nodeModules, name), 'dir');
+  }
+  fs.writeFileSync(path.join(profile.nodeModules, '.pnpm-workspace-state-v1.json'), '{"filteredInstall": false}\n');
+  return profile;
+}
+
+const hasSubLinks = nodeModules => [0, 1, 2].every(i => fs.existsSync(path.join(nodeModules, `dsh-sub-${i}`)));
 
 /** 只让假 pnpm 被找到：给一组只含它的目录 + 空 PATH。 */
 function isolatedEnv(binDir, extra = {}) {
@@ -1728,4 +1782,38 @@ test('装载补登记：写不进的条目只跳过，不影响其余条目，�
   fs.writeFileSync(workspace, 'packages:\n  - .\nminimumReleaseAge: 1440\n');
   fs.chmodSync(workspace, 0o400);
   assert.doesNotThrow(() => recordInstalledExclusions(profile.nodeModules));
+});
+
+test('hoisted workspace：filtered install 清掉聚合包顶层链接后，补一次全量 install 再报装上', async () => {
+  const profile = makeFilteredWorkspaceProfile('filtered-workspace-ok', '0.1.60');
+  const fake = makeFilteredWorkspacePnpm('ok');
+  const result = await installLatest({
+    profileNodeModules: profile.nodeModules,
+    version: '0.2.0',
+    dirs: [fake.binDir],
+    env: isolatedEnv(fake.binDir),
+  });
+  assert.equal(result.installed, true);
+  assert.equal(result.failure, null);
+  assert.equal(result.installedVersion, '0.2.0');
+  assert.equal(fake.calls().length, 2, 'add 之后补一次全量 install');
+  assert.match(fake.calls()[0], /^add /);
+  assert.match(fake.calls()[1], /^install --frozen-lockfile/);
+  assert.equal(hasSubLinks(profile.nodeModules), true, '聚合包间接引入的顶层链接全部回来');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(profile.nodeModules, '.pnpm-workspace-state-v1.json'), 'utf8')).filteredInstall, false);
+});
+
+test('hoisted workspace：补装全量 install 失败就不报装上，失败信息带上补装输出', async () => {
+  const profile = makeFilteredWorkspaceProfile('filtered-workspace-fail', '0.1.60');
+  const fake = makeFilteredWorkspacePnpm('fail', { failRebuild: true });
+  const result = await installLatest({
+    profileNodeModules: profile.nodeModules,
+    version: '0.2.0',
+    dirs: [fake.binDir],
+    env: isolatedEnv(fake.binDir),
+  });
+  assert.equal(result.installed, false);
+  assert.equal(result.failure?.code, 'INSTALL_FAILED');
+  assert.match(result.command, /^pnpm install --frozen-lockfile/);
+  assert.match(result.output, /顶层链接重铺失败/);
 });
