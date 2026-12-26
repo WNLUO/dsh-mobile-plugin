@@ -121,7 +121,9 @@ test('装配层回到一个可读的行数区间（兜底判据）', () => {
   // 两把 key 的边界与「配了一半不偷偷退回总控」全在 mobile/push-service.js，装配层只多了挂接线。
   // 2026-12-26 +1：推送凭据自举的挂载（一行 mountPushBootstrap）；自举的取号、重试与「被占用就停」
   // 全在 mobile/push-service.js。上限随接线声明抬到 592。
-  assert.ok(lines <= 592, `lib/impl.js 回到 ${lines} 代码行了；超过 592 说明实现又被搬回装配层`);
+  // 2026-12-26 +1：把「此刻开着流的手机」交给推送出口（一行 onlineDeviceIds 转交）；判定与
+  // 名单现算都在 mobile/push-notify.js 与 mobile/stream-registry.js。上限抬到 593。
+  assert.ok(lines <= 593, `lib/impl.js 回到 ${lines} 代码行了；超过 593 说明实现又被搬回装配层`);
 });
 
 test('sidecar 生命周期与镜像推送的实现没有回到装配层', () => {

@@ -77,6 +77,7 @@ function fixture(t, state = { controlToken: TOKEN, instanceId: 'instance-1' }, o
     instanceId: () => state.instanceId,
     ...(options.outboxFile ? { outboxFile: options.outboxFile } : {}),
     ...(options.previewOf ? { previewOf: options.previewOf } : {}),
+    ...(options.onlineDeviceIds ? { onlineDeviceIds: options.onlineDeviceIds } : {}),
   });
   if (options.startOutbox) notifier.startOutbox();
   t.after(() => notifier.stopOutbox());
@@ -704,4 +705,34 @@ test('撤销失败只留日志，不把「吊销授权」这个动作打红', as
   const drop = warns.find(call => call[0] && String(call[0]).includes('push revoke failed'));
   assert.ok(drop, '撤不掉要留一行日志');
   assert.match(drop[1].reason, /^socket hang up$/);
+});
+
+// 2026-12-26：在线的那台手机自己会弹本地通知（长连接先到），再让苹果推一遍就是同一件事弹两遍。
+test('在线的那台手机不进推送名单；没接取值器时行为不变', async (t) => {
+  const { posts, notifier } = fixture(t, { controlToken: TOKEN, instanceId: 'instance-1' }, {
+    onlineDeviceIds: () => ['phone-1'],
+  });
+  await notifier.notifyTurnEnded('session-1', { turn: 1, status: 'completed', endedAt: 1_765_000_000_123 }, 'Task');
+  await notifier.notifyInteraction('session-1', approval);
+  await drain();
+  assert.equal(posts.length, 2);
+  for (const post of posts) {
+    assert.deepEqual(post.payload.excludeDeviceIds, ['phone-1'], '名单随帧走');
+  }
+
+  // 谁都不在线：不带这一格（老服务端 / 老总控不认这个字段，别平白多塞一个键）。
+  const plain = fixture(t);
+  await plain.notifier.notifyTurnEnded('session-1', { turn: 2, status: 'completed', endedAt: 1_765_000_000_456 }, 'Task');
+  await drain();
+  assert.equal('excludeDeviceIds' in plain.posts[0].payload, false);
+});
+
+test('取值器抛错当没人在线，不能把这一帧拖没', async (t) => {
+  const { posts, notifier } = fixture(t, { controlToken: TOKEN, instanceId: 'instance-1' }, {
+    onlineDeviceIds: () => { throw new Error('boom'); },
+  });
+  await notifier.notifyTurnEnded('session-1', { turn: 3, status: 'completed', endedAt: 1_765_000_000_789 }, 'Task');
+  await drain();
+  assert.equal(posts.length, 1, '还是发出去了');
+  assert.equal('excludeDeviceIds' in posts[0].payload, false);
 });
