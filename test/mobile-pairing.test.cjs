@@ -343,3 +343,44 @@ test('还没拿到总控令牌时配对回包不带 control', async () => {
   assert.equal(res.status, 200)
   assert.equal(openedBody(res).control, undefined, '还没拿到令牌就整格不写')
 })
+
+// 需求变更（2026-12-26）：离线推送拆成独立服务（dsh-push），配对回包要多带一格 `push`。
+test('配对回包带独立推送服务的 push 两格', async () => {
+  resetPairLocks()
+  const state = { instanceId: INSTANCE, pairingCode: CODE, pairingTicket: TICKET, lanSecret: SECRET, pairingPolicy: 'code', lanEnabled: false }
+  const credentials = { issue: () => ({ deviceId: 'dev-1', credential: 'cred', expiresAt: 1 }) }
+  const handler = createPairHandler({
+    state, core, credentials, pairingApproval,
+    lanCandidates: () => [], ipv6Candidates: () => [], lanPort: () => 18787,
+    // 两格同时下发：总控管设备地址，推送服务只管发通知，谁也不替代谁。
+    getControl: () => ({ url: 'https://control.test/findme', token: 'write-1', readToken: 'read-1' }),
+    getPush: () => ({ url: 'https://push.test', registerKey: 'push-reg-1' }),
+    log: () => {},
+  })
+  const res = fakeRes()
+  await handler(fakeReq(sealedBody({ deviceId: 'dev-1', name: 'iPhone', platform: 'ios' })), res)
+  assert.equal(res.status, 200)
+  assert.deepEqual(openedBody(res).push, {
+    url: 'https://push.test',
+    registerKey: 'push-reg-1',
+  }, '配了推送服务就顺手带给手机，配完立刻能按它登记')
+  assert.ok(openedBody(res).control, 'control 那格照旧下发，两条路并存')
+})
+
+test('没配推送服务时配对回包不带 push', async () => {
+  resetPairLocks()
+  const state = { instanceId: INSTANCE, pairingCode: CODE, pairingTicket: TICKET, lanSecret: SECRET, pairingPolicy: 'code', lanEnabled: false }
+  const credentials = { issue: () => ({ deviceId: 'dev-1', credential: 'cred', expiresAt: 1 }) }
+  const handler = createPairHandler({
+    state, core, credentials, pairingApproval,
+    lanCandidates: () => [], ipv6Candidates: () => [], lanPort: () => 18787,
+    getControl: () => ({ url: 'https://control.test/findme', token: 'write-1', readToken: 'read-1' }),
+    getPush: () => null,
+    // 老宿主根本没有这个取值器：一样不能凭空写出一格。
+    log: () => {},
+  })
+  const res = fakeRes()
+  await handler(fakeReq(sealedBody({ deviceId: 'dev-1', name: 'iPhone', platform: 'ios' })), res)
+  assert.equal(res.status, 200)
+  assert.equal(openedBody(res).push, undefined, '没配推送服务就整格不写')
+})

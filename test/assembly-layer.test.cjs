@@ -117,7 +117,11 @@ test('装配层回到一个可读的行数区间（兜底判据）', () => {
   // 实现全在 mobile/push-status.js，装配层只多了挂接线，上限随接线声明抬到 588。
   // 2026-12-26 +1：完成推送正文的回答摘要取值器（一个 previewOf 值）；读历史、1.5s 超时
   // 与回退都在 mobile/push-notify.js 与那行接线里，装配层没有搬回实现，上限抬到 589。
-  assert.ok(lines <= 589, `lib/impl.js 回到 ${lines} 代码行了；超过 589 说明实现又被搬回装配层`);
+  // 2026-12-26 +2：独立推送服务（dsh-push）的接线（一个 require 与一行 getPush 转交）。目标解析、
+  // 两把 key 的边界与「配了一半不偷偷退回总控」全在 mobile/push-service.js，装配层只多了挂接线。
+  // 2026-12-26 +1：推送凭据自举的挂载（一行 mountPushBootstrap）；自举的取号、重试与「被占用就停」
+  // 全在 mobile/push-service.js。上限随接线声明抬到 592。
+  assert.ok(lines <= 592, `lib/impl.js 回到 ${lines} 代码行了；超过 592 说明实现又被搬回装配层`);
 });
 
 test('sidecar 生命周期与镜像推送的实现没有回到装配层', () => {
