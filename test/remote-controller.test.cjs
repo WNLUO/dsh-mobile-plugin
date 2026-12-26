@@ -1,5 +1,6 @@
 // 控制器终止授权回收对应隧道，环境诊断与有效访问恢复保持原语义。
 // 2026-11-24：同一台电脑重开复用本机端口（缓存命中需要），旧入口靠新票据与新 cookie 失效。
+// 2026-12-26：配对时保存的 connectionInfo.routes 补齐设备列表与逐线路诊断的候选。
 'use strict';
 
 const test = require('node:test');
@@ -38,7 +39,8 @@ async function fixture(t, options = {}) {
   target.listen(0, '127.0.0.1'); await once(target, 'listening');
   const store = memoryStore();
   const binding = { id: 'A', instanceId: 'A', name: '电脑A', deviceId: 'B', credential: 'credential-secret', deviceKey: 'key-secret', keyId: 'public-key-id',
-    routes: [{ url: 'http://127.0.0.1:5000', channel: 'lan' }, { url: 'https://relay.invalid/path', channel: 'relay' }], createdAt: 1 };
+    routes: [{ url: 'http://127.0.0.1:5000', channel: 'lan' }, { url: 'https://relay.invalid/path', channel: 'relay' }], createdAt: 1,
+    ...(options.connectionInfo ? { connectionInfo: options.connectionInfo } : {}) };
   const transport = {
     parseInvitation: (value) => JSON.parse(value),
     async pairComputer() { return structuredClone(binding); },
@@ -165,6 +167,17 @@ test('认证后的基础线路更新持久保存且不覆盖模式或隧道密�
   assert.equal(response.status, 200);
   assert.equal(f.state.dialRoutes[0].url, 'http://192.168.9.2:5000');
   assert.equal((await f.controller.list())[0].mode, 'lan');
+});
+
+test('绑定已保存的 connectionInfo.routes 出现在设备列表与逐线路诊断中', async (t) => {
+  const custom = { url: 'https://custom.hn.takin.cc', channel: 'custom' };
+  const f = await fixture(t, { connectionInfo: { routes: [
+    { url: 'http://127.0.0.1:5000', channel: 'lan' }, { url: 'https://relay.invalid/path', channel: 'relay' }, custom,
+  ] } });
+  const row = (await f.controller.list())[0];
+  assert.ok(row.routes.some((route) => route.channel === custom.channel && route.url === custom.url));
+  const rows = await f.controller.diagnose('A');
+  assert.ok(rows.some((item) => item.channel === custom.channel && item.url === custom.url && item.ok === true));
 });
 
 async function assertTerminalCleanup(t, code, createController) {

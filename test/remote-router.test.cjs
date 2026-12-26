@@ -1,4 +1,5 @@
 // 自动线路按scope区分探测身份与真实业务，常态拨钟且保留隧道失效清理。
+// 2026-12-26：已保存 connectionInfo.routes 的候选合并与认证回写互不覆盖。
 'use strict';
 
 const test = require('node:test');
@@ -225,6 +226,55 @@ test('认证后的最新地址持久回调，拒绝秘密线路且无新地址�
   assert.deepEqual(router.snapshot().routes, fresh);
   const connected = await router.open();
   assert.deepEqual(router.snapshot().routes, fresh);
+  connected.stream.destroy(); router.close();
+});
+
+test('配对时保存的 connectionInfo.routes 在初始化、刷新与换网后仍是候选，去重且不丢 LAN / 隧道', async () => {
+  const lan = { url: 'http://192.168.124.2:51887', channel: 'lan' };
+  const custom = { url: 'https://custom.hn.takin.cc', channel: 'custom' };
+  const tunnel = { url: 'http://127.0.0.1:41001', channel: 'tunnel' };
+  const binding = { id: 'A', routes: [lan], connectionInfo: { routes: [lan, custom, custom] } };
+  let refreshed = 0;
+  const router = createRemoteRouter({ binding, tunnels: {
+    async routesFor() { return [tunnel]; },
+    async refresh() { refreshed += 1; return []; },
+  }, transport: {
+    async probeRemote() { return 10; },
+    async openRemoteStream() { return result(); },
+  } });
+  const has = (rows, expected) => rows.some(row => row.channel === expected.channel && row.url === expected.url);
+  assert.ok(has(router.snapshot().routes, lan), '初始化保留 LAN 候选');
+  assert.ok(has(router.snapshot().routes, custom), '初始化含已保存的 custom 候选');
+  assert.equal(router.snapshot().routes.filter(row => row.channel === custom.channel).length, 1, '同地址候选去重');
+  await router.refresh();
+  assert.ok(has(router.snapshot().routes, lan) && has(router.snapshot().routes, custom));
+  assert.ok(has(router.snapshot().routes, tunnel), '刷新不丢隧道候选');
+  await router.networkChanged();
+  assert.equal(refreshed, 1);
+  assert.ok(has(router.snapshot().routes, lan) && has(router.snapshot().routes, custom), '换网后仍保留已保存候选');
+  const diagnostics = await router.diagnose();
+  assert.ok(diagnostics.some(row => row.channel === custom.channel && row.url === custom.url), '诊断覆盖已保存候选');
+  router.close();
+});
+
+test('认证后回写 routes 只持久最新地址，不抹掉已保存 connectionInfo.routes 的候选', async () => {
+  const lan = { url: 'http://192.168.124.2:51887', channel: 'lan' };
+  const custom = { url: 'https://custom.hn.takin.cc', channel: 'custom' };
+  const fresh = [{ url: 'http://192.168.9.2:5000', channel: 'lan' }];
+  const saved = [];
+  const binding = { routes: [lan], connectionInfo: { routes: [lan, custom] } };
+  const router = createRemoteRouter({ binding, onRoutes: async (value) => saved.push(value), transport: {
+    async probeRemote(_binding, _route, options) { await options.onConnectionInfo({ routes: fresh }); return 10; },
+    async openRemoteStream(_binding, _route, options) { await options.onConnectionInfo({ routes: fresh }); return result(); },
+  } });
+  await router.probe();
+  assert.ok(saved.length >= 1 && saved.every(value => JSON.stringify(value) === JSON.stringify(fresh)), '持久回调只写认证返回的最新线路');
+  assert.deepEqual(binding.routes, fresh);
+  assert.ok(router.snapshot().routes.some(row => row.channel === custom.channel && row.url === custom.url), '回写不抹掉已保存的 custom 候选');
+  await router.refresh();
+  assert.ok(router.snapshot().routes.some(row => row.channel === custom.channel && row.url === custom.url), '刷新后仍在');
+  const connected = await router.open();
+  assert.ok(connected.route);
   connected.stream.destroy(); router.close();
 });
 
