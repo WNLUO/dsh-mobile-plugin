@@ -106,6 +106,17 @@ test('开关关闭时交接被拒绝且绝不自动打开开关', () => {
   assert.deepEqual(commands, [], '被拒交接不得触发任何助手命令');
 });
 
+test('关闭/吊销后迟到的 reverseKeys 回执不写回密钥也不发命令', () => {
+  const { state, commands, reverse } = harness();
+  reverse.setEnabled(true);
+  reverse.handleEvent({ event: 'reverseKeys', private: PRIV, public: PUB });
+  reverse.revoke();
+  commands.length = 0;
+  reverse.handleEvent({ event: 'reverseKeys', private: PRIV, public: PUB });
+  assert.equal(state[STATE.clientKey], '');
+  assert.deepEqual(commands, []);
+});
+
 test('开关关闭与吊销设备都发 reverseStop 并清四格状态、内存状态复位', () => {
   const { state, commands, reverse } = harness();
   reverse.setEnabled(true);
