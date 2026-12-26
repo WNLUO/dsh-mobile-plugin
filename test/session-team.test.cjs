@@ -16,6 +16,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { handleSessionTeam, callAgentTeams } = require('../lib/mobile/session-team.js');
+const { defaultEnabledOf } = require('../lib/mobile/session-team.js');
 
 function contextOf(overrides = {}) {
   const calls = [];
@@ -106,4 +107,19 @@ test('宿主没装团队插件时如实回错误，不当成成功', async () =>
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('defaultEnabledOf 从宿主 settings 的 agent-team 命名空间读实时默认值', () => {
+  const described = [{ ns: 'other', value: { defaultEnabled: true } }, { ns: 'agent-team', value: { defaultEnabled: true } }];
+  const ctx = { get: (name) => name === 'settings' ? { describe: () => described } : null };
+  assert.equal(defaultEnabledOf(ctx), true);
+  described[1].value.defaultEnabled = false;
+  assert.equal(defaultEnabledOf(ctx), false, '实时引用要每次现读，不能缓存旧值');
+});
+
+test('defaultEnabledOf 在老宿主 / 缺命名空间 / 读取异常时回 null', () => {
+  assert.equal(defaultEnabledOf(null), null);
+  assert.equal(defaultEnabledOf({}), null);
+  assert.equal(defaultEnabledOf({ get: () => ({ describe: () => [{ ns: 'agent-team', value: {} }] }) }), null);
+  assert.equal(defaultEnabledOf({ get: () => ({ describe: () => { throw new Error('no settings'); } }) }), null);
 });

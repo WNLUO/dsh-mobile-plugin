@@ -314,6 +314,14 @@ test('心跳里必须带「这台电脑装没装团队」那一格', () => {
   assert.match(body, /hasAgentTeams\(ctx\)/, '这一格要问宿主注册没注册 agentTeams，不要在路由里另猜');
 });
 
+test('心跳里必须带「宿主新根会话的团队默认开关」那一格', () => {
+  const table = readRouteTable();
+  const statusBlock = table.slice(table.indexOf("path: '/api/mobile/v1/status'"));
+  const body = statusBlock.slice(0, statusBlock.indexOf('}) })'));
+  assert.match(body, /teamDefaultEnabled\s*:\s*sessionTeam\.defaultEnabledOf\(ctx\)/,
+    '/status 要从 settings 读宿主默认的团队开关，老宿主回 null');
+});
+
 test('心跳不再下发设备权限档（权限档位已移除，所有设备一律全权）', () => {
   // 2026-11-20 需求变更：权限档位整体撤掉，所有设备一律全权，`/status` 不再带 `permissions`
   // 这一格。这条钉住「别把已撤的档位又加回来」——加回来手机侧就会按一个不存在的子集去限权。
