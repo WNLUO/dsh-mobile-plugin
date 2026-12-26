@@ -391,7 +391,7 @@ test('心跳只回契约字段，会合口带着 reverseTailcat 完成首次交�
   const tailcat = {
     status: () => ({ available: true }),
     reverseStatus: () => ({
-      enabled: true, state: 'connected', error: '', path: 'relay', epoch: 'e1',
+      enabled: true, state: 'connected', error: '', path: 'relay', relay: '900', epoch: 'e1',
       address: `tc${'a'.repeat(64)}`, privateKey: `privkey:${'b'.repeat(64)}`,
       publicKey: PUB, deviceId: 'd1',
     }),
@@ -426,7 +426,7 @@ test('心跳只回契约字段，会合口带着 reverseTailcat 完成首次交�
   await routes.get('/api/mobile/v1/status')({ method: 'GET', url: '/api/mobile/v1/status', __dshRecord: { deviceId: 'd1', permissions: ['manage'] } }, statusRes);
   assert.equal(statusRes.status, 200);
   assert.deepEqual(statusRes.body.reverseTailcat, {
-    enabled: true, state: 'connected', error: '', path: 'relay',
+    enabled: true, state: 'connected', error: '', path: 'relay', relay: '900',
     epoch: 'e1', clientPublicKey: PUB, allowedClients: [PUB],
   }, '心跳只回非秘密契约字段 + 白名单公钥，不漏私钥、tc… 或内部字段');
   assert.doesNotMatch(JSON.stringify(statusRes.body), /privkey:/, '心跳绝不回私钥');

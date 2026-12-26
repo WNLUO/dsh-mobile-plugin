@@ -1648,6 +1648,7 @@ test('/api/relay/tailcat/enabled 接受 reverseEnabled 布尔；吊销设备清�
   const allowed = ['nodekey:phone-1'];
   const deviceKey = `nodekey:${'e'.repeat(64)}`;
   const serverAddress = `tc${'a'.repeat(64)}`;
+  let reverseOwner = 'd1';
   const tailcat = {
     status: () => ({ available: true }),
     allowedClients: () => [...allowed],
@@ -1658,7 +1659,7 @@ test('/api/relay/tailcat/enabled 接受 reverseEnabled 布尔；吊销设备清�
     reverseStatus: () => ({
       enabled: reverse.at(-1) === true, state: 'stopped', error: '', path: 'unknown', epoch: 'e1',
       address: serverAddress, privateKey: `privkey:${'b'.repeat(64)}`,
-      clientPublicKey: deviceKey, allowedClients: [deviceKey],
+      clientPublicKey: deviceKey, allowedClients: [deviceKey], deviceId: reverseOwner,
     }),
   };
   const table = controlRoutes({
@@ -1716,4 +1717,19 @@ test('/api/relay/tailcat/enabled 接受 reverseEnabled 布尔；吊销设备清�
     networkResponse(),
   );
   assert.equal(reverse.at(-1), 'revoke', '吊销设备必须停反向并清状态');
+  // 单台吊销不得清空其它手机共用的正向 Tailcat 白名单；非属主吊销不误停反向。
+  allowed.push('nodekey:phone-2', 'nodekey:phone-3');
+  reverseOwner = 'd1';
+  await deviceRevoke(
+    networkRequest('/api/relay/devices/revoke', '127.0.0.1', '127.0.0.1:19387', { method: 'POST', body: { deviceId: 'd1' } }),
+    networkResponse(),
+  );
+  assert.deepEqual(allowed, ['nodekey:phone-2', 'nodekey:phone-3'], '单台吊销保留正向白名单');
+  const beforeOther = reverse.length;
+  reverseOwner = 'owner-2';
+  await deviceRevoke(
+    networkRequest('/api/relay/devices/revoke', '127.0.0.1', '127.0.0.1:19387', { method: 'POST', body: { deviceId: 'd2' } }),
+    networkResponse(),
+  );
+  assert.equal(reverse.length, beforeOther, '非属主吊销不误停反向通道');
 });

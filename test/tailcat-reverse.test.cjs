@@ -190,6 +190,29 @@ test('会话层把反向事件转给 reverse.cjs，并暴露同一助手句柄',
   assert.equal(events[0].epoch, EPOCH);
 });
 
+test('助手退出/重启回调驱动反向复位与重发', () => {
+  let hostOptions;
+  let ready = 0;
+  let exited = 0;
+  const session = createTailcatSession({
+    readState: () => ({ tailcatEnabled: true, tailcatAllowedClients: [] }),
+    writeState: () => true,
+    localPort: 12345,
+    createHost: options => {
+      hostOptions = options;
+      return { start: () => {}, status: () => ({ running: true }), close: () => Promise.resolve() };
+    },
+    onHostReady: () => { ready += 1; },
+    onHostExit: () => { exited += 1; },
+  });
+  session.start();
+  assert.ok(hostOptions, '助手由会话创建');
+  hostOptions.onExit();
+  assert.equal(exited, 1, '助手退出要复位反向现场');
+  session._event({ event: 'ready', address: '' });
+  assert.equal(ready, 1, '助手就绪要重发反向会话');
+});
+
 test('wiring door 暴露反向状态 / 开关 / 首次交接 / 吊销四个入口', () => {
   const state = {};
   const mount = (label, factory) => {
