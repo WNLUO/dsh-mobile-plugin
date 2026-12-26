@@ -3,6 +3,7 @@
 // 多窗口最后一个退出才算关窗、壳进程异步失败按没打开处理、入口票未消费时重复签不换新。
 // 2026-11-25：宽限之后崩的壳留一次性标记给清单轮询，正常关窗不留，前端据此补开浏览器。
 // 2026-12-15：壳路由假控制器补远端首页探测，网关假体补 probe，覆盖启动前校验与启动后取标题。
+// 2026-12-27：TUN 的 fe80 链路本地地址不参与网卡集合比较，轮换不触发换网。
 'use strict';
 
 const test = require('node:test');
@@ -10,7 +11,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
-const { createNetworkMonitor } = require('../lib/remote/network.cjs');
+const { createNetworkMonitor, interfacesOf } = require('../lib/remote/network.cjs');
 const { createRemoteRouter } = require('../lib/remote/router.cjs');
 const { spawnFailed, launchShell, shellCrashed } = require('../lib/remote/shell.cjs');
 const { createRemoteRoutes } = require('../lib/remote/routes.cjs');
@@ -234,6 +235,42 @@ test('唤醒只报 reason:wake 且 loss:false，不进换网去抖', async (t) =
   await monitor.poll();
   assert.ok(Date.now() - started < 1000, '唤醒不被 5 秒的去抖窗口挡住');
   assert.deepEqual(events, [{ reason: 'wake', lost: false }]);
+});
+
+test('interfacesOf 忽略 TUN 的 fe80 链路本地地址，保留真实网卡与普通 IPv6', () => {
+  const rows = interfacesOf(() => ({
+    ...ifaces(['en0', '192.168.1.2']),
+    singbox_tun: [
+      { family: 'IPv6', address: 'FE80::1', netmask: 'ffff:ffff:ffff:ffff::', internal: false, scopeid: 3 },
+      { family: 'IPv6', address: 'febf::2', netmask: 'ffff:ffff:ffff:ffff::', internal: false, scopeid: 4 },
+    ],
+    utun9: [{ family: 'IPv6', address: 'fd00::1', netmask: 'ffff:ffff:ffff:ffff::', internal: false, scopeid: 0 }],
+  }));
+  assert.ok(rows.includes('en0|IPv4|192.168.1.2|255.255.255.0|0'), '真实 IPv4 网卡仍在集合里');
+  assert.ok(rows.includes('utun9|IPv6|fd00::1|ffff:ffff:ffff:ffff::|0'), '非链路本地 IPv6 仍参与比较');
+  assert.ok(!rows.some((row) => /^singbox_tun\|/.test(row)), 'TUN 的 fe80 地址不进集合');
+});
+
+test('fe80 链路本地地址轮换不触发换网，真实 IPv4 变化仍触发 onChange', async (t) => {
+  const events = [];
+  const tun = (address) => ({
+    singbox_tun: [{ family: 'IPv6', address, netmask: 'ffff:ffff:ffff:ffff::', internal: false, scopeid: 7 }],
+  });
+  let entries = { ...ifaces(['en0', '192.168.1.2']), ...tun('fe80::1') };
+  const monitor = createNetworkMonitor({
+    now: () => 1000,
+    interfaces: () => entries,
+    settleMs: 10,
+    onChange: (change) => { events.push(change); },
+    onTick: () => {},
+  });
+  t.after(() => monitor.close());
+  entries = { ...ifaces(['en0', '192.168.1.2']), ...tun('fe80::2') };
+  await monitor.poll();
+  assert.deepEqual(events, [], 'fe80 轮换不触发 onChange');
+  entries = { ...ifaces(['en0', '192.168.1.3']), ...tun('fe80::2') };
+  await monitor.poll();
+  assert.deepEqual(events, [{ reason: 'network', lost: false }], '真实 IPv4 变化仍触发换网');
 });
 
 // ——— router.cjs ———

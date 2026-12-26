@@ -1,6 +1,7 @@
 // 2026-12-23：钉住一键搭建/配对卡依赖的九条本机路由对宿主层声明 auth:anonymous，且不该匿名的路由保持 required。
 // 2026-12-17：出码失败按 FRP 是否拿到公网地址给区分文案，钉住中间态提示与拿到地址后的原文案。
 // 2026-12-27 需求变更：反向 Tailcat 实验开关复用 /api/relay/tailcat/enabled，吊销清白名单并停（契约 §4）。
+// 2026-12-27：设备吊销 / 清空历史 / 撤销全部授权纳入面板管理口匿名 + localOnly 守卫。
 // 2026-12-16：钉住 /api/relay/tailcat 状态口声明 auth:anonymous 且本机可读，变异会转红。
 // 2026-12-15：把 Cloudflare 启停/命名隧道与 Tailcat 开关纳入面板管理口匿名守卫（反馈 3994），变异会转红。
 // 2026-12-13：钉住开发机热重载脚本依赖的三条本机路由声明 auth:anonymous，免得宿主登录网关又把脚本挡回去。
@@ -91,6 +92,9 @@ const BROWSER_MANAGEMENT_ROUTES = [
   '/api/relay/faults',
   '/api/relay/pairing',
   '/api/relay/devices',
+  '/api/relay/devices/revoke',
+  '/api/relay/devices/history/clear',
+  '/api/relay/revoke-all',
   '/api/relay/config',
   '/api/relay/toggle',
   '/api/cloudflare/start',
