@@ -1,4 +1,5 @@
 // 2026-12-26：断言完成 / 失败推送的 endedAt 透传（没有有效值时不许出现该字段）。
+// 2026-12-26：断言完成正文带回答摘要、失败带原因、拿不到预览退回符号、超长按 200 字截断。
 // 2026-12-26：补结算卡 forgetCard（清盘 + 挡在途失败回灌）与重复入队不续 TTL 的用例。
 // 2026-12-25：补 eventId 形状、落盘 outbox 的入队 / 重放 / 幂等 / 有界，以及 target-not-ready 补发。
 // 2026-12-19：补授权卡的载荷上限断言（多语言题面与图标不进 APNs）。
@@ -75,6 +76,7 @@ function fixture(t, state = { controlToken: TOKEN, instanceId: 'instance-1' }, o
     retryDelaysMs: options.retryDelaysMs || [0, 0, 0],
     instanceId: () => state.instanceId,
     ...(options.outboxFile ? { outboxFile: options.outboxFile } : {}),
+    ...(options.previewOf ? { previewOf: options.previewOf } : {}),
   });
   if (options.startOutbox) notifier.startOutbox();
   t.after(() => notifier.stopOutbox());
@@ -122,6 +124,61 @@ test('完成 / 失败 / 审批 / 提问都打 /push/send，且带设备令牌', 
   assert.deepEqual(posts.slice(2).map(p => p.payload.body), ['✓', '✗']);
   assert.equal(posts[2].payload.endedAt, 1_765_000_000_123, '完成推送要带事实里的 endedAt（Unix 毫秒）');
   assert.equal('endedAt' in posts[3].payload, false, '没有有限正数的 endedAt 时不许把 undefined / NaN 序列化进去');
+});
+
+/**
+ * 正文的两路来源：完成读一次历史拿回答摘要，失败直接用户事实里的原因（不再多读一次历史）。
+ * 两样都拿不到时退回原来的符号 —— 手机上的旧版 App、以及读完历史才发现是空会话，都走这条路。
+ */
+test('完成推送正文带回答摘要，失败带原因，拿不到预览就退回旧符号', async (t) => {
+  const previews = new Map([['session-1', '  把登录页的白屏\n修好了  ']]);
+  const asked = [];
+  const { posts, notifier } = fixture(t, undefined, {
+    previewOf: async (sessionId) => {
+      asked.push(sessionId);
+      return previews.get(sessionId) ?? null;
+    },
+  });
+  await notifier.notifyTurnEnded('session-1', { turn: 1, status: 'completed' }, 'Task');
+  await notifier.notifyTurnEnded('session-1', { turn: 2, status: 'failed', message: '连接超时', code: 'ETIMEDOUT' }, 'Task');
+  await notifier.notifyTurnEnded('session-1', { turn: 3, status: 'failed', code: 'E_PANIC' }, 'Task');
+  await notifier.notifyTurnEnded('session-1', { turn: 4, status: 'failed' }, 'Task');
+  await notifier.notifyTurnEnded('session-2', { turn: 5, status: 'completed' }, 'Task');
+  await drain();
+
+  assert.deepEqual(posts.map((post) => post.payload.body), [
+    '✓ 把登录页的白屏 修好了',
+    '✗ 连接超时',
+    '✗ E_PANIC',
+    '✗',
+    '✓',
+  ], '完成带摘要、失败带原因（message 优先于 code），都没有时只剩符号');
+  assert.deepEqual(asked, ['session-1', 'session-2'], '只有完成帧去读历史：失败帧的原因就在事实里');
+});
+
+test('摘要取值器抛错时正文退回符号，这条通知照常发出去', async (t) => {
+  const { posts, notifier } = fixture(t, undefined, {
+    previewOf: async () => { throw new Error('history 读不出来'); },
+  });
+  await notifier.notifyTurnEnded('session-1', { turn: 1, status: 'completed' }, 'Task');
+  await drain();
+  assert.equal(posts.length, 1, '拿不到摘要不该把这条通知本身拖没');
+  assert.equal(posts[0].payload.body, '✓');
+});
+
+/** 摘要与整条正文都有上限：通知栏只显示头几行，超长部分对用户没有价值，还会撑大载荷。 */
+test('超长摘要截到 120 字、整条正文截到 200 字', async (t) => {
+  const { posts, notifier } = fixture(t, undefined, {
+    previewOf: async () => `${'摘'.repeat(500)}\n`,
+  });
+  await notifier.notifyTurnEnded('session-long', { turn: 1, status: 'completed' }, 'Task');
+  await notifier.notifyTurnEnded('session-err', { turn: 1, status: 'failed', message: '错'.repeat(500) }, 'Task');
+  await drain();
+
+  const [completed, failed] = posts.map((post) => post.payload.body);
+  assert.equal(completed, `✓ ${'摘'.repeat(120)}`, '摘要先截到 120 字（换行也压成单行）');
+  assert.ok(completed.length <= 200, `整条正文不许超过 200 字：实际 ${completed.length}`);
+  assert.equal(failed, `✗ ${'错'.repeat(198)}`, '失败原因按整条正文 200 字截断');
 });
 
 test('审批卡占位 approvalId 换真 id 时换 eventId 重发，不被去重吃掉', async (t) => {
@@ -603,6 +660,7 @@ test('装配层把出口接在镜像调度器与两张卡桥上，不再按地�
   const IMPL = path.join(__dirname, '..', 'lib', 'impl.js');
   const source = fs.readFileSync(IMPL, 'utf8');
   assert.match(source, /notifyTurnEnded: pushNotify\.notifyTurnEnded/, '任务收尾要接到推送出口');
+  assert.match(source, /previewOf: \(sessionId\) =>/, '完成推送的回答摘要取值器要接到出口上（读历史与 1.5s 超时由宿主侧兜）');
   assert.match(source, /void pushNotify\.notifyInteraction\(/, '审批 / 提问卡要接到推送出口');
   assert.match(source, /setApprovalPushNotifier\(notifyInteraction\)/);
   assert.match(source, /setQuestionPushNotifier\(notifyInteraction\)/);

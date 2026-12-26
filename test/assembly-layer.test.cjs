@@ -115,7 +115,9 @@ test('装配层回到一个可读的行数区间（兜底判据）', () => {
   // 退避在 relay/control-token.js、推送帧与去重在 mobile/push-notify.js，装配层没有搬回实现。
   // 2026-12-26 +2：/push/status 只读状态入口的接线（一个 require 与一行 getPushStatus 转交）；
   // 实现全在 mobile/push-status.js，装配层只多了挂接线，上限随接线声明抬到 588。
-  assert.ok(lines <= 588, `lib/impl.js 回到 ${lines} 代码行了；超过 588 说明实现又被搬回装配层`);
+  // 2026-12-26 +1：完成推送正文的回答摘要取值器（一个 previewOf 值）；读历史、1.5s 超时
+  // 与回退都在 mobile/push-notify.js 与那行接线里，装配层没有搬回实现，上限抬到 589。
+  assert.ok(lines <= 589, `lib/impl.js 回到 ${lines} 代码行了；超过 589 说明实现又被搬回装配层`);
 });
 
 test('sidecar 生命周期与镜像推送的实现没有回到装配层', () => {
