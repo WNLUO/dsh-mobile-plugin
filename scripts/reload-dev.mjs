@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// 2026-12-26：收尾核对桌面客户端半边是否比 DSH 窗口还新，旧窗口不会自动重开内嵌控制台。
 // 2026-12-26：运行时 pnpm 位置随新版 DSH 迁到 Resources/runtime，重载脚本按 DSH_INSTALL_DIR 兜底找。
 // 端口发现必须认完整控制面：半壳只答 status，选错会把重载的 404 误判成「要重启 DSH」。
 // 开发安装包携带本机已编译的桌面隧道助手，重载与重启使用同一份产物。
@@ -304,37 +303,6 @@ async function hostStatus(port) {
   } catch {
     return null
   }
-}
-
-/**
- * 桌面窗口里注入的 `lib/client.js` 是不是比这个窗口还新。
- *
- * 热重载只换 Node 侧实现与盘上面板产物，换不掉 DSH 窗口启动时已经加载的客户端半边；
- * 半边里没有 `syncPanel` 时，`keep: true` 的内嵌窗不会因 `panelRevision` 变化而重开。
- * 用「主进程启动时刻 < lib/client.js 的 mtime」判陈旧：纯函数，守卫直接喂时间戳就能验。
- */
-function clientHalfStale(guiStartMs, clientMtimeMs) {
-  return Number.isFinite(guiStartMs) && Number.isFinite(clientMtimeMs)
-    && guiStartMs > 0 && clientMtimeMs > guiStartMs
-}
-
-/** 找 DSH 桌面主进程的启动时刻（macOS 的 `ps -axo pid=,lstart=,command=`）；找不到回 null。 */
-function desktopGuiStartMs() {
-  let raw
-  try {
-    raw = execFileSync('ps', ['-axo', 'pid=,lstart=,command='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-  } catch {
-    return null
-  }
-  let earliest = null
-  for (const line of raw.split('\n')) {
-    const m = /^\s*\d+\s+([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d+\s+\d\d:\d\d:\d\d\s+\d{4})\s+(.+)$/.exec(line)
-    if (!m || /\s--type=/.test(m[2])) continue
-    if (!/\/Contents\/MacOS\/DeepSeek Harness(?:\s|$)/.test(m[2].trim())) continue
-    const at = Date.parse(m[1])
-    if (Number.isFinite(at) && (earliest === null || at < earliest)) earliest = at
-  }
-  return earliest
 }
 
 /**
@@ -707,16 +675,6 @@ async function main() {
     } catch (error) {
       warn(`（面板产物核对没做成：${error?.message || error}）`)
     }
-    try {
-      const clientMtime = fs.statSync(path.join(PLUGIN_ROOT, 'lib', 'client.js')).mtimeMs
-      const guiStart = desktopGuiStartMs()
-      if (clientHalfStale(guiStart, clientMtime)) {
-        warn(`\n⚠ 这个 DSH 窗口启动于 ${new Date(guiStart).toLocaleString()}，早于 lib/client.js 的修改时间 ${new Date(clientMtime).toLocaleString()}：`)
-        warn('  窗口里跑的桌面客户端半边没有「按 revision 重开内嵌窗」的能力。')
-        warn('  已经开着的控制台要关掉再点开一次（或刷新 DSH 窗口）；')
-        warn('  新打开的面板页自带 revision 自刷新，之后的热重载会自动生效。')
-      }
-    } catch { /* 探测不到桌面进程时不添乱，面板自刷新仍兜底 */ }
   }
 
   if (PARTIAL) {

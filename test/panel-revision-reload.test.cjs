@@ -1,4 +1,4 @@
-// 2026-12-26：补面板页自刷新与旧桌面客户端半边检测的守卫。
+// 2026-12-26：补「iframe 已 ready 时 revision 变化仍要重建」与面板页自刷新的守卫。
 /** 热重载后内嵌控制台自动刷新：宿主状态带面板产物 revision，客户端据此重开 iframe。 */
 'use strict';
 const test = require('node:test');
@@ -72,6 +72,39 @@ test('面板产物 revision 变化时重开内嵌 iframe，同一 revision 不�
   assert.match(first.querySelector('iframe').attributes.src, /__dsh_rev=1700000000002/);
 });
 
+test('真实浏览器里 iframe 已 ready 时，revision 变化也必须绕过同页复用快路径', () => {
+  const dialog = dialogHarness();
+  const spec = { keep: true, title: '控制台', frame: { src: '/api/relay/panel/console', revision: 1700000000001 } };
+  const overlay = dialog.open(spec);
+  const firstFrame = overlay.querySelector('iframe');
+  // 真浏览器里面板发过 PANEL_STATE=ready，把这一窗标成就绪；监听已解除，直接置位模拟。
+  overlay.__dshmFrameState = 'ready';
+  assert.equal(dialog.syncPanel(1700000000002), true, '产物换了必须重开，不能落进同页快路径');
+  const secondFrame = overlay.querySelector('iframe');
+  assert.notEqual(secondFrame, firstFrame, 'iframe 没重建，用户看到的还是旧页面');
+  assert.match(secondFrame.attributes.src, /__dsh_rev=1700000000002/);
+  // 同一 revision 再次点开手机图标仍应命中快路径，不白重建。
+  overlay.__dshmFrameState = 'ready';
+  const beforeReopen = overlay.querySelector('iframe');
+  dialog.open({ ...spec, frame: { ...spec.frame, revision: 1700000000002 } });
+  assert.equal(overlay.querySelector('iframe'), beforeReopen, '同产物重开不该重建 iframe');
+});
+
+test('变异证明：快路径漏判 revision 时，ready 窗不会再刷新', () => {
+  const broken = client.replace(
+    "&& overlay.__dshmFrameState === 'ready'\n          && overlay.__dshmLoadedRevision === revision)",
+    "&& overlay.__dshmFrameState === 'ready')",
+  );
+  assert.notEqual(broken, client);
+  const dialog = dialogHarness(() => broken);
+  const spec = { keep: true, frame: { src: '/api/relay/panel/console', revision: 1700000000001 } };
+  const overlay = dialog.open(spec);
+  overlay.__dshmFrameState = 'ready';
+  assert.equal(dialog.syncPanel(1700000000002), true);
+  assert.equal(overlay.querySelector('iframe').attributes.src, '/api/relay/panel/console?__dsh_rev=1700000000001',
+    '旧快路径会命中，iframe 仍停在旧 revision；与上面那条「必须重建」的断言相反，证明守卫抓得住');
+});
+
 test('变异证明：撤掉 syncPanel 或 revision 注入会转红', () => {
   const original = fs.readFileSync(path.join(root, 'lib', 'client.js'), 'utf8');
   const noSync = original.replace('return { open, hide, note, dispose, syncPanel };', 'return { open, hide, note, dispose };');
@@ -131,20 +164,4 @@ test('变异证明：自刷新判据或可见性门被撤掉会被抓住', () =>
   const noVisibility = src.replaceAll('if (!alive || !pageVisible()) return', 'if (!alive) return');
   assert.notEqual(noVisibility, src);
   assert.equal((noVisibility.match(/pageVisible\(\)/g) ?? []).length, 0);
-});
-
-test('重载脚本如实提示旧桌面客户端半边，纯判据可验', () => {
-  const block = reload.match(/function clientHalfStale\([\s\S]*?\n\}/);
-  assert.ok(block, 'reload-dev.mjs 没有 clientHalfStale 判据');
-  const stale = new Function(`${block[0]}; return clientHalfStale;`)();
-
-  assert.equal(stale(1_700_000_000_000, 1_700_000_000_001), true, '客户端比窗口新 = 半边陈旧');
-  assert.equal(stale(1_700_000_000_000, 1_699_999_999_999), false, '客户端比窗口旧 = 半边是最新的');
-  assert.equal(stale(null, 1_700_000_000_001), false, '读不到窗口启动时刻不误报');
-  assert.match(reload, /clientHalfStale\(guiStart, clientMtime\)/, '重载收尾没有做陈旧检测');
-  assert.match(reload, /关掉再点开一次/, '提示没有给可执行的做法');
-
-  const noCheck = reload.replace('if (clientHalfStale(guiStart, clientMtime)) {', 'if (false) {');
-  assert.notEqual(noCheck, reload);
-  assert.doesNotMatch(noCheck, /clientHalfStale\(guiStart, clientMtime\)/);
 });
