@@ -1,3 +1,5 @@
+// 2026-12-27：本机候选补上 Tailscale 的 100.64.0.0/10 IPv4（RFC 6598 共享地址段）；
+// 只补 IPv4，ULA 不补，避免与 IPv6 全球单播的排序纠缠。
 // 2026-12-09：同一块 socket 上加探针回显（不参与路径判定，见 probe.go）。
 // 2026-12-05：候选并入多家 STUN / 端口映射地址，打洞改为后台无上限可取消重试、退避封顶。
 // 点对点隧道在原 socket 更新会合目标，保持认证直连与本机候选端口一致。
@@ -490,36 +492,66 @@ func (t *Tunnel) setLocalPort(port int) {
 	t.localPort = port
 }
 
-// Candidates 报「对端要往哪些地址打我」：本机私网 IPv4 + 本机全球 IPv6 + STUN 那份公网地址。
+// Candidates 报「对端要往哪些地址打我」：本机私网 IPv4 + Tailscale 100.64/10 + 本机全球 IPv6 +
+// STUN 那份公网地址。
 //
 // 顺序是刻意的：**私网 IPv4 在前**（同一张网里那一跳往往直接就通，不必等公网打洞），
-// **IPv6 居中**（它没有 NAT，本机地址就是对方能直接到达的地址 —— 双/对称 NAT 打不通时
-// 这是那条出路），**STUN 公网 IPv4 放最后**（对称 NAT 上多半没用）。
+// **Tailscale 100.64/10 紧随其后**（同 tailnet 的 IPv4 直连也优先于打洞；但它是异地组网，
+// 排在真实 LAN 之后、公网之前），**IPv6 居中**（它没有 NAT，本机地址就是对方能直接到达的
+// 地址 —— 双/对称 NAT 打不通时这是那条出路），**STUN 公网 IPv4 放最后**（对称 NAT 上多半没用）。
 //
 // 这是会合的核心：没有这份东西，对端不知道往哪打，这条通道一次都连不上。
 func (t *Tunnel) Candidates() []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := make([]string, 0, 4)
+	out := make([]string, 0, 5)
+	var private, overlay, globalV6 []netip.Addr
 	if t.localPort > 0 {
 		// 本机的私网地址：扫一遍非回环的 IPv4 网卡地址拼上去。同一张网里对端直接能用。
-		for _, addr := range localPrivateAddrs() {
-			out = append(out, netip.AddrPortFrom(addr, uint16(t.localPort)).String())
-		}
+		private = localPrivateAddrs()
+		// Tailscale 的 100.64/10：同 tailnet 直连也走本地候选，但不并进 RFC1918 那份。
+		overlay = localOverlayAddrs()
 		// 本机的全球 IPv6 地址：不需要 NAT 也不需要 STUN，本机地址即对方可达地址。
-		for _, addr := range localGlobalV6Addrs() {
-			out = append(out, netip.AddrPortFrom(addr, uint16(t.localPort)).String())
-		}
+		globalV6 = localGlobalV6Addrs()
 	}
 	// 多家公网地址（STUN 与端口映射）并进候选，去重后全部报给对端：多一份入口，对端就
 	// 多一条能打的路。顺序仍在私网 v4 与 IPv6 之后，保持原来的「公网最后」语义。
+	var public []netip.AddrPort
 	if time.Since(t.localAt) <= stunLifetime {
-		seen := make(map[string]bool, len(t.localAddrs))
-		for _, addr := range t.localAddrs {
-			if addr.IsValid() && !seen[addr.String()] {
-				seen[addr.String()] = true
-				out = append(out, addr.String())
+		public = t.localAddrs
+	}
+	return appendCandidateAddrs(out, uint16(t.localPort), private, overlay, globalV6, public)
+}
+
+// appendCandidateAddrs 是 Candidates 的纯拼装部分：按「私网 IPv4 → Tailscale 100.64/10 →
+// 全球 IPv6 → STUN 公网」的固定顺序把地址转成 ip:port 并去重。抽成纯函数是为了让候选顺序
+// 不依赖真实网卡也能被测到；本地候选按最终字符串去重，公网那段除自己内部去重外，还要跳过
+// 与本地候选同串的条目（老实现只在公网段内部去重，新实现比它更严）。
+func appendCandidateAddrs(out []string, localPort uint16, private, overlay, globalV6 []netip.Addr, public []netip.AddrPort) []string {
+	seen := make(map[string]bool, len(out))
+	for _, item := range out {
+		seen[item] = true
+	}
+	for _, addrs := range [][]netip.Addr{private, overlay, globalV6} {
+		for _, addr := range addrs {
+			if !addr.IsValid() {
+				continue
 			}
+			text := netip.AddrPortFrom(addr, localPort).String()
+			if !seen[text] {
+				seen[text] = true
+				out = append(out, text)
+			}
+		}
+	}
+	publicSeen := make(map[string]bool, len(public))
+	for _, addr := range public {
+		// 与本地候选同址的公网条目也跳过：老实现只在公网段内部去重；新实现拆成两张表后
+		// 仍要保证同一条地址只出现一次。
+		if addr.IsValid() && !seen[addr.String()] && !publicSeen[addr.String()] {
+			publicSeen[addr.String()] = true
+			seen[addr.String()] = true
+			out = append(out, addr.String())
 		}
 	}
 	return out
@@ -566,6 +598,81 @@ func interfacePrivateAddrs() []netip.Addr {
 	}
 	return out
 }
+
+// localOverlayAddrs 列出本机的 Tailscale IPv4 地址（100.64.0.0/10）。
+//
+// 为什么不并进 localPrivateAddrs：那个函数的语义就是 RFC1918 私网，100.64/10 是 RFC 6598
+// 共享地址段，语义不同；Tailscale 是异地组网，候选要排在真实 LAN 之后、公网之前。
+// Android 上 Go 的 net.Interfaces() 常被系统拒绝，此时这里回空是明确取舍：P2P 的 overlay
+// 候选只在能读到网卡名的平台提供；Tailscale 直连不依赖它（插件/App 的 TCP 直连候选才是主路径）。
+// 只补 IPv4：ULA（fd7a:...）不补，避免与 IPv6 全球单播的排序纠缠。
+func localOverlayAddrs() []netip.Addr {
+	out := interfaceOverlayAddrs()
+	if len(out) > 0 {
+		return out
+	}
+	// 不做 outboundLocalAddr 兜底：那个兜底只拿得到源地址、拿不到网卡名，分不出「tailnet」
+	// 和「ISP 的 CGNAT」。
+	return nil
+}
+
+// isOverlayInterfaceName 与插件侧 `isOverlayInterface` 同口径：只认 Tailscale / WireGuard
+// 常见网卡名。光看 100.64/10 分不出「tailnet 地址」和「ISP 的 CGNAT 地址」。
+func isOverlayInterfaceName(name string) bool {
+	n := strings.ToLower(name)
+	return strings.HasPrefix(n, "tailscale") || strings.HasPrefix(n, "utun") ||
+		strings.HasPrefix(n, "wg") || strings.HasPrefix(n, "tun") || strings.HasPrefix(n, "tap")
+}
+
+// interfaceOverlayAddrs 按「VPN 网卡名 + 100.64/10」收地址：只收 Tailscale / WireGuard
+// 网卡上的 100.64，不把物理网卡上的 ISP CGNAT 地址发给对端。
+func interfaceOverlayAddrs() []netip.Addr {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	out := make([]netip.Addr, 0, 2)
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if !isOverlayInterfaceName(iface.Name) {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, item := range addrs {
+			value, ok := item.(*net.IPNet)
+			if !ok || value == nil {
+				continue
+			}
+			addr, ok := netip.AddrFromSlice(value.IP)
+			if !ok {
+				continue
+			}
+			addr = addr.Unmap()
+			if !isOverlayAddr(addr) || addr.IsLoopback() {
+				continue
+			}
+			if !containsAddr(out, addr) {
+				out = append(out, addr)
+			}
+		}
+	}
+	return out
+}
+
+// isOverlayAddr 只认 Tailscale 的 IPv4 地址段 100.64.0.0/10（RFC 6598 共享地址空间）：
+// 100.64.0.0–100.127.255.255。ULA 等 IPv6 地址不在此列（只补 IPv4）。
+func isOverlayAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return addr.Is4() && overlayPrefix.Contains(addr)
+}
+
+// overlayPrefix 是 Tailscale 的 IPv4 地址段（RFC 6598 共享地址空间）。
+var overlayPrefix = netip.MustParsePrefix("100.64.0.0/10")
 
 // localGlobalV6Addrs 列出本机的**全球单播 IPv6** 地址（回环 / 链路本地 / ULA / 6to4 /
 // Teredo / 文档段都不要）。

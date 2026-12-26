@@ -1,3 +1,4 @@
+// 2026-12-27：补 Tailscale 100.64/10 判据、无 Tailscale 网卡时回空、候选顺序的守卫。
 // 2026-12-05：补多家 STUN 收集、对称 NAT 识别、候选形状、重试取消与端口映射协议的守卫。
 // P2P 原 socket 候选更新、健康直连保留、映射时效与 MTU 的行为回归。
 // 点对点隧道（P2P）的单元测试：STUN 解析、密钥、打洞。
@@ -701,6 +702,104 @@ func TestIsGlobalUnicastV6Filters(t *testing.T) {
 	for _, text := range reject {
 		if isGlobalUnicastV6(netip.MustParseAddr(text)) {
 			t.Fatalf("%s 不该被认成全球单播 v6", text)
+		}
+	}
+}
+
+// isOverlayAddr 的口径：只收 Tailscale 的 100.64.0.0/10 IPv4，边界内收、边界外与其它段不收。
+func TestIsOverlayAddrBoundaries(t *testing.T) {
+	accept := []string{"100.64.0.1", "100.127.255.255"}
+	reject := []string{"100.63.255.255", "100.128.0.1", "192.168.1.1", "fd7a:115c:a1e0::1"}
+	for _, text := range accept {
+		if !isOverlayAddr(netip.MustParseAddr(text)) {
+			t.Fatalf("%s 该被认成 Tailscale 100.64/10", text)
+		}
+	}
+	for _, text := range reject {
+		if isOverlayAddr(netip.MustParseAddr(text)) {
+			t.Fatalf("%s 不该被认成 Tailscale 100.64/10", text)
+		}
+	}
+}
+
+// 网卡名判据与插件侧同口径：tailscale* / utun* / wg* / tun* / tap* 才算 overlay 网卡；
+// en0 上挂 100.64 是 ISP CGNAT，不收。
+func TestIsOverlayInterfaceName(t *testing.T) {
+	for _, name := range []string{"tailscale0", "Tailscale", "utun6", "wg0", "wg-tailnet", "tun0", "tap0"} {
+		if !isOverlayInterfaceName(name) {
+			t.Fatalf("%s 该被认成 VPN / overlay 网卡", name)
+		}
+	}
+	for _, name := range []string{"en0", "eth0", "wlan0", "lo0", "docker0", "bridge100"} {
+		if isOverlayInterfaceName(name) {
+			t.Fatalf("%s 不该被认成 VPN / overlay 网卡", name)
+		}
+	}
+}
+
+// 没有 Tailscale 网卡时 localOverlayAddrs 必须回空：它只报 100.64/10，不做源地址兜底。
+// 真有 Tailscale 地址的机器跳过空集断言（边界由上面的纯判据覆盖）。
+func TestLocalOverlayAddrsEmptyWithoutTailscale(t *testing.T) {
+	addrs := localOverlayAddrs()
+	for _, addr := range addrs {
+		if !isOverlayAddr(addr) {
+			t.Fatalf("localOverlayAddrs 报出了非 100.64/10 的地址：%v", addr)
+		}
+	}
+	if len(addrs) != 0 {
+		t.Skipf("这台机器有 Tailscale 地址 %v，跳过「没有 100.64 网卡时回空」的断言", addrs)
+	}
+}
+
+// Candidates 的拼装顺序（纯函数版）：私网 IPv4 → Tailscale 100.64/10 → 全球 IPv6 → STUN 公网。
+// 不依赖真实网卡，CI 上也能钉住「Tailscale 排在真实 LAN 之后、公网之前」。
+func TestCandidatesAppendOrder(t *testing.T) {
+	got := appendCandidateAddrs(
+		nil,
+		51820,
+		[]netip.Addr{netip.MustParseAddr("192.168.1.5")},
+		[]netip.Addr{netip.MustParseAddr("100.64.0.8")},
+		[]netip.Addr{netip.MustParseAddr("240e:338::1")},
+		[]netip.AddrPort{netip.MustParseAddrPort("203.0.113.7:51820")},
+	)
+	want := []string{
+		"192.168.1.5:51820",
+		"100.64.0.8:51820",
+		"[240e:338::1]:51820",
+		"203.0.113.7:51820",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("候选数量不对：期望 %d，实际 %d（%v）", len(want), len(got), got)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("候选顺序不对：期望 %v，实际 %v", want, got)
+		}
+	}
+}
+
+// 同一地址重复传入只留先出现的一条；公网那段仍按自己内部去重。
+func TestCandidatesAppendDedups(t *testing.T) {
+	public := []netip.AddrPort{
+		netip.MustParseAddrPort("100.64.0.8:51820"), // 与 overlay 本地候选同址：不许再报一遍
+		netip.MustParseAddrPort("203.0.113.7:51820"),
+		netip.MustParseAddrPort("203.0.113.7:51820"),
+	}
+	got := appendCandidateAddrs(
+		nil,
+		51820,
+		[]netip.Addr{netip.MustParseAddr("192.168.1.5"), netip.MustParseAddr("192.168.1.5")},
+		[]netip.Addr{netip.MustParseAddr("100.64.0.8")},
+		nil,
+		public,
+	)
+	want := []string{"192.168.1.5:51820", "100.64.0.8:51820", "203.0.113.7:51820"}
+	if len(got) != len(want) {
+		t.Fatalf("去重后候选数量不对：期望 %d，实际 %d（%v）", len(want), len(got), got)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("去重后候选顺序不对：期望 %v，实际 %v", want, got)
 		}
 	}
 }

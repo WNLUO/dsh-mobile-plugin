@@ -1,3 +1,5 @@
+// 2026-12-27（Tailscale 兼容）：VPN 网卡名 + 100.64/10 的单列 overlay 候选，排在真实 LAN 之后；
+//   裸 100.64（ISP CGNAT 的 en0）不进候选，lanUrls 白名单与公网判据都没动。
 // 2026-12-19：eth0 的宿主网卡判据可注入（`opts.isHostNic`），补「有 device 链接放行 / 无则清空」两条，CI 不读真 sysfs。
 // 2026-12-14（反馈 3616）：代理客户端自建命名的 TUN（Wintun 的 vgate0）不进局域网候选，物理网卡不误伤。
 // 2026-12-10（反馈 3197）：host 网络容器能看到宿主真实网卡，私网候选保留（bridge0 进清单）；桥接容器（仅 lo+eth0）仍为空。
@@ -35,6 +37,9 @@ const {
   isPrivateLanAddress,
   isLanCandidateAddress,
   isPublicAddress,
+  isOverlayCandidateAddress,
+  isOverlayInterface,
+  overlayCandidates,
   publicUrls,
   isVpnInterface,
   isVirtualInterface,
@@ -44,6 +49,7 @@ const {
   lanUrls,
   lanCandidates,
   advertisedCandidates,
+  advertisedCandidatesWithPublicFallback,
   withPublicIpv4Fallback,
   ipv6Number,
   isGlobalUnicastV6,
@@ -235,6 +241,89 @@ test('VPN 网卡一律排除', () => {
   }
   assert.equal(isVpnInterface('en0'), false)
   assert.equal(isVpnInterface('eth0'), false)
+})
+
+// 2026-12-27（Tailscale 兼容）：100.64/10 是运营商级 NAT 的共享段，既不在 RFC1918 白名单里
+// （`lanUrls` 一条都不产出），也不是公网地址（`isPublicAddress` 挡着）。它要能被自动发现，
+// 只能单列一份 overlay 候选 —— 判据是「VPN 网卡名 + 100.64/10 地址」这一对，不是裸地址段。
+test('isOverlayCandidateAddress 只认 100.64/10 这一段', () => {
+  assert.equal(isOverlayCandidateAddress('100.64.0.1'), true)
+  assert.equal(isOverlayCandidateAddress('100.127.255.255'), true)
+  // 两头一出去就不是这一段：100.63/ 是运营商自己的地址、100.128/ 已经是普通公网。
+  assert.equal(isOverlayCandidateAddress('100.63.255.255'), false)
+  assert.equal(isOverlayCandidateAddress('100.128.0.0'), false)
+  for (const address of ['192.168.31.69', '10.88.1.2', '210.16.177.228', '100.64.0', 'a.b.c.d', '']) {
+    assert.equal(isOverlayCandidateAddress(address), false, address)
+  }
+  // 与另外两份判据互不重叠：overlay 的地址不会混进局域网 / 公网清单的判断里。
+  assert.equal(isLanCandidateAddress('100.88.1.2'), false)
+  assert.equal(isPublicAddress('100.88.1.2'), false)
+})
+
+test('overlayCandidates 只收「VPN 网卡名 + 100.64/10」，ISP 的裸 100.64 不算', () => {
+  const host = ifaces({ en0: '192.168.31.69', tailscale0: '100.88.1.2', utun3: '10.8.0.2' })
+  // utun3 挂的是另一条 WireGuard 隧道（10.8.0.2，不属于 100.64/10），不收。
+  assert.equal(isOverlayInterface('tailscale0', host.tailscale0), true)
+  assert.equal(isOverlayInterface('utun3', host.utun3), false)
+  assert.equal(isOverlayInterface('en0', host.en0), false)
+  assert.deepEqual(overlayCandidates(18787, host), [
+    { url: 'http://100.88.1.2:18787', interface: 'tailscale0', family: 'IPv4', address: '100.88.1.2' },
+  ])
+  // 裸地址不按段收：ISP CGNAT 分给家里宽带的 100.64 挂在物理网卡上，手机在同 Wi-Fi 里拨不到它，
+  // 甚至可能属于别人 —— 名字不像 VPN 就一条都不收（`advertisedCandidates` 也退到公网、回空）。
+  assert.deepEqual(overlayCandidates(18787, ifaces({ en0: '100.64.1.2' })), [])
+  assert.deepEqual(advertisedCandidates(18787, ifaces({ en0: '100.64.1.2' })), [])
+  // internal 的条目不参与（和另外两份清单同一条口径）。
+  const internalOnly = { tailscale0: [{ address: '100.88.1.2', family: 'IPv4', internal: true }] }
+  assert.deepEqual(overlayCandidates(18787, internalOnly), [])
+  // 端口非法回空；同一地址只留一条；最多 16 条（多出来对二维码只是噪声）。
+  assert.deepEqual(overlayCandidates(0, host), [])
+  assert.deepEqual(overlayCandidates(18787, { tailscale0: [
+    { address: '100.88.1.2', family: 'IPv4', internal: false },
+    { address: '100.88.1.2', family: 'IPv4', internal: false },
+  ] }).length, 1)
+  const many = ifaces({ tailscale0: Array.from({ length: 20 }, (_, i) => `100.88.0.${i + 1}`) })
+  assert.equal(overlayCandidates(18787, many).length, 16)
+})
+
+test('advertisedCandidates：真实 LAN 在上、Tailscale 缀后；只有 Tailscale 时也返回它', () => {
+  const host = ifaces({ en0: '192.168.31.69', tailscale0: '100.88.1.2' })
+  // 顺序就是 App 挨个试的顺序：同一个 Wi-Fi 的直连永远先试，tailnet 只当后面那条。
+  assert.deepEqual(advertisedCandidates(18787, host).map((c) => c.interface), ['en0', 'tailscale0'])
+  assert.deepEqual(advertisedCandidates(18787, host).map((c) => c.url), [
+    'http://192.168.31.69:18787',
+    'http://100.88.1.2:18787',
+  ])
+  // 没有 LAN、只有 Tailscale：也返回它，这时候不该掉到公网那一档。
+  assert.deepEqual(
+    advertisedCandidates(18787, ifaces({ tailscale0: '100.88.1.2' })).map((c) => c.url),
+    ['http://100.88.1.2:18787'],
+  )
+  // Tailscale 仍不进局域网白名单：`lanUrls` 只报 RFC1918 那条，overlay 由 `overlayCandidates`
+  // 单独产出（这条与上面「VPN 网卡一律排除」是同一条既有语义，没被放宽）。
+  assert.deepEqual(lanUrls(18787, host), ['http://192.168.31.69:18787'])
+  assert.equal(isVpnInterface('tailscale0'), true)
+})
+
+test('advertisedCandidatesWithPublicFallback：只有 overlay 时补公网，有真实 LAN 时不补', () => {
+  // 公网直挂 + Tailscale 的 VPS：手机不在这个 tailnet 时仍需公网入口，所以二维码 / 远程电脑 /
+  // 配对回包这几个出口要在 overlay 后补一条公网兜底。
+  const overlayOnly = ifaces({ eth0: '203.0.113.7', tailscale0: '100.64.1.2' });
+  assert.deepEqual(
+    advertisedCandidatesWithPublicFallback(18787, overlayOnly).map((c) => c.url),
+    ['http://100.64.1.2:18787', 'http://203.0.113.7:18787'],
+  );
+  // 有真实 LAN 时保持老语义：LAN 就是最优路径，不掺公网。
+  const withLan = ifaces({ en0: '192.168.31.69', tailscale0: '100.64.1.2', eth0: '203.0.113.7' });
+  assert.deepEqual(
+    advertisedCandidatesWithPublicFallback(18787, withLan).map((c) => c.url),
+    ['http://192.168.31.69:18787', 'http://100.64.1.2:18787'],
+  );
+  // 没有 LAN、没有 overlay 时 advertisedCandidates 本来就退公网，兜底不重复加。
+  assert.deepEqual(
+    advertisedCandidatesWithPublicFallback(18787, ifaces({ eth0: '203.0.113.7' })).map((c) => c.url),
+    ['http://203.0.113.7:18787'],
+  );
 })
 
 test('反馈 2820：带厂商前缀的 TUN/tap 网卡不进候选，物理网卡名一个都不误伤', () => {

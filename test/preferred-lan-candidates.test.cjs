@@ -1,3 +1,5 @@
+// 2026-12-27（Tailscale 兼容）：面板能把 100.64/10 的 overlay 候选选成「手机优先」，重排后它排首位、
+// LAN 那条仍跟在后面当兜底（纯 orderCandidates 用例，不依赖真实网卡）。
 // 候选重排口径统一：装配层那份直连候选带着 preferred，三条下游都拿到已重排清单。
 // 2026-12-06（反馈 2832）：补手机侧公网 IPv4 兜底的接线回归——配对回包与连接信息都带着它。
 'use strict';
@@ -22,11 +24,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 
 const ROOT = path.join(__dirname, '..');
 const { phoneCandidates, orderCandidates, withPublicIpv4Fallback } = require(path.join(ROOT, 'lib/relay/lan-network.cjs'));
+const { addressSlotProblem, PREFERRED_NOT_DETECTED } = require(path.join(ROOT, 'lib/relay/address-slot.cjs'));
 const { createSyncHandlers } = require(path.join(ROOT, 'lib/mobile/sync.js'));
 const { createPairHandler, resetPairLocks } = require(path.join(ROOT, 'lib/mobile/pairing.js'));
 const { registerMobileRoutes } = require(path.join(ROOT, 'lib/routes/mobile-api.js'));
@@ -106,6 +110,21 @@ test('装配层注入的 safeLanCandidates 首位就是面板选中的那条', (
   const list = injectedSafeLanCandidates({ preferredLanAddress: PREFERRED, manualLanUrl: '' })(PORT);
   assert.deepEqual(list.map(item => item.address), [PREFERRED, OTHER]);
   assert.equal(list[0].url, `http://${PREFERRED}:${PORT}`);
+});
+
+test('面板把 Tailscale 的 100.x 选成「手机优先」时排首位，真实 LAN 仍跟在后面', () => {
+  // `advertisedCandidates` 给的顺序是「LAN 在前、overlay 缀后」；用户显式选中那条 overlay 时
+  // `orderCandidates` 只挪位置、不删任何一条 —— 选错或那条以后不通，手机还能顺着 LAN 摸回来。
+  const lan = [{ url: `http://192.168.31.69:${PORT}`, address: '192.168.31.69', interface: 'en0', family: 'IPv4' }];
+  const overlay = [{ url: `http://100.88.1.2:${PORT}`, address: '100.88.1.2', interface: 'tailscale0', family: 'IPv4' }];
+  const ordered = orderCandidates([...lan, ...overlay], '100.88.1.2');
+  assert.deepEqual(ordered.map(item => item.address), ['100.88.1.2', '192.168.31.69']);
+  assert.deepEqual(ordered.map(item => item.interface), ['tailscale0', 'en0']);
+  // 没选 overlay 时顺序原样：LAN 永远先试。
+  assert.deepEqual(
+    orderCandidates([...lan, ...overlay], '192.168.31.69').map(item => item.address),
+    ['192.168.31.69', '100.88.1.2'],
+  );
 });
 
 test('重排后手填地址仍缀在最后，不抢内网那条的路', () => {
@@ -189,6 +208,39 @@ test('同一 preferred 重排两次无副作用：连接信息那层重排可以
     `http://${PREFERRED}:${PORT}`,
     `http://${OTHER}:${PORT}`,
   ]);
+});
+
+test('面板地址库与保存校验都接上 overlay（Tailscale 100.x 能选、能存）', () => {
+  const slot = fs.readFileSync(path.join(ROOT, 'lib/relay/address-slot.cjs'), 'utf8');
+  const control = fs.readFileSync(path.join(ROOT, 'lib/routes/control-plane.js'), 'utf8');
+  const pairingPayload = fs.readFileSync(path.join(ROOT, 'lib/relay/pairing-payload.cjs'), 'utf8');
+  const hostControl = fs.readFileSync(path.join(ROOT, 'lib/remote/host-control.cjs'), 'utf8');
+  const lanProxy = fs.readFileSync(path.join(ROOT, 'lib/relay/lan-proxy.js'), 'utf8');
+  assert.match(slot, /overlayCandidates/);
+  assert.match(control, /overlayCandidates/);
+  assert.match(control, /lan:\s*\[\.\.\.lanCandidates\(port\),\s*\.\.\.overlayCandidates\(port\)\]/);
+  // 三个「二维码 / 远程电脑 / 配对回包」出口都必须**真的调用**带公网兜底的 helper
+  // （只 import 不算），否则只有 overlay 的 VPS 在手机不在 tailnet 时没有公网入口。
+  assert.match(pairingPayload, /phoneCandidates\(advertisedCandidatesWithPublicFallback\(port\)/);
+  assert.match(hostControl, /phoneCandidates\(advertisedCandidatesWithPublicFallback\(port, interfaces\)/);
+  assert.match(lanProxy, /advertisedCandidatesWithPublicFallback\(actualPort\)/);
+});
+
+test('面板保存校验行为：stub 网卡下 100.x 能存，非候选 100.x 当场拒', () => {
+  const original = os.networkInterfaces;
+  os.networkInterfaces = () => ({
+    en0: [{ address: '192.168.31.69', family: 'IPv4', internal: false }],
+    tailscale0: [{ address: '100.88.1.2', family: 'IPv4', internal: false }],
+  });
+  try {
+    assert.equal(addressSlotProblem({ preferredLanAddress: '100.88.1.2' }, {}, PORT), '');
+    assert.equal(
+      addressSlotProblem({ preferredLanAddress: '100.88.1.3' }, {}, PORT),
+      PREFERRED_NOT_DETECTED,
+    );
+  } finally {
+    os.networkInterfaces = original;
+  }
 });
 
 test('反馈 2832：手机侧合并点补公网 IPv4 兜底，LAN 在前，配对回包与连接信息都带着', async () => {
