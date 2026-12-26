@@ -224,15 +224,18 @@ test('--only 只收包白名单里的路径：构建源码 / 测试 / 包外的�
   }
 });
 
-test('运行时 pnpm 位置随新版 DSH 迁移时仍找得到，不退回系统 pnpm', () => {
-  const start = source.indexOf('function runtimePnpm(');
-  const end = source.indexOf('\n/**', start);
-  assert.ok(start > 0 && end > start, '重载脚本必须自带运行时 pnpm 定位');
-  const load = (mutated = source, home = '') => {
-    const from = mutated.indexOf('function runtimePnpm(');
-    const to = mutated.indexOf('\n/**', from);
-    return vm.runInNewContext(`(${mutated.slice(from, to)})`, { fs, path, process: { env: process.env }, dshHome: () => home });
-  };
+test('运行时 pnpm 共用一份定位逻辑，随新版 DSH 迁移仍找得到', async () => {
+  const helper = path.join(PLUGIN_ROOT, '..', 'scripts', 'lib', 'runtime-pnpm.mjs');
+  const { resolveRuntimePnpm } = await import(helper);
+  for (const rel of [
+    'scripts/reload-dev.mjs',
+    '../dsh-devmap/scripts/reload-dev.mjs',
+    '../dsh-devmap/scripts/sync-dev.mjs',
+    '../dsh-devmap/scripts/restore-dev.mjs',
+  ]) {
+    const text = fs.readFileSync(path.join(PLUGIN_ROOT, rel), 'utf8');
+    assert.match(text, /scripts\/lib\/runtime-pnpm\.mjs/, `${rel} 应共用运行时 pnpm 定位`);
+  }
   const original = process.env.DSH_INSTALL_DIR;
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-reload-pnpm-'));
   try {
@@ -240,23 +243,18 @@ test('运行时 pnpm 位置随新版 DSH 迁移时仍找得到，不退回系统
     const installDir = path.join(home, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh');
     const relocated = path.join(home, 'runtime', 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.cjs');
     process.env.DSH_INSTALL_DIR = installDir;
-    const withHome = () => load(source, home);
-
-    fs.mkdirSync(path.dirname(legacy), { recursive: true });
-    fs.writeFileSync(legacy, '');
-    assert.equal(withHome()(), legacy, '老布局仍在时优先用老路径');
-    fs.rmSync(legacy);
 
     fs.mkdirSync(path.dirname(relocated), { recursive: true });
     fs.writeFileSync(relocated, '');
-    assert.equal(withHome()(), relocated, '新版运行时迁到 Resources/runtime 后按 DSH_INSTALL_DIR 找到');
+    assert.equal(resolveRuntimePnpm(home), relocated, '优先用宿主真正加载的 Resources/runtime');
+    fs.mkdirSync(path.dirname(legacy), { recursive: true });
+    fs.writeFileSync(legacy, '');
+    assert.equal(resolveRuntimePnpm(home), relocated, '老布局也在时仍以宿主用的新布局为准');
+    fs.rmSync(relocated);
+    assert.equal(resolveRuntimePnpm(home), legacy, '新版不在时退回老布局');
+    fs.writeFileSync(relocated, '');
 
-    const mutated = source.replace(
-      "  const installDir = process.env.DSH_INSTALL_DIR\n",
-      "  const installDir = ''\n",
-    );
-    assert.notEqual(mutated, source, '变异要真的改动源码');
-    assert.equal(load(mutated, home)(), legacy, '变异后找不到新位置');
+    assert.equal(resolveRuntimePnpm(home, ''), legacy, '变异：拿不到 DSH_INSTALL_DIR 就退回老布局');
   } finally {
     if (original === undefined) delete process.env.DSH_INSTALL_DIR;
     else process.env.DSH_INSTALL_DIR = original;
