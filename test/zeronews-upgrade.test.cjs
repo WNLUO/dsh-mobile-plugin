@@ -1,3 +1,4 @@
+// 2026-12-26：versionOf 不带 --workdir 的回归（ZeroNews CLI 把目录当未知命令，7779:23111）。
 // 2026-12-07：shutdown 抽成模块级函数后仍带 --workdir，失败回原因不抛；updater.shutdown 返回值不变。
 // 2026-11-29：换代检查改由面板读账号快照那一拍驱动，不再靠 15 秒体检定时器。
 // 2026-11-28：客户端换代守卫：新版预热、验版本、空档切换、起不来换回旧版。
@@ -53,6 +54,24 @@ test('版本号解析与比较：只比三段数字，读不出的当 0', () => 
   assert.equal(compareVersions('4.1.1', '4.1.1'), 0);
   assert.equal(compareVersions('4.10.0', '4.9.9'), 1, '按数字比，不按字符串比');
   assert.equal(compareVersions('', '4.1.1'), -1);
+});
+
+test('versionOf：--version 只带一个参数不带 --workdir，仍能读出版本号', async () => {
+  const { binary } = sandbox();
+  const calls = [];
+  const updater = createClientUpdater({
+    desiredVersion: '4.1.1',
+    run: async (bin, args, opts) => {
+      calls.push({ bin, args, opts });
+      return { code: 0, stdout: 'zeronews version zeronews 4.1.1', stderr: '' };
+    },
+  });
+  assert.equal(await updater.versionOf(binary), '4.1.1', '能读出真实版本号');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].bin, binary, '仍跑在传入的可执行文件路径上');
+  assert.deepEqual(calls[0].args, ['--version'], 'ZeroNews CLI 把 --workdir 后的目录当未知命令，读版本不能带');
+  assert.equal(calls[0].args.includes('--workdir'), false);
+  assert.equal(calls[0].opts.timeoutMs, 10_000, '超时口径不变');
 });
 
 test('预热：新版下到 .next 并通过版本校验，旧版原样还在', async () => {
