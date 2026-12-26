@@ -225,16 +225,18 @@ test('--only 只收包白名单里的路径：构建源码 / 测试 / 包外的�
 });
 
 test('运行时 pnpm 共用一份定位逻辑，随新版 DSH 迁移仍找得到', async () => {
-  const helper = path.join(PLUGIN_ROOT, '..', 'scripts', 'lib', 'runtime-pnpm.mjs');
+  const helper = path.join(PLUGIN_ROOT, 'scripts', 'lib', 'runtime-pnpm.mjs');
   const { resolveRuntimePnpm } = await import(helper);
-  for (const rel of [
+  // 公开仓独立检出时主仓的 dsh-devmap 不在场，跨仓那三条只在主仓工作区核对。
+  const scripts = [
     'scripts/reload-dev.mjs',
     '../dsh-devmap/scripts/reload-dev.mjs',
     '../dsh-devmap/scripts/sync-dev.mjs',
     '../dsh-devmap/scripts/restore-dev.mjs',
-  ]) {
+  ].filter((rel) => fs.existsSync(path.join(PLUGIN_ROOT, rel)));
+  for (const rel of scripts) {
     const text = fs.readFileSync(path.join(PLUGIN_ROOT, rel), 'utf8');
-    assert.match(text, /scripts\/lib\/runtime-pnpm\.mjs/, `${rel} 应共用运行时 pnpm 定位`);
+    assert.match(text, /lib\/runtime-pnpm\.mjs/, `${rel} 应共用运行时 pnpm 定位`);
   }
   const original = process.env.DSH_INSTALL_DIR;
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-reload-pnpm-'));

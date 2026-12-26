@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url'
 import { describeDrift, verifyReload } from './lib/reload-verdict.mjs'
 import { checkTailcatDrift } from './lib/native-drift.mjs'
 import { shellFiles } from '../lib/shell/loaded-files.js'
-import { resolveRuntimePnpm } from '../../scripts/lib/runtime-pnpm.mjs'
+import { resolveRuntimePnpm } from './lib/runtime-pnpm.mjs'
 
 const PLUGIN_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const PLUGIN_PKG = 'dsh-mobile-plugin'
