@@ -1,3 +1,4 @@
+// 2026-12-27 需求变更：心跳与事件流同步反向 Tailcat 状态、会合口受理首次交接（契约 §4）。
 'use strict';
 // 2026-12-19：钉住 connection-info 也报「配置的中转组 + 远程开关」，与心跳同一处取值。
 // 2026-12-10：/__lan_pair 是 web 口配对别名，纳入 PUBLIC_ROUTES 钉住它的匿名豁免。
@@ -359,4 +360,128 @@ test('报名路由从 req.body 取请求体，不自己读流', () => {
   const body = table.slice(at, at + 900);
   assert.ok(/const body = await readJsonBody\(req, 64 \* 1024\)/.test(body), '必须用 readJsonBody(req) 取请求体（信封的明文在 req.body，原始流已经被守卫读掉）');
   assert.ok(!/for await \(const chunk of req\)/.test(body), '别自己读请求流：信封请求的那条流已经被守卫读掉，读出来是空的');
+});
+
+test('心跳、事件流快照与会合口都接上反向 Tailcat，且没有新增移动 API 路径', () => {
+  const table = readRouteTable();
+  const statusBlock = table.slice(table.indexOf("path: '/api/mobile/v1/status'"));
+  const statusBody = statusBlock.slice(0, statusBlock.indexOf('}) })'));
+  assert.match(statusBody, /reverseTailcat:\s*reverseSnapshotOf\(\)/, '/status 要用契约形状回反向状态');
+  const snapshotAt = table.indexOf('const routeStateSnapshot = () => {');
+  assert.ok(snapshotAt > 0, '找不到 routeStateSnapshot');
+  const snapshotBody = table.slice(snapshotAt, table.indexOf('};', snapshotAt));
+  assert.match(snapshotBody, /reverseTailcat:\s*reverseRouteStateOf\(\)/, '事件流快照要同步稳定字段');
+  const helperAt = table.indexOf('const reverseRouteStateOf = () => {');
+  assert.ok(helperAt > 0, '找不到 reverseRouteStateOf');
+  const helperBody = table.slice(helperAt, table.indexOf('}', helperAt));
+  assert.doesNotMatch(helperBody, /address/, 'tc… 地址是密钥材料，不进推流快照');
+  assert.match(helperBody, /clientPublicKey/, '事件流快照同步非秘密 clientPublicKey');
+  const rendezvousAt = table.indexOf("route('/api/mobile/v1/p2p/rendezvous'");
+  assert.ok(rendezvousAt > 0);
+  const rendezvousBody = table.slice(rendezvousAt, table.indexOf('route(', rendezvousAt + 10));
+  assert.match(rendezvousBody, /setReverseHandoff\(handoff\)/, '会合口要受理可选 reverseTailcat 首次交接');
+});
+
+test('心跳只回契约字段，会合口带着 reverseTailcat 完成首次交接', async () => {
+  const { registerMobileRoutes } = require('../lib/routes/mobile-api.js');
+  const routes = new Map();
+  const handoffs = [];
+  const PUB = `nodekey:${'e'.repeat(64)}`;
+  const tailcat = {
+    status: () => ({ available: true }),
+    reverseStatus: () => ({
+      enabled: true, state: 'connected', error: '', path: 'relay', epoch: 'e1',
+      address: `tc${'a'.repeat(64)}`, privateKey: `privkey:${'b'.repeat(64)}`,
+      publicKey: PUB,
+    }),
+    setReverseHandoff: value => handoffs.push(value),
+  };
+  registerMobileRoutes({
+    registerRoute: r => routes.set(r.path, r.handler),
+    registerUpgradeRoute: () => {},
+    guarded: h => (req, res) => h({ logger: { error() {} } }, req, res),
+    state: { instanceId: 'i1', name: 'pc', enabled: true },
+    getSidecarSnapshot: () => ({ lan: { updatedAt: 1 }, tunnel: {} }),
+    safeLanCandidates: () => [],
+    safeIpv6Candidates: () => [],
+    lanPortInUse: () => 18787,
+    hostMetadata: () => ({}),
+    preview: { handleUpgrade: () => {} },
+    tailcat,
+    p2p: {
+      open: async () => ({ publicKey: 'K'.repeat(44), candidates: [] }),
+      constants: { P2P_PORT: 48950 },
+      status: () => ({ available: false }),
+    },
+  });
+  try {
+
+  function response() {
+    return { status: 0, body: null,
+      writeHead(status) { this.status = status; },
+      end(raw) { this.body = JSON.parse(String(raw)); } };
+  }
+  const statusRes = response();
+  await routes.get('/api/mobile/v1/status')({ method: 'GET', url: '/api/mobile/v1/status' }, statusRes);
+  assert.equal(statusRes.status, 200);
+  assert.deepEqual(statusRes.body.reverseTailcat, {
+    enabled: true, state: 'connected', error: '', path: 'relay',
+    address: `tc${'a'.repeat(64)}`, epoch: 'e1',
+    clientPublicKey: PUB, allowedClients: [PUB],
+  }, '心跳回契约字段 + 非秘密白名单公钥，不漏私钥或内部字段');
+  assert.doesNotMatch(JSON.stringify(statusRes.body), /privkey:/, '心跳绝不回私钥');
+  assert.match(statusRes.body.reverseTailcat.clientPublicKey, /^nodekey:[0-9a-f]{64}$/, 'clientPublicKey 只能是 nodekey');
+  for (const key of statusRes.body.reverseTailcat.allowedClients) {
+    assert.doesNotMatch(key, /tc|privkey:/, '白名单公钥不得混入 tc… / 私钥');
+  }
+
+  const handoff = { address: `tc${'c'.repeat(64)}`, epoch: 'e2', clientPublicKey: `nodekey:${'d'.repeat(64)}` };
+  const rendezvousRes = response();
+  await routes.get('/api/mobile/v1/p2p/rendezvous')(
+    { method: 'POST', url: '/api/mobile/v1/p2p/rendezvous', body: { reverseTailcat: handoff } },
+    rendezvousRes,
+  );
+  assert.equal(rendezvousRes.status, 200);
+  assert.deepEqual(handoffs, [handoff], '首次交接材料必须送到 door.setReverseHandoff');
+  assert.equal(rendezvousRes.body.available, true, '反向交接不影响正向会合');
+  } finally {
+    globalThis.__dshSetupAuthKeepAlive?.stop();
+  }
+});
+
+test('反向心跳过滤非 nodekey 形状的白名单字段，私钥 / tc… 不进白名单', async () => {
+  const { registerMobileRoutes } = require('../lib/routes/mobile-api.js');
+  const routes = new Map();
+  registerMobileRoutes({
+    registerRoute: r => routes.set(r.path, r.handler),
+    registerUpgradeRoute: () => {},
+    guarded: h => (req, res) => h({ logger: { error() {} } }, req, res),
+    state: { instanceId: 'i1', name: 'pc', enabled: true },
+    getSidecarSnapshot: () => ({ lan: { updatedAt: 1 }, tunnel: {} }),
+    safeLanCandidates: () => [],
+    safeIpv6Candidates: () => [],
+    lanPortInUse: () => 18787,
+    hostMetadata: () => ({}),
+    preview: { handleUpgrade: () => {} },
+    tailcat: {
+      status: () => ({}),
+      reverseStatus: () => ({
+        enabled: true, state: 'starting', error: '', path: 'unknown',
+        clientPublicKey: 'privkey:deadbeef',
+        publicKey: `tc${'a'.repeat(64)}`,
+        allowedClients: ['nodekey:zz', `privkey:${'b'.repeat(64)}`, `tc${'c'.repeat(64)}`],
+      }),
+    },
+    p2p: { status: () => ({ available: false }) },
+  });
+  try {
+    const res = { status: 0, body: null, writeHead(s) { this.status = s; }, end(raw) { this.body = JSON.parse(String(raw)); } };
+    await routes.get('/api/mobile/v1/status')({ method: 'GET', url: '/api/mobile/v1/status' }, res);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.reverseTailcat.clientPublicKey, undefined, '非 nodekey 公钥不进 clientPublicKey');
+    assert.equal(res.body.reverseTailcat.allowedClients, undefined, '非 nodekey 公钥不进白名单');
+    assert.doesNotMatch(JSON.stringify(res.body.reverseTailcat), /privkey:/);
+  } finally {
+    globalThis.__dshSetupAuthKeepAlive?.stop();
+  }
 });

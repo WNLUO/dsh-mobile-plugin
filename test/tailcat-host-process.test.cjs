@@ -3,6 +3,7 @@
 // 身份重启、空状态与单 peer 收尾的真实 IPC 守卫。
 // 2026-12-06：助手被系统安全策略拦下时 spawn 的异步 error 要记进状态并重试，不能卡在「正在启动」。
 // 2026-12-07：新增助手 EFTYPE spawn 错误必须说成人话的断言。
+// 2026-12-27 需求变更：反向 Tailcat 事件/命令（docs/reverse-tailcat-contract.md §3-4），严校验不放宽。
 'use strict';
 
 /**
@@ -302,4 +303,63 @@ test('换代关闭时收净重拉定时器，不留后台任务', async t => {
   await host.close();
   t.mock.timers.tick(1000);
   assert.equal(children.length, 1, '关闭后重拉定时器已收净，不再起新进程');
+});
+
+const REVERSE_STATUS = {
+  state: 'connected', path: 'relay', relay: '900', epoch: 'epoch-1',
+  sessions: 2, streams: 3, error: '',
+};
+
+test('反向事件的七格白名单严格穿过来，reverseStopped 允许子集但不许多键', async () => {
+  const events = [];
+  let proc;
+  const host = createTailcatHost({
+    localPort: 12345, resolve: () => 'helper', onEvent: event => events.push(event),
+    spawn: () => { proc = processFixture(); return proc; },
+  });
+  host.start();
+  proc.reply({ event: 'reverseReady', ...REVERSE_STATUS });
+  proc.reply({ event: 'reverseStatus', ...REVERSE_STATUS, state: 'retrying', error: 'derp timeout\u0007' });
+  proc.reply({ event: 'reverseStopped', epoch: 'epoch-1' });
+  proc.reply({ event: 'reverseStopped' });
+  // 脏事件：多键 / 枚举不对 / 计数不是非负整数 / 私钥形状不对，一并丢掉。
+  proc.reply({ event: 'reverseReady', ...REVERSE_STATUS, extra: 'nope' });
+  proc.reply({ event: 'reverseStatus', ...REVERSE_STATUS, state: 'bogus' });
+  proc.reply({ event: 'reverseStatus', ...REVERSE_STATUS, sessions: -1 });
+  proc.reply({ event: 'reverseKeys', private: 'privkey:short', public: `nodekey:${'a'.repeat(64)}` });
+
+  assert.equal(events.length, 4, '只放行四条合法反向事件');
+  assert.equal(events[0].event, 'reverseReady');
+  assert.equal(events[1].state, 'retrying');
+  assert.equal(events[1].error, 'derp timeout', '错误串要去掉控制字符');
+  assert.equal(events[2].epoch, 'epoch-1');
+  assert.equal(events[3].event, 'reverseStopped');
+  await host.close();
+});
+
+test('反向命令沿用 ADDRESS / PRIVATE_KEY 严校验，不齐直接抛错、合法才写 stdin', async () => {
+  let proc;
+  const host = createTailcatHost({
+    localPort: 12345, resolve: () => 'helper',
+    spawn: () => { proc = processFixture(); return proc; },
+  });
+  host.start();
+  const address = `tc${'a'.repeat(64)}`;
+  const privateKey = `privkey:${'b'.repeat(64)}`;
+  assert.throws(() => host.startReverse({ address: 'http://evil', privateKey, epoch: 'e1' }), /反向隧道地址/);
+  assert.throws(() => host.startReverse({ address, privateKey: 'privkey:short', epoch: 'e1' }), /反向隧道地址/);
+  assert.throws(() => host.startReverse({ address, privateKey, epoch: '' }), /反向隧道地址/);
+  assert.deepEqual(proc.commands.slice(1), [], '非法参数绝不写进助手 stdin');
+
+  host.startReverse({ address, privateKey, epoch: 'e1' });
+  host.statusReverse();
+  host.stopReverse();
+  host.newKeysReverse();
+  assert.deepEqual(proc.commands.slice(1), [
+    { command: 'reverseStart', reverseAddress: address, reverseClientKey: privateKey, reverseEpoch: 'e1', reverseRemotePort: 48941 },
+    { command: 'reverseStatus' },
+    { command: 'reverseStop' },
+    { command: 'reverseKeys' },
+  ]);
+  await host.close();
 });

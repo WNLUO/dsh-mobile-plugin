@@ -1,5 +1,6 @@
 // 2026-12-23：钉住一键搭建/配对卡依赖的九条本机路由对宿主层声明 auth:anonymous，且不该匿名的路由保持 required。
 // 2026-12-17：出码失败按 FRP 是否拿到公网地址给区分文案，钉住中间态提示与拿到地址后的原文案。
+// 2026-12-27 需求变更：反向 Tailcat 实验开关复用 /api/relay/tailcat/enabled，吊销清白名单并停（契约 §4）。
 // 2026-12-16：钉住 /api/relay/tailcat 状态口声明 auth:anonymous 且本机可读，变异会转红。
 // 2026-12-15：把 Cloudflare 启停/命名隧道与 Tailcat 开关纳入面板管理口匿名守卫（反馈 3994），变异会转红。
 // 2026-12-13：钉住开发机热重载脚本依赖的三条本机路由声明 auth:anonymous，免得宿主登录网关又把脚本挡回去。
@@ -1635,4 +1636,80 @@ test('每次装载都补登记冷静期排除项：市场装进来的版本不�
 
   // 没有外壳 / 拿不到 profile 路径：整张控制面照常挂起来，补登记失败不许拖垮装载。
   assert.doesNotThrow(() => controlRoutes({ state: {} }));
+});
+
+test('/api/relay/tailcat/enabled 接受 reverseEnabled 布尔；吊销设备清白名单并停反向通道', async () => {
+  const forward = [];
+  const reverse = [];
+  const allowed = ['nodekey:phone-1'];
+  const deviceKey = `nodekey:${'e'.repeat(64)}`;
+  const serverAddress = `tc${'a'.repeat(64)}`;
+  const tailcat = {
+    status: () => ({ available: true }),
+    allowedClients: () => [...allowed],
+    setEnabled: value => forward.push(value),
+    setAllowed: value => { allowed.length = 0; allowed.push(...value); },
+    setReverseEnabled: value => reverse.push(value),
+    revokeReverse: () => reverse.push('revoke'),
+    reverseStatus: () => ({
+      enabled: reverse.at(-1) === true, state: 'stopped', error: '', path: 'unknown', epoch: 'e1',
+      address: serverAddress, privateKey: `privkey:${'b'.repeat(64)}`,
+      clientPublicKey: deviceKey, allowedClients: [deviceKey],
+    }),
+  };
+  const table = controlRoutes({
+    state: { instanceId: 'i1' },
+    localOnly: routing.localOnly,
+    trustedLocalUi: routing.trustedLocalUi,
+    tailcat,
+    credentials: { revokeDevice: () => true },
+    dropDeviceStreams: () => 0,
+  });
+  const handler = table.get('/api/relay/tailcat/enabled');
+  assert.ok(handler, '开关路由必须注册');
+  const local = networkResponse();
+  await handler(
+    networkRequest('/api/relay/tailcat/enabled', '127.0.0.1', '127.0.0.1:19387', { method: 'POST', body: { reverseEnabled: true } }),
+    local,
+  );
+  assert.equal(local.status, 200);
+  assert.deepEqual(reverse, [true], 'reverseEnabled 必须进 reverse 开关');
+  assert.deepEqual(forward, [], '只传 reverseEnabled 不得动正向直连开关');
+  assert.equal(local.body.reverseTailcat.enabled, true);
+  const snapshotRes = networkResponse();
+  await table.get('/api/relay/tailcat')(
+    networkRequest('/api/relay/tailcat', '127.0.0.1', '127.0.0.1:19387'),
+    snapshotRes,
+  );
+  assert.equal(snapshotRes.status, 200);
+  assert.deepEqual(snapshotRes.body.reverseTailcat, {
+    enabled: true, state: 'stopped', error: '', path: 'unknown', epoch: 'e1',
+    clientPublicKey: deviceKey, allowedClients: [deviceKey],
+  }, '控制面只回状态与非秘密公钥，不回 tc… 地址或私钥');
+  assert.doesNotMatch(JSON.stringify(snapshotRes.body), /privkey:|tc[a-zA-Z0-9_-]{40,}/, '控制面快照不得泄露密钥材料');
+
+  for (const via of ['relay', 'lan', 'tunnel']) {
+    const proxied = networkResponse();
+    await handler(
+      networkRequest('/api/relay/tailcat/enabled', '127.0.0.1', '127.0.0.1:19387',
+        { method: 'POST', body: { reverseEnabled: false }, headers: { 'x-dsh-via': via } }),
+      proxied,
+    );
+    assert.equal(proxied.status, 403, `经 ${via} 的反向开关必须被 localOnly 挡掉`);
+  }
+
+  const revokeAll = table.get('/api/relay/tailcat/revoke');
+  await revokeAll(
+    networkRequest('/api/relay/tailcat/revoke', '127.0.0.1', '127.0.0.1:19387', { method: 'POST', body: { client: 'nodekey:phone-1' } }),
+    networkResponse(),
+  );
+  assert.deepEqual(allowed, [], '白名单清空');
+  assert.equal(reverse.at(-1), false, '白名单清空即停反向通道');
+
+  const deviceRevoke = table.get('/api/relay/devices/revoke');
+  await deviceRevoke(
+    networkRequest('/api/relay/devices/revoke', '127.0.0.1', '127.0.0.1:19387', { method: 'POST', body: { deviceId: 'd1' } }),
+    networkResponse(),
+  );
+  assert.equal(reverse.at(-1), 'revoke', '吊销设备必须停反向并清状态');
 });

@@ -1,8 +1,10 @@
+// 反向 Tailcat 桥新增 hashicorp/yamux v0.1.2（不升 tailcat/go 版本）。
 module dshmobile.local/tailcat-host
 
 go 1.27.1
 
 require (
+	github.com/hashicorp/yamux v0.1.2
 	github.com/quic-go/quic-go v0.54.0
 	github.com/tailscale/tailcat v0.7.0
 	golang.org/x/crypto v0.57.0

@@ -28,6 +28,11 @@ func startForward(dial func(context.Context) (net.Conn, error)) (*forward, error
 	if err != nil {
 		return nil, err
 	}
+	return startForwardOn(listener, dial), nil
+}
+
+// startForwardOn 复用同一套 active 追踪与收尾顺序，listen 只交给调用方替换（测试用）。
+func startForwardOn(listener net.Listener, dial func(context.Context) (net.Conn, error)) *forward {
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &forward{listener: listener, ctx: ctx, cancel: cancel, active: make(map[net.Conn]bool)}
 	f.wg.Add(1)
@@ -46,7 +51,7 @@ func startForward(dial func(context.Context) (net.Conn, error)) (*forward, error
 			go f.serve(conn, dial)
 		}
 	}()
-	return f, nil
+	return f
 }
 
 func (f *forward) port() int {

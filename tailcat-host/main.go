@@ -9,6 +9,9 @@
 //
 // 鉴权只有一条：手机节点的公钥白名单。空名单时绝不起节点——tailcat 对空名单
 // 是「放行所有人」，那等于把电脑上的 DSH 交给整个互联网。
+//
+// 2026-12-27：接上默认关闭的实验性反向会话（reverseStart/reverseStop/reverseStatus/reverseKeys），
+// 反向桥落点复用 ingress 端口 cfg.LocalPort 以保住 x-dsh-via 边界，事件只写 stdout JSON 行。
 package main
 
 import (
@@ -20,12 +23,14 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"dshmobile.local/tailcat-host/quicpilot"
+	"dshmobile.local/tailcat-host/reverse"
 	"github.com/tailscale/tailcat"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
@@ -35,6 +40,10 @@ const (
 	protoVersion = 1
 	lineLimit    = 64 * 1024
 	maxAllowed   = 256
+	// 与插件 host-process.cjs 的 TUNNEL_PORT 及契约 §1 中手机 Server 唯一虚拟口一致。
+	reverseDefaultPort = 48941
+	// #159 自愈探活间隔：手机 Server 重启/换代后靠它重建 Client 重新 meow，不依赖插件轮询。
+	reverseProbeInterval = 20 * time.Second
 )
 
 // 固定错误码：事件里只出现这些词，不回显输入、不带密钥材料。
@@ -48,14 +57,21 @@ const (
 	errCommand   = "invalid-command"
 	errBusy      = "busy"
 	errStart     = "start-failed"
+	errStop      = "stop-failed"
+	errAddress   = "invalid-address"
 )
 
 type config struct {
-	Version        int             `json:"version"`
-	LocalPort      int             `json:"localPort"`
-	Name           string          `json:"name"`
-	State          json.RawMessage `json:"state"`
-	AllowedClients []string        `json:"allowedClients"`
+	Version           int             `json:"version"`
+	LocalPort         int             `json:"localPort"`
+	Name              string          `json:"name"`
+	State             json.RawMessage `json:"state"`
+	AllowedClients    []string        `json:"allowedClients"`
+	ReverseEnabled    bool            `json:"reverseEnabled"`
+	ReverseAddress    string          `json:"reverseAddress"`
+	ReverseClientKey  string          `json:"reverseClientKey"`
+	ReverseRemotePort int             `json:"reverseRemotePort"`
+	ReverseEpoch      string          `json:"reverseEpoch"`
 }
 
 type command struct {
@@ -80,6 +96,12 @@ type command struct {
 	// P2PTargetPort 是本机插件真正在听的那个口（进来的连接转给它）。两件事，别混成一个。
 	P2PListenPort int `json:"p2pListenPort"`
 	P2PTargetPort int `json:"p2pTargetPort"`
+
+	// 反向会话（设备主动拨手机）：只认 reverse* 命名，绝不与正向隧道的密钥/地址混用。
+	ReverseAddress    string `json:"reverseAddress"`
+	ReverseClientKey  string `json:"reverseClientKey"`
+	ReverseRemotePort int    `json:"reverseRemotePort"`
+	ReverseEpoch      string `json:"reverseEpoch"`
 }
 
 // Option 给测试留缝：Start 为 nil 时用真的 tailcat 服务端。
@@ -191,11 +213,28 @@ func Run(in io.Reader, out io.Writer, opt Option) error {
 		}
 	}()
 	// 干活的那一条 goroutine：会动节点的活都排在它上面跑（见 launch 的注释）。
+	// 常驻反向探活定时器也挂在这条 goroutine 上：会话存活时定期 Probe，随 jobsDone 收尾，
+	// 并同样在 opMu 下串行，不与 start/stop/status 抢状态。
 	jobsDone := make(chan struct{})
 	go func() {
 		defer close(jobsDone)
-		for fn := range r.jobs {
-			r.run(fn)
+		probe := time.NewTicker(reverseProbeInterval)
+		defer probe.Stop()
+		for {
+			select {
+			case fn, ok := <-r.jobs:
+				if !ok {
+					return
+				}
+				r.run(fn)
+			case <-probe.C:
+				r.run(func() error {
+					if status := reverse.GetStatus(); status.State != "" && status.State != "stopped" {
+						_, _ = reverse.Probe()
+					}
+					return nil
+				})
+			}
 		}
 	}()
 	defer func() {
@@ -210,6 +249,7 @@ func Run(in io.Reader, out io.Writer, opt Option) error {
 		}
 		r.stopNormal()
 		stopP2P()
+		_ = reverse.Stop()
 		r.closeDesktopClients()
 	}()
 
@@ -220,7 +260,13 @@ func Run(in io.Reader, out io.Writer, opt Option) error {
 				return err
 			}
 		}
-		return r.emitReady()
+		if err := r.emitReady(); err != nil {
+			return err
+		}
+		if cfg.ReverseEnabled {
+			return r.startReverse(command{})
+		}
+		return nil
 	})
 
 	for {
@@ -297,6 +343,15 @@ func Run(in io.Reader, out io.Writer, opt Option) error {
 				r.launch(func() error { return r.emitP2PStatus() })
 			case "p2pKeys":
 				r.launch(func() error { return r.emitP2PKeys() })
+			case "reverseStart":
+				cmd := cmd
+				r.launch(func() error { return r.startReverse(cmd) })
+			case "reverseStop":
+				r.launch(func() error { return r.stopReverse() })
+			case "reverseStatus":
+				r.launch(func() error { return r.emitReverseStatus() })
+			case "reverseKeys":
+				r.launch(func() error { return r.emitReverseKeys() })
 			case "remoteCapabilities", "remoteTailcatKey", "remoteTailcatStart", "remoteTailcatStop", "remoteTailcatPath",
 				"remoteP2PKeys", "remoteP2PStart", "remoteP2PStop", "remoteP2PCandidates", "remoteP2PPath", "remoteClose":
 				cmd := cmd
@@ -347,6 +402,131 @@ func (r *runtime) emitReady() error {
 		address = r.normal.Address()
 	}
 	return r.emit(map[string]any{"event": "ready", "address": address})
+}
+
+// reverseConfigFrom 从命令（或启动配置）取反向会话参数。密钥与地址只做格式校验，
+// 失败只回固定错误码，绝不回显输入；LocalPort 复用 ingress 端口，保住 x-dsh-via 边界。
+func (r *runtime) reverseConfigFrom(cmd command) (reverse.Config, string) {
+	addr := strings.TrimSpace(cmd.ReverseAddress)
+	if addr == "" {
+		addr = strings.TrimSpace(r.cfg.ReverseAddress)
+	}
+	private := strings.TrimSpace(cmd.ReverseClientKey)
+	if private == "" {
+		private = strings.TrimSpace(r.cfg.ReverseClientKey)
+	}
+	port := cmd.ReverseRemotePort
+	if port == 0 {
+		port = r.cfg.ReverseRemotePort
+	}
+	if port == 0 {
+		port = reverseDefaultPort
+	}
+	if port != reverseDefaultPort {
+		return reverse.Config{}, errPort
+	}
+	epoch := strings.TrimSpace(cmd.ReverseEpoch)
+	if epoch == "" {
+		epoch = strings.TrimSpace(r.cfg.ReverseEpoch)
+	}
+	if len(epoch) > 128 {
+		return reverse.Config{}, errRequest
+	}
+	if !validReverseAddress(addr) {
+		return reverse.Config{}, errAddress
+	}
+	var parsed key.NodePrivate
+	if err := parsed.UnmarshalText([]byte(private)); err != nil || parsed.IsZero() {
+		return reverse.Config{}, errClientKey
+	}
+	return reverse.Config{
+		TailcatAddr:      addr,
+		ClientPrivateKey: private,
+		RemotePort:       uint16(port),
+		LocalPort:        r.cfg.LocalPort,
+		Epoch:            epoch,
+	}, ""
+}
+
+func validReverseAddress(addr string) bool {
+	if len(addr) < 3 || len(addr) > 4096 || !strings.HasPrefix(addr, "tc") {
+		return false
+	}
+	info, err := tailcat.ParseAddr(tailcat.Addr(addr))
+	return err == nil && !info.ServerPublic.IsZero()
+}
+
+// reverseEvent 按契约逐字补齐七个字段；error 可能来自底层，先脱敏再写 stdout。
+func reverseEvent(name string, status reverse.Status) map[string]any {
+	return map[string]any{
+		"event":    name,
+		"state":    status.State,
+		"path":     status.Path,
+		"relay":    status.Relay,
+		"epoch":    status.Epoch,
+		"sessions": status.Sessions,
+		"streams":  status.Streams,
+		"error":    safeReverseError(status.Error),
+	}
+}
+
+var reverseSecretPattern = regexp.MustCompile(`(?i)(?:privkey|nodekey):[0-9a-f]{64}|tc[A-Za-z0-9_-]{40,}`)
+
+func safeReverseError(text string) string {
+	text = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, strings.TrimSpace(text))
+	text = reverseSecretPattern.ReplaceAllString(text, "[redacted]")
+	if len(text) > 256 {
+		text = text[:256]
+	}
+	return text
+}
+
+// startReverse 按设备侧参数拉起反向会话；reverse.Start 幂等，同 Epoch 复用、换代先停再起。
+func (r *runtime) startReverse(cmd command) error {
+	cfg, code := r.reverseConfigFrom(cmd)
+	if code != "" {
+		return errors.New(code)
+	}
+	status, err := reverse.Start(cfg)
+	if err != nil {
+		return errors.New(errStart)
+	}
+	return r.emit(reverseEvent("reverseReady", status))
+}
+
+func (r *runtime) stopReverse() error {
+	if err := reverse.Stop(); err != nil {
+		return errors.New(errStop)
+	}
+	return r.emit(reverseEvent("reverseStopped", reverse.GetStatus()))
+}
+
+// emitReverseStatus 回报当前状态；#159 自愈探活由 jobs goroutine 的常驻定时器负责。
+func (r *runtime) emitReverseStatus() error {
+	return r.emit(reverseEvent("reverseStatus", reverse.GetStatus()))
+}
+
+// emitReverseKeys 生成设备反向 client keypair：私钥存设备，公钥交给手机进白名单。
+func (r *runtime) emitReverseKeys() error {
+	private := key.NewNode()
+	privText, err := private.MarshalText()
+	if err != nil {
+		return errors.New(errClientKey)
+	}
+	pubText, err := private.Public().MarshalText()
+	if err != nil {
+		return errors.New(errClientKey)
+	}
+	return r.emit(map[string]any{
+		"event":   "reverseKeys",
+		"private": string(privText),
+		"public":  string(pubText),
+	})
 }
 
 const pilotUsage = "用法: tailcat-host quic-pilot --relay <中转 UDP 地址> --instance <实例号> --secret <密钥> [--path <WS 路径>] [--header <名: 值> ...]\n" +

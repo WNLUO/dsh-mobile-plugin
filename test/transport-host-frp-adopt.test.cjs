@@ -1,4 +1,6 @@
 // FRP/隧道助手/点对点传输主机：换代按「实现指纹」沿用或换新 —— 只影响某一条线路，DSH 不重启。
+// 2026-12-27 需求变更：反向 Tailcat 新增 reverse.cjs / provision.cjs（docs/reverse-tailcat-contract.md §4），
+// tailcatFingerprint 文件表同步纳入这两份，避免改了实现却沿用旧 door。
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -75,7 +77,7 @@ test('三个实现指纹：改任一被 hash 的文件都必须变（漏算文�
   assert.equal(typeof p2pFp, 'function', 'p2p 应导出实现指纹函数');
   const cases = [
     { label: 'frpc', fn: frpc.frpcFingerprint, dir: 'lib/frpc', files: ['runner.cjs', 'provision.cjs', '../shared/binary-download.cjs'] },
-    { label: 'tailcat', fn: tailcat.tailcatFingerprint, dir: 'lib/tailcat', files: ['wiring.cjs', 'ingress.cjs', 'session.cjs', '../tailcat/host-process.cjs', '../relay/tunnel-forwarder.cjs'] },
+    { label: 'tailcat', fn: tailcat.tailcatFingerprint, dir: 'lib/tailcat', files: ['wiring.cjs', 'ingress.cjs', 'session.cjs', 'reverse.cjs', 'provision.cjs', '../tailcat/host-process.cjs', '../relay/tunnel-forwarder.cjs'] },
     { label: 'p2p', fn: p2pFp, dir: 'lib/p2p', files: ['wiring.cjs', 'session.cjs', '../tailcat/host-process.cjs', '../relay/tunnel-forwarder.cjs'] },
   ];
   for (const c of cases) {
