@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// 2026-12-26：运行时 pnpm 位置随新版 DSH 迁到 Resources/runtime，重载脚本按 DSH_INSTALL_DIR 兜底找。
 // 端口发现必须认完整控制面：半壳只答 status，选错会把重载的 404 误判成「要重启 DSH」。
 // 开发安装包携带本机已编译的桌面隧道助手，重载与重启使用同一份产物。
 /**
@@ -99,7 +100,17 @@ function installedDir() {
 
 /** 运行时自带的 pnpm：profile 的依赖布局就是它装出来的，别换成系统里那个。 */
 function runtimePnpm() {
-  return path.join(dshHome(), 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.cjs')
+  const legacy = path.join(dshHome(), 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.cjs')
+  const candidates = [legacy]
+  // 新版 DSH 把运行时放到 app.asar 同级的 Resources/runtime，不再落 ~/.dsh/dsh-runtimes。
+  // DSH_INSTALL_DIR 指向 <Resources>/app.asar/dsh/node_modules/@deepseek-ai/dsh。
+  const installDir = process.env.DSH_INSTALL_DIR
+  if (installDir) {
+    const resources = path.resolve(installDir, '..', '..', '..', '..', '..')
+    candidates.push(path.join(resources, 'runtime', 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.cjs'))
+    candidates.push(path.join(resources, 'runtime', 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'))
+  }
+  return candidates.find((candidate) => fs.existsSync(candidate)) || legacy
 }
 
 /** 读某个目录里那份 package.json 的版本号，读不到回 null。 */
