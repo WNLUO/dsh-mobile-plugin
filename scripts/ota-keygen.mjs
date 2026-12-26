@@ -5,6 +5,7 @@
  * 私钥是发布方的命根子：**离线保管，绝不进仓库、绝不和发布服务器放一起**。这里只把私钥写到
  * 你指定的路径（默认 0600），公钥打到 stdout，贴进 `lib/shell/ota-public-key.pem` 即可。
  *
+ * 默认落在 $DSH_HOME/ota-signing/（DSH_HOME 未设置时默认 ~/.dsh）。
  * 用法：
  *   node scripts/ota-keygen.mjs --out ~/ota-signing-private.pem
  */
@@ -19,7 +20,8 @@ function arg(name, fallback) {
   return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback
 }
 
-const out = path.resolve(arg('out', path.join(os.homedir(), '.dsh', 'ota-signing', 'ota-signing-private.pem')))
+const dshHome = process.env.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh')
+const out = path.resolve(arg('out', path.join(dshHome, 'ota-signing', 'ota-signing-private.pem')))
 const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519')
 const priv = privateKey.export({ type: 'pkcs8', format: 'pem' })
 const pub = publicKey.export({ type: 'spki', format: 'pem' })

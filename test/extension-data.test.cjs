@@ -122,7 +122,7 @@ test('没有 web 端口时 resolve 抛 service-unavailable（调用方回 503）
 });
 
 /**
- * 取数通道的现场记录（`~/.dsh/mobile-extension-data.log`）。
+ * 取数通道的现场记录（`$DSH_HOME/mobile-extension-data.log`）。
  *
  * 加它是因为真机上「前端出来了、取数全失败」这一类现象，从手机屏幕上只能看到一句
  * `failed to fetch`：断在 App 根本没发过来、服务没登记、路径不在 allow、还是目标服务自己

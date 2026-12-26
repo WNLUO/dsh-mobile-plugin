@@ -29,7 +29,7 @@ const { handleStatsOverview, normalizeRange, settleWake } = require('../lib/mobi
  * **必须是 async 并在 promise 落地之后才还原环境**：账本的读写走模块级内存缓存，
  * 而 `saveLedger` 把当前 DSH_HOME 拼成路径。先前写成同步版（`return run(home)` 直接进
  * finally），异步用例的采集体在环境还原之后才写盘，于是把测试数据写进了**真的**
- * `~/.dsh/mobile-stats.json`，真机上会看见一条 title 为 `x` 的假会话。
+ * `$DSH_HOME/mobile-stats.json`，真机上会看见一条 title 为 `x` 的假会话。
  */
 async function withHome(run) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-stats-'));
@@ -1774,7 +1774,7 @@ test('变异证明：改回静态JSONL跳过会被SQLite增长断言抓住', asy
     && error.message.includes('SQLite增长不能被静态JSONL冻结'));
 });
 
-test('桌面宿主：统计不从 ~/.dsh/sessions 找日志指纹，事件仍读桌面 history', async () => {
+test('桌面宿主：统计不从 $DSH_HOME/sessions 找日志指纹，事件仍读桌面 history', async () => {
   await withHome(async (home) => {
     const log = eventLog(Date.now() - 130_000);
     log.turn().step({ input: 100, output: 20 });
@@ -1800,7 +1800,7 @@ test('桌面宿主：统计不从 ~/.dsh/sessions 找日志指纹，事件仍读
     assert.equal(
       seen.some((dir) => dir === sessionsDir || dir.startsWith(`${sessionsDir}${path.sep}`)),
       false,
-      '桌面有 desktopHistory 时不该再扫 DSH 的 ~/.dsh/sessions（那是另一个产品的数据）',
+      '桌面有 desktopHistory 时不该再扫 DSH 的 $DSH_HOME/sessions（那是另一个产品的数据）',
     );
   });
 });

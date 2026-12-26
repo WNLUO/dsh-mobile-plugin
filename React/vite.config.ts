@@ -67,7 +67,7 @@ const DEV_SETUP_FIELDS: DevSetupField[] = [
 
 /**
  * 一键搭建页在 dev 的假后端：状态只在这一次开发服务器进程里，不落盘、不连阿里云，
- * 也不写 `~/.dsh/mobile-setup-state.json` 或部署状态文件。正式构建不加载这段。
+ * 也不写 `$DSH_HOME/mobile-setup-state.json` 或部署状态文件。正式构建不加载这段。
  */
 function createDevSetupBackend() {
   // dev 默认当成「已经配好」：网络管理页一进来就有服务器信息；引导流程的 step 仍是 0，

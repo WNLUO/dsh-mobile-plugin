@@ -13,7 +13,7 @@ index.html      入口页（固定这个名）
 1. 把整个目录拷到电脑上的开发目录，目录名就是它的标识（也就是它在手机上的 slug）：
 
    ```
-   cp -r <这个插件包>/docs/extension-sample ~/.dsh/extension-dev/example
+   cp -r <这个插件包>/docs/extension-sample "$DSH_HOME"/extension-dev/example
    ```
 
 2. 手机上：设置 → 扩展 → 打开「开发者模式」。**这一下之后就不用再管手机了** —— 电脑上这个

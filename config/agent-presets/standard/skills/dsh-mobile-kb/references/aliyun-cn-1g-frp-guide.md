@@ -52,7 +52,7 @@
 
 本机端口从 `GET /api/relay/status` 的 `localPort` 取；本机基址就是 `http://127.0.0.1:<localPort>`。例如 `curl -s http://127.0.0.1:<localPort>/api/relay/agent/setup-deploy`。只读状态也可以直接读文件，写状态、继续步骤必须走上面的 HTTP 口。`action:complete` 的 step 只能是 `precheck`、`image`、`instance`、`network`、`frps`、`writeback`，按状态里的步骤 id 填。
 
-本机状态文件：`~/.dsh/mobile-setup-state.json`（流程事实）、`~/.dsh/mobile-deploy-state.json`（六步进度）、`~/.dsh/mobile-prepare-state.json`（CLI 与镜像预取）。部署日志在 `~/.dsh/mobile-deploy.log`（已脱敏，可直接看尾部）。私钥在 `~/.dsh/mobile-deploy-key.pem`，token 在 `~/.dsh/mobile-deploy-frp/frp-token`，都是 `0600`。CLI profile 固定 `opc-test`。这些值不进对话、不进反馈、不写进知识库。
+本机状态文件：`$DSH_HOME/mobile-setup-state.json`（流程事实）、`$DSH_HOME/mobile-deploy-state.json`（六步进度）、`$DSH_HOME/mobile-prepare-state.json`（CLI 与镜像预取）。部署日志在 `$DSH_HOME/mobile-deploy.log`（已脱敏，可直接看尾部）。私钥在 `$DSH_HOME/mobile-deploy-key.pem`，token 在 `$DSH_HOME/mobile-deploy-frp/frp-token`，都是 `0600`。CLI profile 固定 `opc-test`。这些值不进对话、不进反馈、不写进知识库。
 
 ## 脚本的六步（对应 action:complete 的 step id）
 
@@ -62,7 +62,7 @@
 2. image：只复用状态里记录过的那个镜像；账号里别的自定义镜像不要碰。没有记录就下载 Alpine 官方 cloud qcow2（`https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24/releases/cloud/alpine-3.24.3-x86_64-cloudinit-r0.qcow2`，sha512 在脚本里），上传 OSS 后导入。若 `oss mb` 报 403 `UserDisable`，是账号还没开通 OSS 服务，让主账号到 OSS 控制台开通后再试，这是账号级服务开通，授权给的权限再大也替代不了。导入靠服务角色 `AliyunECSImageImportDefaultRole` 读 OSS，脚本会自动建并挂 `AliyunECSImageImportRolePolicy`；建角色失败就把错误码说清楚，别把权限问题当成网络问题。
 3. instance：账号在该地域还没有 VPC 时，脚本会先创建默认 VPC（自动带路由器和路由表）；默认 VPC 的 /12 网段也能派生 /24 交换机。现有交换机都不在支持该规格与 cloud_essd 的可用区时，脚本会在有货可用区新建一个，不用你去控制台。抢占式按 `SpotAsPriceGo` 自动出价、`SpotDuration=1`（保证 1 小时不被回收）直接建；阿里云可能提前 5 分钟通知后回收实例，回收后隧道会断，用户要长期稳定就改选包年包月。包年包月用 `AutoPay=false` 创建未支付订单，状态变 `awaiting-payment`。检测到付款后脚本自动继续往下跑，不用回来点按钮。
 4. network：申请按流量计费 EIP，绑到实例。
-5. frps：脚本用本机私钥 SSH 进去安装。官方镜像登录用户是 `alpine`，不是 root；提权用 `doas -n`，没有 sudo；服务管理是 OpenRC（`rc-update add`、`rc-service`），不是 systemd。一键搭建只认它自己导入的这套 Alpine 镜像；用户自建的其它系统镜像（含 systemd 镜像）不在支持范围，要在那上面用 frp 走面板的「导入 FRP 配置」。服务起来后脚本会从公网连 7000 核验。Windows 上 Defender / 电脑管家 / 360 常把 frp 的二进制按内容判成黑客工具或风险程序（frps 归档被判 HackTool、frpc.exe 被判 PUA），表现是「读不出安装包」或「权限被拒」；让用户把本机部署目录与 frpc 缓存目录（`~/.dsh/mobile-deploy-frp`、`~/.dsh/frpc`）整目录加进信任/排除项，需要管理员权限，加过的排除一般会一直有效。
+5. frps：脚本用本机私钥 SSH 进去安装。官方镜像登录用户是 `alpine`，不是 root；提权用 `doas -n`，没有 sudo；服务管理是 OpenRC（`rc-update add`、`rc-service`），不是 systemd。一键搭建只认它自己导入的这套 Alpine 镜像；用户自建的其它系统镜像（含 systemd 镜像）不在支持范围，要在那上面用 frp 走面板的「导入 FRP 配置」。服务起来后脚本会从公网连 7000 核验。Windows 上 Defender / 电脑管家 / 360 常把 frp 的二进制按内容判成黑客工具或风险程序（frps 归档被判 HackTool、frpc.exe 被判 PUA），表现是「读不出安装包」或「权限被拒」；让用户把本机部署目录与 frpc 缓存目录（`$DSH_HOME/mobile-deploy-frp`、`$DSH_HOME/frpc`）整目录加进信任/排除项，需要管理员权限，加过的排除一般会一直有效。
 6. writeback：生成 token，写本机 `frpc.toml`，调用本机控制面 `POST /api/relay/agent/frp` 导入配置（不再依赖发布包外的 `scripts/agent-network.mjs`），再请求 `http://<公网 IP>:51887/api/mobile/v1/health`，要拿到 `ok:true` 且 `service` 为 `dsh-mobile-plugin`。
 
 ## 给其他设备接入
@@ -81,7 +81,7 @@
 
 1. 先看 `GET /api/relay/agent/setup-deploy` 的 `status` 和 `notice`：失败、执行中断、付款超时、长步骤没进展都会给你补消息，看到就接手看一眼；`idle`、`running`、`awaiting-payment`、`done` 不一定都是故障，但通知里点名的卡住要查。读失败步骤和 error，从 `GET /api/relay/agent/setup-state` 读 notice；不要拿网页截图当证据。
 2. 常见错误（命令都按脚本的固定写法，profile 固定 `opc-test`，不要发明 aliyun 子命令）：
-   - 报「本机未安装阿里云 CLI」或 `spawn aliyun ENOENT` → 页面进第二步时已经自动下过一份到 `~/.dsh/tools/aliyun/`，先看 `GET /api/relay/agent/setup-prepare` 的 `cli.status`：`downloading` 就等，`failed` 就**你自己执行安装**：macOS `brew install aliyun-cli` 或 `/bin/bash -c "$(curl -fsSL https://aliyuncli.alicdn.com/install.sh)"`；Linux 用官方脚本；Windows 下载 zip 解压到 PATH。装完用 `aliyun version` 验证，再带 `Content-Type: application/json`、body `{}` 调部署口续跑。不要让用户去下载或手动装；刚改过 PATH 才需要用户重启 DSH。安装来源：https://help.aliyun.com/zh/cli/install-update-alibaba-cloud-cli
+   - 报「本机未安装阿里云 CLI」或 `spawn aliyun ENOENT` → 页面进第二步时已经自动下过一份到 `$DSH_HOME/tools/aliyun/`，先看 `GET /api/relay/agent/setup-prepare` 的 `cli.status`：`downloading` 就等，`failed` 就**你自己执行安装**：macOS `brew install aliyun-cli` 或 `/bin/bash -c "$(curl -fsSL https://aliyuncli.alicdn.com/install.sh)"`；Linux 用官方脚本；Windows 下载 zip 解压到 PATH。装完用 `aliyun version` 验证，再带 `Content-Type: application/json`、body `{}` 调部署口续跑。不要让用户去下载或手动装；刚改过 PATH 才需要用户重启 DSH。安装来源：https://help.aliyun.com/zh/cli/install-update-alibaba-cloud-cli
    - 镜像预取失败（`GET /api/relay/agent/setup-prepare` 的 `image.status=failed`）→ 不影响前面的步骤，部署到镜像那一步会重试；也可以 `POST` 一次同一个口重试。不要为了预取失败去调部署口。
    - 建安全组失败、`Forbidden.RAM` → 当前授权账号缺 `AliyunECSFullAccess`、`AliyunVPCFullAccess`；主账号授权一般都有，若确实缺，说清楚缺哪条、让用户换有权限的账号重新授权。修好前不要当成网络不通去查连通性。
    - 建机器报「安全组和交换机不在同一 VPC」或 `OperationDenied.InconsistentNetwork` → 本机脚本已修成先定 VPC/交换机、再建组时显式指定交换机所在 VPC：`aliyun ecs CreateSecurityGroup --RegionId <region> --Description "dsh-mobile frp" --VpcId <vpcId> --profile opc-test`，`<vpcId>` 取的就是同一个 setup 状态里的 `vpcId`；旧状态没有 `vpcId` 时退回不带 `--VpcId` 的旧写法。仍遇到就从 setup 状态读 `vpcId`、`vSwitchId`、`securityGroupId`，用脚本里这条固定命令查组实际所在的 VPC：`aliyun ecs DescribeSecurityGroupAttribute --SecurityGroupId <sgId> --RegionId <region> --profile opc-test`；返回值里的 `VpcId` 和状态的 `vpcId` 不一致，就按脚本风格重建专用组（同一条建组命令加三条放行命令，见下一条），别用脚本里没有的子命令。

@@ -116,7 +116,7 @@ function httpGet(hostHeader) {
 }
 
 /**
- * 只替换凭据库的查询结果。真实实现要落盘到 `~/.dsh/relay-device-credentials.json`，
+ * 只替换凭据库的查询结果。真实实现要落盘到 `$DSH_HOME/relay-device-credentials.json`，
  * 用例绝不能碰用户那台机器上的凭据。代理有两个入口：`lookup()` 判「这台设备还活着吗」，
  * `find()` 取「该设备对应的宿主 token」，两个都得替换。
  */

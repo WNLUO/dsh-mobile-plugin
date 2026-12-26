@@ -238,7 +238,7 @@ export function NetworkManagePage() {
               </div>
               <div className="mt-4 border-t border-border pt-3 text-xs leading-6 text-foreground-muted">
                 <p>SSH：用户 alpine，只认私钥。</p>
-                <p className="break-all">私钥：<span className="font-mono">{facts.keyFile || '~/.dsh/mobile-deploy-key.pem'}</span></p>
+                <p className="break-all">私钥：<span className="font-mono">{facts.keyFile || '$DSH_HOME/mobile-deploy-key.pem'}</span></p>
                 <p className="break-all">实例：{facts.instanceId || '-'} · 镜像：{facts.imageId || '-'}</p>
               </div>
             </div>

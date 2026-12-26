@@ -7,7 +7,7 @@
 #
 # 挂载本插件自己的那一行在这里：`dsh.profile.bundles` 只让这个包的 patch 成为叠加层，
 # 它不会凭空挂载任何东西（没有 insert 行的话，插件装了但永远不会被载入 —— 不报错、
-# 只是没有 /api/mobile/v1，也没有 sidecar）。桌面端装进 `~/.dsh/profiles/desktop` 后
+# 只是没有 /api/mobile/v1，也没有 sidecar）。桌面端装进 `$DSH_HOME/profiles/desktop` 后
 # 插件就在 profile 的 node_modules 里，按包名解析得到的就是 lib/index.js。
 #
 # 无头宿主 host.js 会**在装载前把这一行摘掉**（见 host.js 的 dropBareNameSelfMounts）：

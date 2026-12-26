@@ -1023,7 +1023,7 @@ body {
 前提只有一条：**手机连的就是这台电脑**（已配对、连着）。三段的清单都是手机上向这台电脑要的，
 没连上时本地开发那一段只会说「没连着电脑」。
 
-- 电脑上的目录是 `~/.dsh/extension-dev/<slug>/`：**一个子目录就是一个包，目录名直接就是它的
+- 电脑上的目录是 `$DSH_HOME/extension-dev/<slug>/`：**一个子目录就是一个包，目录名直接就是它的
   slug**。目录名只认字母、数字、点、下划线、横线，最长 64。里面照第 2 节的结构放
   `manifest.json` 与 `index.html` 那一套，别的文件想带就带；**以 `.` 开头的文件与子目录一律
   不看**（`.git`、`.DS_Store`、编辑器的临时文件都属于你的现场，不是包内容）。
@@ -1073,7 +1073,7 @@ node scripts/dev-watch.mjs        # 盯着改，边改边构建 + 同步；Ctrl-
 node scripts/dev-watch.mjs --once # 只跑一次（等同于手动同步一次）
 ```
 
-它做三件事：构建 → 把产物合成单文件 → 拷进 `~/.dsh/extension-dev/<slug>/`。整个过程两三秒。
+它做三件事：构建 → 把产物合成单文件 → 拷进 `$DSH_HOME/extension-dev/<slug>/`。整个过程两三秒。
 **构建失败它不会退出**，只打一行错、等你下一次保存 —— 改到一半的文件是常态。
 
 三个前提与边界：
@@ -1097,7 +1097,7 @@ node scripts/dev-watch.mjs --once # 只跑一次（等同于手动同步一次�
 "devServer": "http://192.168.1.5:3000"
 ```
 
-（写进 `~/.dsh/extension-dev/<slug>/manifest.json`，不是仓库里发给别人的那份。）
+（写进 `$DSH_HOME/extension-dev/<slug>/manifest.json`，不是仓库里发给别人的那份。）
 
 - **形状只认 http / https + 根路径，host 不限**：`192.168.*` / `10.*` / `172.16–31.*` /
   `127.0.0.1` / `localhost` / `*.local` 都行，公网隧道地址（`https://xxx.trycloudflare.com`
@@ -1112,7 +1112,7 @@ node scripts/dev-watch.mjs --once # 只跑一次（等同于手动同步一次�
   是插件包）在开发者模式下同样会连你开发目录里同 slug 那份声明的地址 —— 这一档就是给「调试
   自己插件的人」的。前提只有一条：**开发者模式要开着**；关掉时正式装的扩展永远跑装下来那份，
   远程内容顶不掉它（见 9.5 四种情况）。所以调试插件包里的扩展，不用先把来源换成 dev。
-- **地址写在开发目录那份 manifest**（`~/.dsh/extension-dev/<slug>/manifest.json`），不是仓库里
+- **地址写在开发目录那份 manifest**（`$DSH_HOME/extension-dev/<slug>/manifest.json`），不是仓库里
   随插件发布的那份 —— 发布包不带 devServer，这是刻意的，避免正式用户被本机地址牵着走。
 - **地址变了当场生效**：手机那侧每一拍都会看一眼这一格，换了地址就换加载源，不用退出去再进。
 - **连不上会自动退回本地那份**，不是白屏 —— 但那时你看到的是上一次同步过来的版本。
@@ -1168,7 +1168,7 @@ node scripts/dev-watch.mjs --once # 只跑一次（等同于手动同步一次�
 
 顶栏右上角那个调试面板已经砍掉了（2026-11-11），现在没有页面内的调试入口。能看到的是这几处：
 
-- **取数通道的逐条现场记录**：`~/.dsh/mobile-extension-data.log`，一行一发（JSON）。查「前端
+- **取数通道的逐条现场记录**：`$DSH_HOME/mobile-extension-data.log`，一行一发（JSON）。查「前端
   出来了、数据取不到」这一类，这一格最快 —— 每行的 `code` 直接告诉你断在哪一段：
   - **一行都没有** —— 请求**根本没到电脑**：App 那侧没发过来（记录里没有 `hostData`、或者设备没连上）。这时看页面里那条自检说明（9.4）。
   - `service-unknown` —— 这个服务没在插件里登记（`dshMobileDataServices`，见 5.5）。
@@ -1181,7 +1181,7 @@ node scripts/dev-watch.mjs --once # 只跑一次（等同于手动同步一次�
 - **页面里的报错自己也留得下现场**。手机上页面抛异常只会剩 App 的一句提示，没有栈、没有位置。
   做法：在页面里挂 `error` 与 `unhandledrejection`，把 `message` / `stack` / 行号送到你自己插件
   注册的一条路径上（走 5.5 那条通道，命中的前缀就在你手里），插件那边落一行到文件。样例就是这么
-  做的：报错落在 `~/.dsh/magpie-page-errors.log`，一行一条，带栈 —— 一条命令就能看到是哪一行炸的。
+  做的：报错落在 `$DSH_HOME/magpie-page-errors.log`，一行一条，带栈 —— 一条命令就能看到是哪一行炸的。
   同样地，**页面上不画任何东西**。
 - **首屏那几发要等取数通道**。宿主那段拦截是 App 在页面加载之后注入的，页面自己的第一发
   可能比它早 —— 那时打出去的请求落在 `file://` 上，手机上只剩一句 `failed to fetch`，而页面
@@ -1433,7 +1433,7 @@ export function apply(ctx) {
 
 上面那个文件是**包自己带的**。还有一步在包外面，漏了最难查：**把它登记进 profile 的启动列表。**
 
-`~/.dsh/profiles/<profile>/package.json` 里 `"dsh": { "profile": { "bundles": [ … ] } }`
+`$DSH_HOME/profiles/<profile>/package.json` 里 `"dsh": { "profile": { "bundles": [ … ] } }`
 那串数组，就是「这台电脑启动时要装载哪些包」。装包（`pnpm install`，或者照抄别的安装脚本）
 只做两件事：把包放进 `node_modules`、把依赖写进 `dependencies` —— **它不动那个数组**。
 
@@ -1667,7 +1667,7 @@ const r = await window.__dshExtension.account.balance({
 
 ### 14.4 纯产物怎么在本地开发回路里边改边看
 
-纯产物不用等发版：把你的扩展目录铺到第 9 节那个开发目录（`~/.dsh/extension-dev/<slug>/`，
+纯产物不用等发版：把你的扩展目录铺到第 9 节那个开发目录（`$DSH_HOME/extension-dev/<slug>/`，
 `DSH_HOME` 可覆盖），打开「本地开发」开关，手机就会自动装上、自动跟。目录名就是 slug —— 用
 `manifest.json` 里的 `id`，不要带插件名前缀（纯产物没有插件名）；写错了会变成两个互不相干的包。
 
