@@ -685,3 +685,49 @@ test('变异证明：去掉未命中日志的 header 兜底会被转义目录名
   await assert.rejects(() => expectEncodedArchivedSessionKept(mutant), (error) => error instanceof assert.AssertionError
     && error.message.includes('编码目录名会话不能被算成孤儿'));
 });
+
+function regressionCtx(items, archivedSessionIds) {
+  return { apiProxy: {
+    sessions: { list: async () => envelope({ items }) },
+    workspace: {
+      list: async () => envelope({ archivedSessionIds }),
+      archiveSession: async () => envelope({}),
+      unarchiveSession: async () => envelope({}),
+    },
+  } };
+}
+test('指定 ID 删除也必须已归档', withHome(async () => {
+  const ctx = regressionCtx([{ sessionId: 'a', cwd: '/p', updatedAt: 0 }], []);
+  const result = await cleanupSessions(ctx, { action: 'delete', confirm: true, sessionIds: ['a'] });
+  assert.equal(result.deleted, 0);
+  assert.deepEqual(readPendingArchivedClearIds(), []);
+}));
+test('指定 ID 已归档才删除', withHome(async () => {
+  const ctx = regressionCtx([{ sessionId: 'a', cwd: '/p', updatedAt: Date.now() }], ['a']);
+  const result = await cleanupSessions(ctx, { action: 'delete', confirm: true, sessionIds: ['a'] });
+  assert.equal(result.deleted, 1);
+  assert.deepEqual(readPendingArchivedClearIds(), ['a']);
+}));
+test('空 sessionIds 不变成批量删除', withHome(async () => {
+  const ctx = regressionCtx([{ sessionId: 'a', cwd: '/p', updatedAt: 0 }], ['a']);
+  const result = await cleanupSessions(ctx, { action: 'delete', confirm: true, sessionIds: [] });
+  assert.equal(result.deleted, 0);
+  assert.deepEqual(readPendingArchivedClearIds(), []);
+}));
+test('跨项目删除必须指定 cwd', withHome(async () => {
+  const items = [{ sessionId: 'a', cwd: '/p1', updatedAt: 0 }, { sessionId: 'b', cwd: '/p2', updatedAt: 0 }];
+  await assert.rejects(() => cleanupSessions(regressionCtx(items, ['a', 'b']), { action: 'delete', confirm: true, sessionIds: ['a', 'b'] }), /跨多个项目/);
+  const result = await cleanupSessions(regressionCtx(items, ['a', 'b']), { action: 'delete', confirm: true, sessionIds: ['a', 'b'], cwd: '/p1' });
+  assert.equal(result.deleted, 1);
+  assert.deepEqual(readPendingArchivedClearIds(), ['a']);
+}));
+test('未知 action 直接拒绝', withHome(async () => {
+  const ctx = regressionCtx([{ sessionId: 'a', cwd: '/p', updatedAt: 0 }], ['a']);
+  await assert.rejects(() => cleanupSessions(ctx, { action: 'purge', confirm: true, sessionIds: ['a'] }), /action/);
+}));
+test('delete 没有 confirm 直接拒绝且空列表归档不批量', withHome(async () => {
+  const ctx = regressionCtx([{ sessionId: 'a', cwd: '/p', updatedAt: 0 }], ['a']);
+  await assert.rejects(() => cleanupSessions(ctx, { action: 'delete', sessionIds: ['a'] }), /confirm/);
+  const result = await cleanupSessions(ctx, { action: 'archive', sessionIds: [] });
+  assert.equal(result.archived, 0);
+}));
