@@ -1,4 +1,7 @@
 /**
+ * 2026-12-26：父窗口收起/展开时补发 visibilitychange，页内轮询与配对快照恢复按同一判据醒来。
+ */
+/**
  * 被嵌在 DSH 那一窗里时，「现在看不看得见」由父窗口说了算。
  *
  * 桌面端点手机图标弹出的那一窗**收起时不销毁**（见 `lib/client.js` 的 `hide`）：那一页是
@@ -8,7 +11,8 @@
  * 代价是那一页仍然挂在 DOM 上、页内几个轮询也还在跑 —— 而用户说的「关掉窗口就恢复正常」
  * 正是靠「关掉之后它真的不动了」维持的。所以父窗口收起时会 `postMessage` 过来，这一层把
  * 它接成 `document.hidden` 的补充判据：页面里那些轮询本来就都在看 `document.hidden`，
- * 统一从这里问一句即可，不必每个组件各接一个监听。
+ * 统一从这里问一句即可，不必每个组件各接一个监听。可见性一变再补发一次
+ * `visibilitychange`，让只在展开那一刻补取数据的逻辑（例如内嵌控制台的二维码）也能醒来。
  *
  * 单独在浏览器里打开（没有父窗口在发这条消息）时，行为与以前完全一样：只看 `document.hidden`。
  */
@@ -39,7 +43,13 @@ export function watchEmbedVisibility(): () => void {
   const onMessage = (event: MessageEvent) => {
     const data = event && event.data
     if (!data || typeof data !== 'object' || data.type !== MESSAGE_TYPE) return
+    const wasVisible = pageVisible()
     visibleFromParent = data.visible === true
+    // 父窗口没有浏览器自己的 visibilitychange：可见性真的变了才补发，避免重复唤醒。
+    if (wasVisible !== pageVisible() && typeof document !== 'undefined'
+      && typeof document.dispatchEvent === 'function' && typeof Event === 'function') {
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
   }
   window.addEventListener('message', onMessage)
   return () => {

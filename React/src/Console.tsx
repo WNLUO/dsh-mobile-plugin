@@ -1,3 +1,4 @@
+// 2026-12-26：内嵌窗重新展开与状态/配对码错开时由 usePairingRecovery 补取二维码，不留死转圈。
 // 2026-12-24：服务商线路状态变化时同时重取配对快照，放大弹窗可用档与实时控制面一致。
 // 2026-12-21：刷新二维码与重取配对信息同拍重取地址库，放大弹窗能把新填的入口并回勾选。
 // 2026-12-15：一键搭建网络入口移到外壳右下角，顶栏不再放它；顶栏「语音输入」文字按钮换成话筒图标按钮，保留原 aria-label / title。
@@ -80,6 +81,7 @@ import {
 import { pageVisible } from './lib/embed-visibility.ts'
 import { hashOfPage, pageFromHash, type NetworkPage, type NetworkProvider, type ProviderPage } from './lib/network-region.ts'
 import { reportPanelState } from './lib/panel-load.ts'
+import { usePairingRecovery } from './lib/usePairingRecovery.ts'
 import { t } from './lib/i18n/index.ts'
 import { useNotify } from './lib/notify.ts'
 
@@ -257,6 +259,8 @@ export function Console() {
     }
   }, [loadStatus])
 
+  const pairingRecoveryError = usePairingRecovery({ status, pairing, pairingError, loadStatus, loadPairing })
+
   /**
    * 打开这一窗时**先让首屏落地，再补次要的那几发**。
    *
@@ -274,8 +278,11 @@ export function Console() {
   // 配对成功那一刻宿主换掉码：`pairingCode` 一变就重取。
   useEffect(() => {
     if (!status?.enabled || !pairing) return
-    if (status.pairingCode && pairing.pairingCode !== status.pairingCode) void loadPairing()
-  }, [status?.pairingCode, status?.enabled, pairing, loadPairing])
+    if (status.pairingCode && pairing.pairingCode !== status.pairingCode) {
+      void loadStatus()
+      void loadPairing()
+    }
+  }, [status?.pairingCode, status?.enabled, pairing?.pairingCode, loadPairing, loadStatus])
 
   // 隧道段临期前续一次；失败留着屏幕上那张（与主页同一条口径）。
   const renewPairing = useCallback(async () => {
@@ -518,7 +525,7 @@ export function Console() {
                 pairing={pairing}
                 addresses={addresses}
                 busy={busy}
-                error={pairingError}
+                error={pairingRecoveryError}
                 onRetryPairing={() => void loadPairing()}
                 onRefreshQr={refreshQr}
                 onChangePolicy={(policy) => void savePolicy(policy)}
