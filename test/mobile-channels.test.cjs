@@ -2,6 +2,7 @@
 // 2026-12-18：表单的 Key 重新落进凭据槽（credentialRefOf），清单回 keySet / writable；
 //   12-17 收口时整段丢过，手机新建的渠道于是没有 Key、第一次模型请求就 401。
 // 2026-12-14：GPT-5 的公开档位随快照去掉 minimal，模型能力断言跟着快照走。
+// 2026-12-26：公开参数快照 1cjuncs 把 gpt5 更新为 GPT-5 (Azure) 400000，断言跟着快照走。
 // 新增模型自动识别公开能力，编辑已有模型保留用户能力与扩展字段。
 'use strict';
 
@@ -669,8 +670,8 @@ test('获取模型：宿主没有 llm 服务时回 503，不假装成功', async
 test('新增模型自动匹配公开参数，已有模型连扩展字段一起保留', () => {
   const channel = { id: 'x', name: 'X', protocol: 'openai-completions', baseUrl: 'https://a', models: [{ id: 'gpt-5', name: 'gpt-5' }, { id: 'gpt-4o', name: 'gpt-4o' }] };
   const fresh = profileOf(channel);
-  // 2026-12-26：公开模型参数快照同步后 gpt-5 的 contextWindow 为 272000，按最新快照断言。
-  assert.equal(fresh.models[0].contextWindow, 272000);
+  // 2026-12-26：公开模型参数快照 1cjuncs 同步后 gpt-5 命中 GPT-5 (Azure)，contextWindow 为 400000，按最新快照断言。
+  assert.equal(fresh.models[0].contextWindow, 400000);
   assert.equal(fresh.models[0].maxTokens, 128000);
   assert.deepEqual(fresh.models[0].input, ['text', 'image']);
   // 上游快照再次带回 minimal：按当前 models.dev 快照断言。

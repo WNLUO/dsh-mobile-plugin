@@ -1,4 +1,5 @@
 // 2026-12-26：加 since 断言：last* 只代表本次进程启动以来。
+// 2026-12-26：独立推送服务新增 targetVia 字段，窄对象断言跟着补这一格。
 // 2026-12-26：推送链路只读状态守卫：controlReady、outbox 快照、不触发网络、路由鉴权与诊断段可选。
 'use strict';
 
@@ -167,6 +168,7 @@ test('getPushStatus 把坏形状收成可序列化的窄对象，读不到就回
   }), {
     since: null,
     controlReady: false,
+    targetVia: null,
     outbox: { size: 0, oldestAt: null, lastError: null },
     lastAttemptAt: null,
     lastSuccessAt: null,
@@ -229,6 +231,7 @@ test('路由注册与鉴权接线：走 guarded、声明匿名、GET 回status',
   const expected = {
     since: 1_765_000_000_000,
     controlReady: true,
+    targetVia: null,
     outbox: { size: 2, oldestAt: 1_765_000_000_000, lastError: 'http-503' },
     lastAttemptAt: 1_765_000_000_100,
     lastSuccessAt: 1_765_000_000_000,

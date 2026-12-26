@@ -4,6 +4,7 @@
 // 2026-12-18：补换代蓝绿回归——旧代卸载不得摘掉新代的 FRP 地址监听，否则一键搭建写的 `frpUrl` 会丢。
 // 2026-12-09 修正：下载调用换行后，1ms 变异改掐声明处的 idleMs，别再匹配已不存在的参数片段。
 // 2026-11-26 需求变更：公用中转面板与内置清单已退役，相关 mock 和探测守卫撤掉，自建中转检测保留。
+// 2026-12-26：Console 接入 usePairingRecovery 配对码恢复 hook，测试假体补最小桩让渲染路径照旧跑通。
 // T14：用真实监听端口驱动配置与组件回调，覆盖取消、探测、地址状态及对应变异。
 'use strict';
 const test = require('node:test');
@@ -60,6 +61,9 @@ function component(file, name, imports = {}, context = {}, mutate = (source) => 
     if (id.includes('format.ts')) return { cn: (...values) => values.filter(Boolean).join(' '), timeText: String };
     if (id.includes('embed-visibility')) return { pageVisible: () => true };
     if (id.includes('panel-load')) return { reportPanelState() {} };
+    // 2026-12-26：Console 接了配对码可见性恢复 hook，这里给最小桩让渲染路径跑通，
+    // 断言仍落在 api 调用与回调上。
+    if (id.includes('usePairingRecovery')) return { usePairingRecovery: () => '' };
     if (id.includes('notify')) return { useNotify: () => () => {} };
     // 2026-11-20：Console 现在也接 selfcheck（连接状态变就重查），这里补一份最小桩，
     // 只为了让渲染路径跑通，断言仍落在 api 调用与回调上。
