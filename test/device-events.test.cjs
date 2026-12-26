@@ -1,3 +1,4 @@
+// 2026-12-26：设备级正文帧补本机图片改写的守卫（实时与补缺口两条路）。
 // 清单摘要覆盖事件双形状转发、正文剥离及同断言内存变异。
 /**
  * 设备级 SSE（`/api/v1/events/stream`）的两组守卫。
@@ -21,9 +22,12 @@ const { EventEmitter } = require('node:events');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
+process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-device-events-home-'));
 const { handleDeviceStream } = require('../lib/mobile/events.js');
+const { readBodyCatchUpPage } = require('../lib/mobile/stream.js');
 const { listSignal: sharedListSignal } = require('../lib/shared/list-signal.js');
 const { sessionSignal: sharedSessionSignal } = require('../lib/shared/session-signal.js');
 
@@ -78,6 +82,16 @@ function memoryDeviceStream(before, after) {
   instance.paths = Module._nodeModulePaths(path.dirname(file));
   instance._compile(SOURCE.replace(before, after), file);
   return instance.exports.handleDeviceStream;
+}
+
+/** 一张只有文件头、宽高字段是真的假 PNG（宽 3 高 2）。 */
+function fakePng(width = 3, height = 2) {
+  const buf = Buffer.alloc(32);
+  buf[0] = 0x89;
+  buf.write('PNG', 1, 'latin1');
+  buf.writeUInt32BE(width, 16);
+  buf.writeUInt32BE(height, 20);
+  return buf;
 }
 
 async function eventShapeContract(openStream = handleDeviceStream, shape = 'type') {
@@ -137,6 +151,54 @@ test('carries assistant/message as a session/body frame and keeps turn/end signa
   const turnEnd = result.events.find((e) => e.payload && e.payload.type === 'session/event');
   assert.ok(turnEnd, 'turn/end 仍作为清单信号保留');
   assert.equal(turnEnd.payload.event.seq, 2);
+});
+
+test('session/body 的落定消息图片也换成编号，暖缓存不能存电脑路径', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-device-body-image-'));
+  try {
+    const shot = path.join(dir, 'shot.png');
+    fs.writeFileSync(shot, fakePng());
+    const result = await streamWith([{ payload: {
+      type: 'session/event',
+      sessionId: 's-body-image',
+      event: {
+        type: 'assistant/message',
+        seq: 1,
+        time: 100,
+        data: { message: { role: 'assistant', content: [{ type: 'text', text: `![图](${shot})` }] } },
+      },
+    } }]);
+    const body = result.events.find((event) => event.payload && event.payload.type === 'session/body');
+    assert.ok(body, '落定消息应以 session/body 帧出现');
+    const text = body.payload.delta.data.message.content[0].text;
+    assert.ok(text.includes('dsh-local-image:'), text);
+    assert.ok(!text.includes(shot), '暖缓存的正文不能留着电脑绝对路径');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('readBodyCatchUpPage 的落定消息图片也换成编号', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-device-body-catchup-'));
+  try {
+    const shot = path.join(dir, 'shot.png');
+    fs.writeFileSync(shot, fakePng());
+    const ctx = { apiProxy: { sessions: { history: async () => ({ result: { ok: true, value: { events: [{
+      event: {
+        type: 'assistant/message',
+        seq: 1,
+        time: 100,
+        data: { message: { role: 'assistant', content: [{ type: 'text', text: `![图](${shot})` }] } },
+      },
+    }] } } }) } } };
+    const page = await readBodyCatchUpPage(ctx, 's-body-catchup-image', 0, new AbortController().signal);
+    assert.equal(page.frames.length, 1);
+    const text = page.frames[0].delta.data.message.content[0].text;
+    assert.ok(text.includes('dsh-local-image:'), text);
+    assert.ok(!text.includes(shot));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('keeps session summary patches local and partial', async () => {

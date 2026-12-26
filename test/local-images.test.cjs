@@ -1,3 +1,4 @@
+// 2026-12-26：补无扩展名 DSH 附件对象、压缩摘要正文图片的改写守卫。
 'use strict';
 // 正文里的本机图片 → 内联 data URI。
 //
@@ -22,12 +23,23 @@ const path = require('node:path');
 // 持久副本落在 DSH_HOME 下：整套指到自己的临时目录，别写进真家目录。
 process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-local-images-home-'));
 
-const { inlineTextImages, createTextImageBudget, localImagePathOf, localImageOf, imageSizeOf, withTextImageSignature } = require('../lib/mobile/local-images.js');
+const { inlineTextImages, createTextImageBudget, localImagePathOf, localImageOf, imageSizeOf, hasRelativeImage, withTextImageSignature } = require('../lib/mobile/local-images.js');
 const { resolveEventAttachments } = require('../lib/mobile/attachments.js');
 const { deriveMessages } = require('../lib/mobile/sessions.js');
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const TINY_PNG = Buffer.concat([PNG_MAGIC, Buffer.from('body-of-a-fake-png')]);
+/** 一张只有 VP8X 文件头、宽高字段是真的假 WebP（默认 1040×720）。 */
+function fakeWebp(width = 1040, height = 720) {
+  const buf = Buffer.alloc(30);
+  buf.write('RIFF', 0, 'latin1');
+  buf.writeUInt32LE(buf.length - 8, 4);
+  buf.write('WEBP', 8, 'latin1');
+  buf.write('VP8X', 12, 'latin1');
+  buf.writeUIntLE(width - 1, 24, 3);
+  buf.writeUIntLE(height - 1, 27, 3);
+  return buf;
+}
 function tinyGif(width = 3, height = 2) {
   const buf = Buffer.alloc(20);
   buf.write('GIF89a', 0, 'latin1');
@@ -56,6 +68,51 @@ test('绝对路径的本机 PNG 被换成 data URI，且保留 alt 与周围文�
   assert.ok(/!\[截图\]\(dsh-local-image:[a-f0-9]{16}(\?w=\d+&h=\d+)?\)/.test(out), out);
   assert.ok(out.includes('看这张图') && out.includes('后面还有话'), '图片以外的文本必须原样保留');
 }));
+
+test('没有扩展名的本机文件按文件头认成图片（DSH 附件库对象就是这样）', () => withTempDir(async (dir) => {
+  const shot = path.join(dir, '34e712a40b94fef298946f088d59ccf4ab5d50f54e88e6fa39653d5e7eca8f4d');
+  fs.writeFileSync(shot, fakeWebp(1040, 720));
+  const text = `![改后的引导页](${shot})`;
+  const out = await inlineTextImages(text);
+  const match = /!\[改后的引导页\]\(dsh-local-image:([a-f0-9]{16})\?w=1040&h=720\)/.exec(out);
+  assert.ok(match, out);
+  const entry = localImageOf(match[1]);
+  assert.ok(entry, '编号要能从登记表里查回来');
+  assert.equal(entry.mediaType, 'image/webp');
+  assert.equal(await inlineTextImages(text), out, '同一张图第二次投影仍拿回同一个编号');
+  assert.equal(localImagePathOf(`<${shot}>`), path.normalize(shot), '尖括号写法同样认');
+  assert.equal(localImagePathOf(`file://${shot}`), path.normalize(shot), 'file:// 写法同样认');
+}));
+
+test('没有扩展名的文本文件 / 目录 / 不存在的路径仍保持字面', () => withTempDir(async (dir) => {
+  const note = path.join(dir, '34e712a40b94fef298946f088d59ccf4ab5d50f54e88e6fa39653d5e7eca8f4d');
+  fs.writeFileSync(note, 'not an image');
+  assert.equal(await inlineTextImages(`![说明](${note})`), `![说明](${note})`);
+  const folder = path.join(dir, 'folder-without-ext');
+  fs.mkdirSync(folder);
+  assert.equal(await inlineTextImages(`![目录](${folder})`), `![目录](${folder})`);
+  const missing = path.join(dir, 'missing-without-ext');
+  assert.equal(await inlineTextImages(`![没有](${missing})`), `![没有](${missing})`);
+}));
+
+test('无扩展名的相对链接一律不认（cwd 已知也不 resolve）', () => withTempDir(async (dir) => {
+  fs.mkdirSync(path.join(dir, 'deliverables'));
+  fs.writeFileSync(path.join(dir, 'deliverables', 'shot.png'), TINY_PNG);
+  fs.writeFileSync(path.join(dir, 'deliverables', 'shot'), TINY_PNG);
+  assert.equal(hasRelativeImage('![x](deliverables/shot)'), false);
+  assert.equal(localImagePathOf('deliverables/shot'), null, '没给 cwd 的相对路径照旧不认');
+  assert.equal(localImagePathOf('deliverables/shot', dir), null, 'cwd 已知也不能把无后缀相对链接顺手 resolve');
+  const budget = createTextImageBudget();
+  budget.cwd = dir;
+  const out = await inlineTextImages('![a](deliverables/shot.png) ![b](deliverables/shot)', budget);
+  assert.ok(out.includes('dsh-local-image:'), out);
+  assert.ok(out.includes('![b](deliverables/shot)'), '不因同段已有 .png 就改写无后缀相对链接');
+}));
+
+test('file:// 只认本机 host（空 host / localhost），远程主机不认', () => {
+  assert.equal(localImagePathOf('file://remotehost/share/a.png'), null);
+  assert.equal(localImagePathOf('file://localhost/tmp/a.png'), path.normalize('/tmp/a.png'));
+});
 
 test('尖括号包裹的目的地（CommonMark）同样能内联', () => withTempDir(async (dir) => {
   const shot = path.join(dir, 'shot.png');
@@ -340,6 +397,41 @@ test('接线：事件文本里的本机图片在派生出的消息里也是内�
 
   const untouched = await resolveEventAttachments({}, 'sess-1', event, { budget: { remaining: 0 } });
   assert.ok(deriveMessages([untouched])[0].text.includes(`![截图](${shot})`), '预算用尽时保持字面 markdown');
+}));
+
+test('接线：无扩展名的附件对象在派生正文里也是编号形状，且计入改写签名', () => withTempDir(async (dir) => {
+  const shot = path.join(dir, '34e712a40b94fef298946f088d59ccf4ab5d50f54e88e6fa39653d5e7eca8f4d');
+  fs.writeFileSync(shot, fakeWebp(1040, 720));
+  const event = {
+    seq: 4,
+    time: 1_700_000_000_001,
+    type: 'assistant/message',
+    data: { message: { role: 'assistant', content: [{ type: 'text', text: `![改后的引导页](${shot})` }] } },
+  };
+  const budget = createTextImageBudget();
+  const resolved = await resolveEventAttachments({}, 'sess-1', event, { budget });
+  const [item] = deriveMessages([resolved]);
+  assert.ok(item.text.includes('dsh-local-image:'), item.text.slice(0, 120));
+  assert.ok(item.blocks[0].text.includes('dsh-local-image:'), JSON.stringify(item.blocks[0]).slice(0, 120));
+  assert.ok(!item.text.includes(shot), '原绝对路径不能留给手机');
+  assert.equal(budget.signature.length, 1, '改写过就要进派生指纹');
+}));
+
+test('压缩摘要里的本机图片同样改写（摘要行在 App 里也是 Markdown）', () => withTempDir(async (dir) => {
+  const shot = path.join(dir, 'shot.png');
+  fs.writeFileSync(shot, TINY_PNG);
+  for (const summary of [[{ type: 'text', text: `摘要 ![图](${shot})` }], `摘要 ![图](${shot})`]) {
+    const event = {
+      seq: 9,
+      time: 1_700_000_000_003,
+      type: 'compaction/summary',
+      data: { compactionId: 'c-1', summary, shadowedSeqs: [1, 2] },
+    };
+    const resolved = await resolveEventAttachments({}, 'sess-1', event);
+    const row = deriveMessages([resolved]).find((item) => item.kind === 'compaction');
+    assert.ok(row && typeof row.summary === 'string' && row.summary.includes('dsh-local-image:'), JSON.stringify(row));
+    assert.ok(!row.summary.includes(shot), '原绝对路径不能留在摘要里');
+  }
 }));
 
 test('派生指纹：同一批图片编号顺序无关，多一张就换指纹，没有图时不改投影键', () => {

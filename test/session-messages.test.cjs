@@ -1,3 +1,4 @@
+// 2026-12-26：补增量历史里压缩摘要图片改写的接线守卫。
 // 2026-12-17：补「同一页图后到，第二次派生必须重新折」的接线守卫。
 // 2026-12-16：钉住同路径取过字节后，交付声明的 size/mtime 会重新量。
 'use strict';
@@ -713,6 +714,45 @@ test('同一页的本机图后到：第二次取历史必须换成编号，不�
     assert.ok(!secondText.includes(shot), '不能还留着原路径');
     assert.notEqual(secondText, firstText, '图后到必须重新折，不能一直交回第一次那份');
     assert.equal(host.calls.length, 2, '两次都是同一份事件，缓存不该替我们省掉第二次解析');
+  } finally {
+    await host.close();
+  }
+});
+
+test('增量历史里的压缩摘要图片也改写，不能把已画对的摘要覆盖回字面路径', async (t) => {
+  const sid = 'compaction-image-incremental';
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-compaction-image-'));
+  t.after(async () => { await fs.rm(dir, { recursive: true, force: true }); });
+  const shot = path.join(dir, 'summary-shot');
+  await fs.writeFile(shot, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('body')]));
+  const events = [
+    { event: {
+      type: 'compaction/summary',
+      seq: 5,
+      time: 1_700_000_000_400,
+      data: { compactionId: 'c-incremental', summary: [{ type: 'text', text: `摘要 ![图](${shot})` }], shadowedSeqs: [1, 2] },
+    } },
+    { event: {
+      type: 'assistant/message',
+      seq: 6,
+      time: 1_700_000_000_500,
+      data: { message: { role: 'assistant', content: [{ type: 'text', text: '新消息' }] } },
+    } },
+  ];
+  const host = await serve({ sessionId: sid, sessionsHistory: async () => okValue({ events, hasMore: false }) });
+  try {
+    const full = await pageOf(host);
+    const fullRow = full.items.find((item) => item.kind === 'compaction');
+    assert.ok(fullRow && fullRow.summary.includes('dsh-local-image:'), JSON.stringify(fullRow));
+
+    const response = await fetch(host.url(`?sessionId=${sid}&afterSeq=5`));
+    assert.equal(response.status, 200);
+    const incremental = await response.json();
+    const row = incremental.items.find((item) => item.kind === 'compaction');
+    assert.ok(row, '压缩行要随增量下发');
+    assert.equal(row.id, fullRow.id);
+    assert.ok(row.summary.includes('dsh-local-image:'), row.summary);
+    assert.ok(!row.summary.includes(shot), '不能把已画对的摘要覆盖回字面路径');
   } finally {
     await host.close();
   }
