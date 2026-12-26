@@ -1,3 +1,4 @@
+// 2026-12-26：外壳挂面板 revision 自刷新，老客户端半边下热重载也能把内嵌窗换新。
 // 2026-12-15：引导页不显示「一键搭建网络」悬浮按钮，过完引导再出现。
 // 2026-12-15：引导页整页不显示右侧赞助合作入口；一键搭建网络改成右下角悬浮入口；一键搭建网络页不挂全局公告、赞助入口和 AI 网络排查悬浮按钮。
 /**
@@ -26,6 +27,7 @@ import { t } from './lib/i18n/index.ts'
 import { usePanelLanguage } from './lib/i18n/use-language.ts'
 import { watchEmbedVisibility } from './lib/embed-visibility.ts'
 import { PartnerRailVisibilityContext } from './lib/partner-rail.ts'
+import { usePanelRevisionWatch } from './lib/panel-revision.ts'
 import { watchShellTheme } from './lib/shell-theme.ts'
 import { Root } from './Root.tsx'
 
@@ -59,6 +61,8 @@ export function Shell() {
   // 被嵌在 DSH 那一窗里时，收起后父窗口会让这一页「停下来」（见 `lib/embed-visibility.ts`）：
   // 那一窗收起不销毁，页内轮询得跟着停，用户才会感到「关掉就恢复」。
   useEffect(() => watchEmbedVisibility(), [])
+  // 热重载换了面板产物就整页刷新，兜住老客户端半边不会重开 iframe 的情况。
+  usePanelRevisionWatch()
 
   return (
     <PartnerRailVisibilityContext.Provider value={setPartnerRailVisible}>

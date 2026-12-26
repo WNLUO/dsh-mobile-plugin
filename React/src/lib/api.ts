@@ -1,3 +1,4 @@
+// 2026-12-26：状态契约补 panelRevision，面板页据此发现热重载换过产物并自行刷新。
 // 本次改动：ZeroNews 状态补 errorReason / publicReachable，面板据此显示「已连接但外网不通」。
 // 2026-12-21：自检契约补 portRulesUnreadable（端口规则读不到，程序级结论仍有效；老宿主可缺）。
 // 本次改动：直连回环探测的等待放宽到 12 秒，比宿主自己的 6 秒探测多留一倍余量。
@@ -391,6 +392,11 @@ export type StatusView = {
    * `dsh-app://` 而点不开。
    */
   panelUrl?: string
+  /**
+   * 面板单文件产物此刻的身份（mtime）。热重载重建 index.html 后变了，
+   * 页面据此自行整页刷新（桌面客户端半边老到没有 syncPanel 时也能生效）。
+   */
+  panelRevision?: number
   /**
    * 面板地址落在哪类网络上（宿主按请求的 Host 算的）：本机回环 / 局域网 / 公网。
    *

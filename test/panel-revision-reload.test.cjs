@@ -1,3 +1,4 @@
+// 2026-12-26：补面板页自刷新与旧桌面客户端半边检测的守卫。
 /** 热重载后内嵌控制台自动刷新：宿主状态带面板产物 revision，客户端据此重开 iframe。 */
 'use strict';
 const test = require('node:test');
@@ -96,4 +97,54 @@ test('变异证明：状态漏带 panelRevision 会被契约拒绝', () => {
   const mutated = controlPlane.replace("fields.panelRevision = take('panelRevision', panelRevision, 0)\n", '');
   assert.notEqual(mutated, controlPlane);
   assert.throws(() => assert.match(mutated, /fields\.panelRevision = take\('panelRevision', panelRevision, 0\)/), assert.AssertionError);
+});
+
+test('面板页自带 revision 自刷新：基准随首拍建立，换产物才整页重载', () => {
+  const src = fs.readFileSync(path.join(root, 'React', 'src', 'lib', 'panel-revision.ts'), 'utf8');
+  const block = src.match(/export function shouldReloadPanel\([\s\S]*?\n\}/);
+  assert.ok(block, 'panel-revision.ts 没有 shouldReloadPanel 纯判据');
+  const js = block[0]
+    .replace('export function', 'function')
+    .replace(/:\s*\{\s*baseline: number \| null;\s*reload: boolean\s*\}/g, '')
+    .replace(/baseline: number \| null/g, 'baseline')
+    .replace(/incoming: unknown/g, 'incoming');
+  const decide = new Function(`${js}; return shouldReloadPanel;`)();
+
+  assert.deepEqual(decide(null, undefined), { baseline: null, reload: false }, '读不到 revision 不动页面');
+  assert.deepEqual(decide(null, 1001), { baseline: 1001, reload: false }, '首拍只立基准不刷新');
+  assert.deepEqual(decide(1001, 1001), { baseline: 1001, reload: false }, '同一产物不重复刷新');
+  assert.deepEqual(decide(1001, 1002), { baseline: 1001, reload: true }, '产物换了才刷新');
+  assert.deepEqual(decide(1001, '0'), { baseline: 1001, reload: false }, '非法 revision 不刷新');
+
+  assert.match(src, /pageVisible\(\)/, '轮询要看页面可见性，父窗收起后不许动');
+  assert.match(src, /__dsh_rev/, '刷新要带 revision 查询串，避免缓存命中旧产物');
+  assert.match(src, /apiGet<StatusView>\('\/api\/relay\/status'\)/, '要读宿主状态的 panelRevision');
+  assert.match(fs.readFileSync(path.join(root, 'React', 'src', 'Shell.tsx'), 'utf8'), /usePanelRevisionWatch\(\)/, '外壳没挂自刷新');
+  assert.match(fs.readFileSync(path.join(root, 'React', 'src', 'lib', 'api.ts'), 'utf8'), /panelRevision\?: number/, 'StatusView 契约缺 panelRevision');
+});
+
+test('变异证明：自刷新判据或可见性门被撤掉会被抓住', () => {
+  const src = fs.readFileSync(path.join(root, 'React', 'src', 'lib', 'panel-revision.ts'), 'utf8');
+  const noChange = src.replace('return { baseline, reload: revision !== baseline }', 'return { baseline, reload: false }');
+  assert.notEqual(noChange, src);
+  assert.doesNotMatch(noChange, /reload: revision !== baseline/);
+  const noVisibility = src.replaceAll('if (!alive || !pageVisible()) return', 'if (!alive) return');
+  assert.notEqual(noVisibility, src);
+  assert.equal((noVisibility.match(/pageVisible\(\)/g) ?? []).length, 0);
+});
+
+test('重载脚本如实提示旧桌面客户端半边，纯判据可验', () => {
+  const block = reload.match(/function clientHalfStale\([\s\S]*?\n\}/);
+  assert.ok(block, 'reload-dev.mjs 没有 clientHalfStale 判据');
+  const stale = new Function(`${block[0]}; return clientHalfStale;`)();
+
+  assert.equal(stale(1_700_000_000_000, 1_700_000_000_001), true, '客户端比窗口新 = 半边陈旧');
+  assert.equal(stale(1_700_000_000_000, 1_699_999_999_999), false, '客户端比窗口旧 = 半边是最新的');
+  assert.equal(stale(null, 1_700_000_000_001), false, '读不到窗口启动时刻不误报');
+  assert.match(reload, /clientHalfStale\(guiStart, clientMtime\)/, '重载收尾没有做陈旧检测');
+  assert.match(reload, /关掉再点开一次/, '提示没有给可执行的做法');
+
+  const noCheck = reload.replace('if (clientHalfStale(guiStart, clientMtime)) {', 'if (false) {');
+  assert.notEqual(noCheck, reload);
+  assert.doesNotMatch(noCheck, /clientHalfStale\(guiStart, clientMtime\)/);
 });
