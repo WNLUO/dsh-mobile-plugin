@@ -229,8 +229,13 @@ func Run(in io.Reader, out io.Writer, opt Option) error {
 				r.run(fn)
 			case <-probe.C:
 				r.run(func() error {
-					if status := reverse.GetStatus(); status.State != "" && status.State != "stopped" {
+					before := reverse.GetStatus()
+					if before.State != "" && before.State != "stopped" {
 						_, _ = reverse.Probe()
+						after := reverse.GetStatus()
+						if reverseStatusChanged(before, after) {
+							_ = r.emitReverseStatus()
+						}
 					}
 					return nil
 				})
@@ -347,7 +352,9 @@ func Run(in io.Reader, out io.Writer, opt Option) error {
 				cmd := cmd
 				r.launch(func() error { return r.startReverse(cmd) })
 			case "reverseStop":
-				r.launch(func() error { return r.stopReverse() })
+				// 关闭/吊销要尽快生效：直接抢占在途 start/probe（Stop 内部 cancelInFlight），
+				// 不排在 jobs 单条队列后面等几十秒。
+				go func() { _ = r.stopReverse() }()
 			case "reverseStatus":
 				r.launch(func() error { return r.emitReverseStatus() })
 			case "reverseKeys":
@@ -509,6 +516,12 @@ func (r *runtime) stopReverse() error {
 // emitReverseStatus 回报当前状态；#159 自愈探活由 jobs goroutine 的常驻定时器负责。
 func (r *runtime) emitReverseStatus() error {
 	return r.emit(reverseEvent("reverseStatus", reverse.GetStatus()))
+}
+
+// reverseStatusChanged 只在探活真的改变现场时上报，避免 20 秒空拍写一条相同事件。
+func reverseStatusChanged(a, b reverse.Status) bool {
+	return a.State != b.State || a.Path != b.Path || a.Relay != b.Relay ||
+		a.Error != b.Error || a.Epoch != b.Epoch || a.Sessions != b.Sessions || a.Streams != b.Streams
 }
 
 // emitReverseKeys 生成设备反向 client keypair：私钥存设备，公钥交给手机进白名单。

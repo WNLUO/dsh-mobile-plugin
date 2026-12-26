@@ -53,6 +53,16 @@ export type TailcatView = {
   ok: boolean
   status: TailcatStatus | null
   allowedClients: string[]
+  /** 实验性反向连接：手机开 Tailcat Server、这台电脑主动去连。 */
+  reverseTailcat?: {
+    enabled: boolean
+    state: string
+    error: string
+    path: string
+    epoch: string
+    clientPublicKey: string
+    allowedClients: string[]
+  }
 }
 
 /**

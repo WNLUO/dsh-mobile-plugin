@@ -22,7 +22,16 @@ const { test } = require('node:test');
 const { EventEmitter } = require('node:events');
 const { PassThrough, Writable } = require('node:stream');
 
-const { createTailcatHost, platformId, binaryName } = require('../lib/tailcat/host-process.cjs');
+const { createTailcatHost, platformId, binaryName, helperVersionAtLeast } = require('../lib/tailcat/host-process.cjs');
+
+test('npm 平台包版本低于 1.1.16 时跳过去走 GitHub provision', () => {
+  assert.equal(helperVersionAtLeast('1.1.14'), false, '冻结期 npm 平台包 1.1.14 缺反向命令，必须跳过');
+  assert.equal(helperVersionAtLeast('1.1.15'), false);
+  assert.equal(helperVersionAtLeast('1.1.16'), true);
+  assert.equal(helperVersionAtLeast('1.2.0'), true);
+  assert.equal(helperVersionAtLeast(undefined), false);
+  assert.equal(helperVersionAtLeast('not-a-version'), false);
+});
 
 /** 造一个假的助手可执行文件：吐一行给定 JSON、然后假装还在跑。 */
 function fakeHelper(jsonLine) {

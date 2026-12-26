@@ -366,7 +366,8 @@ test('心跳、事件流快照与会合口都接上反向 Tailcat，且没有新
   const table = readRouteTable();
   const statusBlock = table.slice(table.indexOf("path: '/api/mobile/v1/status'"));
   const statusBody = statusBlock.slice(0, statusBlock.indexOf('}) })'));
-  assert.match(statusBody, /reverseTailcat:\s*reverseSnapshotOf\(\)/, '/status 要用契约形状回反向状态');
+  assert.match(statusBody, /const reverseTailcat = reverseSnapshotOf\(req\.__dshRecord/, '/status 要按属主取反向状态');
+  assert.match(statusBody, /\.\.\.\(reverseTailcat !== undefined \? \{ reverseTailcat \} : \{\}\)/, '/status 只给属主回反向状态这一格');
   const snapshotAt = table.indexOf('const routeStateSnapshot = () => {');
   assert.ok(snapshotAt > 0, '找不到 routeStateSnapshot');
   const snapshotBody = table.slice(snapshotAt, table.indexOf('};', snapshotAt));
@@ -379,7 +380,7 @@ test('心跳、事件流快照与会合口都接上反向 Tailcat，且没有新
   const rendezvousAt = table.indexOf("route('/api/mobile/v1/p2p/rendezvous'");
   assert.ok(rendezvousAt > 0);
   const rendezvousBody = table.slice(rendezvousAt, table.indexOf('route(', rendezvousAt + 10));
-  assert.match(rendezvousBody, /setReverseHandoff\(handoff\)/, '会合口要受理可选 reverseTailcat 首次交接');
+  assert.match(rendezvousBody, /setReverseHandoff\(handoff, record && record\.deviceId\)/, '会合口要按属主受理可选 reverseTailcat 首次交接');
 });
 
 test('心跳只回契约字段，会合口带着 reverseTailcat 完成首次交接', async () => {
@@ -392,9 +393,9 @@ test('心跳只回契约字段，会合口带着 reverseTailcat 完成首次交�
     reverseStatus: () => ({
       enabled: true, state: 'connected', error: '', path: 'relay', epoch: 'e1',
       address: `tc${'a'.repeat(64)}`, privateKey: `privkey:${'b'.repeat(64)}`,
-      publicKey: PUB,
+      publicKey: PUB, deviceId: 'd1',
     }),
-    setReverseHandoff: value => handoffs.push(value),
+    setReverseHandoff: (value, deviceId) => handoffs.push([value, deviceId]),
   };
   registerMobileRoutes({
     registerRoute: r => routes.set(r.path, r.handler),
@@ -422,14 +423,14 @@ test('心跳只回契约字段，会合口带着 reverseTailcat 完成首次交�
       end(raw) { this.body = JSON.parse(String(raw)); } };
   }
   const statusRes = response();
-  await routes.get('/api/mobile/v1/status')({ method: 'GET', url: '/api/mobile/v1/status' }, statusRes);
+  await routes.get('/api/mobile/v1/status')({ method: 'GET', url: '/api/mobile/v1/status', __dshRecord: { deviceId: 'd1', permissions: ['manage'] } }, statusRes);
   assert.equal(statusRes.status, 200);
   assert.deepEqual(statusRes.body.reverseTailcat, {
     enabled: true, state: 'connected', error: '', path: 'relay',
-    address: `tc${'a'.repeat(64)}`, epoch: 'e1',
-    clientPublicKey: PUB, allowedClients: [PUB],
-  }, '心跳回契约字段 + 非秘密白名单公钥，不漏私钥或内部字段');
+    epoch: 'e1', clientPublicKey: PUB, allowedClients: [PUB],
+  }, '心跳只回非秘密契约字段 + 白名单公钥，不漏私钥、tc… 或内部字段');
   assert.doesNotMatch(JSON.stringify(statusRes.body), /privkey:/, '心跳绝不回私钥');
+  assert.doesNotMatch(JSON.stringify(statusRes.body.reverseTailcat), /tc[a-zA-Z0-9_-]{20,}/, '心跳绝不回手机 tc… 地址');
   assert.match(statusRes.body.reverseTailcat.clientPublicKey, /^nodekey:[0-9a-f]{64}$/, 'clientPublicKey 只能是 nodekey');
   for (const key of statusRes.body.reverseTailcat.allowedClients) {
     assert.doesNotMatch(key, /tc|privkey:/, '白名单公钥不得混入 tc… / 私钥');
@@ -438,12 +439,24 @@ test('心跳只回契约字段，会合口带着 reverseTailcat 完成首次交�
   const handoff = { address: `tc${'c'.repeat(64)}`, epoch: 'e2', clientPublicKey: `nodekey:${'d'.repeat(64)}` };
   const rendezvousRes = response();
   await routes.get('/api/mobile/v1/p2p/rendezvous')(
-    { method: 'POST', url: '/api/mobile/v1/p2p/rendezvous', body: { reverseTailcat: handoff } },
+    { method: 'POST', url: '/api/mobile/v1/p2p/rendezvous', body: { reverseTailcat: handoff }, __dshRecord: { deviceId: 'd1', permissions: ['manage'] } },
     rendezvousRes,
   );
   assert.equal(rendezvousRes.status, 200);
-  assert.deepEqual(handoffs, [handoff], '首次交接材料必须送到 door.setReverseHandoff');
+  assert.deepEqual(handoffs, [[handoff, 'd1']], '首次交接材料必须连属主 deviceId 送到 door.setReverseHandoff');
   assert.equal(rendezvousRes.body.available, true, '反向交接不影响正向会合');
+
+  // 非属主设备：心跳看不到反向这一格，交接也不得送入。
+  const otherRes = response();
+  await routes.get('/api/mobile/v1/status')({ method: 'GET', url: '/api/mobile/v1/status', __dshRecord: { deviceId: 'd2', permissions: ['manage'] } }, otherRes);
+  assert.equal(otherRes.body.reverseTailcat, undefined, '非属主设备心跳不返回反向 Tailcat 状态');
+  const otherRendezvous = response();
+  await routes.get('/api/mobile/v1/p2p/rendezvous')(
+    { method: 'POST', url: '/api/mobile/v1/p2p/rendezvous', body: { reverseTailcat: handoff }, __dshRecord: { deviceId: 'd2', permissions: [] } },
+    otherRendezvous,
+  );
+  assert.equal(otherRendezvous.status, 200);
+  assert.equal(handoffs.length, 1, '无 manage 权限或非属主的交接不得送入');
   } finally {
     globalThis.__dshSetupAuthKeepAlive?.stop();
   }

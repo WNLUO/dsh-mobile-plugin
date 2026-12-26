@@ -13,9 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"dshmobile.local/tailcat-host/region"
 	"github.com/hashicorp/yamux"
 	"github.com/tailscale/tailcat"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 )
 
@@ -144,6 +146,8 @@ func testConfig() Config {
 		TailcatAddr: string((&tailcat.ConnInfo{
 			ServerPublic:      tailcat.NodePublic{NodePublic: key.NewNode().Public()},
 			ServerDiscoPublic: tailcat.DiscoPublic{DiscoPublic: key.NewDisco().Public()},
+			PresharedKey:      tailcat.NewPresharedKey(),
+			Region:            []*tailcfg.DERPRegion{region.BuiltinRegion()},
 		}).Addr()),
 		ClientPrivateKey: string(priv),
 		RemotePort:       48941,

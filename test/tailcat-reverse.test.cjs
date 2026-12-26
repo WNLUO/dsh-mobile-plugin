@@ -13,6 +13,7 @@ const PRIV = `privkey:${'07'.repeat(32)}`;
 const PUB = `nodekey:ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c`;
 const ADDR = `tc${'a'.repeat(64)}`;
 const EPOCH = 'epoch-1';
+const DEVICE = 'device-1';
 
 function harness() {
   const state = {};
@@ -58,14 +59,17 @@ test('首次交接核对公钥后发 reverseStart；心跳只回契约字段、�
   reverse.handleEvent({ event: 'reverseKeys', private: PRIV, public: PUB });
   commands.length = 0;
 
-  assert.equal(reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: `nodekey:${'f'.repeat(64)}` }), false,
+  assert.equal(reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: `nodekey:${'f'.repeat(64)}` }, DEVICE), false,
     '公钥与本机私钥不符必须拒绝，避免配错白名单');
-  assert.equal(reverse.setHandoff({ address: 'http://evil', epoch: EPOCH, clientPublicKey: PUB }), false,
+  assert.equal(reverse.setHandoff({ address: 'http://evil', epoch: EPOCH, clientPublicKey: PUB }, DEVICE), false,
     '地址不作 tc… 严校验必须拒绝');
 
-  assert.equal(reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB }), true);
+  assert.equal(reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB }, DEVICE), true);
   assert.equal(state[STATE.serverAddress], ADDR);
   assert.equal(state[STATE.epoch], EPOCH);
+  assert.equal(state[STATE.deviceId], DEVICE);
+  assert.equal(reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB }, 'device-2'), false,
+    'MVP 单设备：第二台设备不得覆盖属主');
   assert.deepEqual(commands, [{ command: 'reverseStart', address: ADDR, privateKey: PRIV, epoch: EPOCH }]);
 
   reverse.handleEvent({
@@ -75,11 +79,14 @@ test('首次交接核对公钥后发 reverseStart；心跳只回契约字段、�
   const snap = reverse.mobileSnapshot();
   assert.deepEqual(snap, {
     enabled: true, state: 'connected', error: '', path: 'relay',
-    address: ADDR, epoch: EPOCH,
+    relay: '900',
+    epoch: EPOCH,
     publicKey: PUB, clientPublicKey: PUB, allowedClients: [PUB],
   });
+  assert.equal(snap.address, undefined, '心跳快照绝不带手机 tc… 地址');
   assert.equal(reverse.status().publicKey, PUB, 'status 也要暴露非秘密公钥');
   assert.equal(reverse.status().clientPublicKey, PUB);
+  assert.equal(reverse.status().relay, '900', 'status 要透传中继区域码供心跳与诊断显示');
   assert.match(snap.clientPublicKey, /^nodekey:[0-9a-f]{64}$/, '白名单公钥只能是 nodekey');
   assert.doesNotMatch(JSON.stringify(snap), /privkey:/, '心跳快照不含私钥');
   for (const key of snap.allowedClients) assert.doesNotMatch(key, /tc|privkey:/, '白名单公钥不得混入 tc… / 私钥');
@@ -89,11 +96,21 @@ test('首次交接核对公钥后发 reverseStart；心跳只回契约字段、�
   }
 });
 
+test('开关关闭时交接被拒绝且绝不自动打开开关', () => {
+  const { state, commands, reverse } = harness();
+  reverse.handleEvent({ event: 'reverseKeys', private: PRIV, public: PUB });
+  commands.length = 0;
+  assert.equal(reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB }, DEVICE), false);
+  assert.equal(state[STATE.enabled], undefined, '交接不能替用户打开开关');
+  assert.equal(state[STATE.serverAddress], undefined);
+  assert.deepEqual(commands, [], '被拒交接不得触发任何助手命令');
+});
+
 test('开关关闭与吊销设备都发 reverseStop 并清四格状态、内存状态复位', () => {
   const { state, commands, reverse } = harness();
   reverse.setEnabled(true);
   reverse.handleEvent({ event: 'reverseKeys', private: PRIV, public: PUB });
-  assert.equal(reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB }), true);
+  assert.equal(reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB }, DEVICE), true);
   reverse.handleEvent({
     event: 'reverseStatus', state: 'connected', path: 'relay', relay: '', epoch: EPOCH, sessions: 2, streams: 3, error: '',
   });
@@ -105,12 +122,13 @@ test('开关关闭与吊销设备都发 reverseStop 并清四格状态、内存�
   assert.equal(state[STATE.clientKey], '');
   assert.equal(state[STATE.serverAddress], '');
   assert.equal(state[STATE.epoch], '');
+  assert.equal(state[STATE.deviceId], '');
   assert.deepEqual(reverse.mobileSnapshot(), { enabled: false, state: 'stopped', error: '', path: 'unknown' });
 
   // 再开再吊销：同样整链收尾。
   reverse.setEnabled(true);
   reverse.handleEvent({ event: 'reverseKeys', private: PRIV, public: PUB });
-  reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB });
+  reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB }, DEVICE);
   commands.length = 0;
   assert.equal(reverse.revoke(), true);
   assert.deepEqual(commands, [{ command: 'reverseStop' }]);
@@ -119,7 +137,8 @@ test('开关关闭与吊销设备都发 reverseStop 并清四格状态、内存�
 
 test('交接先到、密钥后到：reverseKeys 回来后自动补发 reverseStart', () => {
   const { commands, reverse } = harness();
-  assert.equal(reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB }), true);
+  assert.equal(reverse.setEnabled(true), true);
+  assert.equal(reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB }, DEVICE), true);
   assert.deepEqual(commands, [{ command: 'reverseKeys' }], '还没私钥时先请求生成');
   reverse.handleEvent({ event: 'reverseKeys', private: PRIV, public: PUB });
   assert.equal(commands.at(-1).command, 'reverseStart', '密钥齐了自动补发 start');
@@ -130,7 +149,7 @@ test('反向换钥匙：旧 serverAddress 非空时先发 reverseStop 再清 ser
   const { state, commands, reverse } = harness();
   reverse.setEnabled(true);
   reverse.handleEvent({ event: 'reverseKeys', private: PRIV, public: PUB });
-  assert.equal(reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB }), true);
+  assert.equal(reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB }, DEVICE), true);
   commands.length = 0;
 
   const nextPriv = `privkey:${'09'.repeat(32)}`;
@@ -183,7 +202,7 @@ test('wiring door 暴露反向状态 / 开关 / 首次交接 / 吊销四个入�
   assert.equal(door.reverseStatus().enabled, false);
   assert.equal(door.setReverseEnabled(true), true);
   assert.equal(door.reverseStatus().enabled, true);
-  assert.equal(door.setReverseHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB }), true);
+  assert.equal(door.setReverseHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB }, DEVICE), true);
   assert.equal(state[STATE.serverAddress], ADDR);
   assert.equal(door.revokeReverse(), true);
   assert.equal(state[STATE.serverAddress], '');

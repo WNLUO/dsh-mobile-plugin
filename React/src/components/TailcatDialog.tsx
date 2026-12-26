@@ -102,6 +102,13 @@ export function TailcatDialog({ open, onOpenChange, onChanged }: Props) {
       t(enabled ? 'panel.tailcat.enabledToast' : 'panel.tailcat.disabledToast'),
     )
 
+  const toggleReverse = (enabled: boolean) =>
+    void run(
+      'reverse',
+      () => apiPost<TailcatView>('/api/relay/tailcat/enabled', { reverseEnabled: enabled }),
+      t(enabled ? 'panel.tailcat.reverseEnabledToast' : 'panel.tailcat.reverseDisabledToast'),
+    )
+
   const revoke = (client: string) => {
     if (!window.confirm(t('panel.tailcat.revokeConfirm'))) return
     void run(
@@ -113,6 +120,7 @@ export function TailcatDialog({ open, onOpenChange, onChanged }: Props) {
 
   const status = view?.status ?? null
   const allowed = view?.allowedClients ?? []
+  const reverse = view?.reverseTailcat ?? null
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -160,6 +168,22 @@ export function TailcatDialog({ open, onOpenChange, onChanged }: Props) {
                   aria-label={t('panel.tailcat.enableLabel')}
                 />
               </label>
+
+              {reverse ? (
+                <label className="flex items-center justify-between gap-4 border-b border-border-muted py-2">
+                  <span className="min-w-0 text-sm text-foreground-muted">
+                    {t('panel.tailcat.reverseLabel')}
+                    <span className="block text-xs">{t('panel.tailcat.reverseHint')}</span>
+                  </span>
+                  <Switch
+                    size="md"
+                    checked={reverse.enabled}
+                    disabled={!status.available || busy !== ''}
+                    onCheckedChange={(next) => toggleReverse(next)}
+                    aria-label={t('panel.tailcat.reverseLabel')}
+                  />
+                </label>
+              ) : null}
 
               <div className="flex flex-col gap-1">
                 <span className="text-sm text-foreground-muted">

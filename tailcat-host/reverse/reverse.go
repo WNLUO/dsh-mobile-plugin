@@ -12,9 +12,11 @@ import (
 	"sync"
 	"time"
 
+	"dshmobile.local/tailcat-host/region"
 	"github.com/hashicorp/yamux"
 	"github.com/tailscale/tailcat"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 )
 
@@ -506,6 +508,11 @@ func validateConfig(cfg Config) error {
 	if err != nil || info.ServerPublic.IsZero() || info.ServerDiscoPublic.IsZero() {
 		return errors.New(errInvalidAddress)
 	}
+	// 手机必须是仓内内置 DERP 区域 + 非零 PSK 的地址；拒绝被替换成任意 DERP 节点的 tc…（受限 SSRF）。
+	builtin := region.BuiltinRegion()
+	if info.PresharedKey.IsZero() || len(info.Region) != 1 || !sameDERPRegion(info.Region[0], builtin) {
+		return errors.New(errInvalidAddress)
+	}
 	var private key.NodePrivate
 	if err := private.UnmarshalText([]byte(cfg.ClientPrivateKey)); err != nil || private.IsZero() {
 		return errors.New(errInvalidClientKey)
@@ -517,6 +524,19 @@ func validateConfig(cfg Config) error {
 		return errors.New(errInvalidLocalPort)
 	}
 	return nil
+}
+
+func sameDERPRegion(a, b *tailcfg.DERPRegion) bool {
+	if a == nil || b == nil || len(a.Nodes) != len(b.Nodes) {
+		return false
+	}
+	for i := range a.Nodes {
+		an, bn := a.Nodes[i], b.Nodes[i]
+		if an == nil || bn == nil || an.HostName != bn.HostName || an.IPv4 != bn.IPv4 || an.DERPPort != bn.DERPPort {
+			return false
+		}
+	}
+	return true
 }
 
 func pathFromDisco(res *ipnstate.PingResult) (string, string) {

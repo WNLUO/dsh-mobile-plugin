@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"dshmobile.local/tailcat-host/region"
 	"github.com/tailscale/tailcat"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 )
 
@@ -304,6 +306,29 @@ func TestConfigValidationAndLoopbackOnly(t *testing.T) {
 			c := good
 			c.TailcatAddr = string((&tailcat.ConnInfo{
 				ServerPublic: tailcat.NodePublic{NodePublic: key.NewNode().Public()},
+			}).Addr())
+			return c
+		}(), errInvalidAddress},
+		{"无 PSK 地址", func() Config {
+			c := good
+			c.TailcatAddr = string((&tailcat.ConnInfo{
+				ServerPublic:      tailcat.NodePublic{NodePublic: key.NewNode().Public()},
+				ServerDiscoPublic: tailcat.DiscoPublic{DiscoPublic: key.NewDisco().Public()},
+				Region:            []*tailcfg.DERPRegion{region.BuiltinRegion()},
+			}).Addr())
+			return c
+		}(), errInvalidAddress},
+		{"被替换的 DERP 区域", func() Config {
+			c := good
+			evil := region.BuiltinRegion()
+			node := *evil.Nodes[0]
+			node.HostName = "evil.example"
+			evil.Nodes = []*tailcfg.DERPNode{&node}
+			c.TailcatAddr = string((&tailcat.ConnInfo{
+				ServerPublic:      tailcat.NodePublic{NodePublic: key.NewNode().Public()},
+				ServerDiscoPublic: tailcat.DiscoPublic{DiscoPublic: key.NewDisco().Public()},
+				PresharedKey:      tailcat.NewPresharedKey(),
+				Region:            []*tailcfg.DERPRegion{evil},
 			}).Addr())
 			return c
 		}(), errInvalidAddress},
