@@ -1,3 +1,4 @@
+// 2026-12-26：AccessKey 失效与签名错归 denied 且不按网络类重试，普通 ENOENT / 网络抖动不误伤。
 // 2026-12-23：OAuth 凭证失效信号归 denied 不按网络类重试，网络抖动仍归 network。
 // 2026-12-23：ECS DescribeRegions 显式带资源地域；profile 缺地域的 endpoint 错归重新授权类而非网络类。
 // 2026-12-21：余额查询固定计费地域 cn-hangzhou，不跟 profile 默认的资源地域走。
@@ -237,4 +238,33 @@ test('OAuth 凭证失效归 denied 且不按网络类重试，网络抖动仍归
   assert.equal(classify('getaddrinfo ENOTFOUND cdt.aliyuncs.com'), 'network', 'DNS 抖动不误伤');
   assert.equal(classify('timed out'), 'network', '超时不误伤');
   assert.equal(classify('Access token loaded for profile opc-test'), 'network', '宽泛 token 文本不误伤');
+});
+
+test('AccessKey 失效与签名错归 denied 且不按网络类重试，普通 ENOENT / 网络抖动不误伤', async () => {
+  for (const detail of [
+    'InvalidAccessKeyId.NotFound: specified key does not exist',
+    '{"message":"Specified access key is not found or invalid.","error_code":"InvalidAccessKeyId","status_code":404}',
+    'InvalidAccessKeyId',
+    'SignatureDoesNotMatch: The request signature we calculated does not match',
+    'Unauthorized: authentication failed',
+  ]) {
+    const exec = fakeExec((args, cb) => {
+      if (checkId(args) === 'ecs') {
+        cb(Object.assign(new Error(detail), { code: 'InvalidAccessKeyId' }), '', detail);
+        return;
+      }
+      cb(null, '', '');
+    });
+    const { classify, runAllChecks } = loadWithExec(exec);
+    assert.equal(classify(detail), 'denied', `${detail}：页面要给重新授权与控制台入口`);
+    const ecs = (await runAllChecks('cn-chengdu', ['ecs'])).find((check) => check.id === 'ecs');
+    assert.equal(ecs.code, 'denied', `${detail}：走权限自检也不能落 cli-missing 或 network`);
+    assert.equal(callsOf(exec, 'ecs'), 1, '凭证失效重试无用，不该按网络类重跑');
+  }
+  const { classify } = loadWithExec(fakeExec((_args, cb) => cb(null, '', '')));
+  assert.equal(classify('spawn ENOENT'), 'cli-missing', '普通 ENOENT 仍判没装 CLI');
+  assert.equal(classify('aliyun: command not found'), 'cli-missing', '普通未安装仍判没装 CLI');
+  assert.equal(classify('未安装阿里云 CLI'), 'cli-missing', '中文未安装仍判没装 CLI');
+  assert.equal(classify('getaddrinfo ENOTFOUND cdt.aliyuncs.com'), 'network', 'DNS 抖动不误伤');
+  assert.equal(classify('timed out'), 'network', '超时不误伤');
 });
