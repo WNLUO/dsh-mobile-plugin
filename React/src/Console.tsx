@@ -1,3 +1,4 @@
+// 2026-12-26：底部多留一段空白，让「AI 网络排查 / 一键搭建网络」两颗悬浮胶囊不盖住滑到底的最后一行。
 // 2026-12-26：内嵌窗重新展开与状态/配对码错开时由 usePairingRecovery 补取二维码，不留死转圈。
 // 2026-12-24：服务商线路状态变化时同时重取配对快照，放大弹窗可用档与实时控制面一致。
 // 2026-12-21：刷新二维码与重取配对信息同拍重取地址库，放大弹窗能把新填的入口并回勾选。
@@ -452,7 +453,7 @@ export function Console() {
   }
 
   return (
-    <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 p-4 sm:p-5">
+    <main className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 p-4 pb-24 sm:p-5 sm:pb-24">
       {/* 顶上一条窄栏：只剩「现在怎么样」与两个出口。没有大标题、没有说明段 ——
           那一屏的空间要留给二维码和设备。 */}
       {page !== 'home' ? null : (
