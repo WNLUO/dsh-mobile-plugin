@@ -56,6 +56,16 @@ test('status v2：带空格的路径不被切断', () => {
   assert.equal(entries[0].path, '"my dir/a b.txt"');
 });
 
+test('status 与 numstat：NUL 分隔的路径可以包含换行', () => {
+  const path = 'dir/a\nb.txt';
+  const raw = `1 M. N... 100644 100644 100644 a a ${path}\0`
+    + `2 R. N... 100644 100644 100644 a a R100 ${path}\0old.txt\0`;
+  const { entries } = parseStatusZ(raw);
+  assert.deepEqual(entries.map((entry) => entry.path), [path, path]);
+  assert.equal(entries[1].oldPath, 'old.txt');
+  assert.equal(parseNumstatZ(`1\t0\t${path}\0`)[0].path, path);
+});
+
 test('numstat：普通、二进制、重命名（路径字段留空）', () => {
   const items = parseNumstatZ('1\t0\ta.txt\0-\t-\tc.bin\0' + '0\t0\t\0b.txt\0d.txt\0');
   assert.deepEqual(items[0], { path: 'a.txt', additions: 1, deletions: 0, binary: false });
