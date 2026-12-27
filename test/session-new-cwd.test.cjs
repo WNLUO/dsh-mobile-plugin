@@ -198,3 +198,17 @@ test('隔离：非布尔的 isolate 不生效（照旧走 workspaceId 那条路�
   assert.equal(res.status, 200);
   assert.deepEqual(ctx.calls.create[0], { workspaceId: 'w-any' });
 });
+
+test('新对话页拨好的快速模式随 session/new 原样交给宿主，非 true 不透传', async () => {
+  const ctx = makeCtx({ workspaces: [WS] });
+  const res = await post(ctx, { workspaceId: 'w-any', fastMode: true });
+  assert.equal(res.status, 200);
+  assert.deepEqual(ctx.calls.create[0], { workspaceId: 'w-any', fastMode: true });
+
+  for (const fastMode of [false, 'true', 'on', 1]) {
+    const other = makeCtx({ workspaces: [WS] });
+    await post(other, { workspaceId: 'w-any', fastMode });
+    assert.deepEqual(other.calls.create[0], { workspaceId: 'w-any' },
+      `fastMode=${JSON.stringify(fastMode)} 不该透传给宿主`);
+  }
+});

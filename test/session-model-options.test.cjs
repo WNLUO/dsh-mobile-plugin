@@ -71,6 +71,16 @@ test('safeModelOptions 逐字段挑：坏行丢掉、空行不下发、说明保
   assert.deepEqual(safeModelOptions(undefined), []);
 });
 
+test('safeModelOptions 保留宿主下发的布尔开关行（kind:switch）', () => {
+  assert.deepEqual(safeModelOptions([
+    { id: 'fastMode', title: '快速模式', value: 'on', choices: [], kind: 'switch', extra: 'drop' },
+    { id: 'speed', title: '速度', value: 'fast', choices: [{ id: 'fast', name: '高速' }], kind: 'nope' },
+  ]), [
+    { id: 'fastMode', title: '快速模式', value: 'on', choices: [], kind: 'switch' },
+    { id: 'speed', title: '速度', value: 'fast', choices: [{ id: 'fast', name: '高速' }] },
+  ]);
+});
+
 test('safeModelsValue 把 options 带进会话目录响应（坏行同样丢掉）', () => {
   const value = safeModelsValue({
     current: { provider: 'openai-codex', model: 'gpt-6-sol' },
@@ -136,6 +146,30 @@ test('writeModelOption：带 describe 的 revision 写回设置，字段就是�
     ops: [{ op: 'set', path: ['speedMode'], value: 'fast' }],
     expectedRevision: 7,
   });
+});
+
+test('writeModelOption：宿主自己的会话级开关行交给 sessions.setModelOption', async () => {
+  const calls = [];
+  const ctx = {
+    apiProxy: {
+      sessions: {
+        setModelOption: async (request) => {
+          calls.push(request);
+          return { result: { ok: true, value: { value: true } } };
+        },
+      },
+    },
+  };
+  const result = await writeModelOption(ctx, 'codex', 'fastMode', 'on', 's1');
+  assert.deepEqual(result, { value: { value: true } });
+  assert.deepEqual(calls, [{
+    rpcId: 'mobile',
+    method: 'session.setModelOption',
+    payload: { sessionId: 's1', provider: 'codex', optionId: 'fastMode', value: 'on' },
+  }]);
+  const missingSession = await writeModelOption(ctx, 'codex', 'fastMode', 'on');
+  assert.equal(missingSession.error.code, 'bad-request');
+  assert.equal(calls.length, 1);
 });
 
 test('POST /session/model-option：缺字段本地 400，成功写设置并清掉该设备上所有会话的目录缓存', async () => {
