@@ -283,3 +283,23 @@ test('写回 AbortSignal 超时仍走续等，老行为不回归', async () => {
   assert.equal(waited, 1, 'AbortSignal 超时仍要走续等');
   assert.equal(result.remote, '1.2.3.4:51887');
 });
+
+// 2026-12-27：反馈 8078:23845 —— 长步骤「仍在执行」通知必须先复核最新状态，别盖在真失败后面。
+test('长步骤通知前复核状态：步骤已失败、已换代或未到阈值都不发', async () => {
+  const mod = await import('../lib/agent/setup-deploy.js');
+  const base = { generation: 3, status: 'running', steps: [{ id: 'writeback', status: 'running' }] };
+  const at = (elapsedMs) => ({ generation: 3, stepId: 'writeback', elapsedMs });
+
+  assert.equal(mod.shouldNotifyLongStep(base, at(6 * 60_000)), true, '同一代且仍在跑才发');
+  assert.equal(mod.shouldNotifyLongStep({ ...base, status: 'error' }, at(6 * 60_000)), false, '整步已失败就不能再说仍在执行');
+  assert.equal(mod.shouldNotifyLongStep({ ...base, steps: [{ id: 'writeback', status: 'error' }] }, at(6 * 60_000)), false, '这一步已失败不能发');
+  assert.equal(mod.shouldNotifyLongStep({ ...base, steps: [{ id: 'writeback', status: 'done' }] }, at(6 * 60_000)), false, '这一步已完成不能发');
+  assert.equal(mod.shouldNotifyLongStep({ ...base, generation: 4 }, at(6 * 60_000)), false, '换代后旧心跳不许发');
+  assert.equal(mod.shouldNotifyLongStep(base, at(60_000)), false, '没到阈值不发');
+  assert.equal(mod.shouldNotifyLongStep(null, at(6 * 60_000)), false, '读不到状态就不发，宁缺勿错');
+
+  // 判据还不够：调用点必须真的先复核再发，否则纯函数写对了也白搭。
+  const deploy = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js'), 'utf8');
+  assert.match(deploy, /if \(!shouldNotifyLongStep\(state\(\), \{ generation: gen, stepId: step\.id, elapsedMs: elapsed \}\)\) return;/,
+    '长步骤通知发出前必须复核最新状态');
+});
