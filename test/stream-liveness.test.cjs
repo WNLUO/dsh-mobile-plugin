@@ -1,3 +1,4 @@
+// 2026-12-27：补「宿主对象错误要打出 code/message」的回归与 describeError 单元断言。
 'use strict';
 
 /**
@@ -16,7 +17,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { handleStream } = require('../lib/mobile/stream.js');
+const { handleStream, describeError } = require('../lib/mobile/stream.js');
 
 /** 可控的假响应：write 可配置在第 N 次之后开始抛错（模拟 socket 已断）。 */
 function response({ failAfter = Infinity } = {}) {
@@ -301,4 +302,49 @@ test('心跳间隔与 App 认的一致（跨仓契约）', (t) => {
   const appLiveness = fs.readFileSync(appLivenessPath, 'utf8');
   assert.ok(/export const STREAM_HEARTBEAT_MS = 15_000;/.test(appLiveness),
     'App 侧的 STREAM_HEARTBEAT_MS 必须同样是 15s');
+});
+
+// 2026-12-27：宿主桥把业务错误归一成 `{code,message}` 纯对象（host-bridge/transport.js 的
+// errorOf），readTurnEvents 又把它原样 `throw error`；旧日志只认 Error、其余 String()，
+// 现场只剩一条 `turn facts initial read failed: [object Object]`，判断不出真实原因。
+test('宿主返回的对象错误要打出 code/message，不能是 [object Object]', async () => {
+  const h = harness();
+  const ctl = controllableMux();
+  const ctx = {
+    apiProxy: {
+      events: { mux: ctl.mux },
+      sessions: {
+        history: async () => ({
+          result: { ok: false, error: { code: 'host-unavailable', message: '这台电脑没有注册 sessions/history' } },
+        }),
+      },
+    },
+  };
+  try {
+    const res = response();
+    const pending = handleStream(ctx, request('/api/mobile/v1/session/stream?sessionId=s-1'), res);
+    await flush();
+    ctl.release();
+    await pending;
+  } finally { h.restore(); }
+  const line = h.logs.find((entry) => entry.includes('turn facts initial read failed'));
+  assert.ok(line, '读本轮事实失败的路径必须留痕');
+  assert.ok(
+    line.includes('host-unavailable: 这台电脑没有注册 sessions/history'),
+    `日志要带 code 与 message，实际：${line}`,
+  );
+  assert.ok(!line.includes('[object Object]'), '对象错误不许再打成 [object Object]');
+});
+
+test('describeError：Error 用 message，对象拼 code: message，循环引用退化为 String', () => {
+  assert.equal(describeError(Object.assign(new Error('请求已中断'), { code: 'aborted' })), 'aborted: 请求已中断');
+  assert.equal(describeError(new Error('socket hang up')), 'socket hang up');
+  assert.equal(describeError({ code: 'host-unavailable', message: '宿主没这个能力' }), 'host-unavailable: 宿主没这个能力');
+  assert.equal(describeError({ code: 'host-unsupported' }), 'host-unsupported');
+  assert.equal(describeError({ message: '只有原因' }), '只有原因');
+  assert.equal(describeError('纯文本'), '纯文本');
+  assert.equal(describeError(null), '');
+  const cyclic = {};
+  cyclic.self = cyclic;
+  assert.equal(describeError(cyclic), '[object Object]', 'JSON.stringify 抛错只能退化成 String，绝不能反过来把记日志弄崩');
 });

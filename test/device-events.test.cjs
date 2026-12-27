@@ -1,3 +1,4 @@
+// 2026-12-27：设备流日志的对象错误要打出 code/message，不再是 [object Object]。
 // 2026-12-26：设备级正文帧补本机图片改写的守卫（实时与补缺口两条路）。
 // 清单摘要覆盖事件双形状转发、正文剥离及同断言内存变异。
 /**
@@ -317,6 +318,33 @@ test('收尾与抛错都必须留下 device/stream 日志', async () => {
     logs.some((line) => line.includes('mux loop threw') && line.includes('mux transport died')),
     'mux 抛错必须带原始错误信息写日志',
   );
+});
+
+// 2026-12-27：宿主桥把业务错误归一成 `{code,message}` 纯对象（host-bridge/transport.js 的
+// errorOf），流循环把它原样抛出来时，只认 Error、其余走 String() 的旧写法在日志里只剩
+// `[object Object]`，现场看不出是 host-unavailable 还是别的原因。
+test('宿主抛出的对象错误在设备流日志里留 code/message，不是 [object Object]', async () => {
+  const req = request();
+  const res = response();
+  const logs = [];
+  const original = process.stderr.write;
+  process.stderr.write = (chunk) => { logs.push(String(chunk)); return true; };
+  try {
+    await handleDeviceStream({
+      apiProxy: {
+        events: { mux: async function* () { throw { code: 'host-unavailable', message: '这台电脑没有注册 events/mux' }; } },
+      },
+    }, req, res);
+  } finally {
+    process.stderr.write = original;
+  }
+  const line = logs.find((entry) => entry.includes('mux loop threw'));
+  assert.ok(line, 'mux 抛错必须留痕');
+  assert.ok(
+    line.includes('host-unavailable: 这台电脑没有注册 events/mux'),
+    `日志要带 code 与 message，实际：${line}`,
+  );
+  assert.ok(!line.includes('[object Object]'), '对象错误不许再打成 [object Object]');
 });
 
 test('events.js 的失败路径没有裸 catch（源码契约）', () => {
