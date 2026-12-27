@@ -1,4 +1,5 @@
 // 本次改动：一键搭建三处非交互 SSH/SCP 补 -o IdentitiesOnly=yes 的守卫与变异证明，避免 ssh-agent 身份耗尽 MaxAuthTries。
+// 本次改动：反馈 8087:23833 —— 非交互 ssh 不再用 -n 关 stdin（Windows OpenSSH 7.7p1 带 -n 跑完不退出），改由 exec 主动 end stdin；守卫相应改成「不许带 -n + stdin 必须被关」。
 // 本次改动：反馈 7237:21741 —— 补非交互 ssh 的 -n 守卫与去 -n 变异证明，stdin 上传路径不许带 -n。
 // 本次改动：反馈 5843 —— prepareFiles 不再把 frps 写进本机部署目录，清理用例改成断言二进制不落盘、校验过的归档留作缓存。
 // 2026-12-20：反馈 5661:17007 —— 清理用例的假包换成真 tar.gz，跟着 prepareFiles 的内存解包走，不再造 tar 假体。
@@ -59,16 +60,19 @@ function compile(relative, transform) {
 /** 模块在加载时就把 execFile 抄进局部常量，所以要在加载前挂假体，加载后立刻还原。 */
 function loadWithExecFile(relative, transform, exportNames, onExec) {
   const calls = [];
+  const closedStdin = [];
   const original = childProcess.execFile;
   childProcess.execFile = (bin, args, _opts, cb) => {
     calls.push({ bin, args });
-    if (onExec && onExec(bin, args, cb)) return;
+    const child = { stdin: { on() {}, end() { closedStdin.push(bin); } } };
+    if (onExec && onExec(bin, args, cb)) return child;
     cb(null, 'alpine', '');
+    return child;
   };
   try {
     const extra = exportNames.map((name) => `module.exports.${name} = ${name};`).join('\n');
     const compiled = compile(relative, (src) => `${transform(src)}\n${extra}\n`);
-    return { ...compiled, calls };
+    return { ...compiled, calls, closedStdin };
   } finally {
     childProcess.execFile = original;
   }
@@ -91,9 +95,17 @@ function assertSafeKnownHosts(args, label, expected = CURRENT_KNOWN_HOSTS) {
   assert.ok(!optionValues(args).some((value) => value.includes(QUOTE_MARK)), `${label}：-o 选项不能带含单引号的用户目录`);
 }
 
-/** 非交互 ssh 必须 -n 关掉 stdin：Windows OpenSSH 不关 stdin 会让 mkdir/rm 等命令挂到 30 秒超时。 */
+/**
+ * 非交互 ssh 的 stdin 要关，但不能用 -n：Windows 自带的 OpenSSH 7.7p1 带 -n 时命令跑完不退出，
+ * 只能等超时（反馈 8087:23833）。现在由 exec() 主动 end stdin，参数里不许再出现 -n。
+ */
 function assertClosedStdin(args, label) {
-  assert.equal(args[0], '-n', `${label}：-n 必须在 ssh 参数最前，关掉 stdin`);
+  assert.ok(!args.includes('-n'), `${label}：不许带 -n（7.7p1 会卡到超时），stdin 改由 exec 主动关闭`);
+}
+
+/** stdin 必须真的被关掉：假体记录 exec 有没有调 child.stdin.end()。 */
+function assertStdinEnded(closed, label) {
+  assert.ok(closed.length >= 1, `${label}：exec 必须主动关闭子进程 stdin（等价 -n，但不触发 7.7p1 的卡死）`);
 }
 
 /** 只认 -i 指定的部署私钥：agent 里多身份时 OpenSSH 默认全试，会在真正私钥前耗尽服务端 MaxAuthTries。 */
@@ -122,8 +134,10 @@ const REVERT_SERVER_TO_PATH = (src) => {
 
 const FRPC_KNOWN_HOSTS_NEEDLE = "'-o', `UserKnownHostsFile=${knownHostsFile()}`,"
 
-const SERVER_NO_STDIN_NEEDLE = "return exec(bin, ['-n', ...sshArgs(ip, command)], timeout)";
-const FRPC_NO_STDIN_NEEDLE = "execFile(bin, [\n      '-n',\n      '-i', keyFile(),";
+const SERVER_NO_STDIN_NEEDLE = 'return exec(bin, sshArgs(ip, command), timeout)';
+const FRPC_NO_STDIN_NEEDLE = 'const child = execFile(bin, [\n      \'-i\', keyFile(),';
+const SERVER_STDIN_END_NEEDLE = 'try { child.stdin.end(); } catch';
+const FRPC_STDIN_END_NEEDLE = 'child.stdin.end();';
 const SERVER_IDENTITIES_NEEDLE = "'-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes'";
 const FRPC_IDENTITIES_NEEDLE = "      '-o', 'IdentitiesOnly=yes',\n";
 
@@ -151,6 +165,7 @@ test('ssh 参数构造：known_hosts 取平台空设备，含单引号的用户�
   const call = loaded.calls[0];
   assert.equal(call.bin, 'ssh');
   assertClosedStdin(call.args, 'ssh');
+  assertStdinEnded(loaded.closedStdin, 'ssh');
   assertSafeKnownHosts(call.args, 'ssh');
   assertIdentitiesOnly(call.args, 'ssh');
   assert.ok(call.args.includes('StrictHostKeyChecking=no'));
@@ -192,26 +207,45 @@ test('sshLogin 参数构造：设备接入握手也不受单引号用户目录�
   const call = loaded.calls[0];
   assert.equal(call.bin, 'ssh');
   assertClosedStdin(call.args, 'sshLogin');
+  assertStdinEnded(loaded.closedStdin, 'sshLogin');
   assertSafeKnownHosts(call.args, 'sshLogin');
   assertIdentitiesOnly(call.args, 'sshLogin');
 });
 
-test('变异：撤掉 ssh 的 -n，关闭 stdin 断言转红', async () => {
+test('变异：给 ssh 塞回 -n，关闭 stdin 断言转红（7.7p1 会卡死）', async () => {
   const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', (src) => {
     assert.ok(src.includes(SERVER_NO_STDIN_NEEDLE), '变异点必须命中当前实现');
-    return src.replace(SERVER_NO_STDIN_NEEDLE, 'return exec(bin, sshArgs(ip, command), timeout)');
+    return src.replace(SERVER_NO_STDIN_NEEDLE, "return exec(bin, ['-n', ...sshArgs(ip, command)], timeout)");
   }, ['ssh']);
   await loaded.exports.ssh('192.0.2.10', 'id -un');
-  assert.throws(() => assertClosedStdin(loaded.calls[0].args, 'ssh 变异'), /-n 必须在 ssh 参数最前/);
+  assert.throws(() => assertClosedStdin(loaded.calls[0].args, 'ssh 变异'), /不许带 -n/);
 });
 
-test('变异：撤掉 sshLogin 的 -n，关闭 stdin 断言转红', async () => {
+test('变异：给 sshLogin 塞回 -n，关闭 stdin 断言转红', async () => {
   const loaded = loadWithExecFile('lib/agent/setup-frpc.js', (src) => {
     assert.ok(src.includes(FRPC_NO_STDIN_NEEDLE), '变异点必须命中当前实现');
-    return src.replace(FRPC_NO_STDIN_NEEDLE, "execFile(bin, [\n      '-i', keyFile(),");
+    return src.replace(FRPC_NO_STDIN_NEEDLE, "const child = execFile(bin, [\n      '-n',\n      '-i', keyFile(),");
   }, ['sshLogin']);
   await loaded.exports.sshLogin('192.0.2.10');
-  assert.throws(() => assertClosedStdin(loaded.calls[0].args, 'sshLogin 变异'), /-n 必须在 ssh 参数最前/);
+  assert.throws(() => assertClosedStdin(loaded.calls[0].args, 'sshLogin 变异'), /不许带 -n/);
+});
+
+test('变异：ssh 不再关 stdin，stdin 关闭断言转红', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-deploy-server.js', (src) => {
+    assert.ok(src.includes(SERVER_STDIN_END_NEEDLE), '变异点必须命中当前实现');
+    return src.replace(SERVER_STDIN_END_NEEDLE, 'try { } catch');
+  }, ['ssh']);
+  await loaded.exports.ssh('192.0.2.10', 'id -un');
+  assert.throws(() => assertStdinEnded(loaded.closedStdin, 'ssh 变异'), /必须主动关闭子进程 stdin/);
+});
+
+test('变异：sshLogin 不再关 stdin，stdin 关闭断言转红', async () => {
+  const loaded = loadWithExecFile('lib/agent/setup-frpc.js', (src) => {
+    assert.ok(src.includes(FRPC_STDIN_END_NEEDLE), '变异点必须命中当前实现');
+    return src.replace(FRPC_STDIN_END_NEEDLE, '');
+  }, ['sshLogin']);
+  await loaded.exports.sshLogin('192.0.2.10');
+  assert.throws(() => assertStdinEnded(loaded.closedStdin, 'sshLogin 变异'), /必须主动关闭子进程 stdin/);
 });
 
 test('变异：撤掉 setup-deploy-server 的 IdentitiesOnly=yes，ssh/scp 断言转红', async () => {
