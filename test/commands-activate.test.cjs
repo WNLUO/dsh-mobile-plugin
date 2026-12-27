@@ -57,7 +57,7 @@ function host(script) {
 
 async function serve(ctx) {
   const server = http.createServer((req, res) => {
-    Promise.resolve(handleCommands(ctx, req, res)).catch((error) => {
+    Promise.resolve(handleCommands(ctx, req, res, async () => [])).catch((error) => {
       if (res.headersSent || res.writableEnded) return;
       res.writeHead(500, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: { code: 'internal', message: String(error && error.message) } }));

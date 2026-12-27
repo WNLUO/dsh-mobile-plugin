@@ -21,7 +21,7 @@ const {
   noteCacheEntry,
   forgetCacheEntry,
   evictMirrorCache,
-} = require('../lib/mobile/session-mirror.js');
+} = require('../lib/mobile/mirror-cache.js');
 
 const bodyOf = (size) => ({ ok: true, items: [{ id: 'x', text: 'z'.repeat(size) }] });
 const entryOf = (body) => ({ fingerprint: 'fp', at: 0, body });
@@ -79,6 +79,7 @@ test('覆盖同一条会话时先减旧那份，不重复计', () => {
   assert.ok(afterLarge > afterSmall, '换了更大的正文，账要变大');
   // 覆盖后的账 = 一个空表只记 large 那一份的大小：说明旧那份被减掉了，没有两份累加。
   const reference = new Map();
+  reference.set('a', entryOf(large));
   noteCacheEntry(reference, 'a', large);
   assert.equal(afterLarge, mirrorCacheBytes(reference),
     '覆盖后只该算新正文一份；两份累加会明显大于这个值');

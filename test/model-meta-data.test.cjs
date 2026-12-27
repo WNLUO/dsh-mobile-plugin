@@ -17,8 +17,8 @@ test('公开推理档位保留 minimal / xhigh / off，不再折叠成四档', a
 
 test('快照保存真实 GPT-5 档位，读图状态区分未知和明确不支持', () => {
   const meta = require('../lib/mobile/model-meta.js');
-  // 上游快照再次带回 minimal：按当前 models.dev 快照断言，别把上次去掉它的口径写死。
-  assert.deepEqual(meta.lookupModelMeta('gpt-5').reasoning, ['minimal', 'low', 'medium', 'high']);
+  // 当前 models.dev 快照给 GPT-5 (Azure) 的档位是 low / medium / high。
+  assert.deepEqual(meta.lookupModelMeta('gpt-5').reasoning, ['low', 'medium', 'high']);
   const rows = Object.values(meta.fullModelMeta().items);
   assert.ok(rows.some((row) => row.r?.includes('xhigh')));
   assert.ok(rows.some((row) => row.i === 0));

@@ -399,6 +399,7 @@ test('sessions.js 只剩会话列表，每个子模块各守一个领域', () =>
     'session-head.js': ['sessionMessageHead', 'handleSessionHead'],
     'session-stats.js': ['buildStatsSnapshot', 'statsProjections'],
     'session-mirror.js': ['buildSingleSessionMirror', 'buildMirrorWarmSnapshots'],
+    'mirror-cache.js': ['mirrorCacheBytes', 'noteCacheEntry', 'forgetCacheEntry', 'evictMirrorCache'],
     'session-goal.js': ['callGoals', 'handleGoalAction'],
     'session-presets.js': ['handleAgentPresets'],
   };
@@ -410,6 +411,7 @@ test('sessions.js 只剩会话列表，每个子模块各守一个领域', () =>
     'command-catalog.js': 150,
     'session-head.js': 70,
     'session-stats.js': 60,
+    'mirror-cache.js': 80,
     'session-mirror.js': 150, 'session-goal.js': 60, 'session-presets.js': 60,
   };
   for (const [file, names] of Object.entries(HOME)) {

@@ -674,8 +674,8 @@ test('新增模型自动匹配公开参数，已有模型连扩展字段一起�
   assert.equal(fresh.models[0].contextWindow, 400000);
   assert.equal(fresh.models[0].maxTokens, 128000);
   assert.deepEqual(fresh.models[0].input, ['text', 'image']);
-  // 上游快照再次带回 minimal：按当前 models.dev 快照断言。
-  assert.deepEqual(Object.keys(fresh.models[0].reasoningEfforts), ['minimal', 'low', 'medium', 'high']);
+  // 当前 models.dev 快照给 GPT-5 (Azure) 的档位是 low / medium / high。
+  assert.deepEqual(Object.keys(fresh.models[0].reasoningEfforts), ['low', 'medium', 'high']);
   assert.equal(fresh.models[1].reasoningEfforts, false);
   const table = require('../lib/mobile/model-meta.js').fullModelMeta().items;
   const offId = Object.keys(table).find((key) => table[key].w?.off === 'none');
