@@ -1,3 +1,4 @@
+// 2026-12-27：钉住「没配推送就完全不碰」——零入队、零日志、连会话历史都不读；配了但目标没就绪仍入队。
 // 2026-12-26：断言完成 / 失败推送的 endedAt 透传（没有有效值时不许出现该字段）。
 // 2026-12-26：断言完成正文带回答摘要、失败带原因、拿不到预览退回符号、超长按 200 字截断。
 // 2026-12-26：补结算卡 forgetCard（清盘 + 挡在途失败回灌）与重复入队不续 TTL 的用例。
@@ -94,6 +95,119 @@ function notifierFor(state, outboxFile) {
     ...(outboxFile ? { outboxFile } : {}),
   });
 }
+
+/**
+ * 第二道闸：入口放行的那一瞬间 `enabled` 恰好变假（配置在飞行中被改掉），`sendFrame` 也不许
+ * 把这一帧塞进发件箱。判据是「发帧的那一刻再问一次」，不是「入口问过就算了」。
+ */
+test('入口放行后 enabled 变假：sendFrame 再拦一次，不入队也不发', async (t) => {
+  const outboxFile = tempOutboxFile(t);
+  const posts = [];
+  t.mock.method(globalThis, 'fetch', async (url) => { posts.push(url); return { ok: true }; });
+  const warns = [];
+  t.mock.method(console, 'warn', (...args) => { warns.push(args); });
+  const previews = [];
+  let calls = 0;
+  const state = { instanceId: 'instance-1' };
+  const notifier = createPushNotifier({
+    controlTarget: () => controlPushTargetOf(state, BASE),
+    // 第一次（入口）为真，之后都为假 —— 模拟配置在算摘要这段时间里被清空。
+    enabled: () => { calls += 1; return calls === 1; },
+    retryDelaysMs: [0, 0, 0],
+    instanceId: () => state.instanceId,
+    previewOf: async (sessionId) => { previews.push(sessionId); return '中间态'; },
+    outboxFile,
+  });
+  t.after(() => notifier.stopOutbox());
+
+  await notifier.notifyTurnEnded('session-race', { turn: 9, status: 'completed' }, 'Task');
+  await drain();
+
+  assert.equal(calls, 2, '入口问一次、发帧前再问一次');
+  assert.equal(previews.length, 1, '入口确实放行过（摘要读了一次），拦下来的是发帧那一道');
+  assert.equal(posts.length, 0, '不发请求');
+  assert.equal(notifier.outbox.size(), 0, '也不许入队');
+  assert.deepEqual(readOutbox(outboxFile).entries, []);
+  assert.equal(warns.length, 0, '同样不许留 push dropped 日志');
+});
+
+/**
+ * 产品口径（`push-service.js` 顶部的 `DEFAULT_PUSH_URL` 那段）：**不配就完全不碰推送** ——
+ * 不取凭据、不发通知、一个请求都不发。这条钉住宿主这一侧的一半：没配时通知出口一处都不许动，
+ * 尤其是「每轮白读一次会话历史算摘要」和「往落盘发件箱塞一条 24h 才过期的通知」。
+ *
+ * 修复前的症状正是这三样：outbox 每轮多一条、flusher 每 30 秒打一行
+ * `push outbox retry {reason:'target-not-ready'}`、条目要等 TTL 才走。
+ */
+test('没配推送：零入队、零日志、不读会话历史', async (t) => {
+  const outboxFile = tempOutboxFile(t);
+  const posts = [];
+  t.mock.method(globalThis, 'fetch', async (url) => { posts.push(url); return { ok: true }; });
+  const warns = [];
+  t.mock.method(console, 'warn', (...args) => { warns.push(args); });
+  const previews = [];
+  const state = { instanceId: 'instance-1' }; // 没有 controlToken，也没有任何 push* 配置
+  const notifier = createPushNotifier({
+    controlTarget: () => controlPushTargetOf(state, BASE),
+    enabled: () => false,
+    retryDelaysMs: [0, 0, 0],
+    instanceId: () => state.instanceId,
+    previewOf: async (sessionId) => { previews.push(sessionId); return '不该被读到的回答'; },
+    outboxFile,
+  });
+  t.after(() => notifier.stopOutbox());
+
+  await notifier.notifyTurnEnded('session-quiet', { turn: 1, status: 'completed' }, 'Task');
+  await notifier.notifyTurnEnded('session-quiet', { turn: 2, status: 'failed' }, 'Task');
+  await notifier.notifyInteraction('session-quiet', approval);
+  await drain();
+
+  assert.equal(previews.length, 0, '没配推送时不许读会话历史算摘要（那是每轮的白读）');
+  assert.equal(notifier.outbox.size(), 0, '没配推送时不许入队');
+  assert.deepEqual(readOutbox(outboxFile).entries, [], '盘上也不许留下条目');
+  assert.equal(posts.length, 0, '一个请求都不发');
+  assert.equal(warns.length, 0, '也不许打 push dropped / push outbox retry 那类日志');
+});
+
+/**
+ * 与上一条成对的既有语义：**配了推送、只是目标还没就绪**（没有设备令牌 / 没连上总控）时，
+ * 这一帧要入发件箱等补发，不能因为加了 `enabled` 就一起吞掉。`enabled` 恒真是一条独立判据，
+ * 不参与 `target-not-ready` 的判断。
+ */
+test('配了推送但目标没就绪：仍然入队（enabled 不动 target-not-ready 语义）', async (t) => {
+  const outboxFile = tempOutboxFile(t);
+  const posts = [];
+  t.mock.method(globalThis, 'fetch', async (url) => { posts.push(url); return { ok: true }; });
+  t.mock.method(console, 'warn', () => {});
+  const state = { instanceId: 'instance-1' }; // 只有实例号，令牌还没到
+  const notifier = createPushNotifier({
+    controlTarget: () => controlPushTargetOf(state, BASE),
+    enabled: () => true,
+    retryDelaysMs: [0, 0, 0],
+    instanceId: () => state.instanceId,
+    outboxFile,
+  });
+  t.after(() => notifier.stopOutbox());
+
+  await notifier.notifyTurnEnded('session-queued', { turn: 7, status: 'completed' }, 'Task');
+  assert.equal(await waitFor(() => readOutbox(outboxFile).entries.length === 1), true,
+    '配了推送、目标没就绪：这一帧要入队，等令牌到位后补发');
+  assert.equal(readOutbox(outboxFile).entries[0].eventId, 'session-queued:turn:7:completed');
+  assert.equal(posts.length, 0, '目标没就绪时一发都不发');
+});
+
+/**
+ * 「配没配推送」这条判据必须真的从装配层接进来：判据本身在 `mobile/push-service.js`、闸门在
+ * `mobile/push-notify.js`，中间那一行接丢了，缺陷会原样回来（出口拿默认值恒真，照旧每轮入队）。
+ * 与 `assembly-layer.test.cjs` 里那几条「装配层没有搬回实现」同一个做法：读源码钉接线，不搬实现。
+ */
+test('装配层把「配没配推送」的判据接给通知出口', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'impl.js'), 'utf8');
+  assert.match(src, /pushConfiguredOf[^;]*\}\s*=\s*require\('\.\/mobile\/push-service\.js'\)/,
+    'impl.js 要从 mobile/push-service.js 取到 pushConfiguredOf');
+  assert.match(src, /enabled:\s*\(\)\s*=>\s*pushConfiguredOf\(state\)/,
+    'createPushNotifier 的 deps 要接 enabled: () => pushConfiguredOf(state)');
+});
 
 test('完成 / 失败 / 审批 / 提问都打 /push/send，且带设备令牌', async (t) => {
   const { posts, notifier } = fixture(t);

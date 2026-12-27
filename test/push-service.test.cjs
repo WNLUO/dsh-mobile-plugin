@@ -1,3 +1,4 @@
+// 2026-12-27：补 pushConfiguredOf —— 「配没配推送」的判据（通知出口据此在没配时整条链路不碰）。
 // 2026-12-26：新增——推送服务目标解析（push-service.js）的守卫。
 // 需求变更：离线推送从总控拆成独立服务（dsh-push），所以这里同时守住「配了就打它」与
 // 「没配照旧退回总控」两条路，以及两把 key 各自能干什么的边界。
@@ -7,8 +8,8 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const {
-  DEFAULT_PUSH_URL, PUSH_PATH_PREFIX, pushBaseUrlOf, pushKeysOf, effectivePushUrlOf, pushSendTargetOf, pushSnapshotOf,
-  ensurePushCredentials, startPushBootstrap,
+  DEFAULT_PUSH_URL, PUSH_PATH_PREFIX, pushBaseUrlOf, pushKeysOf, effectivePushUrlOf, pushConfiguredOf,
+  pushSendTargetOf, pushSnapshotOf, ensurePushCredentials, startPushBootstrap,
 } = require('../lib/mobile/push-service.js');
 const { controlPushTargetOf } = require('../lib/relay/control-token.js');
 
@@ -44,6 +45,34 @@ test('入口：末尾斜杠去掉，解析不出来的当没配', () => {
 test('入口：环境变量压过文件', () => {
   withEnv({ DSH_PUSH_URL: 'https://env.test' }, () => {
     assert.equal(pushBaseUrlOf({ pushUrl: PUSH }), 'https://env.test');
+  });
+});
+
+/**
+ * 「配没配推送」是通知出口的总闸（`push-notify.js` 的 `deps.enabled`）：判宽一点 ——
+ * 只要 `push*` / `control` 任一项有值就算配了。判窄了会把「自举还没换到 sendKey」的机器
+ * 当成没配，那一段时间里的通知就静默丢了。
+ */
+test('配没配推送：任一项有值就算配了，全空才是没配', () => {
+  const clean = {
+    DSH_PUSH_URL: undefined,
+    DSH_PUSH_SEND_KEY: undefined,
+    DSH_PUSH_REGISTER_KEY: undefined,
+    DSH_CONTROL_URL: undefined,
+    DSH_PUSH_DEFAULT_URL: undefined,
+  };
+  withEnv(clean, () => {
+    assert.equal(pushConfiguredOf(null), false);
+    assert.equal(pushConfiguredOf({}), false, '全空 = 没配');
+    assert.equal(pushConfiguredOf({ pushUrl: '   ' }), false, '只有空白也算没配');
+    assert.equal(pushConfiguredOf({ pushUrl: PUSH }), true, '只有入口');
+    assert.equal(pushConfiguredOf({ pushSendKey: 'send-1' }), true, '只有 sendKey（入口还没填）');
+    assert.equal(pushConfiguredOf({ pushRegisterKey: 'reg-1' }), true, '只有 registerKey（自举中）');
+    assert.equal(pushConfiguredOf({ pushSecret: 'secret-1' }), true, '只有自举秘密');
+    assert.equal(pushConfiguredOf({ controlUrl: CONTROL }), true, '退回总控那条老路也算配了');
+  });
+  withEnv({ ...clean, DSH_PUSH_SEND_KEY: 'env-send' }, () => {
+    assert.equal(pushConfiguredOf({}), true, '环境变量同样算配了');
   });
 });
 
