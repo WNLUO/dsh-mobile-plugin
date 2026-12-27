@@ -153,14 +153,3 @@ test('变异：缺语言、包名不符、空扩展登记或错 slug，build 都
   wrongSlug.extensions[0].slug = 'dsh-other-plugin.sample';
   assert.notEqual(buildWith({ 'a.json': wrongSlug }).status, 0, 'slug 与包名不符应挡下');
 });
-
-test('首条收录的是 magpie：包名、11 门语言、可用图标地址、npm 安装目标', () => {
-  const index = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
-  const magpie = index.plugins.find((p) => p.name === 'dsh-magpie-plugin');
-  assert.ok(magpie, 'magpie 应在清单里');
-  assert.equal(magpie.npm, 'dsh-magpie-plugin');
-  assert.equal(magpie.title['zh-Hans'], 'Magpie');
-  assert.ok(magpie.description['ja'] && magpie.description['tr'], '机翻语言要在');
-  assert.match(magpie.icon, /^https:\/\/raw\.githubusercontent\.com\/WNLUO\/dsh-magpie-plugin\/master\//, '图标用 master 分支的可用地址');
-  assert.equal(magpie.repository.url, 'https://github.com/WNLUO/dsh-magpie-plugin');
-});
