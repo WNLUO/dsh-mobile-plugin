@@ -1,3 +1,4 @@
+// 2026-12-27：reverse.cjs 持久状态与契约 §3 启动配置五项对齐，密钥不进日志/诊断。
 // 2026-12-27 需求变更：反向 Tailcat 状态与首次交接（docs/reverse-tailcat-contract.md §4）。
 // 覆盖 0600 状态键、事件转接、开关关闭/吊销收尾、公钥核对与 door 门面。
 'use strict';
@@ -8,6 +9,7 @@ const { test } = require('node:test');
 const { createReverseTailcat, STATE, publicOfPrivateKey } = require('../lib/tailcat/reverse.cjs');
 const { createTailcatSession } = require('../lib/tailcat/session.cjs');
 const { mountTailcat } = require('../lib/tailcat/wiring.cjs');
+const { reverseStartupConfig } = require('../lib/tailcat/host-process.cjs');
 
 const PRIV = `privkey:${'07'.repeat(32)}`;
 const PUB = `nodekey:ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c`;
@@ -241,4 +243,28 @@ test('wiring door 暴露反向状态 / 开关 / 首次交接 / 吊销四个入�
   assert.equal(door.revokeReverse(), true);
   assert.equal(state[STATE.serverAddress], '');
   assert.equal(door.reverseStatus().enabled, false);
+});
+
+test('reverse.cjs 的 0600 持久状态喂出契约 §3 启动配置五项，关开关即收回', () => {
+  const { state, logs, reverse } = harness();
+  reverse.setEnabled(true);
+  reverse.handleEvent({ event: 'reverseKeys', private: PRIV, public: PUB });
+  assert.equal(reverse.setHandoff({ address: ADDR, epoch: EPOCH, clientPublicKey: PUB }, DEVICE), true);
+
+  const expected = {
+    reverseEnabled: true,
+    reverseAddress: ADDR,
+    reverseClientKey: PRIV,
+    reverseRemotePort: 48941,
+    reverseEpoch: EPOCH,
+  };
+  assert.deepEqual(reverseStartupConfig(state), expected, '0600 持久状态直接喂出五项启动配置');
+  assert.deepEqual(reverseStartupConfig(reverse.status()), { reverseEnabled: false },
+    'status() 是安全投影、不含私钥，材料不齐时只回 disabled，绝不下发半截配置');
+  assert.doesNotMatch(JSON.stringify(reverse.mobileSnapshot()), /privkey:/, '手机快照不含私钥');
+  assert.doesNotMatch(logs.join('\n'), /privkey:/, '日志不含私钥');
+
+  reverse.setEnabled(false);
+  assert.deepEqual(reverseStartupConfig(state), { reverseEnabled: false }, '关开关后不再下发反向五项');
+  assert.deepEqual(reverseStartupConfig(reverse.status()), { reverseEnabled: false });
 });

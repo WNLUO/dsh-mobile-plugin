@@ -1,3 +1,4 @@
+// 2026-12-27：启动配置随行下发契约 §3 反向五项，严校验且私钥绝不进日志/错误/诊断。
 // 2026-12-12：换代实例 ID 随启动配置下发并进入状态；关闭收净在途等待。
 // 2026-11-30：需求变为不接外部组件老形状，助手事件缺 peerKey 丢弃、密钥不齐抛错。
 // 身份重启、空状态与单 peer 收尾的真实 IPC 守卫。
@@ -387,4 +388,82 @@ test('反向命令沿用 ADDRESS / PRIVATE_KEY 严校验，不齐直接抛错、
     { command: 'reverseKeys' },
   ]);
   await host.close();
+});
+
+test('启动配置随行下发契约 §3 反向五项，取值与 reverseStart 同口径且密钥不进状态/日志', async () => {
+  const address = `tc${'a'.repeat(64)}`;
+  const privateKey = `privkey:${'b'.repeat(64)}`;
+  const readState = () => ({
+    identity: 'identity-a',
+    allowed: [],
+    reverseTailcatEnabled: true,
+    reverseTailcatClientKey: privateKey,
+    reverseTailcatServerAddress: address,
+    reverseTailcatEpoch: 'epoch-9',
+  });
+  const logs = [];
+  let proc;
+  const host = createTailcatHost({
+    localPort: 12345,
+    readState,
+    resolve: () => 'helper',
+    log: message => logs.push(message),
+    spawn: () => { proc = processFixture(); return proc; },
+  });
+  host.start();
+  const config = proc.commands[0];
+  assert.deepEqual(config, {
+    version: 1,
+    localPort: 12345,
+    name: config.name,
+    state: 'identity-a',
+    allowedClients: [],
+    instanceId: '',
+    reverseEnabled: true,
+    reverseAddress: address,
+    reverseClientKey: privateKey,
+    reverseRemotePort: 48941,
+    reverseEpoch: 'epoch-9',
+  }, '五项随启动配置下发给 tailcat-host/main.go 的 config');
+  assert.equal(config.reverseRemotePort, 48941, '端口固定为契约里的 48941');
+  assert.doesNotMatch(JSON.stringify(host.status()), /privkey:/, '私钥不进 status/诊断');
+  assert.doesNotMatch(logs.join('\n'), /privkey:/, '私钥不进日志');
+  await host.close();
+});
+
+test('启动配置反向五项严校验：材料不齐或开关关闭时绝不下发半截密钥', async () => {
+  const address = `tc${'a'.repeat(64)}`;
+  const privateKey = `privkey:${'b'.repeat(64)}`;
+  const cases = [
+    { reverseTailcatEnabled: false, reverseTailcatClientKey: privateKey, reverseTailcatServerAddress: address, reverseTailcatEpoch: 'e1' },
+    { reverseTailcatEnabled: true, reverseTailcatClientKey: privateKey, reverseTailcatServerAddress: 'http://evil', reverseTailcatEpoch: 'e1' },
+    { reverseTailcatEnabled: true, reverseTailcatClientKey: 'privkey:short', reverseTailcatServerAddress: address, reverseTailcatEpoch: 'e1' },
+    { reverseTailcatEnabled: true, reverseTailcatClientKey: privateKey, reverseTailcatServerAddress: address, reverseTailcatEpoch: '' },
+  ];
+  for (const patch of cases) {
+    let proc;
+    const host = createTailcatHost({
+      localPort: 12345,
+      readState: () => patch,
+      resolve: () => 'helper',
+      spawn: () => { proc = processFixture(); return proc; },
+    });
+    host.start();
+    const config = proc.commands[0];
+    assert.equal(config.reverseEnabled, false, '非法/关闭的反向配置不许让助手自启');
+    assert.equal(config.reverseAddress, undefined);
+    assert.equal(config.reverseClientKey, undefined);
+    assert.equal(config.reverseRemotePort, undefined);
+    assert.equal(config.reverseEpoch, undefined);
+    assert.doesNotMatch(JSON.stringify(config), /privkey:/, '非法配置绝不把私钥写进 stdin');
+    await host.close();
+  }
+});
+
+test('生产装配把 relay.json 状态取值器接到助手启动配置（否则五项恒为 false）', () => {
+  const dir = path.join(__dirname, '..', 'lib', 'tailcat');
+  const wiring = fs.readFileSync(path.join(dir, 'wiring.cjs'), 'utf8');
+  const session = fs.readFileSync(path.join(dir, 'session.cjs'), 'utf8');
+  assert.match(wiring, /reverseStatus:\s*readState/, 'wiring 必须把 relay.json 的唯一真值传给会话');
+  assert.match(session, /reverseStatus:\s*options\.reverseStatus/, '会话必须把取值器转发给 createTailcatHost');
 });

@@ -1,3 +1,4 @@
+// 2026-12-27：新增 APP 网络页显式反向开关 /reverse-tailcat/enabled（两侧路径对齐）。
 // 2026-12-27 需求变更：心跳与事件流同步反向 Tailcat 状态、会合口受理首次交接（契约 §4）。
 'use strict';
 // 2026-12-19：钉住 connection-info 也报「配置的中转组 + 远程开关」，与心跳同一处取值。
@@ -362,7 +363,9 @@ test('报名路由从 req.body 取请求体，不自己读流', () => {
   assert.ok(!/for await \(const chunk of req\)/.test(body), '别自己读请求流：信封请求的那条流已经被守卫读掉，读出来是空的');
 });
 
-test('心跳、事件流快照与会合口都接上反向 Tailcat，且没有新增移动 API 路径', () => {
+test('心跳、事件流快照与会合口都接上反向 Tailcat，显式开关另走一条新路径', () => {
+  // 2026-12-27 需求变更：APP 网络页新增显式反向开关，按契约两侧同步新增
+  // /api/mobile/v1/reverse-tailcat/enabled；原先「不新增移动 API 路径」的判据只适用于首次交接。
   const table = readRouteTable();
   const statusBlock = table.slice(table.indexOf("path: '/api/mobile/v1/status'"));
   const statusBody = statusBlock.slice(0, statusBlock.indexOf('}) })'));
@@ -381,6 +384,99 @@ test('心跳、事件流快照与会合口都接上反向 Tailcat，且没有新
   assert.ok(rendezvousAt > 0);
   const rendezvousBody = table.slice(rendezvousAt, table.indexOf('route(', rendezvousAt + 10));
   assert.match(rendezvousBody, /setReverseHandoff\(handoff, record && record\.deviceId\)/, '会合口要按属主受理可选 reverseTailcat 首次交接');
+});
+
+test('APP 网络页反向开关：两侧都声明 /reverse-tailcat/enabled', { skip: SKIP_NO_APP }, () => {
+  const registered = pluginPaths();
+  assert.ok(registered.has(`${API_BASE}/reverse-tailcat/enabled`), `插件侧没注册 ${API_BASE}/reverse-tailcat/enabled`);
+  const app = fs.readFileSync(APP_PATHS, 'utf8');
+  assert.match(app, /^\s{2}\w+:\s*'\/reverse-tailcat\/enabled',?$/m, "App 侧 apiPaths.ts 得声明一条 '/reverse-tailcat/enabled'");
+});
+
+test('APP 网络页显式开关：manage 权限 + 属主校验 + 显式布尔，回包绝不带 tc…/私钥', async () => {
+  const { registerMobileRoutes } = require('../lib/routes/mobile-api.js');
+  const routes = new Map();
+  const calls = [];
+  let enabled = false;
+  const PUB = `nodekey:${'e'.repeat(64)}`;
+  const tailcat = {
+    status: () => ({ available: true, deviceId: 'd1' }),
+    reverseStatus: () => ({
+      enabled, state: enabled ? 'starting' : 'stopped', error: '', path: 'unknown',
+      address: `tc${'a'.repeat(64)}`, privateKey: `privkey:${'b'.repeat(64)}`,
+      publicKey: PUB, deviceId: 'd1',
+    }),
+    setReverseEnabled: value => { calls.push(value); enabled = Boolean(value); return true; },
+  };
+  registerMobileRoutes({
+    registerRoute: r => routes.set(r.path, r.handler),
+    registerUpgradeRoute: () => {},
+    guarded: h => (req, res) => h({ logger: { error() {} } }, req, res),
+    state: { instanceId: 'i1', name: 'pc', enabled: true },
+    getSidecarSnapshot: () => ({ lan: { updatedAt: 1 }, tunnel: {} }),
+    safeLanCandidates: () => [],
+    safeIpv6Candidates: () => [],
+    lanPortInUse: () => 18787,
+    hostMetadata: () => ({}),
+    preview: { handleUpgrade: () => {} },
+    tailcat,
+    p2p: { status: () => ({ available: false }) },
+  });
+  try {
+    function response() {
+      return { status: 0, body: null,
+        writeHead(status) { this.status = status; },
+        end(raw) { this.body = JSON.parse(String(raw)); } };
+    }
+    const url = '/api/mobile/v1/reverse-tailcat/enabled';
+    const handler = routes.get(url);
+    assert.ok(handler, '显式开关路由必须注册');
+
+    const call = (body, record = { deviceId: 'd1', permissions: ['manage'] }, method = 'POST') => {
+      const res = response();
+      const req = { method, url, __dshRecord: record };
+      if (body === null || body === undefined) {
+        // 信封守卫会解出明文放进 req.body；空/坏请求体没有这一格，流立即结束。
+        req.on = (event, cb) => { if (event === 'end') queueMicrotask(cb); };
+      } else {
+        req.body = body;
+      }
+      return handler(req, res).then(() => res);
+    };
+
+    const on = await call({ enabled: true });
+    assert.equal(on.status, 200);
+    assert.deepEqual(on.body, { ok: true, enabled: true });
+    assert.deepEqual(calls, [true], '显式布尔才调用 setReverseEnabled');
+    assert.doesNotMatch(JSON.stringify(on.body), /tc[a-zA-Z0-9_-]{20,}|privkey:/, '回包绝不返回 tc… 地址或私钥');
+
+    const off = await call({ enabled: false });
+    assert.equal(off.status, 200);
+    assert.deepEqual(off.body, { ok: true, enabled: false });
+    assert.deepEqual(calls, [true, false]);
+
+    // 非显式布尔不调用门面。
+    for (const bad of [{}, { enabled: 'true' }, { enabled: 1 }, { enabled: null }, null]) {
+      const res = await call(bad);
+      assert.equal(res.status, 400, `${JSON.stringify(bad)} 必须 400`);
+      assert.equal(res.body.error.code, 'bad-request');
+    }
+    assert.equal(calls.length, 2, '非布尔请求不得驱动开关');
+
+    const method = await call({ enabled: true }, undefined, 'GET');
+    assert.equal(method.status, 405, '只接受 POST');
+
+    const noManage = await call({ enabled: true }, { deviceId: 'd1', permissions: ['view'] });
+    assert.equal(noManage.status, 403, '缺 manage 权限要 403');
+    assert.equal(noManage.body.error.code, 'permission-denied');
+
+    const otherOwner = await call({ enabled: false }, { deviceId: 'd2', permissions: ['manage'] });
+    assert.equal(otherOwner.status, 403, '非属主设备不得关掉属主通道');
+    assert.equal(otherOwner.body.error.code, 'not-owner');
+    assert.equal(calls.length, 2, '被拒请求不得驱动开关');
+  } finally {
+    globalThis.__dshSetupAuthKeepAlive?.stop();
+  }
 });
 
 test('心跳只回契约字段，会合口带着 reverseTailcat 完成首次交接', async () => {
