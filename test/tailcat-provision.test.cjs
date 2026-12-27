@@ -57,14 +57,21 @@ function tempHome() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-tailcat-provision-'));
 }
 
-test('资产表钉住 1.1.16 六平台裸二进制，回退顺序为 GitHub → 代理 → 自有节点', () => {
+test('资产表钉住 1.1.16 六平台裸二进制，回退顺序为 GitHub → 自有节点 → 公共代理', () => {
   assert.equal(TAILCAT_VERSION, '1.1.16');
   assert.equal(platformId('win32', 'arm64'), 'win32-arm64');
   assert.equal(platformId('linux', 'ia32'), undefined);
   const bases = baseUrlsOf();
   assert.match(bases[0], /^https:\/\/github\.com\/WNLUO\/dsh-mobile-plugin\/releases\/download\/tailcat-latest$/);
-  assert.ok(bases.some(url => url.includes('gh-proxy.com')));
-  assert.ok(bases.some(url => url.includes('ai-hub-app-download-r2.uxu.me/tailcat-helper')));
+  // 自有源必须全部排在公共代理之前：第三方会失效 / 限速，而自建源与自己同一条发版动作推上去。
+  const firstProxy = bases.findIndex(url => url.includes('gh-proxy.com') || url.includes('ghfast.top') || url.includes('ghproxy.net'));
+  const lastSelfHosted = Math.max(
+    bases.findIndex(url => url.includes('ai-hub-app-download-r2.uxu.me/tailcat-helper')),
+    bases.findIndex(url => url.includes('ai-hub-app-download-us-1.uxu.me/tailcat-helper')),
+    bases.findIndex(url => url.includes('ai-hub-app-download-jp-1.uxu.me/tailcat-helper')),
+  );
+  assert.ok(lastSelfHosted > 0 && firstProxy > lastSelfHosted, `自有源应排在公共代理之前：${bases.join(' , ')}`);
+  assert.ok(bases.length >= 6, '四条源（GitHub / R2 / us / jp）加代理都要在表里');
   assert.ok(ASSETS['win32-x64'].file.endsWith('.exe'));
 });
 
