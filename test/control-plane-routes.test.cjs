@@ -95,6 +95,7 @@ const BROWSER_MANAGEMENT_ROUTES = [
   '/api/relay/devices/revoke',
   '/api/relay/devices/history/clear',
   '/api/relay/revoke-all',
+  '/api/relay/voice/config',
   '/api/relay/config',
   '/api/relay/toggle',
   '/api/cloudflare/start',
