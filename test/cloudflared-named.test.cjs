@@ -881,3 +881,27 @@ test('wiring：换代 dispose 后旧 runner 不重拉进程，也不清本代地
   assert.equal(oldRunner.status().running, false);
   fs.rmSync(root, { recursive: true });
 });
+
+
+// 2026-12-27：反馈 8121:23927 —— 已注册后手机断开 SSE 产生的单条请求流取消 ERR，不能一直挂在 error 上；连接级 ERR 照旧记录。
+test('runner：已注册后单条请求流取消的 ERR 不进 error，连接级 ERR 仍记录', async () => {
+  const children = [];
+  const runner = createNamedRunner({
+    tokenOf: () => 'TOK', hostnameOf: () => 't.example.com', portOf: () => 51887,
+    ensureBin: async () => ({ path: '/bin/cloudflared' }),
+    spawnImpl: () => { const c = fakeChild(); children.push(c); return c; },
+  });
+  await runner.start();
+  await new Promise(r => setImmediate(r));
+  children[0].stdout.emit('data', 'Registered tunnel connection connIndex=0\n');
+  assert.equal(runner.status().error, '');
+  children[0].stderr.emit('data', 'ERR Request failed error="stream 7 canceled by remote with error code 0" connIndex=0 dest=https://t.example.com/api/mobile/v1/events/stream\n');
+  const st = runner.status();
+  assert.equal(st.error, '', '单条请求流取消不能挂成隧道错误');
+  assert.equal(st.running, true, '隧道仍可用，不能因这条日志断开');
+  assert.equal(st.url, 'https://t.example.com');
+  // 连接级 / 代理失败这类真 ERR 不能一起被吞掉
+  children[0].stderr.emit('data', 'ERR Failed to proxy request: dial tcp connection reset by peer\n');
+  assert.match(runner.status().error, /Failed to proxy request/, '注册后真错误仍要进 error');
+  runner.dispose();
+});

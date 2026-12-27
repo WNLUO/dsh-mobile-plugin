@@ -1146,3 +1146,27 @@ test('等链路：状态显示还在下载/退避且字节递进时续等，链�
   assert.equal(linked.remote, '192.0.2.10:51887', '下载有进展时不该被 80 秒静止窗口判死');
   assert.equal(polls, 6, '一路等到远端地址出现');
 });
+
+
+// 2026-12-27：反馈 8127:23931 —— 本机没装 ssh.exe 是确定性失败，立刻报缺客户端，不能按 sshd 未就绪重试 40 次。
+test('本机缺 ssh.exe：立刻报缺客户端，不按实例未就绪重试、不等待', async () => {
+  const { waitSshReady } = await serverPromise;
+  const { missingSshClient } = require('../lib/agent/ssh-bin.js');
+  let calls = 0;
+  const pauses = [];
+  const error = await waitSshReady('192.0.2.10', async () => {
+    calls += 1;
+    throw missingSshClient('ssh');
+  }, {
+    attempts: 40,
+    interval: 2000,
+    pause: async (ms) => { pauses.push(ms); },
+  }).then(() => null, (caught) => caught);
+
+  assert.ok(error, '缺客户端必须失败，不能继续');
+  assert.match(error.message, /没找到系统自带的 SSH 客户端/, '要点明缺客户端，不包进「SSH 连不上」');
+  assert.equal(error.code, 'SSH_CLIENT_MISSING');
+  assert.doesNotMatch(error.message, /已重试/);
+  assert.equal(calls, 1, '缺客户端只探一次');
+  assert.deepEqual(pauses, [], '不能等待 sshd 就绪');
+});
