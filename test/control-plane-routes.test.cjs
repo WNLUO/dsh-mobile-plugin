@@ -1,3 +1,4 @@
+// 2026-12-27：电脑面板更新开关/查询/检查口纳入面板管理口匿名守卫，update/apply 与 update/ota/apply 保持 required（反馈 8230:24219）。
 // 2026-12-23：钉住一键搭建/配对卡依赖的九条本机路由对宿主层声明 auth:anonymous，且不该匿名的路由保持 required。
 // 2026-12-17：出码失败按 FRP 是否拿到公网地址给区分文案，钉住中间态提示与拿到地址后的原文案。
 // 2026-12-27 需求变更：反向 Tailcat 实验开关复用 /api/relay/tailcat/enabled，吊销清白名单并停（契约 §4）。
@@ -79,6 +80,19 @@ const PANEL_ROUTES = [
   '/api/relay/panel/remote',
 ];
 
+/**
+ * 电脑面板的更新开关/查询/检查口：无宿主登录 Cookie 也要能读状态、查更新、看日志、切自动更新。
+ * 本机守卫仍是 localOnly；安装/重启类（update/apply、update/ota/apply）仍保持默认 required。
+ */
+const UPDATE_PANEL_ROUTES = [
+  '/api/relay/update/status',
+  '/api/relay/update/check',
+  '/api/relay/update/log',
+  '/api/relay/update/auto',
+  '/api/relay/update/ota/status',
+  '/api/relay/update/ota/check',
+];
+
 /** 页面要调的管理口：宿主 0.3 未声明 auth 会按 required 挡成 401，本机守卫仍是 localOnly。 */
 const BROWSER_MANAGEMENT_ROUTES = [
   '/api/relay/zeronews/connect',
@@ -108,6 +122,8 @@ const BROWSER_MANAGEMENT_ROUTES = [
   '/api/relay/tailcat',
   '/api/relay/tailcat/enabled',
   '/api/relay/tailcat/revoke',
+  // 电脑面板更新开关/查询/检查口；安装/重启类（update/apply、update/ota/apply）不在这里，保持默认 required。
+  ...UPDATE_PANEL_ROUTES,
 ];
 
 /**
@@ -304,8 +320,27 @@ function browserManagementContract(source) {
   }
 }
 
-test('面板管理口（ZeroNews 六条 + 配对/设备/P2P/故障/配置 + Cloudflare 启停与命名隧道 + Tailcat 状态口与开关）匿名 + localOnly', () => {
+test('面板管理口（ZeroNews 六条 + 配对/设备/P2P/故障/配置 + Cloudflare 启停与命名隧道 + Tailcat 状态口与开关 + 更新开关/查询/检查）匿名 + localOnly', () => {
   browserManagementContract(fs.readFileSync(CONTROL_PLANE, 'utf8'));
+});
+
+test('电脑面板更新开关/查询/检查口匿名可访问，安装/重启口仍 required', () => {
+  // 宿主层没有登录 Cookie 会把未声明 auth 的更新面板接口挡成 401；匿名只放宿主网关，
+  // 本机来源仍由 localOnly 守，安装/重启类（update/apply、update/ota/apply）必须保持 required。
+  const source = fs.readFileSync(CONTROL_PLANE, 'utf8');
+  const byPath = new Map(registrations(source).map((r) => [r.path, r.handler]));
+  for (const route of UPDATE_PANEL_ROUTES) {
+    const slice = byPath.get(route);
+    assert.ok(slice, `${route} 找不到`);
+    assert.match(slice, /localOnly\(/, `${route} 必须保留 localOnly 本机守卫`);
+    assert.match(slice, /auth:\s*'anonymous'/, `${route} 必须对宿主层声明 auth: 'anonymous'，否则无宿主登录 Cookie 的面板更新请求会被挡成 401`);
+  }
+  for (const route of ['/api/relay/update/apply', '/api/relay/update/ota/apply']) {
+    const slice = byPath.get(route);
+    assert.ok(slice, `${route} 找不到`);
+    assert.match(slice, /localOnly\(/, `${route} 必须保留 localOnly 本机守卫`);
+    assert.doesNotMatch(slice, /auth:\s*'anonymous'/, `${route} 是安装/重启类运维口，必须保持默认 required`);
+  }
 });
 
 function oneClickSetupContract(source) {
