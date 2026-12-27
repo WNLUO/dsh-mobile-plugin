@@ -168,3 +168,37 @@ test('summarize：同一本账同一个范围只折一次，账本一动（抬�
   const fresh = ledger.summarize(book, '7d', now);
   assert.equal(fresh.kpi.uncachedInputTokens, 107, '账本变了必须重算，不能把旧数字交回去');
 });
+
+// issue #172：条数上限管不住内存 —— 一条长会话折出来的正文就可能几百 KB，
+// 32 桶 × 4 版本全是大正文时能到上百 MB，而这些值只是同一份数据按不同窗口折出来的副本。
+test('派生缓存有字节上限：超了就丢最旧的版本，且每个桶至少留一版', () => {
+  const value = () => [{ role: 'user', text: 'v'.repeat(64 * 1024) }];
+  // 预算压到刚够两三条：写成小值，守卫不必依赖默认的 24 MB。
+  const cache = createDerivedCache({ maxBuckets: 8, maxEntriesPerBucket: 4, maxBytes: 200 * 1024 });
+  for (let i = 0; i < 12; i += 1) cache.set(`s-${i}`, 'fp', value());
+  assert.ok(cache.totalBytes <= cache.maxBytes * 1.1,
+    `超限后应回落到预算内，实际 ${cache.totalBytes} > ${cache.maxBytes}`);
+  // 最后写入的那条必须还在：淘汰只该往前丢，不许把刚存的挤掉。
+  assert.ok(cache.get('s-11', 'fp') !== undefined, '最新那条不能被挤掉');
+  assert.equal(cache.get('s-0', 'fp'), undefined, '最旧的桶该被丢掉');
+});
+
+test('派生缓存：丢桶与清空都要把字节账带走', () => {
+  const cache = createDerivedCache({ maxBytes: 4 * 1024 * 1024 });
+  cache.set('a', 'f1', [{ text: 'x'.repeat(1000) }]);
+  cache.set('a', 'f2', [{ text: 'y'.repeat(1000) }]);
+  assert.ok(cache.totalBytes > 0);
+  cache.drop('a');
+  assert.equal(cache.totalBytes, 0, '桶丢了账必须同步归零');
+  cache.set('b', 'f1', [{ text: 'z'.repeat(1000) }]);
+  cache.clear();
+  assert.equal(cache.totalBytes, 0, '全清后账也要归零');
+});
+
+test('派生缓存：覆盖同一指纹时先减掉旧那份，不许重复计', () => {
+  const cache = createDerivedCache({ maxBytes: 4 * 1024 * 1024 });
+  cache.set('a', 'fp', [{ text: 'x'.repeat(1000) }]);
+  const first = cache.totalBytes;
+  cache.set('a', 'fp', [{ text: 'x'.repeat(1000) }]);
+  assert.equal(cache.totalBytes, first, '同键覆盖不该让账越记越多');
+});
