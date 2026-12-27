@@ -12,6 +12,7 @@
 // 2026-12-19：请求体语法错直接 400，不把 PowerShell 掉引号的空 action 误当续跑。
 // 2026-12-21：暂存清理不再上抛（Windows EPERM 占用），并断言旧暂存会被回收；对应旧断言改成 helper。
 // 2026-12-21：CDT 未开通只提醒、不再锁下一步；补纯函数边界与变异证明。
+// 本次改动：反馈 8312:24462 —— frps 预取未结束时重试仍会重新检查 CLI，补行为回归防止单一在途状态把它挡回。
 'use strict';
 
 const test = require('node:test');
@@ -429,6 +430,87 @@ test('CLI 与镜像并行预取、状态写入串行不互相覆盖', () => {
   assert.match(prepare, /Promise\.all\(\[ensureCli\(\), ensureImage\(\), ensureFrps\(\)\]\)/, '并行预取');
   assert.match(prepare, /function patchSerial/, '状态写入串行');
   assert.match(prepare, /await writeChain/, '返回前等写入落盘');
+});
+
+test('frps 预取未结束时重试 setup-prepare 仍会重新检查 CLI，不被整体挡回', async (t) => {
+  // 用假依赖跑真模块：frps 一直挂在 prepareFiles 里，CLI 首轮失败；模拟用户手动装好 3.7.0 后点重试。
+  const preparePath = require.resolve('../lib/agent/setup-prepare.js');
+  const deps = {
+    deploy: require.resolve('../lib/agent/setup-deploy.js'),
+    image: require.resolve('../lib/agent/setup-image.js'),
+    server: require.resolve('../lib/agent/setup-deploy-server.js'),
+    mirror: require.resolve('../lib/shared/mirror-download.cjs'),
+  };
+  const saved = { prepare: require.cache[preparePath] };
+  for (const key of Object.keys(deps)) saved[key] = require.cache[deps[key]];
+  const home = fs.mkdtempSync(path.join(HOME, 'prepare-retry-'));
+  const previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  let releaseFrps;
+  const frpsGate = new Promise((resolve) => { releaseFrps = resolve; });
+  let cliVersion = '3.2.0';
+  const cliChecks = [];
+  const fakeExecFile = (_bin, _args, _options, callback) => {
+    cliChecks.push(cliVersion);
+    setImmediate(() => callback(null, `${cliVersion}\n`, ''));
+  };
+  require.cache[deps.deploy] = {
+    id: deps.deploy, filename: deps.deploy, loaded: true,
+    exports: { notifyAI: async () => {} },
+  };
+  require.cache[deps.image] = {
+    id: deps.image, filename: deps.image, loaded: true,
+    exports: { IMAGE_NAME: 'test-image.qcow2', ensureImageFile: async () => ({ cached: true }) },
+  };
+  require.cache[deps.server] = {
+    id: deps.server, filename: deps.server, loaded: true,
+    exports: { prepareFiles: () => frpsGate },
+  };
+  require.cache[deps.mirror] = {
+    id: deps.mirror, filename: deps.mirror, loaded: true,
+    exports: { downloadFromSources: async () => { throw new Error('测试里不真的下载 CLI'); } },
+  };
+  delete require.cache[preparePath];
+  t.after(() => {
+    if (saved.prepare) require.cache[preparePath] = saved.prepare; else delete require.cache[preparePath];
+    for (const key of Object.keys(deps)) {
+      if (saved[key]) require.cache[deps[key]] = saved[key]; else delete require.cache[deps[key]];
+    }
+    process.env.DSH_HOME = previousHome;
+  });
+  const originalLoad = Module._load;
+  let prepare;
+  try {
+    Module._load = function (request, parent, isMain) {
+      if (request === 'node:child_process' && parent?.filename === preparePath) return { execFile: fakeExecFile };
+      return originalLoad.call(this, request, parent, isMain);
+    };
+    prepare = require(preparePath);
+  } finally {
+    Module._load = originalLoad;
+  }
+  const waitFor = async (check) => {
+    const deadline = Date.now() + 3000;
+    while (!check()) {
+      if (Date.now() > deadline) throw new Error('等待预取状态超时');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+  const first = prepare.startPrepare();
+  await waitFor(() => {
+    const current = prepare.prepareState();
+    return current.cli.status === 'failed' && current.frps.status === 'downloading';
+  });
+  assert.equal(cliChecks.length, 1, '首轮 CLI 检查已结束');
+  // 用户手动放入 3.7.0 后点重试；此时 frps 仍卡在 prepareFiles 未返回。
+  cliVersion = '3.7.0';
+  const retry = prepare.startPrepare();
+  await waitFor(() => prepare.prepareState().cli.status === 'ready');
+  assert.equal(cliChecks.length, 2, 'frps 还在跑也要重新检查 CLI');
+  assert.match(prepare.prepareState().logs.join('\n'), /本机阿里云 CLI 已就绪/);
+  releaseFrps();
+  await Promise.all([first, retry]);
+  assert.equal(prepare.prepareState().frps.status, 'ready');
 });
 
 test('CLI 暂存名保留可执行扩展名，Windows 语义下不以 .tmp 收尾', async () => {
