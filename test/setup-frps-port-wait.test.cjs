@@ -1,3 +1,4 @@
+// 2026-12-27：补「私钥 ACL 过宽只探 1 次就报、文案带 icacls」「收紧参数独立钉 /inheritance:r」「收紧失败落 notice 且不缓存成功」三条回归。
 // 本次改动：反馈 7326:22033 —— 补预取与部署并发进 resolveFrpsBytes 的在飞合并回归：只下一次、不校验/删半截包。
 // 本次改动：反馈 7280:21887 —— 补 frps 下载混合失败（文件系统错＋证书/DNS/空闲超时）不误附安全软件提示的回归。
 // 本次改动：反馈 7237:21741 —— 钉死 sshUpload 走 stdin 上传，不能带 -n；非交互命令才关 stdin。
@@ -1169,4 +1170,67 @@ test('本机缺 ssh.exe：立刻报缺客户端，不按实例未就绪重试、
   assert.doesNotMatch(error.message, /已重试/);
   assert.equal(calls, 1, '缺客户端只探一次');
   assert.deepEqual(pauses, [], '不能等待 sshd 就绪');
+});
+
+// 2026-12-27：Windows 私钥 ACL 过宽（继承授权）被 OpenSSH 拒绝是确定性失败：
+// 以前按「sshd 还没就绪」重试 40 次、白等 80 秒再报成「连不上/查安全组」，把归因引错。
+test('私钥权限被 OpenSSH 拒绝：只探 1 次就抛，文案给 icacls 修复命令并说清重试无用', async () => {
+  const { waitSshReady } = await serverPromise;
+  let calls = 0;
+  const pauses = [];
+  const error = await waitSshReady('192.0.2.10', async () => {
+    calls += 1;
+    throw new Error('Bad permissions. Try removing permissions for user: S-1-5-32-545 @@@\nUNPROTECTED PRIVATE KEY FILE!');
+  }, {
+    attempts: 40,
+    interval: 2000,
+    pause: async (ms) => { pauses.push(ms); },
+  }).then(() => null, (caught) => caught);
+
+  assert.ok(error, '私钥权限错误必须失败，不能继续往下走');
+  assert.match(error.message, /icacls ".*mobile-deploy-key\.pem" \/inheritance:r \/grant:r/, '要给可照抄的收紧命令');
+  assert.match(error.message, /SYSTEM:R Administrators:R/, '命令里要保留系统与服务账号');
+  assert.match(error.message, /重试不会变好/, '要说清重试没用，别让人干等');
+  assert.doesNotMatch(error.message, /已重试|安全组/, '不能再包成「连不上（已重试 40 次）/查安全组」');
+  assert.equal(calls, 1, '确定性失败只探一次');
+  assert.deepEqual(pauses, [], '不能等待 sshd 就绪');
+});
+
+// 2026-12-27：收紧参数单独钉住：必须自己去继承（/inheritance:r），不能只靠 unlock 那条顺带覆盖。
+test('Windows 收紧私钥 ACL 自己去继承、只留当前用户读 + SYSTEM + Administrators', async () => {
+  const { lockDownKeyFile } = await serverPromise;
+  const file = path.join(HOME, 'lockdown-args-key.pem');
+  const calls = [];
+  await lockDownKeyFile(file, {
+    platform: 'win32',
+    run: (bin, args, _opts, cb) => { calls.push({ bin, args }); cb(null, '', ''); },
+  });
+
+  assert.equal(calls.length, 1, '一份私钥收紧一次');
+  assert.equal(calls[0].bin, 'icacls');
+  assert.equal(calls[0].args[0], file, '收紧的必须是这把私钥');
+  assert.deepEqual(calls[0].args.slice(1, 3), ['/inheritance:r', '/grant:r'], '先断继承再授权');
+  assert.ok(calls[0].args.includes('SYSTEM:R') && calls[0].args.includes('Administrators:R'), '保留系统与服务账号');
+});
+
+// 2026-12-27：收紧失败以前被静默吞掉、还把缓存标成已收紧；现在必须留痕、且不许当成功。
+test('收紧私钥 ACL 失败：失败落进 notice、不当成已收紧，下次连接前再试', async () => {
+  seedSetup();
+  const { lockDownKeyFile } = await serverPromise;
+  const file = path.join(HOME, 'lockdown-fail-key.pem');
+  let calls = 0;
+  const run = () => { calls += 1; throw new Error('icacls: 拒绝访问'); };
+
+  await assert.doesNotReject(
+    () => lockDownKeyFile(file, { platform: 'win32', run }),
+    '收紧失败不能阻断连接，真原因仍由 ssh 给出',
+  );
+  const notice = String(JSON.parse(fs.readFileSync(path.join(HOME, 'mobile-setup-state.json'), 'utf8')).notice || '');
+  assert.match(notice, /私钥权限没能自动收紧/, '失败要让人看得见，不能静默吞掉');
+  assert.match(notice, /icacls .*\/inheritance:r/, 'notice 里也要给能照抄的修法');
+  assert.match(notice, /拒绝访问/, '带上原始原因，别只说一句失败');
+
+  // keyFileLocked 没被置成「已收紧」：下一次连接前还会再跑一次，不会被缓存短路。
+  await lockDownKeyFile(file, { platform: 'win32', run });
+  assert.equal(calls, 2, '失败不该被缓存成已收紧');
 });
