@@ -371,15 +371,16 @@ test('心跳、事件流快照与会合口都接上反向 Tailcat，显式开关
   const statusBody = statusBlock.slice(0, statusBlock.indexOf('}) })'));
   assert.match(statusBody, /const reverseTailcat = reverseSnapshotOf\(req\.__dshRecord/, '/status 要按属主取反向状态');
   assert.match(statusBody, /\.\.\.\(reverseTailcat !== undefined \? \{ reverseTailcat \} : \{\}\)/, '/status 只给属主回反向状态这一格');
-  const snapshotAt = table.indexOf('const routeStateSnapshot = () => {');
+  const snapshotAt = table.indexOf('const routeStateSnapshot = deviceId => {');
   assert.ok(snapshotAt > 0, '找不到 routeStateSnapshot');
   const snapshotBody = table.slice(snapshotAt, table.indexOf('};', snapshotAt));
-  assert.match(snapshotBody, /reverseTailcat:\s*reverseRouteStateOf\(\)/, '事件流快照要同步稳定字段');
-  const helperAt = table.indexOf('const reverseRouteStateOf = () => {');
+  assert.match(snapshotBody, /reverseTailcat:\s*reverseRouteStateOf\(deviceId\)/, '事件流快照要同步稳定字段');
+  const helperAt = table.indexOf('const reverseRouteStateOf = deviceId => {');
   assert.ok(helperAt > 0, '找不到 reverseRouteStateOf');
   const helperBody = table.slice(helperAt, table.indexOf('}', helperAt));
   assert.doesNotMatch(helperBody, /address/, 'tc… 地址是密钥材料，不进推流快照');
   assert.match(helperBody, /clientPublicKey/, '事件流快照同步非秘密 clientPublicKey');
+  assert.match(helperBody, /live\.deviceId !== deviceId/, '事件流快照与心跳同口径：非属主不拿这一格');
   const rendezvousAt = table.indexOf("route('/api/mobile/v1/p2p/rendezvous'");
   assert.ok(rendezvousAt > 0);
   const rendezvousBody = table.slice(rendezvousAt, table.indexOf('route(', rendezvousAt + 10));
@@ -397,6 +398,7 @@ test('APP 网络页显式开关：manage 权限 + 属主校验 + 显式布尔，
   const { registerMobileRoutes } = require('../lib/routes/mobile-api.js');
   const routes = new Map();
   const calls = [];
+  const handoffs = [];
   let enabled = false;
   const PUB = `nodekey:${'e'.repeat(64)}`;
   const tailcat = {
@@ -407,6 +409,7 @@ test('APP 网络页显式开关：manage 权限 + 属主校验 + 显式布尔，
       publicKey: PUB, deviceId: 'd1',
     }),
     setReverseEnabled: value => { calls.push(value); enabled = Boolean(value); return true; },
+    setReverseHandoff: (value, deviceId) => { handoffs.push([value, deviceId]); return true; },
   };
   registerMobileRoutes({
     registerRoute: r => routes.set(r.path, r.handler),
@@ -474,6 +477,19 @@ test('APP 网络页显式开关：manage 权限 + 属主校验 + 显式布尔，
     assert.equal(otherOwner.status, 403, '非属主设备不得关掉属主通道');
     assert.equal(otherOwner.body.error.code, 'not-owner');
     assert.equal(calls.length, 2, '被拒请求不得驱动开关');
+
+    // 2026-12-27：首次交接也挂在这一条（P2P 关掉时反向通道仍要能建立）。
+    const HO = { address: `tc${'c'.repeat(64)}`, epoch: 'e1', clientPublicKey: PUB };
+    const withHandoff = await call({ enabled: true, handoff: HO });
+    assert.equal(withHandoff.status, 200);
+    assert.equal(withHandoff.body.handoff, true);
+    assert.deepEqual(handoffs, [[HO, 'd1']], '交接材料带属主 deviceId 交给门面');
+    assert.doesNotMatch(JSON.stringify(withHandoff.body), /tc[a-zA-Z0-9_-]{20,}|privkey:/, '回包仍不含密钥材料');
+    // 只带交接、不带 enabled 也要接受：手机前台每次起 server 都会补一次。
+    const handoffOnly = await call({ handoff: HO });
+    assert.equal(handoffOnly.status, 200);
+    assert.equal(handoffOnly.body.handoff, true);
+    assert.equal(calls.length, 3, '只带 handoff 时不重复驱动开关');
   } finally {
     globalThis.__dshSetupAuthKeepAlive?.stop();
   }
