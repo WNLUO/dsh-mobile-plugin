@@ -11,7 +11,7 @@
  *
  * 钉住的四件事：
  *   1. 回的形状里**没有**侧栏预览与排序用的字段（有就说明又走回了完整清单那条路）；
- *      只有「可能提醒」的那几条带一句可选的 `lastMessage`；
+ *      只有「可能提醒」的那几条（含刚结束、已被别处读过的那几条）带一句可选的 `lastMessage`；
  *   2. 状态位变 → revision 变；没变 → `unchanged` 且不带 items；
  *   3. 稳态下**一次 history 都不读**；只有「刚跑完、结局还没定」的那条读一次；
  *   4. 归档的会话不进监控视图（否则会被为一条侧栏里根本没有的会话叫醒）。
@@ -321,6 +321,33 @@ test('读过之后结束的那一轮不再算提醒（已读水位仍然生效�
   recordLastTurn(ctx, 's1', { turn: 1, endedAt: FUTURE, status: 'completed' });
   const body = await get(ctx, URL_);
   assert.equal(body.items[0].completed, false);
+});
+
+test('刚结束的轮次被电脑读过，仍带 lastMessage 给后台通知正文', async () => {
+  // 用独立会话号：同一进程里的上一份台账可能还留着更晚的结束时刻，会把这一笔挡掉。
+  const sid = 'read-recent';
+  const ctx = makeCtx([session(sid, { running: false, updatedAt: 2_000 })]);
+  const endedAt = Date.now() - 1_000;
+  recordLastTurn(ctx, sid, { turn: 1, endedAt, status: 'completed' });
+  // 桌面已经点开：这台手机的 completed 翻成 false，但轮次仍然要为它弹一条完成提醒。
+  recordSessionRead(ctx, sid, Date.now());
+  const body = await get(ctx, URL_);
+  assert.equal(body.items[0].completed, false);
+  assert.deepEqual(body.items[0].lastMessage, {
+    role: 'assistant',
+    text: '这一轮跑完了，结果在这里。',
+  });
+});
+
+test('久远的已读完成不再补 lastMessage（不白读历史）', async () => {
+  const sid = 'read-old';
+  const ctx = makeCtx([session(sid, { running: false, updatedAt: 2_000 })]);
+  const endedAt = Date.now() - 11 * 60 * 1000;
+  recordLastTurn(ctx, sid, { turn: 1, endedAt, status: 'completed' });
+  recordSessionRead(ctx, sid, Date.now());
+  const body = await get(ctx, URL_);
+  assert.equal(body.items[0].completed, false);
+  assert.equal('lastMessage' in body.items[0], false);
 });
 
 test('子代理会话不进监控视图（后台不该为内部执行单元弹提醒）', async () => {
