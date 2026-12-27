@@ -576,6 +576,24 @@ test('会合：公钥形状不对一律不收（空白 / 太短 / 太长）', as
   assert.equal(opened[0].phonePublicKey, '');
 });
 
+test('会合带上设备标识：手机候选缓存按 deviceId 记账，供吊销时精确清除（方案 B）', async () => {
+  const opened = [];
+  const handler = createP2PRendezvousHandler({
+    p2p: {
+      constants: { P2P_PORT },
+      open: async (options) => {
+        opened.push(options);
+        return { ok: true, candidates: [] };
+      },
+    },
+    lanPortInUse: () => 18787,
+  });
+  const { req, res } = fakeHttp({ phonePublicKey: 'phone-a', candidates: ['2001:db8::1:5000'] });
+  req.deviceId = 'device-1';
+  await captureJson(() => handler(null, req, res), res);
+  assert.equal(opened[0].deviceId, 'device-1', '设备标识要交给会话，缓存才知道归哪台设备');
+});
+
 test('会合与轮询各等对应操作回执，互不覆盖等待位', async () => {
   // PLUG-17/22：ready 只确认启动，status 只确认查询，不能用同一事件越过操作边界。
   const { session } = makeSession({ [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub' });
@@ -982,5 +1000,89 @@ test('同候选的失败隧道不复用，重新会合会重新启动该peer', a
   const second = session.open({ phonePublicKey: 'a', candidates: [] });
   assert.equal(host.written.filter(row => row.command === 'p2pStart').length, 2);
   session._event({ event: 'p2pReady', peerKey: 'a', url: 'http://new', candidates: [] }); await second;
+  await session.stop();
+});
+
+test('会合把手机候选按公钥落盘并记 deviceId：设备之后能拿缓存反向去拨', async () => {
+  const { session, saved } = makeSession({ [STATE.privateKey]: 'priv', [STATE.publicKey]: 'pub' });
+  const pending = session.open({
+    phonePublicKey: 'phone-a',
+    candidates: ['2001:db8::1:5000', '203.0.113.1:5000'],
+    localCandidates: ['10.0.0.2:5000'],
+    deviceId: 'device-1',
+  });
+  session._event({ event: 'p2pReady', peerKey: 'phone-a', url: 'http://a', candidates: [] });
+  await pending;
+  const cache = saved[STATE.phoneCandidates];
+  assert.ok(cache && cache['phone-a'], '必须把手机候选存进 relay.json 那一格');
+  assert.deepEqual(cache['phone-a'].candidates, ['2001:db8::1:5000', '203.0.113.1:5000']);
+  assert.deepEqual(cache['phone-a'].localCandidates, ['10.0.0.2:5000']);
+  assert.equal(cache['phone-a'].deviceId, 'device-1');
+  assert.ok(cache['phone-a'].seenAt > 0);
+  await session.stop();
+});
+
+test('手机暂时连不上时，设备用缓存候选反拨（不刷新 seenAt，不自续 TTL）', async () => {
+  const oldSeen = Date.now() - 60_000;
+  const { session, saved, host } = makeSession({
+    [STATE.privateKey]: 'priv',
+    [STATE.publicKey]: 'pub',
+    [STATE.phoneCandidates]: {
+      'phone-a': { candidates: ['2001:db8::1:5000'], localCandidates: [], seenAt: oldSeen, deviceId: 'd1' },
+    },
+  });
+  session.start();
+  const tried = session.retryCachedPhones();
+  assert.equal(tried, 1, '应拿缓存里的手机候选反拨一次');
+  const start = host.written.find((item) => item.command === 'p2pStart');
+  assert.ok(start, '缓存拨号必须发 p2pStart');
+  assert.equal(start.peerKey, 'phone-a');
+  assert.deepEqual(start.peerPublic, ['2001:db8::1:5000']);
+  assert.equal(saved[STATE.phoneCandidates]['phone-a'].seenAt, oldSeen, '本机重拨不能刷新 seenAt，否则 TTL 永不过期');
+  session._event({ event: 'p2pReady', peerKey: 'phone-a', url: 'http://a', candidates: [] });
+  await session.stop();
+});
+
+test('缓存超过 TTL 即作废并停止反拨；未过期且在有效期内的才拨', async () => {
+  const now = Date.now();
+  const { session, host, saved } = makeSession({
+    [STATE.privateKey]: 'priv',
+    [STATE.publicKey]: 'pub',
+    [STATE.phoneCandidates]: {
+      'stale-phone': { candidates: ['2001:db8::dead:5000'], localCandidates: [], seenAt: now - 25 * 3600 * 1000 },
+      'fresh-phone': { candidates: ['2001:db8::beef:5000'], localCandidates: [], seenAt: now - 3600 * 1000 },
+    },
+  });
+  session.start();
+  assert.equal(session.retryCachedPhones(), 1, '只拨未过期的');
+  const starts = host.written.filter((item) => item.command === 'p2pStart');
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].peerKey, 'fresh-phone');
+  assert.equal(saved[STATE.phoneCandidates]['stale-phone'], undefined, '过期条必须删掉');
+  assert.ok(saved[STATE.phoneCandidates]['fresh-phone'], '未过期的留着');
+  session._event({ event: 'p2pReady', peerKey: 'fresh-phone', url: 'http://a', candidates: [] });
+  await session.stop();
+});
+
+test('签发新码/吊销：按 deviceId 清掉缓存的手机候选并收掉它的隧道；全部吊销整份作废', async () => {
+  const now = Date.now();
+  const { session, host, saved } = makeSession({
+    [STATE.privateKey]: 'priv',
+    [STATE.publicKey]: 'pub',
+    [STATE.phoneCandidates]: {
+      'phone-a': { candidates: ['203.0.113.1:5000'], localCandidates: [], seenAt: now, deviceId: 'd1' },
+      'phone-b': { candidates: ['203.0.113.2:5000'], localCandidates: [], seenAt: now, deviceId: 'd2' },
+    },
+  });
+  // 先把 phone-a 那条跑起来，吊销时它应该被 stopP2P 收掉。
+  const pending = session.open({ phonePublicKey: 'phone-a', candidates: ['203.0.113.1:5000'] });
+  session._event({ event: 'p2pReady', peerKey: 'phone-a', url: 'http://a', candidates: [] });
+  await pending;
+  assert.equal(session.forgetDevice('d1'), 1);
+  assert.equal(saved[STATE.phoneCandidates]['phone-a'], undefined, '被吊销那台的候选缓存清掉');
+  assert.ok(saved[STATE.phoneCandidates]['phone-b'], '没被吊销的那台不受影响');
+  assert.ok(host.written.some((item) => item.command === 'p2pStop' && item.peerKey === 'phone-a'));
+  session.forgetAllPhones();
+  assert.deepEqual(saved[STATE.phoneCandidates], {}, '全部吊销后整份作废');
   await session.stop();
 });

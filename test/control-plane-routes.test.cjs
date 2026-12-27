@@ -1734,3 +1734,21 @@ test('/api/relay/tailcat/enabled 接受 reverseEnabled 布尔；吊销设备清�
   );
   assert.equal(reverse.length, beforeOther, '非属主吊销不误停反向通道');
 });
+
+test('单台吊销按 deviceId 清这台手机的 P2P 候选缓存并收掉隧道（方案 B）', async () => {
+  const forgotten = [];
+  const table = controlRoutes({
+    state: { instanceId: 'i1' },
+    p2p: {
+      forgetDevice: deviceId => { forgotten.push(deviceId); return 1; },
+      forgetAllPhones: () => { forgotten.push('*'); return 1; },
+    },
+    credentials: { revokeDevice: () => true },
+    dropDeviceStreams: () => 0,
+  });
+  await table.get('/api/relay/devices/revoke')(
+    networkRequest('/api/relay/devices/revoke', '127.0.0.1', '127.0.0.1:19387', { method: 'POST', body: { deviceId: 'd1' } }),
+    networkResponse(),
+  );
+  assert.deepEqual(forgotten, ['d1'], '单台吊销必须把 deviceId 交给 p2p 清理该设备缓存的手机候选');
+});
