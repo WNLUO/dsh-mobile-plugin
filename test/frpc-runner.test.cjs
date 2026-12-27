@@ -1130,3 +1130,39 @@ test('二进制下载进度进入 status', async () => {
   release();
   await started;
 });
+
+// 2026-12-27：反馈 8091:23841 —— 崩溃/断电会把运行配置整份写成 0x00，启动时要用 .bak 自愈。
+test('运行配置被整份写成 NUL 时，从 .bak 恢复并照常启动', async () => {
+  const root = tempDir();
+  const children = [];
+  const runner = createFrpcRunner({
+    root, portOf: () => 49906,
+    ensure: async () => ({ ok: true, path: '/x' }),
+    spawnImpl: () => { const child = fakeChild(); children.push(child); return child; },
+  });
+  const file = runner.saveConfig(CONFIG);
+  const size = fs.statSync(file).size;
+  fs.writeFileSync(file, Buffer.alloc(size));
+  await runner.start();
+  assert.equal(children.length, 1, '损坏的主配置不该拦住启动');
+  const restored = fs.readFileSync(file, 'utf8');
+  assert.ok(restored.includes('serverAddr'), '恢复后要把干净内容写回主配置');
+  assert.equal(restored.includes('\u0000'), false, '写回的配置里不能再有 NUL');
+});
+
+test('运行配置被写成 NUL 且没有备份时，给出重提配置的人话而不是原始 TOML 报错', async () => {
+  const root = tempDir();
+  let spawned = 0;
+  const runner = createFrpcRunner({
+    root, portOf: () => 49906,
+    ensure: async () => ({ ok: true, path: '/x' }),
+    spawnImpl: () => { spawned += 1; return fakeChild(); },
+  });
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, 'frpc.toml'), Buffer.alloc(64));
+  await runner.start();
+  const st = runner.status();
+  assert.equal(spawned, 0, '配置坏了不能起进程');
+  assert.match(st.error, /运行配置损坏/, '要把「全 NUL」翻成人话');
+  assert.match(st.error, /重新提交/, '要给出可照做的下一步');
+});
