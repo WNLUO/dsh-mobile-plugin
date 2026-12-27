@@ -497,10 +497,18 @@ func safeReverseError(text string) string {
 func (r *runtime) startReverse(cmd command) error {
 	cfg, code := r.reverseConfigFrom(cmd)
 	if code != "" {
+		// 配置都过不去时也要让手机看到一条反向现场（state=retrying + 固定短码），
+		// 否则插件只知道「助手报了个通用 error」，反向心跳永远停在 stopped。
+		epoch := strings.TrimSpace(cmd.ReverseEpoch)
+		if epoch == "" {
+			epoch = strings.TrimSpace(r.cfg.ReverseEpoch)
+		}
+		_ = r.emit(reverseEvent("reverseStatus", reverse.Status{State: "retrying", Path: "unknown", Epoch: epoch, Error: code}))
 		return errors.New(code)
 	}
 	status, err := reverse.Start(cfg)
 	if err != nil {
+		_ = r.emit(reverseEvent("reverseStatus", reverse.Status{State: "retrying", Path: "unknown", Epoch: cfg.Epoch, Error: errStart}))
 		return errors.New(errStart)
 	}
 	return r.emit(reverseEvent("reverseReady", status))

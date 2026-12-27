@@ -25,16 +25,17 @@ const { PassThrough, Writable } = require('node:stream');
 
 const { createTailcatHost, platformId, binaryName, helperVersionAtLeast, resolveBinary } = require('../lib/tailcat/host-process.cjs');
 
-test('npm 平台包版本低于 1.1.16 时跳过去走 GitHub provision', () => {
+test('npm 平台包版本低于 1.1.17 时跳过去走 GitHub provision', () => {
   assert.equal(helperVersionAtLeast('1.1.14'), false, '冻结期 npm 平台包 1.1.14 缺反向命令，必须跳过');
   assert.equal(helperVersionAtLeast('1.1.15'), false);
-  assert.equal(helperVersionAtLeast('1.1.16'), true);
+  assert.equal(helperVersionAtLeast('1.1.16'), false);
+  assert.equal(helperVersionAtLeast('1.1.17'), true);
   assert.equal(helperVersionAtLeast('1.2.0'), true);
   assert.equal(helperVersionAtLeast(undefined), false);
   assert.equal(helperVersionAtLeast('not-a-version'), false);
 });
 
-test('resolveBinary 跳过旧 npm 平台包、命中 1.1.16 平台包', () => {
+test('resolveBinary 跳过旧 npm 平台包、命中 1.1.17 平台包', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-tailcat-ver-'));
   const home = path.join(root, 'home');
   const pkgDir = path.join(root, 'node_modules', 'dsh-mobile-tailcat-darwin-arm64');
@@ -45,9 +46,9 @@ test('resolveBinary 跳过旧 npm 平台包、命中 1.1.16 平台包', () => {
   fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'dsh-mobile-tailcat-darwin-arm64', version: '1.1.14' }));
   const old = resolveBinary({ platformId: 'darwin-arm64', paths: [root], home, offline: true });
   assert.notEqual(old, candidate, '1.1.14 旧平台包必须被跳过');
-  fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'dsh-mobile-tailcat-darwin-arm64', version: '1.1.16' }));
+  fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'dsh-mobile-tailcat-darwin-arm64', version: '1.1.17' }));
   const fresh = resolveBinary({ platformId: 'darwin-arm64', paths: [root], home, offline: true });
-  assert.equal(fs.realpathSync(fresh), fs.realpathSync(candidate), '1.1.16 平台包应被采用');
+  assert.equal(fs.realpathSync(fresh), fs.realpathSync(candidate), '1.1.17 平台包应被采用');
 });
 
 /** 造一个假的助手可执行文件：吐一行给定 JSON、然后假装还在跑。 */

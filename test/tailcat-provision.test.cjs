@@ -57,8 +57,8 @@ function tempHome() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-tailcat-provision-'));
 }
 
-test('资产表钉住 1.1.16 六平台裸二进制，回退顺序为 GitHub → 自有节点 → 公共代理', () => {
-  assert.equal(TAILCAT_VERSION, '1.1.16');
+test('资产表钉住 1.1.17 六平台裸二进制，回退顺序为 GitHub → 自有节点 → 公共代理', () => {
+  assert.equal(TAILCAT_VERSION, '1.1.17');
   assert.equal(platformId('win32', 'arm64'), 'win32-arm64');
   assert.equal(platformId('linux', 'ia32'), undefined);
   const bases = baseUrlsOf();
