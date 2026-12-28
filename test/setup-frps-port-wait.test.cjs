@@ -1,3 +1,4 @@
+// 本次改动：反馈 8705:25509 —— 补上传失败归因回归：本机 ssh 发送侧 Permission denied（ssh_packet_write_poll/wsasend/send:）报本机出站被拦，No space left 仍报服务器写不进，Connection refused 仍报连不上。
 // 2026-12-27：补「私钥 ACL 过宽只探 1 次就报、文案带 icacls」「收紧参数独立钉 /inheritance:r」「收紧失败落 notice 且不缓存成功」三条回归。
 // 本次改动：反馈 7326:22033 —— 补预取与部署并发进 resolveFrpsBytes 的在飞合并回归：只下一次、不校验/删半截包。
 // 本次改动：反馈 7280:21887 —— 补 frps 下载混合失败（文件系统错＋证书/DNS/空闲超时）不误附安全软件提示的回归。
@@ -406,6 +407,30 @@ test('上传失败分场景给人话：连不上、服务器写不进、超时�
   assert.match(timeout.message, /上传 frps 超时/, '超时明确说是上传超时');
   assert.match(timeout.message, /5 分钟/, '写清预算');
   assert.match(timeout.message, /重试/, '给出下一步动作');
+});
+
+test('上传失败归因：本机 OpenSSH 发送侧 Permission denied 不误报服务器写不进，连不上与磁盘满各归各', async () => {
+  const local = await uploadFailureWith('ssh_packet_write_poll: Connection to 192.0.2.10 port 22: Permission denied\n');
+  assert.match(local.message, /本机出站发送被拦/, '本机发送侧被拒要先认出是电脑这头');
+  assert.match(local.message, /公司代理|安全软件|代理设置/, '指向本机代理/安全软件这个常见原因');
+  assert.match(local.message, /重试这一步/, '给出可执行的下一步');
+  assert.doesNotMatch(local.message, /服务器上写不进|\/tmp 可写|磁盘没满/, '不能再把排查引到服务器磁盘');
+  assert.doesNotMatch(local.message, /ssh_packet_write_poll|Permission denied/, '原始 errno 不直接甩给用户');
+
+  const wsa = await uploadFailureWith('wsasend: An attempt was made to access a socket in a way forbidden by its access permissions.\n');
+  assert.match(wsa.message, /本机出站发送被拦/, 'Windows 的 wsasend 权限错也归本机发送被拦');
+  const send = await uploadFailureWith('send: Permission denied\n');
+  assert.match(send.message, /本机出站发送被拦/, '行首 send: 的 Permission denied 同样归本机');
+
+  const full = await uploadFailureWith('cat: write error: No space left on device\n');
+  assert.match(full.message, /服务器上写不进 \/tmp\/dsh-frp\/frps/, '服务器磁盘满仍说清哪个路径写不进');
+  assert.match(full.message, /\/tmp 可写|磁盘没满/, '仍指向服务器侧检查');
+  assert.doesNotMatch(full.message, /本机出站/, '服务器磁盘满不能反过来指成本机');
+
+  const refused = await uploadFailureWith('ssh: connect to host 192.0.2.10 port 22: Connection refused\n');
+  assert.match(refused.message, /连不上服务器 192\.0\.2\.10/, '连接被拒仍是连不上');
+  assert.match(refused.message, /安全组放行 22/, '仍给出服务器侧检查项');
+  assert.doesNotMatch(refused.message, /本机出站发送被拦/, '连接被拒不改成本机发送被拦');
 });
 
 test('上传失败就停：不再 scp 配置、不跑安装', async () => {
