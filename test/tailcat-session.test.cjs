@@ -1,4 +1,5 @@
 // 2026-12-12：换代实例 ID 守卫——同密钥换代走重置、ID 不变不重置、关闭清理、旧路径不再被信任。
+// 2026-12-28：后台助手下载完成要通知仍缺助手的会话重新识别并拉起（status 仍不重探）。
 'use strict'
 
 // 直连隧道宿主侧守卫：配对等待逐次回收，重复取码仍能完成；身份落盘与吊销保持一致。
@@ -13,8 +14,16 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
 
 const { createTailcatSession } = require('../lib/tailcat/session.cjs')
+const {
+  ASSETS, CHECKSUMS_NAME, MANIFEST_NAME, RELEASE_TAG, TAILCAT_VERSION,
+  cachedBinary, ensureTailcatHelper,
+} = require('../lib/tailcat/provision.cjs')
 
 /** 假助手：只记调用；事件由 session._event 直接喂（真路径是子进程 stdout）。 */
 function fakeHost() {
@@ -250,6 +259,51 @@ test('助手装晚了：第一次找不到，之后入口上重探到就能正�
 
   emit({ event: 'pairing', address: 'tcpADDR', port: 48942, key: 'privkey:' + 'a'.repeat(64), proof: 'p'.repeat(43), expiresAt: 1 })
   assert.equal((await pending).address, 'tcpADDR')
+})
+
+test('后台助手下载完成：先保持 helper-missing，落盘后自动重探并拉起', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-tailcat-session-wake-'))
+  try {
+    const platform = 'linux-x64'
+    const asset = ASSETS[platform]
+    const bytes = Buffer.from(`fake-dsh-tailcat-host-${TAILCAT_VERSION}-${platform}`)
+    const sha256 = crypto.createHash('sha256').update(bytes).digest('hex')
+    const manifest = {
+      version: TAILCAT_VERSION,
+      tag: RELEASE_TAG,
+      assets: { [platform]: { asset: asset.file, sha256, size: bytes.length } },
+    }
+    const sums = `${sha256}  ${asset.file}\n`
+    const response = body => ({ ok: true, status: 200, text: async () => body })
+    const fetchImpl = async url => {
+      if (url.endsWith(`/${MANIFEST_NAME}`)) return response(JSON.stringify(manifest))
+      if (url.endsWith(`/${CHECKSUMS_NAME}`)) return response(sums)
+      if (url.endsWith(`/${asset.file}`)) {
+        return { ok: true, status: 200, headers: { get: () => String(bytes.length) }, body: ReadableStream.from([bytes]) }
+      }
+      return { ok: false, status: 404 }
+    }
+    const disk = { tailcatEnabled: true, tailcatState: null, tailcatAllowedClients: [] }
+    const host = fakeHost()
+    const session = createTailcatSession({
+      readState: () => ({ ...disk }),
+      writeState: patch => Object.assign(disk, patch),
+      localPort: 19000,
+      host,
+      resolveBinary: () => cachedBinary({ home, platformId: platform }),
+    })
+    session.start()
+    assert.equal(session.status().error, 'helper-missing')
+    assert.equal(host.calls.start, 0)
+
+    const result = await ensureTailcatHelper({ home, platformId: platform, baseUrl: 'https://example.test/wake', fetchImpl })
+    assert.equal(result.ok, true, result.message || '')
+    assert.equal(session.status().available, true, '下载完成通知到达后要重新识别助手')
+    assert.equal(session.status().error, '', '找到助手后不能留着旧结论')
+    assert.equal(host.calls.start, 1, '无需开码或重启，通知后应直接拉起助手')
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
 })
 
 
