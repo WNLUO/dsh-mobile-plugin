@@ -59,14 +59,20 @@ test('第三方插件标明实际包名和仓库，不给私装包生成官网�
   assert.equal(item.purpose, '说明');
 }));
 
-test('已登记实际slug取得真实公开详情，manifest仍是能力事实来源', () => fixture(root => {
-  const owner = path.join(root, 'dsh-magpie-plugin');
-  fs.mkdirSync(owner);
-  fs.writeFileSync(path.join(owner, 'package.json'), JSON.stringify({ name: 'dsh-magpie-plugin', dshMobileExtensions: true }));
-  packageAt(owner, 'extensions/magpie', { capabilities: ['host.data'] });
-  const [item] = catalog.listThirdParty(root);
-  assert.equal(item.publicUrl, 'https://ai-hub.wnluo.com/extensions/dsh-magpie-plugin.magpie/');
-  assert.deepEqual(item.capabilities, ['host.data']);
+test('已登记实际slug取得真实公开详情，未登记扩展不给官网详情，manifest仍是能力事实来源', () => fixture(root => {
+  const registered = path.join(root, 'dsh-caileme');
+  fs.mkdirSync(registered);
+  fs.writeFileSync(path.join(registered, 'package.json'), JSON.stringify({ name: 'dsh-caileme', dshMobileExtensions: true }));
+  packageAt(registered, 'extensions/caileme', { capabilities: ['host.data'] });
+  const unregistered = path.join(root, 'dsh-magpie-plugin');
+  fs.mkdirSync(unregistered);
+  fs.writeFileSync(path.join(unregistered, 'package.json'), JSON.stringify({ name: 'dsh-magpie-plugin', dshMobileExtensions: true }));
+  packageAt(unregistered, 'extensions/magpie', { capabilities: ['host.data'] });
+  const bySlug = Object.fromEntries(catalog.listThirdParty(root).map((item) => [item.slug, item]));
+  assert.equal(bySlug['dsh-caileme.caileme'].publicUrl, 'https://ai-hub.wnluo.com/extensions/dsh-caileme.caileme/');
+  assert.deepEqual(bySlug['dsh-caileme.caileme'].capabilities, ['host.data']);
+  assert.equal(bySlug['dsh-magpie-plugin.magpie'].publicUrl, null);
+  assert.deepEqual(bySlug['dsh-magpie-plugin.magpie'].capabilities, ['host.data']);
 }));
 
 test('宿主插件市场保留用途及公开详情', () => {
