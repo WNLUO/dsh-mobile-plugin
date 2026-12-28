@@ -1,3 +1,4 @@
+// 注册命令的成功与失败随原号跨重启回查，未知斜杠命令仍只提交一次普通消息。
 // 本次改动：slash 命令夹具由 text 改为 content 数组；对应老插件不再受支持，入参形状随需求收紧。
 'use strict';
 
@@ -21,8 +22,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { handleSend } = require('../lib/mobile/sessions.js');
+const { lookupDelivery } = require('../lib/mobile/delivery-history.js');
 
 /** commands/execute 的宿主 descriptor（wire 名）。 */
 const COMMANDS_WIRE = ['agentId', 'line', 'submittedAttachments'];
@@ -58,7 +61,7 @@ function assertExactArguments(args, endpoint) {
  * 假网关：只实现 commands/execute，并且按宿主那条断言校验 args。
  * 记录每次调用，便于断言形状本身。
  */
-function makeCtx({ unknown = false, gateway = true } = {}) {
+function makeCtx({ unknown = false, gateway = true, execution = { command: { name: 'permission' }, status: 'ok' } } = {}) {
   const calls = [];
   const fake = {
     async invoke({ namespace, method, args }) {
@@ -66,7 +69,7 @@ function makeCtx({ unknown = false, gateway = true } = {}) {
       if (namespace === 'commands' && method === 'execute') {
         assertExactArguments(args, 'commands/execute');
         // undefined = 命令注册表未命中（descriptor 的返回类型就是 CommandExecution|undefined）。
-        return unknown ? undefined : { command: { name: 'permission' }, status: 'ok' };
+        return unknown ? undefined : execution;
       }
       throw Object.assign(new Error(`未预期的端点 ${namespace}/${method}`), { code: 'gateway/invocation-unavailable' });
     },
@@ -181,6 +184,60 @@ test('a missing gateway still falls back to a plain prompt', async () => {
   assert.equal(calls.length, 0, '网关未组合时不该有 invoke');
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, { ok: true, accepted: true });
+});
+
+test('原投递号保留命令执行结局，同号重放和插件重启都不触发第二次命令', async t => {
+  const originalHome = process.env.DSH_HOME;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mobile-command-receipt-'));
+  process.env.DSH_HOME = home;
+  t.after(() => {
+    if (originalHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = originalHome;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  for (const kind of ['success', 'error']) {
+    const clientMessageId = 'dispatch-' + kind;
+    const { ctx, calls } = makeCtx({ execution: { commandId: 'cmd-' + kind, result: { kind, text: '仅供目标会话显示的命令输出' } } });
+    const input = { sessionId: 'shared', clientMessageId, content: [{ type: 'text', text: '/registered' }] };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = response();
+      await handleSend(ctx, request(input), res);
+      assert.deepEqual(res.body, { ok: true, accepted: true, handledAs: 'command', commandResult: kind });
+    }
+    assert.equal(calls.length, 1);
+    const restarted = makeCtx();
+    for (const reader of [ctx, restarted.ctx]) {
+      const receipt = await lookupDelivery(reader, { sessionId: 'shared', clientMessageId, parentSessionId: '', afterSeq: 0 }, new AbortController().signal);
+      assert.deepEqual(receipt, { delivered: true, handledAs: 'command', commandResult: kind });
+    }
+    const replay = response();
+    await handleSend(restarted.ctx, request(input), replay);
+    assert.deepEqual(replay.body, { ok: true, accepted: true, handledAs: 'command', commandResult: kind });
+    assert.equal(restarted.calls.length, 0);
+  }
+  const { ctx, calls } = makeCtx({ unknown: true });
+  let prompts = 0;
+  ctx.apiProxy.sessions.prompt = async () => { prompts++; return { result: { ok: true, value: { accepted: true } } }; };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = response();
+    await handleSend(ctx, request({ sessionId: 'shared', clientMessageId: 'plain-fallback', content: [{ type: 'text', text: '/unknown' }] }), res);
+    assert.deepEqual(res.body, { ok: true, accepted: true });
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(prompts, 1);
+  const plain = await lookupDelivery(makeCtx().ctx,
+    { sessionId: 'shared', clientMessageId: 'plain-fallback', parentSessionId: '', afterSeq: 0 }, new AbortController().signal);
+  assert.deepEqual(plain, { delivered: true });
+  const unknownOwner = makeCtx();
+  const get = unknownOwner.ctx.get;
+  unknownOwner.ctx.get = name => name === 'desktopHistory' ? {} : get(name);
+  const uncertain = { sessionId: 'shared', clientMessageId: 'unbound', content: [{ type: 'text', text: '/registered' }] };
+  await handleSend(unknownOwner.ctx, request(uncertain), response());
+  const retry = response();
+  await handleSend(unknownOwner.ctx, request(uncertain), retry);
+  assert.equal(retry.status, 503);
+  assert.equal(retry.body.error.code, 'response-unknown');
+  assert.equal(unknownOwner.calls.length, 1);
 });
 
 test('source contract: executeCommand passes submittedAttachments, not images', () => {

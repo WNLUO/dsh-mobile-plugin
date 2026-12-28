@@ -1,5 +1,5 @@
+// 2026-12-29：用真实临时工作树验证缺行、不同 Agent、过期回执和无来源旧登记保留用户文件。
 'use strict';
-
 /**
  * 会话级隔离工作树的守卫：建树 / 复用 / 回收 / 保留策略，以及项目写入队列的串行与暂停。
  *
@@ -239,28 +239,36 @@ test('清理：参数不全 / keep 回 false，目录已经不在了算收干净
   assert.equal(worktree.registeredIsolations()['reuse:req-already-gone'], undefined);
 });
 
-// ── 4. 自动回收：会话结束（归档 / 从清单消失）就收 ───────────────────────
+// ── 4. 自动回收：仅同来源的逐项归档或删除可释放 ──────────────────────────
 
-test('自动回收：归档的会话与从清单消失的会话都被收，还在的不动', async (t) => {
+test('自动回收只释放同来源点名的会话，另一 Agent 的工作文件保留', async (t) => {
   const repo = makeRepo(t, 'sweep');
   const gone = await worktree.createIsolationWorktreeForNew({}, { cwd: repo, label: 'gone', reuseKey: 'req-g' });
   const dropped = await worktree.createIsolationWorktreeForNew({}, { cwd: repo, label: 'drop', reuseKey: 'req-d' });
   const alive = await worktree.createIsolationWorktreeForNew({}, { cwd: repo, label: 'alive', reuseKey: 'req-a' });
   t.after(() => worktree.releaseIsolationWorktree({ repoRoot: alive.repoRoot, cwd: alive.cwd }));
-  worktree.bindSession('s-archived', { cwd: gone.cwd, repoRoot: gone.repoRoot, reuseKey: 'req-g' });
-  worktree.bindSession('s-deleted', { cwd: dropped.cwd, repoRoot: dropped.repoRoot, reuseKey: 'req-d' });
+  worktree.bindSession('s-archived', { cwd: gone.cwd, repoRoot: gone.repoRoot, reuseKey: 'req-g', sessionSource: 'desktop:a' });
+  worktree.bindSession('s-archived', { cwd: dropped.cwd, repoRoot: dropped.repoRoot, reuseKey: 'req-d', sessionSource: 'desktop:b' });
   worktree.bindSession('s-alive', { cwd: alive.cwd, repoRoot: alive.repoRoot, reuseKey: 'req-a' });
 
-  const result = await lifecycle.sweepIsolationWorktrees({}, {
-    liveSessionIds: ['s-alive'],
-    archivedSessionIds: ['s-archived'],
-  }, { force: true });
+  const draft = path.join(dropped.cwd, 'draft.txt');
+  fs.writeFileSync(draft, '还没提交的内容');
+  assert.equal(worktree.isolationOf('s-archived', 'desktop:a').cwd, gone.cwd);
+  assert.equal(worktree.isolationOf('s-archived', 'desktop:b').cwd, dropped.cwd);
+  const evidence = { sessionSource: 'desktop:a', removedSessionIds: ['s-archived', 's-deleted'], summaries: [{ sessionId: 's-alive', cwd: alive.cwd }] };
+  const obsolete = await lifecycle.sweepIsolationWorktrees({}, evidence, { force: true, isCurrent: () => false });
+  assert.deepEqual(obsolete.released, []);
+  assert.equal(fs.existsSync(gone.cwd), true);
+  const result = await lifecycle.sweepIsolationWorktrees({}, evidence, { force: true });
 
   assert.ok(result, '该跑了一次回收');
-  assert.deepEqual(result.released.sort(), ['s-archived', 's-deleted']);
+  assert.deepEqual(result.released, ['s-archived']);
   assert.equal(fs.existsSync(gone.cwd), false, '归档的会话那棵该收掉');
-  assert.equal(fs.existsSync(dropped.cwd), false, '从清单消失的会话那棵该收掉');
+  assert.equal(fs.readFileSync(draft, 'utf8'), '还没提交的内容');
   assert.equal(fs.existsSync(alive.cwd), true, '还在的会话那棵不许动');
+  const actual = await lifecycle.sweepIsolationWorktrees({}, { sessionSource: 'desktop:b', removedSessionIds: ['s-archived'] }, { force: true });
+  assert.deepEqual(actual.released, ['s-archived']);
+  assert.equal(fs.existsSync(dropped.cwd), false);
 });
 
 test('自动回收：拿不到清单时一棵都不动（读不到不等于全没了）', async (t) => {
@@ -270,7 +278,22 @@ test('自动回收：拿不到清单时一棵都不动（读不到不等于全�
   worktree.bindSession('s-na', { cwd: made.cwd, repoRoot: made.repoRoot, reuseKey: 'req-na' });
 
   assert.equal(await lifecycle.sweepIsolationWorktrees({}, {}, { force: true }), null, '两组都空就不跑');
+  for (const alive of [{ archivedSessionIds: ['other'] }, { liveSessionIds: [], archivedSessionIds: ['other'] }]) {
+    assert.equal(await lifecycle.sweepIsolationWorktrees({}, alive, { force: true }), null);
+  }
   assert.equal(fs.existsSync(made.cwd), true, '不该因为读不到清单就把树全收了');
+  assert.equal(await lifecycle.sweepIsolationWorktrees({}, {
+    liveSessionIds: [], archivedSessionIds: [], emptyConfirmed: true,
+  }, { force: true }), null);
+  const evidence = { sessionSource: 'dsh', removedSessionIds: ['s-na'] };
+  for (const rows of [[], [{ sessionId: 's-na', cwd: repo }], [{ sessionId: 's-na', cwd: made.cwd }, { sessionId: 'other', cwd: made.cwd }]]) {
+    const result = await lifecycle.sweepIsolationWorktrees({}, { ...evidence, summaries: rows }, { force: true });
+    assert.deepEqual(result.released, []);
+    assert.equal(fs.existsSync(made.cwd), true);
+  }
+  const confirmed = await lifecycle.sweepIsolationWorktrees({}, { ...evidence, summaries: [{ sessionId: 's-na', cwd: made.cwd }] }, { force: true });
+  assert.ok(confirmed.released.includes('s-na'));
+  assert.equal(fs.existsSync(made.cwd), false, '旧登记的具体 ID 和实际目录均吻合时可回收');
 });
 
 test('自动回收有节流与在途锁：紧接着的第二次不再跑', async (t) => {
@@ -279,9 +302,10 @@ test('自动回收有节流与在途锁：紧接着的第二次不再跑', async
   t.after(() => worktree.releaseIsolationWorktree({ repoRoot: made.repoRoot, cwd: made.cwd }));
   worktree.bindSession('s-th', { cwd: made.cwd, repoRoot: made.repoRoot, reuseKey: 'req-th' });
   const ctx = {};
-  const first = await lifecycle.sweepIsolationWorktrees(ctx, { liveSessionIds: ['other'], archivedSessionIds: [] });
+  const evidence = { sessionSource: 'dsh', removedSessionIds: ['s-th'], summaries: [{ sessionId: 's-th', cwd: made.cwd }] };
+  const first = await lifecycle.sweepIsolationWorktrees(ctx, evidence);
   assert.ok(first, '第一次该跑');
-  const second = await lifecycle.sweepIsolationWorktrees(ctx, { liveSessionIds: ['other'], archivedSessionIds: [] });
+  const second = await lifecycle.sweepIsolationWorktrees(ctx, evidence);
   assert.equal(second, null, '节流窗口内不该再跑');
 });
 

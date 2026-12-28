@@ -1,3 +1,4 @@
+// 工作区回源失败须与已确认的真空分开，手机不得消费旧登记作现值。
 /** 工作区快照优先读已激活的 Host 登记服务，保留旧跟随流、错误与取消语义。 */
 'use strict';
 const test = require('node:test');
@@ -122,6 +123,38 @@ async function expectRegistryFailure(read) {
   assert.equal(out.result.value, undefined);
   assert.deepEqual(calls, [], '真实读取错误不得被旧流的空基线盖掉');
 }
+
+test('项目回源降级时连空登记也不能作为有效的手机工作区清单', async () => {
+  for (const items of [[], [{ workspaceId: 'cached' }]]) {
+    const ctx = { apiProxy: { workspace: { list: async () => ({
+      result: { ok: true, value: { items, archivedSessionIds: ['previous'], stale: true } },
+    }) } } };
+    const body = await buildWorkspacesBody(ctx, { fresh: true });
+    assert.equal(body.ok, false);
+    assert.equal(body.error.code, 'host-workspace-list-degraded');
+    assert.equal(body.emptyConfirmed, undefined);
+    assert.equal(body.items, undefined);
+  }
+});
+
+test('旧桌面吞掉项目读取错误时，非空登记须与项目根对上，模糊空不冒充真空', async () => {
+  let rows = [], projects = [];
+  const ctx = { currentAgentInfo: () => ({ id: 'a' }), desktopWorkspaceRegistry: {},
+    acpClient: { can: () => true, listProjects: async () => projects },
+    apiProxy: { workspace: { list: async () => ({ result: { ok: true, value: { items: rows } } }) } } };
+  assert.equal((await buildWorkspacesBody(ctx)).ok, false);
+  rows = [{ workspaceId: 'a', path: '/a' }];
+  projects = [{ id: 'b', paths: ['/other'] }];
+  assert.equal((await buildWorkspacesBody(ctx)).ok, false);
+  projects = [{ id: 'a', paths: ['/a', '/second'] }];
+  assert.equal((await buildWorkspacesBody(ctx)).ok, false);
+  projects = [{ id: 'a', paths: ['/a'] }];
+  assert.equal((await buildWorkspacesBody(ctx)).ok, true);
+  ctx.acpClient.listProjects = async () => { throw new Error('项目服务不可读'); };
+  assert.equal((await buildWorkspacesBody(ctx)).ok, false);
+  rows = []; ctx.acpClient.can = () => false;
+  assert.equal((await buildWorkspacesBody(ctx)).emptyConfirmed, true, '无项目能力的 Agent 仍以本机登记为准');
+});
 
 test('Host 登记读取失败原样报错，不回退成空清单', async () => {
   await expectRegistryFailure(workspaceListViaFollow);

@@ -1,3 +1,4 @@
+// 桌面同号会话换 Agent 也应立即重读，前一 Agent 挂起的正文不进入新镜像。
 // 清单独立先推；慢正文、重试与迟到确认共用真实调度行为及内存变异断言。
 // 2026-12-15：清单行改由摘要帧维护，会话事件不再触发整份目录重扫；清单推进改由摘要帧验证，
 // 写后回源、5 秒兜底与 ACK 顺序不变。
@@ -154,6 +155,7 @@ async function withPusher(run, options = {}) {
   };
   if (options.items) state.items = options.items;
   const ctx = countingCtx(state, calls);
+  if (options.agent) ctx.currentAgentInfo = options.agent;
   const listSignal = createListSignal();
   const sessionSignal = createSessionSignal();
   const sidecar = { fail: false, send: null };
@@ -720,6 +722,40 @@ async function lateBodyInvalidationContract() {
 
 test('慢正文期间清单失效不把旧载荷写回镜像，下一tick重试', async () => {
   await lateBodyInvalidationContract();
+});
+
+test('同号会话切 Agent 后，下一拍推新清单，旧读取晚到也不推送正文', async () => {
+  let agent = 'a';
+  const row = title => mkItem({ sessionId: 'shared', title, running: true, updatedAt: 1000 });
+  await withPusher(async ({ h, state, pushed, pusher }) => {
+    h.tick(); await flush();
+    assert.equal(pushed.at(-1).sessions.sessionSource, 'desktop:a');
+    const original = mobileSessions.buildMirrorWarmSnapshots;
+    const wait = gate();
+    let started = false;
+    mobileSessions.buildMirrorWarmSnapshots = async (...args) => {
+      if (args[2] !== 'shared' || started) return original(...args);
+      started = true;
+      await wait.pending;
+      return { shared: { ok: true, items: [], lastSeq: 717, hasMore: false } };
+    };
+    try {
+      const pending = pusher.pushSessionImmediately('shared');
+      await flush();
+      assert.equal(started, true);
+      const before = pushed.length;
+      agent = 'b';
+      state.items = [row('B 审批')];
+      h.tick(); await flush();
+      assert.ok(pushed.slice(before).some(p => p.sessions?.sessionSource === 'desktop:b'
+        && p.sessions.items[0]?.title === 'B 审批'));
+      wait.release(); await pending;
+      assert(!pushed.slice(before).some(p => p.messages?.shared?.lastSeq === 717));
+    } finally {
+      wait.release();
+      mobileSessions.buildMirrorWarmSnapshots = original;
+    }
+  }, { agent: () => ({ id: agent }), items: [row('A 归档前')] });
 });
 
 // 2026-12-15：镜像清单是全局一份、给所有设备读，不能再带按「legacy 设备」算出来的

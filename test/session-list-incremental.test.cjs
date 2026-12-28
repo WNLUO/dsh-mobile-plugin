@@ -1,3 +1,6 @@
+// 2026-12-29：工作区元数据、换 Agent 与废弃非空构建均不得下发成员删除证据或回收工作树。
+// 2026-12-29：只有通过核验的默认整空直读和有效投影能给新 App 完整性证明。
+// 2026-12-29：用实际 HTTP 清单入口验证新旧桌面断线、缺页与最后一条归档/删除。
 // 摘要帧喂出的快照必须与同一批输入走全量重建逐字段一致；字段不够补行时老老实实退回全量。
 'use strict';
 
@@ -21,10 +24,17 @@
 const { EventEmitter } = require('node:events');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-session-projection-'));
+process.env.DSH_HOME = testHome;
+test.after(() => fs.rmSync(testHome, { recursive: true, force: true }));
 const { handleSessions, buildSessionsResponse, invalidateSessionList } = require('../lib/mobile/sessions.js');
 const { handleDeviceStream } = require('../lib/mobile/events.js');
 const { applySessionListEvent } = require('../lib/mobile/session-list-snapshot.js');
-const { sessionListProjectionOf } = require('../lib/mobile/session-cache.js');
+const { sessionListProjectionOf, isolationSweepStateOf } = require('../lib/mobile/session-cache.js');
+const { bindSession, isolationOf } = require('../lib/mobile/worktree-isolation.js');
 
 /** 造一条与宿主 sessions.list 同形的摘要：标题在 projections.values.title 里。 */
 function mkSession(sessionId, title, cwd, updatedAt, extra = {}) {
@@ -361,6 +371,162 @@ test('全量重建失败时回上一份快照，别把侧栏清空', async () =>
   assert.deepEqual(viaRev.items, before.items);
 });
 
+test('新旧桌面：读失败、只有半页、缺身份都回旧清单，真正归档和删空仍可同步', async () => {
+  const row = mkSession('active', '保留聊天', '/ws/a', 1000);
+  const ctx = makeCtx([row]);
+  ctx.get = name => name === 'currentAgentInfo' ? () => ({ id: 'a' }) : name === 'desktopHistory' ? {} : null;
+  let archived = ['older'];
+  ctx.apiProxy.workspace.list = async () => ({ result: { ok: true, value: { items: [], archivedSessionIds: archived } } });
+  const before = await readSessions(ctx);
+  const good = value => ({ result: { ok: true, value } });
+  const fresh = '/api/mobile/v1/sessions?fresh=1';
+  for (const reply of [
+    good({ items: [] }), // 旧桌面断线专用的裸空包；另一份归档清单此时仍可读。
+    good({ items: [], emptyConfirmed: true }),
+    good({ items: [], emptyConfirmed: true, complete: true, partial: true }),
+    good({ items: [], revision: 'incomplete' }),
+    good({ items: [], generatedAt: 123, revision: 'registry', archivedSessionIds: [], emptyConfirmed: false }),
+    good({ items: [], generatedAt: 124, revision: 'registry', archivedSessionIds: ['older'], emptyConfirmed: true }),
+    good({ items: [mkSession('other', '半页', '/ws/b', 2000)], hasMore: true }),
+    good({ items: [row, {}] }),
+    { result: { ok: false, error: { code: 'host-session-list-degraded', message: '暂不可读取' } } },
+  ]) {
+    ctx.apiProxy.sessions.list = async () => reply;
+    isolationSweepStateOf(ctx).lastAt = 0;
+    const fallback = await readSessions(ctx, fresh);
+    assert.deepEqual(fallback.items, before.items);
+    assert.equal(fallback.revision, before.revision);
+    assert.equal(fallback.stale, true);
+    assert.equal(fallback.complete, undefined);
+    assert.equal(fallback.removedSessionIds, undefined);
+    assert.equal(sessionListProjectionOf(ctx).valid, false);
+    // 没有旧清单（或异步镜像构建）时，上游必须收到失败，不能缓存空。
+    const built = await buildSessionsResponse(ctx);
+    assert.equal(built.status, 500);
+    assert.equal(built.body.items, undefined);
+    assert.equal(isolationSweepStateOf(ctx).lastAt, 0, '失败读连工作树回收节流的账也不能推进');
+  }
+  archived = ['older', 'active'];
+  ctx.apiProxy.sessions.list = async () => good({ items: [row], emptyConfirmed: false });
+  const archivedView = await readSessions(ctx, '/api/mobile/v1/sessions?archived=1');
+  assert.deepEqual(archivedView.items.map(item => item.sessionId), ['active']);
+  assert.equal(archivedView.complete, undefined);
+  assert.equal(archivedView.archived, undefined, '旧共享登记中同名行的归属尚未得到确认');
+  assert.equal(archivedView.items[0].archived, undefined);
+  const unproved = await readSessions(ctx, fresh);
+  assert.equal(unproved.removedSessionIds, undefined);
+  assert.deepEqual(unproved.items.map(item => item.sessionId), ['active']);
+  ctx.apiProxy.sessions.list = async () => good({ items: [{ ...row, archived: true }] });
+  const proved = await readSessions(ctx, '/api/mobile/v1/sessions?archived=1');
+  assert.equal(proved.archived, true);
+  assert.equal(proved.items[0].archived, true);
+  const emptyPage = await readSessions(ctx, '/api/mobile/v1/sessions?archived=1&offset=1&limit=1');
+  assert.deepEqual(emptyPage.items, []);
+  assert.equal(emptyPage.complete, undefined);
+  const defaultView = await readSessions(ctx, fresh);
+  assert.deepEqual(defaultView.items, []);
+  assert.equal(defaultView.emptyConfirmed, false);
+  assert.equal(defaultView.complete, undefined);
+  assert.equal(defaultView.sessionSource, 'desktop:a');
+  assert.deepEqual(defaultView.removedSessionIds, ['active'], '跨 Agent 的工作区登记只可点名由真实来源证实归档的行');
+  const generation = sessionListProjectionOf(ctx).buildGeneration;
+  assert.deepEqual((await readSessions(ctx)).removedSessionIds, ['active']);
+  assert.equal(sessionListProjectionOf(ctx).buildGeneration, generation, '投影命中使用同一份已核验清单');
+  const mirror = await buildSessionsResponse(ctx, 'legacy', undefined, false, false, null, { mirror: true });
+  assert.deepEqual(mirror.body.items, []);
+  assert.equal(mirror.body.complete, undefined);
+  assert.equal(mirror.body.removedSessionIds, undefined);
+  assert.equal(defaultView.stale, undefined);
+  ctx.apiProxy.sessions.list = async () => good({ items: [], emptyConfirmed: true, complete: true });
+  isolationSweepStateOf(ctx).lastAt = 0;
+  const empty = await readSessions(ctx, fresh);
+  assert.deepEqual(empty.items, []);
+  assert.equal(empty.emptyConfirmed, true);
+  assert.equal(empty.complete, true);
+  assert.equal(empty.stale, undefined);
+  assert.equal(empty.removedSessionIds, undefined);
+  assert.equal(isolationSweepStateOf(ctx).lastAt, 0, '该视图确认为空也不能凭缺席回收工作树');
+  ctx.apiProxy.sessions.list = async () => good({ items: [] });
+  const failedWithEmptyCache = makeRes();
+  await handleSessions(ctx, makeReq(fresh), failedWithEmptyCache);
+  assert.equal(failedWithEmptyCache.status, 500, '旧缓存恰好为空也不能替这次失败确认删空');
+  assert.equal(failedWithEmptyCache.body.items, undefined);
+});
+
+test('Agent 换代后，即使两边行内容相同也要回当前来源，不能复用旧指纹', async () => {
+  const ctx = makeCtx([mkSession('same', '同名', '/ws', 100)]);
+  let agent = 'a';
+  ctx.get = name => name === 'currentAgentInfo' ? () => ({ id: agent }) : null;
+  const before = await readSessions(ctx);
+  agent = 'b';
+  const after = await readSessions(ctx, '/api/mobile/v1/sessions?rev=' + before.revision);
+  assert.equal(before.sessionSource, 'desktop:a');
+  assert.equal(after.sessionSource, 'desktop:b');
+  assert.notEqual(after.revision, before.revision);
+  assert.equal(after.items[0].sessionId, 'same');
+});
+
+test('两家 Agent 在同一投影代次交错读取，各自使用自己的宿主 RPC', async () => {
+  const ctx = makeCtx([]);
+  let agent = 'a', release;
+  const held = new Promise(resolve => { release = resolve; });
+  ctx.get = name => name === 'currentAgentInfo' ? () => ({ id: agent }) : null;
+  const calls = [];
+  ctx.apiProxy.sessions.list = async () => {
+    const owner = agent;
+    calls.push(owner);
+    if (owner === 'a') await held;
+    return { result: { ok: true, value: { items: [mkSession(owner, owner, '/ws', 100)] } } };
+  };
+  const old = buildSessionsResponse(ctx);
+  agent = 'b';
+  const fresh = buildSessionsResponse(ctx);
+  release();
+  const [before, after] = await Promise.all([old, fresh]);
+  assert.deepEqual(calls, ['a', 'b']);
+  assert.equal(before.status, 500);
+  assert.equal(after.body.sessionSource, 'desktop:b');
+  assert.deepEqual(after.body.items.map(row => row.sessionId), ['b']);
+});
+
+test('没有身份服务的老桌面仍不可拿工作区元数据确认会话归属或删空', async () => {
+  const ctx = makeCtx([]);
+  const value = { revision: 'workspace', generatedAt: 88, archivedSessionIds: ['x'], emptyConfirmed: true, items: [] };
+  ctx.apiProxy.sessions.list = async () => ({ result: { ok: true, value } });
+  assert.equal((await buildSessionsResponse(ctx)).status, 500);
+  value.items = [mkSession('x', '仍在的会话', '/ws', 100)];
+  const observation = await buildSessionsResponse(ctx);
+  assert.equal(observation.body.items[0].sessionId, 'x');
+  assert.equal(observation.body.sessionSource, '');
+  assert.equal(observation.body.removedSessionIds, undefined);
+});
+
+test('默认空清单尚在重建时收到新会话，旧构建不能宣称已经删空', async () => {
+  const ctx = makeCtx([]);
+  let release;
+  ctx.state.holdList = { promise: new Promise(resolve => { release = resolve; }) };
+  const res = makeRes();
+  const reading = handleSessions(ctx, makeReq('/api/mobile/v1/sessions?fresh=1'), res);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ctx.state.holdList, null);
+  applySessionListEvent(ctx, { type: 'session/summary', summary: mkSession('arrived', '新聊天', '/ws', 100) });
+  release();
+  await reading;
+  assert.equal(res.status, 500);
+  assert.equal(res.body.complete, undefined);
+  assert.equal(res.body.emptyConfirmed, undefined);
+});
+
+test('过期的归档集合不能关闭对话，桌面同份清单自带的归档信息仍可生效', async () => {
+  const row = mkSession('active', '聊天', '/ws/a', 1000);
+  const ctx = makeCtx([row]);
+  ctx.apiProxy.workspace.list = async () => ({ result: { ok: true, value: { archivedSessionIds: ['active'], stale: true } } });
+  assert.deepEqual((await readSessions(ctx)).items.map(item => item.sessionId), ['active']);
+  assert.equal((await buildSessionsResponse(ctx, 'legacy', undefined, true, true)).status, 500);
+  ctx.apiProxy.sessions.list = async () => ({ result: { ok: true, value: { items: [row], archivedSessionIds: ['active'] } } });
+  assert.equal((await readSessions(ctx, '?fresh=1')).emptyConfirmed, true);
+});
+
 // 2026-12-15：摘要帧在投影失效 / 正在重建时被丢弃要留回源重建标记；生成的列表响应用
 // 投影的内容变化时间（generatedAt），5 分钟老化看宿主整份重建时间，不能被告摘要帧续期。
 test('投影重建在飞时到达的摘要帧会留下回源重建标记，重建完成后下一读再问宿主', async () => {
@@ -369,6 +535,9 @@ test('投影重建在飞时到达的摘要帧会留下回源重建标记，重�
   assert.equal(ctx.state.listCalls, 1);
 
   ctx.state.items = [mkSession('s-1', '写后标题', '/ws/a', 2000)];
+  const archived = 'late-archive';
+  bindSession(archived, { sessionSource: 'dsh', repoRoot: testHome, cwd: path.join(testHome, 'missing-worktree') });
+  ctx.apiProxy.workspace.list = async () => ({ result: { ok: true, value: { items: [], archivedSessionIds: [archived] } } });
   let release;
   ctx.state.holdList = { promise: new Promise((resolve) => { release = resolve; }) };
   const rebuilding = readSessions(ctx, '/api/mobile/v1/sessions?fresh=1');
@@ -386,6 +555,9 @@ test('投影重建在飞时到达的摘要帧会留下回源重建标记，重�
   release();
   const first = await rebuilding;
   assert.equal(first.items[0].title, '写后标题');
+  assert.equal(first.stale, true);
+  assert.equal(first.removedSessionIds, undefined);
+  assert.ok(isolationOf(archived), '作废的非空构建不能连旧目录登记也提前清掉');
   assert.equal(sessionListProjectionOf(ctx).valid, true);
   assert.equal(sessionListProjectionOf(ctx).rebuildNeeded, true, '重建期间丢帧，重建落地后仍要再回源');
 
@@ -393,6 +565,8 @@ test('投影重建在飞时到达的摘要帧会留下回源重建标记，重�
   const next = await readSessions(ctx);
   assert.equal(ctx.state.listCalls, 3, '下一读必须回源，不能继续拿丢帧后的旧投影');
   assert.equal(next.items[0].title, '摘要帧标题');
+  assert.deepEqual(next.removedSessionIds, [archived]);
+  assert.equal(isolationOf(archived), null, '当前同源构建取得真实回执后才释放对应登记');
 });
 
 test('投影派生响应的 generatedAt 是内容变化时间：未变化不变，摘要帧更新后前进', async () => {

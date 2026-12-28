@@ -1,3 +1,4 @@
+// 定向摘要跨页按原轮动作生成，空轮和断线分别保留为空、可重试。
 'use strict';
 
 // 停止交代：用户按停止后那份「本轮交代」的折叠口径（`lib/mobile/stop-summary.js`）。
@@ -220,8 +221,10 @@ function fakeCtx(events) {
       sessions: {
         history: async (request) => {
           calls.push(request.payload);
-          const page = events.slice(-(request.payload.maxMessages || 50)).map((event) => ({ type: 'event', event }));
-          return { result: { ok: true, value: { events: page, hasMore: false } } };
+           const { beforeSeq, maxMessages = 50 } = request.payload;
+           const candidates = events.filter(event => beforeSeq === undefined || event.seq < beforeSeq);
+           const page = candidates.slice(-maxMessages).map((event) => ({ type: 'event', event }));
+           return { result: { ok: true, value: { events: page, hasMore: candidates.length > maxMessages } } };
         },
       },
     },
@@ -247,6 +250,20 @@ test('出口带 turn：回的就是那一轮的交代', async () => {
   assert.deepEqual(first.body.summary.did, []);
   const second = await call(fakeCtx(rawTwoTurns()), { sessionId: 's1', turn: '2' });
   assert.deepEqual(second.body.summary.did, ['/tmp/new.md']);
+});
+
+test('已有工具的上一轮之后是一轮空答，再隔开几页回看各自原轮', async () => {
+  const events = [...rawTwoTurns(), ev('turn/start', { turn: 3 }, 9), end(3, 10, { kind: 'completed' }),
+    ev('turn/start', { turn: 4 }, 11),
+    ...Array.from({ length: 450 }, (_, n) => assistant(4, 1, n + 12, [{ type: 'text', text: '下一轮' }]))];
+  const ctx = fakeCtx(events);
+  const empty = await call(ctx, { sessionId: 's1', turn: '3' });
+  assert.deepEqual(empty.body.summary, { did: [], saw: [] });
+  const first = await call(ctx, { sessionId: 's1', turn: '1' });
+  assert.deepEqual(first.body.summary.saw, ['/tmp/old.md']);
+  assert.ok(ctx.calls.some(page => page.beforeSeq !== undefined));
+  ctx.apiProxy.sessions.history = async () => ({ result: { ok: false, error: { code: 'host-unavailable', message: 'offline' } } });
+  assert.equal((await call(ctx, { sessionId: 's1', turn: '1' })).status, 503);
 });
 
 test('出口不带 turn：仍是最近一轮（向后兼容，刚按停止那一刻走这条）', async () => {

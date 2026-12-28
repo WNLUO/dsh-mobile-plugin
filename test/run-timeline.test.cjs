@@ -1,3 +1,4 @@
+// 真实路由须翻到点名轮的持久结束日志，旧手机也不能用未知原因结账。
 'use strict';
 
 // 运行时间线：一轮的步骤怎么折成 App 侧那份视图（`GET /session/run-timeline` 的料）。
@@ -18,7 +19,9 @@ const {
   latestTurnOf,
   runTimelineFromLiveSteps,
   runTimelineFromEvents,
+  handleRunTimeline,
 } = require('../lib/mobile/run-timeline.js');
+const { noteLiveEvent } = require('../lib/mobile/live-steps.js');
 
 /** 一条 assistant 消息事件（带轮号与时间）。 */
 function assistant(turn, seq, content, time = 1000 + seq) {
@@ -193,6 +196,7 @@ test('结局从 turn/end 的 reason 推：error / aborted / max-tokens / 其余'
     [{ kind: 'error' }, 'failed'],
     [{ kind: 'aborted' }, 'stopped'],
     [{ kind: 'max-tokens' }, 'partial'],
+    [{ kind: 'unconfirmed' }, 'unconfirmed'],
     [{ kind: 'end' }, 'done'],
   ];
   for (const [reason, want] of cases) {
@@ -232,7 +236,7 @@ test('认不出的结局落 done，不把没见过的词原样透出去', () => 
   assert.equal(buildRunTimeline({ sessionId: 's', turn: 1, entries: [] }).status, 'done');
 });
 
-test('直播副本：全收口当跑完、还有 running 的就是在跑；起止时刻不编', () => {
+test('直播副本：所有步骤都返回仍不能证明整轮结束，起止时刻不编', () => {
   const running = runTimelineFromLiveSteps({
     sessionId: 's-1',
     turn: 2,
@@ -247,7 +251,7 @@ test('直播副本：全收口当跑完、还有 running 的就是在跑；起�
     turn: 2,
     entries: [{ key: 'think:0', step: { kind: 'think', summary: '想好了', state: 'ok' } }],
   });
-  assert.equal(settled.status, 'done');
+  assert.equal(settled.status, 'running');
 });
 
 test('历史里那一轮已经不在窗口里时返回 null（由路由回 404）', () => {
@@ -273,4 +277,63 @@ test('历史折出来的视图带起止、标题与结局', () => {
   assert.equal(run.endedAt, 9000);
   assert.equal(run.steps.length, 1);
   assert.equal(run.steps[0].state, 'ok');
+});
+
+function timelineCall(ctx, turn) {
+  const response = { req: { headers: {} }, writeHead(status) { this.status = status; }, end(text) { this.body = JSON.parse(text); } };
+  const query = 'sessionId=owner' + (turn === undefined ? '' : '&turn=' + turn);
+  return handleRunTimeline(ctx, { url: '/api/mobile/v1/session/run-timeline?' + query }, response).then(() => response);
+}
+
+for (const [kind, status] of [['completed', 'done'], ['aborted', 'stopped'], ['error', 'failed'], ['max-tokens', 'partial'], ['unconfirmed', 'unconfirmed']]) {
+  test('直播断在工具步、下一轮超过 600 条时，直达原轮仍返回 ' + kind, async () => {
+    const start = { type: 'turn/start', seq: 1, time: 1000, data: { turn: 7 } };
+    const output = assistant(7, 2, [
+      { type: 'text', text: '已经写到一半' }, { type: 'tool-call', id: 'shared', name: 'read', arguments: '{}' },
+    ]);
+    const end = { type: 'turn/end', seq: 4, time: 2048, data: { turn: 7, reason: { kind } } };
+    const events = [start, output, toolResult(7, 3, 'shared', 'ok'), end,
+      { type: 'turn/start', seq: 5, time: 2050, data: { turn: 8 } },
+      ...Array.from({ length: 620 }, (_, i) => assistant(8, i + 6, [{ type: 'text', text: '另一轮' }])),
+      toolResult(8, 626, 'shared', '另一轮的错误', { isError: true }),
+      { type: 'turn/end', seq: 627, time: 5000, data: { turn: 8, reason: { kind: 'completed' } } }];
+    const cursors = [];
+    const ctx = { apiProxy: { sessions: { history: async ({ payload }) => {
+      cursors.push(payload.beforeSeq);
+      const older = events.filter(event => payload.beforeSeq === undefined || event.seq < payload.beforeSeq);
+      return { result: { ok: true, value: { events: older.slice(-payload.maxMessages).map(event => ({ event })), hasMore: older.length > payload.maxMessages } } };
+    } } } };
+    noteLiveEvent(ctx, 'owner', start);
+    noteLiveEvent(ctx, 'owner', output);
+    const original = await timelineCall(ctx, 7);
+    assert.equal(original.status, 200);
+    const run = original.body.run;
+    assert.equal(run.id, 'owner:7');
+    assert.equal(run.status, status);
+    assert.deepEqual(cursors, [undefined, 28]);
+    assert.equal(run.steps.length, 1);
+    assert.equal(run.steps[0].state, 'ok');
+    assert.equal(run.steps[0].resultSeq, 3);
+    if (kind === 'unconfirmed') {
+      assert.equal(run.recordedEndAt, end.time);
+      assert.equal('endedAt' in run, false, '旧手机以 endedAt 判定是否允许结账');
+    } else assert.equal(run.endedAt, end.time);
+    const latest = await timelineCall(ctx);
+    assert.equal(latest.body.run.id, 'owner:8');
+    assert.equal(latest.body.run.status, 'done');
+  });
+}
+
+test('宿主复读同一页或拒绝读权限时，直播副本不能替原轮作证', async () => {
+  const later = { type: 'turn/start', seq: 99, data: { turn: 8 } };
+  let calls = 0;
+  const ctx = { apiProxy: { sessions: { history: async () => {
+    calls++;
+    return { result: { ok: true, value: { events: [later], hasMore: true } } };
+  } } } };
+  noteLiveEvent(ctx, 'owner', { type: 'turn/start', data: { turn: 7 } });
+  assert.equal((await timelineCall(ctx, 7)).status, 503);
+  assert.equal(calls, 2);
+  ctx.apiProxy.sessions.history = async () => ({ result: { ok: false, error: { code: 'subagent-unauthorized', message: 'no access' } } });
+  assert.equal((await timelineCall(ctx, 7)).status, 403);
 });

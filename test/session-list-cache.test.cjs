@@ -1,3 +1,5 @@
+// 旧桌面的实际归档回执跨插件重启保留；同代读取倒序也不得复活旧回执。
+// 直接归档和宿主 RPC 的在途合流均核对真实 Agent，废弃列表不带清理证据。
 // 条件刷新只认未失效的构建，桌面变更期间迟到的旧列表不能登记为最新。
 'use strict';
 
@@ -25,6 +27,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const Module = require('node:module');
 const { listSignal } = require('../lib/shared/list-signal.js');
 const {
@@ -35,7 +38,7 @@ const {
   handleNew,
   invalidateSessionList,
 } = require('../lib/mobile/sessions.js');
-const { handleArchiveSession, handleMoveSession } = require('../lib/mobile/workspaces.js');
+const { handleArchiveSession, handleUnarchiveSession, handleMoveSession } = require('../lib/mobile/workspaces.js');
 const {
   dropSessionListCache, sessionListProjectionOf, markDeviceRead, deviceReadAtOf,
 } = require('../lib/mobile/session-cache.js');
@@ -172,8 +175,69 @@ test('归档之后那一行立刻消失', async () => {
   const res = makeRes();
   await handleArchiveSession(ctx, makeReq({ sessionId: 'session-a' }), res);
   assert.equal(res.status, 200);
+  assert.equal(res.body.sessionId, 'session-a');
+  assert.equal(res.body.sessionSource, 'dsh');
 
   assert.deepEqual(idsOf(await readSessions(ctx)), ['session-kept']);
+});
+
+test('旧桌面仅写本地登记的归档，回执只对执行写入的 Agent 生效', async () => {
+  const ctx = makeCtx();
+  let agent = 'a';
+  ctx.get = name => name === 'currentAgentInfo' ? () => ({ id: agent }) : null;
+  const res = makeRes();
+  await handleArchiveSession(ctx, makeReq({ sessionId: 'session-a' }), res);
+  assert.equal(res.body.sessionSource, 'desktop:a');
+  const archived = await readSessions(ctx);
+  assert.deepEqual(archived.removedSessionIds, ['session-a']);
+  assert.deepEqual(idsOf(archived), ['session-kept']);
+  agent = 'b';
+  const other = await readSessions(ctx);
+  assert.equal(other.sessionSource, 'desktop:b');
+  assert.equal(other.removedSessionIds, undefined);
+  assert.deepEqual(idsOf(other), ['session-a', 'session-kept']);
+});
+
+test('重启旧桌面的热层仍认原 Agent 的归档，原生还原和明确撤销都不再隐藏该行', async t => {
+  const previous = process.env.DSH_DESKTOP_HOME;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-legacy-archive-'));
+  process.env.DSH_DESKTOP_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_DESKTOP_HOME; else process.env.DSH_DESKTOP_HOME = previous;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  let agent = 'a', native = false;
+  const original = makeCtx();
+  const oldRegistry = {
+    archivedSessionIds: () => original.state.archivedSessionIds,
+    archiveSession(id) { original.state.archivedSessionIds = [...new Set([...original.state.archivedSessionIds, id])]; return { ok: true }; },
+  };
+  const open = () => ({ ...original, get(name) {
+    if (name === 'currentAgentInfo') return () => ({ id: agent });
+    if (name === 'desktopWorkspaceRegistry') return oldRegistry;
+    if (name === 'acpClient') return { can: () => native };
+    return null;
+  } });
+  original.apiProxy.workspace.unarchiveSession = async () => {
+    original.state.archivedSessionIds = [];
+    return { result: { ok: true, value: { sessionId: 'session-a' } } };
+  };
+  await handleArchiveSession(open(), makeReq({ sessionId: 'session-a' }), makeRes());
+  assert.deepEqual((await readSessions(open())).removedSessionIds, ['session-a']);
+  agent = 'b';
+  assert.deepEqual(idsOf(await readSessions(open())), ['session-a', 'session-kept']);
+  await handleArchiveSession(open(), makeReq({ sessionId: 'session-a' }), makeRes());
+  assert.deepEqual((await readSessions(open())).removedSessionIds, ['session-a']);
+  await handleUnarchiveSession(open(), makeReq({ sessionId: 'session-a' }), makeRes());
+  assert.deepEqual(idsOf(await readSessions(open())), ['session-a', 'session-kept']);
+  agent = 'a';
+  assert.deepEqual((await readSessions(open())).removedSessionIds, ['session-a'], 'B 撤销同号归档后 A 的本机登记仍生效');
+  native = true;
+  assert.deepEqual(idsOf(await readSessions(open())), ['session-a', 'session-kept'], '原生完整清单已恢复活跃优先于旧回执');
+  native = false;
+  await handleUnarchiveSession(open(), makeReq({ sessionId: 'session-a' }), makeRes());
+  original.state.archivedSessionIds = ['session-a']; // 另一 Agent 的同号共享编号。
+  assert.deepEqual(idsOf(await readSessions(open())), ['session-a', 'session-kept']);
 });
 
 test('分叉之后新会话立刻出现', async () => {
@@ -271,6 +335,34 @@ test('有构建在飞时失效，旧构建不会把过期数据写回缓存', as
   assert.deepEqual(titlesOf(await readSessions(ctx)), ['新标题', '留下的会话']);
 });
 
+test('同一代里较晚的回源已看见还原，先读的归档回执不能覆盖它或授权回收', async () => {
+  const ctx = makeCtx();
+  ctx.get = key => key === 'currentAgentInfo' ? () => ({ id: 'a' }) : null;
+  ctx.state.items[0].archived = true;
+  let resume, markStarted;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  const blocked = new Promise(resolve => { resume = resolve; });
+  const listFlags = ctx.apiProxy.workspace.list;
+  ctx.apiProxy.workspace.list = async (...args) => {
+    ctx.apiProxy.workspace.list = listFlags;
+    markStarted();
+    await blocked;
+    return listFlags(...args);
+  };
+  const old = buildSessionsResponse(ctx, 'legacy', undefined, true, false, null, { skipPreviews: true });
+  await started;
+  ctx.state.items = initialItems();
+  const restored = await buildSessionsResponse(ctx, 'legacy', undefined, false, false, null, { skipPreviews: true });
+  resume();
+  const late = await old;
+  assert.equal(late.body.stale, true);
+  assert.equal(late.body.removedSessionIds, undefined);
+  assert.deepEqual(idsOf(restored.body), ['session-a', 'session-kept']);
+  const next = await readSessions(ctx);
+  assert.deepEqual(idsOf(next), idsOf(restored.body));
+  assert.equal(next.removedSessionIds, undefined);
+});
+
 /**
  * 下面两条针对「桌面侧自己动的手」（会话跑完、标题被桌面改掉……）：这类变更没有经过
  * 插件的任何 handler，所以既不会被 invalidateSessionList 清掉，也不该抹掉这台手机的
@@ -337,6 +429,8 @@ async function lateConditionalReadContract(handler = handleSessions, invalidate 
     release();
     const old = await pending;
     assert.equal(old.items.length, 2);
+    assert.equal(old.stale, true);
+    assert.equal(old.removedSessionIds, undefined);
     const latest = await readSessions(ctx, undefined, old.revision, handler);
     assert.notEqual(latest.unchanged, true, '旧构建不能把新变更登记为已同步');
     assert.ok(latest.items.some((item) => item.sessionId === 'desktop-new'), '条件刷新必须拿回桌面新会话');
@@ -367,8 +461,8 @@ function mutatedSessions(before, after) {
 // 登记成有效，下一次请求同样会拿到变更前的清单。变异改钉这条路径，断言不放宽。
 test('变异：旧构建把变更前清单写回投影，会被同一桌面新建断言拒绝', async () => {
   const broken = mutatedSessions(
-    'if (!archivedOnly && !page && (projection.droppedAt || 0) === epoch) {',
-    'if (!archivedOnly && !page) {',
+    'if (buildsProjection && build === projection.latestBuild && (projection.droppedAt || 0) === epoch) {',
+    'if (buildsProjection) {',
   );
   await assert.rejects(lateConditionalReadContract(broken.handleSessions), { code: 'ERR_ASSERTION' });
 });
@@ -488,7 +582,7 @@ test('失效后的新构建不加入底层旧宿主 RPC', async () => {
 test('变异：底层宿主 RPC 跨失效代次合流，会被同一新会话断言拒绝', async () => {
   const rpcFile = path.join(__dirname, '../lib/mobile/rpc.js');
   const source = fs.readFileSync(rpcFile, 'utf8');
-  const before = 'if (existing && existing.epoch === epoch) return existing.promise;';
+  const before = 'if (existing && existing.epoch === epoch && existing.source === source) return existing.promise;';
   assert.equal(source.split(before).length, 2);
   const rpc = new Module(rpcFile, module);
   rpc.filename = rpcFile; rpc.paths = Module._nodeModulePaths(path.dirname(rpcFile));

@@ -1,3 +1,4 @@
+// 桌面切 Agent 后，普通监控须回源并保留新 Agent 的同号审批。
 // 2026-12-26：补 0.3.x 兼容桥直接订 session/event 的 turn/end 用例（推送 + 收尾信号）。
 // 2026-12-25：补 turn/end 唤醒长轮询的用例，收尾信号按 turn + seq 幂等。
 'use strict';
@@ -365,6 +366,22 @@ test('归档会话不进监控视图', async () => {
   ctx.state.archivedSessionIds = ['s2'];
   const body = await get(ctx, URL_);
   assert.deepEqual(body.items.map((i) => i.sessionId), ['s1']);
+});
+
+test('普通监控在桌面切换 Agent 后重新读取，同号的归档不遮住新审批', async () => {
+  const ctx = makeCtx([session('shared', { archived: true })]);
+  let agent = 'a';
+  ctx.currentAgentInfo = () => ({ id: agent });
+  ctx.state.archivedSessionIds = ['shared'];
+  assert.deepEqual((await get(ctx, URL_)).items, []);
+  agent = 'b';
+  const card = { type: 'approval/request', rpcId: 'approval-b', sessionId: 'shared' };
+  ctx.state.items = [session('shared', { pendingInteraction: 'approval', pendingCard: card })];
+  const next = await get(ctx, URL_);
+  assert.equal(ctx.state.listCalls, 2);
+  assert.deepEqual(next.items.map(item => item.sessionId), ['shared']);
+  assert.equal(next.items[0].pendingInteraction, 'approval');
+  assert.deepEqual(next.items[0].pendingCard, card);
 });
 
 /**

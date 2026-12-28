@@ -1,3 +1,4 @@
+// 只有单个根会话的现读不存在才能向 App 提供同 Agent 的删除证据。
 // 2026-12-26：补增量历史里压缩摘要图片改写的接线守卫。
 // 2026-12-17：补「同一页图后到，第二次派生必须重新折」的接线守卫。
 // 2026-12-16：钉住同路径取过字节后，交付声明的 size/mtime 会重新量。
@@ -231,6 +232,11 @@ for (const [code, expectedStatus] of [
       assert.equal(body.ok, false);
       assert.equal(body.error.code, code);
       assert.equal(body.error.message, 'upstream error');
+      assert.equal(body.error.details, undefined);
+      if (code === 'session-not-found') {
+        const fresh = await fetch(host.url('?sessionId=root-1&fresh=1'));
+        assert.deepEqual((await fresh.json()).error.details, { sessionId: 'root-1', sessionSource: 'dsh' });
+      }
     } finally {
       await host.close();
     }

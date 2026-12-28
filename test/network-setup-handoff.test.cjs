@@ -1,3 +1,5 @@
+// 两台手机带不同编号同时开始，或插件重开后重试，已有搭建会话只启动一次。
+// 假体替换 ESM 导出走 require.cache（与本文件其它用例一致），不直接改只读的模块命名空间。
 // 本次改动：手机网络搭建的套餐 / 权限回包 / 建会话交接回归——套餐预写不标已交接，权限失败项不能被信封 ok 吞掉。
 // 假体写法照仓内用例：临时 DSH_HOME + 纯函数路由表（见 directory-path-spaces.test.cjs）。
 'use strict';
@@ -212,6 +214,12 @@ test('network-launch：老客户端不带 plan 仍能建会话，不动步数', 
   assert.equal(reply.body.sessionId, 'session-old');
   assert.equal(home.readState().step, 5);
   assert.equal(home.readState().appStep, 5);
+  assert.equal(home.readState().sessionId, 'session-old');
+  cached.exports = { ...original, launchAiDiagnosis: async () => { throw new Error('重复开工'); } };
+  const retried = await request(handlerOf(routes(), '/api/mobile/v1/network-launch'), {
+    method: 'POST', body: { workspaceId: 'w1', provider: 'p1', model: 'm1', prompt: 'hi' },
+  });
+  assert.equal(retried.body.sessionId, 'session-old');
 });
 
 test('network-launch：同一个 requestId 重投只建一条会话', async (t) => {
@@ -241,4 +249,45 @@ test('network-launch：同一个 requestId 重投只建一条会话', async (t) 
   assert.equal(second.body.sessionId, 'session-1');
   assert.equal(calls, 1);
   assert.equal(home.readState().sessionId, 'session-1');
+});
+
+test('network-launch：同一部署并发开始或跨插件重试，复用原会话和原套餐', async (t) => {
+  const home = mountHome(t);
+  home.writeState({ step: 5, appStep: 5 });
+  const diagPath = require.resolve('../lib/ai-diagnosis.js');
+  require(diagPath);
+  const cached = require.cache[diagPath];
+  const original = cached.exports;
+  let release, ready, calls = 0;
+  const started = new Promise(resolve => { ready = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  cached.exports = {
+    ...original,
+    launchAiDiagnosis: async () => { calls++; ready(); await gate; return { ok: true, sessionId: 'original' }; },
+  };
+  t.after(() => { cached.exports = original; });
+  const handler = handlerOf(routes(), '/api/mobile/v1/network-launch');
+  const body = { workspaceId: 'w', provider: 'p', model: 'm', prompt: 'start',
+    plan: { region: 'cn-hangzhou', scope: 'cn', billing: 'yearly', term: '5y', bandwidth: 100 } };
+  const send = (route, requestId, input) => request(route, { method: 'POST', body: input, headers: { 'x-dsh-request-id': requestId } });
+  const first = send(handler, 'one', body);
+  await started;
+  const second = send(handler, 'two', { ...body, plan: { ...body.plan, bandwidth: 20 } });
+  await new Promise(resolve => setImmediate(resolve));
+  release();
+  const replies = await Promise.all([first, second]);
+  const restored = await send(handlerOf(routes(), '/api/mobile/v1/network-launch'), 'new-install', body);
+  for (const reply of [...replies, restored]) { assert.equal(reply.status, 200); assert.equal(reply.body.sessionId, 'original'); }
+  assert.equal(calls, 1);
+  assert.equal(home.readState().bandwidth, 100);
+});
+
+test('搭建状态读不到时，预检与开始都报暂不可用', async (t) => {
+  const home = mountHome(t);
+  home.writeState({ configError: 'unavailable' });
+  const table = routes();
+  const read = await request(handlerOf(table, '/api/mobile/v1/network-setup'), { method: 'GET' });
+  const write = await request(handlerOf(table, '/api/mobile/v1/network-launch'), { method: 'POST', body: { prompt: 'start' } });
+  assert.equal(read.status, 503); assert.equal(write.status, 503);
+  assert.deepEqual(home.readState(), { configError: 'unavailable' });
 });

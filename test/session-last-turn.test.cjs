@@ -1,3 +1,4 @@
+// 原轮只有通用结束时，核对会话、监控、提醒与冷启动的同一笔事实。
 'use strict';
 
 /**
@@ -23,6 +24,7 @@ const {
 const readReceipt = require('../lib/read-receipt.cjs');
 const { handleSessionRead } = require('../lib/mobile/sessions.js');
 const { reminderOf } = require('../lib/mobile/completion.js');
+const { monitorItem } = require('../lib/mobile/monitor.js');
 const sessionCache = require('../lib/mobile/session-cache.js');
 const { Readable } = require('node:stream');
 const fs = require('node:fs');
@@ -109,6 +111,30 @@ test('失败收尾：事实里带错误码，行上同时有提醒的 lastTurnEr
   assert.equal(row.lastTurn.code, 'AUTH');
   assert.equal(row.lastTurn.endedAt, BASE + 22);
   assert.equal(row.lastTurn.message, '额度不足');
+});
+
+test('有残答的通用结束在列表、监控和重启后都只算待核对，不触发完成或失败提醒', async () => {
+  const ctx = makeCtx();
+  const events = [turnStart(7), assistant(7), turnEnd(7, { kind: 'unconfirmed' })];
+  await step(ctx, events, { running: true, updatedAt: 10 });
+  const row = await step(ctx, events, { running: false, updatedAt: 11 });
+  const expected = { turn: 7, endedAt: BASE, status: 'incomplete', endReason: 'unconfirmed' };
+  assert.deepEqual(row.lastTurn, expected);
+  assert.equal(row.completed, false);
+  assert.equal(row.lastTurnError, undefined);
+  assert.deepEqual(monitorItem(row, row.lastTurn, row).lastTurn, expected);
+  assert.deepEqual(lastTurnOf({}, SID), expected);
+});
+
+test('升级后重放同一结束时刻可以给旧 incomplete 台账补回未知原因', () => {
+  const old = { turn: 7, endedAt: BASE, status: 'incomplete' };
+  readReceipt.recordTurn(SID, old);
+  const ctx = {};
+  const { observeCompletionEvent } = require('../lib/mobile/completion.js');
+  const ended = turnEnd(7, { kind: 'unconfirmed' });
+  for (const entry of [turnStart(7), assistant(7), ended, ended]) observeCompletionEvent(ctx, SID, entry.event);
+  assert.deepEqual(lastTurnOf(ctx, SID), { ...old, endReason: 'unconfirmed' });
+  assert.deepEqual(lastTurnOf({}, SID), { ...old, endReason: 'unconfirmed' });
 });
 
 test('换一台设备读同一份清单：lastTurn 一字不差（它跟谁在问无关）', async () => {

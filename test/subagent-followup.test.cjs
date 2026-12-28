@@ -25,11 +25,13 @@
  * 本测试驱动真实的 handler（不是转写实现）：起一个只挂它们的真 http 服务，用真 req/res。
  */
 
+// 每次使用独立的插件收据目录，覆盖跨请求的原子代理投递号。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { readWiring } = require('./lib/wiring.cjs')
 const {
   handleSubagentPrompt,
@@ -39,6 +41,16 @@ const {
 
 const PROMPT_ROUTE = '/subagents/prompt';
 const INTERRUPT_ROUTE = '/subagents/interrupt';
+const previousHome = process.env.DSH_HOME;
+let receiptHome;
+test.before(() => {
+  receiptHome = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-subagent-followup-'));
+  process.env.DSH_HOME = receiptHome;
+});
+test.after(() => {
+  if (previousHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previousHome;
+  fs.rmSync(receiptHome, { recursive: true, force: true });
+});
 
 /**
  * 起一个只挂两个 handler 的真 http 服务，并记下宿主收到的每一次调用。

@@ -1,3 +1,4 @@
+// 投递回查只认证原地址的原始日志，分批取旧页沿用首帧游标。
 // 2026-12-18：宿主凭据三条（describe/set/unset）回到金标准 —— 移动端 Key 管理恢复，
 //   桥上没有这个命名空间时 `ctx.apiProxy.credentials` 是 undefined，渠道清单一进就 500。
 // 2026-12-21：读历史先打 session/page，宿主只注册 session/events 时回退（两者同 descriptor）。
@@ -25,6 +26,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Readable } = require('node:stream');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 
 const { createApiProxy } = require('../lib/mobile/host-bridge.js');
 const { ENDPOINTS, subagentPromptCapabilities } = require('../lib/mobile/host-bridge/endpoints.js');
@@ -516,6 +518,35 @@ test('子代理 prompt：旧 descriptor 使用旧形状，图片和 Steer 不静
   assert.deepEqual(subagentPromptCapabilities(promptDescriptorCtx('unknown')), { images: null, delivery: null, queue: true, steer: null });
 });
 
+test('新 descriptor 在派发前拒绝后，旧调用丢 ACK 不会再次派发或把别名当原号', async t => {
+  const previous = process.env.DSH_HOME;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-prompt-fallback-'));
+  process.env.DSH_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previous;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const { trackChildFallback, legacyDispatchPending, deliveryKeyOf } = require('../lib/mobile/delivery-receipts.js');
+  let oldPosts = 0;
+  const ctx = promptDescriptorCtx('modern', ({ args }) => {
+    if (args.request.requestId) throw Object.assign(new Error('missing parentSessionId'), { code: 'gateway/arguments-invalid' });
+    oldPosts++;
+    throw Object.assign(new Error('lost acknowledgement'), { code: 'timeout' });
+  });
+  const api = createApiProxy(ctx);
+  const original = deliveryKeyOf(ctx, 'child', 'original', 'parent');
+  for (const code of ['timeout', 'response-unknown']) {
+    const signal = new AbortController().signal;
+    trackChildFallback(signal, ctx, original);
+    const { result } = await api.subagents.prompt({ payload: { parentSessionId: 'parent', childSessionId: 'child', requestId: 'alias',
+      delivery: 'queue', content: [{ type: 'text', text: 'message' }] } }, signal);
+    assert.equal(result.error.code, code);
+  }
+  assert.equal(oldPosts, 1);
+  assert(legacyDispatchPending(ctx, original));
+  assert(!legacyDispatchPending(ctx, deliveryKeyOf(ctx, 'child', 'alias', 'parent')));
+});
+
 /**
  * 归档与侧栏同一口径：宿主 `session.list` 自己不过滤归档，归档集合只在 `workspaceRegistry`。
  * 目录读的是会话投影里的 `subagentCatalog`，不跟这份集合对齐就会留下「侧栏里没了、输入框
@@ -604,17 +635,19 @@ test('external：没有本地 Session，不会打开历史与 follow 流', async
  */
 function historyCtx(handlers, cursor = 7) {
   const calls = [];
+  const follows = [];
+  const gateway = {
+    stream: async (request) => { follows.push(request.args); return Readable.from([{ type: 'snapshot', cursor }]); },
+    invoke: async (request) => {
+      calls.push({ method: request.method, args: request.args });
+      const handler = handlers[request.method];
+      if (!handler) throw Object.assign(new Error(`gateway 没有注册 ${request.namespace}/${request.method}`), { code: 'gateway/method-unavailable' });
+      return handler(request.args);
+    },
+  };
   const ctx = {
-    calls,
-    get: key => key === 'typertGateway' ? {
-      stream: async () => Readable.from([{ type: 'snapshot', cursor }]),
-      invoke: async (request) => {
-        calls.push({ method: request.method, args: request.args });
-        const handler = handlers[request.method];
-        if (!handler) throw Object.assign(new Error(`gateway 没有注册 ${request.namespace}/${request.method}`), { code: 'gateway/method-unavailable' });
-        return handler(request.args);
-      },
-    } : undefined,
+    calls, follows,
+    get: key => key === 'typertGateway' ? gateway : undefined,
     logger: { warn() {} },
   };
   return ctx;
@@ -634,6 +667,40 @@ test('宿主只注册 session/events 时读历史回退到它，返回结构与 
   assert.equal(ctx.calls[1].args.request.throughSeq, 7);
   assert.equal(ctx.calls[1].args.request.maxMessages, 5);
   assert.equal(ctx.calls[1].args.request.beforeSeq, 9);
+});
+
+test('投递探针固定首帧与原子地址，旧宿主缺页证据时不替它签发覆盖', async () => {
+  const record = seq => ({ type: 'event', event: { type: 'turn/start', seq } });
+  const payload = { sessionId: 'child', parentSessionId: 'parent', mode: 'continuable', maxMessages: 1, deliveryProbe: true };
+  const address = { kind: 'subagent', parentSessionId: 'parent', childSessionId: 'child', mode: 'continuable' };
+  const ctx = historyCtx({ events: ({ request }) => ({ cursor: request.throughSeq, hasMore: !request.beforeSeq,
+    records: [record(request.beforeSeq ? 3 : 7)] }) });
+  const { history } = createApiProxy(ctx).sessions;
+  const head = (await history({ payload })).result.value;
+  assert(head.deliveryPage.source);
+  assert.deepEqual(head.deliveryPage, { kind: 'session-log-page-v1', source: head.deliveryPage.source,
+    sessionId: 'child', parentSessionId: 'parent', beforeSeq: null, availableAfter: -1 });
+  const older = (await history({ payload: { ...payload, beforeSeq: 7, throughSeq: 7 } })).result.value;
+  assert.deepEqual(older.deliveryPage, { ...head.deliveryPage, beforeSeq: 7 });
+  assert.deepEqual(older.events, [record(3)]);
+  assert.equal(ctx.follows.length, 1);
+  assert(ctx.calls.every(({ args }) => args.request.throughSeq === 7));
+  assert.deepEqual(ctx.calls.at(-1).args.request, { address, throughSeq: 7, maxMessages: 1, beforeSeq: 7 });
+  for (const page of [{ records: [], cursor: 7, hasMore: false }, { records: [record(7)], hasMore: false },
+    { records: [record(7)], cursor: 6, hasMore: false }, { records: [record(7)], cursor: 7 },
+    { records: [{ type: 'gap' }, record(7)], cursor: 7, hasMore: false }]) {
+    const old = historyCtx({ page: () => page });
+    assert.equal((await createApiProxy(old).sessions.history({ payload })).result.value.deliveryPage, undefined);
+  }
+  const blind = historyCtx({ page: () => assert.fail('无首帧不能发页请求') }, null);
+  assert.equal((await createApiProxy(blind).sessions.history({ payload })).result.error.code, 'delivery-unknown');
+  let registration = {};
+  const restoring = historyCtx({ page: () => {
+    registration = {};
+    return { records: [record(7)], hasMore: false, cursor: 7 };
+  } });
+  restoring.typert = { local: { get: () => registration } };
+  assert.equal((await createApiProxy(restoring).sessions.history({ payload })).result.error.code, 'delivery-unknown');
 });
 
 test('page 与 events 都没注册时照常报错，不静默成功', async () => {
