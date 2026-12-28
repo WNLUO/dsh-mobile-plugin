@@ -1,3 +1,4 @@
+// 2026-12-28：带路径反代时不再上报缺路径的自动 FRP 线路（诊断假红、配对码塞错地址）。
 // 2026-12-10：快隧道没跑时残留的 trycloudflare 死地址不进码；命名隧道与正常运行照旧（反馈 3304:10144）。
 // 2026-12-18：公用中转不进配对码——它是配对后的保底通道，不是扫码能拨的入口。
 // 2026-11-27：进码的服务商名字按二维码字节预算截短，完整名字仍在心跳与总控那份里。
@@ -49,6 +50,42 @@ test('FRP 地址四种形态：裸 IPv6 规整成 [v6]:port 走 tcp，方括号 
   assert.deepEqual(frpLine(`[${host}]:15187`), { url: `[${host}]:15187`, name: 'FRP', transport: 'tcp' });
   assert.deepEqual(frpLine(`http://[${host}]:15187`), { url: `http://[${host}]:15187`, name: 'FRP', transport: 'http' });
   assert.deepEqual(frpLine('1.2.3.4:8080'), { url: '1.2.3.4:8080', name: 'FRP', transport: 'tcp' });
+});
+
+test('手填带路径的直连与自动 FRP 同源：不再上报缺路径的裸 FRP，手机只拿带路径那条', () => {
+  const state = baseState({
+    lanEnabled: true,
+    frpUrl: 'https://dsh.example.com',
+    manualLanUrl: 'https://dsh.example.com/frp/',
+  });
+  assert.deepEqual(providerLinesOf(state), [], '心跳 / 总控不再带这条必不通的裸 FRP');
+
+  const { payload } = pairingPayload(state, 18787);
+  assert.equal(payload.routes, undefined, '配对码 routes 不再塞裸 FRP');
+  assert.equal(payload.directUrl, 'https://dsh.example.com/frp', '手填带路径的直连照旧带完整路径');
+  assert.ok(payload.lanUrls.includes('https://dsh.example.com/frp'));
+  assert.ok(!payload.lanUrls.includes('https://dsh.example.com'), '兼容副本也不补回那条裸地址');
+  assert.equal(pairingHasAddress(payload), true, '手填这条足以出码');
+});
+
+test('只有手填同源且带路径才压掉裸 FRP：其它组合照旧上报', () => {
+  const frp = 'https://dsh.example.com';
+  const hasFrp = (extra) => providerLinesOf({ frpUrl: frp, ...extra }).some((row) => row.name === 'FRP');
+
+  assert.equal(hasFrp({ lanEnabled: true, manualLanUrl: 'https://other.example.com/frp' }), true, '不同域名不能压');
+  assert.equal(hasFrp({ lanEnabled: true, manualLanUrl: 'https://dsh.example.com:8443/frp' }), true, '不同端口不能压');
+  assert.equal(hasFrp({ lanEnabled: true, manualLanUrl: 'https://dsh.example.com/' }), true, '手填也没路径不能压');
+  assert.equal(hasFrp({ lanEnabled: false, manualLanUrl: 'https://dsh.example.com/frp' }), true, '直连关着不能压');
+  assert.equal(providerLinesOf({
+    frpUrl: '1.2.3.4:8080',
+    lanEnabled: true,
+    manualLanUrl: 'https://dsh.example.com/frp',
+  }).some((row) => row.name === 'FRP'), true, 'TCP 型 FRP 不能压');
+  assert.equal(providerLinesOf({
+    frpUrl: 'https://dsh.example.com/frp',
+    lanEnabled: true,
+    manualLanUrl: 'https://dsh.example.com/frp',
+  }).some((row) => row.name === 'FRP'), true, 'FRP 自己就带路径时照旧上报');
 });
 
 test('没有服务商时二维码不多带 routes（老行为不回归）', () => {
