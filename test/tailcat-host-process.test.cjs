@@ -364,6 +364,30 @@ test('反向事件的七格白名单严格穿过来，reverseStopped 允许子�
   await host.close();
 });
 
+test('反向失败不把正向 ready 打掉，反向恢复后正向 ready 仍在', async () => {
+  let proc;
+  const events = [];
+  const host = createTailcatHost({
+    localPort: 12345, resolve: () => 'helper', onEvent: event => events.push(event),
+    spawn: () => { proc = processFixture(); proc.pid = 4321; return proc; },
+  });
+  host.start();
+  proc.reply({ event: 'ready', address: `tc${'a'.repeat(64)}` });
+  assert.equal(host.status().ready, true, '前提：正向节点已就绪');
+  // 助手反向起点失败时先发 reverseStatus(retrying, start-failed)，再发一条没有来源的通用 error。
+  proc.reply({ event: 'reverseStatus', state: 'retrying', path: 'unknown', relay: '', epoch: 'e1', sessions: 0, streams: 0, error: 'start-failed' });
+  proc.reply({ event: 'error', code: 'start-failed' });
+  assert.equal(host.status().ready, true, '反向失败不能把正向 ready 打掉');
+  assert.equal(host.status().error, '', '反向失败不写正向错误');
+  assert.ok(!events.some(event => event.event === 'error'), '反向 error 不转给会话层（反向现场已由 reverseStatus 报出）');
+  proc.reply({ event: 'reverseReady', state: 'connected', path: 'relay', relay: '900', epoch: 'e1', sessions: 1, streams: 1, error: '' });
+  assert.equal(host.status().ready, true, '反向恢复后正向 ready 仍在');
+  // 真正的正向失败仍要落 ready=false，别为了迁就反向把这条闸放松。
+  proc.reply({ event: 'error', code: 'node-failed' });
+  assert.equal(host.status().ready, false, '正向自己的失败仍必须落 ready=false');
+  await host.close();
+});
+
 test('反向命令沿用 ADDRESS / PRIVATE_KEY 严校验，不齐直接抛错、合法才写 stdin', async () => {
   let proc;
   const host = createTailcatHost({
