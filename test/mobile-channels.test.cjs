@@ -3,6 +3,7 @@
 //   12-17 收口时整段丢过，手机新建的渠道于是没有 Key、第一次模型请求就 401。
 // 2026-12-14：GPT-5 的公开档位随快照去掉 minimal，模型能力断言跟着快照走。
 // 2026-12-26：公开参数快照 1cjuncs 把 gpt5 更新为 GPT-5 (Azure) 400000，断言跟着快照走。
+// 2026-12-28：公开快照重新带上 minimal，GPT-5 档位断言同步为 minimal / low / medium / high。
 // 新增模型自动识别公开能力，编辑已有模型保留用户能力与扩展字段。
 'use strict';
 
@@ -674,8 +675,8 @@ test('新增模型自动匹配公开参数，已有模型连扩展字段一起�
   assert.equal(fresh.models[0].contextWindow, 400000);
   assert.equal(fresh.models[0].maxTokens, 128000);
   assert.deepEqual(fresh.models[0].input, ['text', 'image']);
-  // 当前 models.dev 快照给 GPT-5 (Azure) 的档位是 low / medium / high。
-  assert.deepEqual(Object.keys(fresh.models[0].reasoningEfforts), ['low', 'medium', 'high']);
+  // 当前 models.dev 快照给 GPT-5 (Azure) 的档位是 minimal / low / medium / high。
+  assert.deepEqual(Object.keys(fresh.models[0].reasoningEfforts), ['minimal', 'low', 'medium', 'high']);
   assert.equal(fresh.models[1].reasoningEfforts, false);
   const table = require('../lib/mobile/model-meta.js').fullModelMeta().items;
   const offId = Object.keys(table).find((key) => table[key].w?.off === 'none');
