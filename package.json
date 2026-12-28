@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-plugin",
-  "version": "0.5.228",
+  "version": "0.5.229",
   "description": "Mobile API (/api/mobile/v1) and relay client for the DSH mobile app — desktop profile build (dsh 0.2.x / 0.3.x / 0.4.x, peers resolved by the host)",
   "license": "MIT",
   "icon": "./icon.png",
@@ -120,23 +120,22 @@
     "yaml": "2.9.1"
   },
   "dshMobileReleaseNotes": {
-    "version": "0.5.228",
+    "version": "0.5.229",
     "kinds": [
-      "fix",
       "other"
     ],
     "notes": {
-      "zh-Hans": "- 已下线的旧推送入口彻底退役：读盘清掉旧入口、凭据和积压发件箱，运行时也不再往失效域名发通知。\n- 推送发件箱对断网、超时、限流和服务端错误整队共用一个退避窗口，不再逐条放大请求；没配推送时启动不再重放旧条目。\n- 后台自动查插件清单改为 30 分钟节流并复用结果，手动「检查更新」立即问源，装完新版立即清缓存。\n- 更新 CaiLeMe 扩展目录条目（0.12.6 / 0.12.7）。",
-      "zh-Hant": "- 已下線的舊推送入口徹底退役：讀盤清掉舊入口、憑證與積壓發件箱，執行期也不再往失效網域發通知。\n- 推送發件箱對斷網、逾時、限流與伺服器錯誤整隊共用一個退避視窗，不再逐條放大請求；沒配推送時啟動不再重放舊條目。\n- 背景自動查外掛清單改為 30 分鐘節流並複用結果，手動「檢查更新」立即問源，裝完新版立即清快取。\n- 更新 CaiLeMe 擴充目錄條目（0.12.6 / 0.12.7）。",
-      "en": "- The retired push endpoint is now fully decommissioned: old endpoint settings, keys, and queued notifications are cleared on load, and the runtime no longer sends alerts to the dead host.\n- The push outbox now shares one backoff window for the whole queue on network errors, timeouts, rate limits, and server failures instead of retrying each item separately; startup no longer replays old items when push is not configured.\n- Automatic background checks for plugin updates are throttled to 30 minutes and reuse their result, while a manual update check queries sources immediately and a successful install clears the cache.\n- Updated CaiLeMe extension directory entries (0.12.6 / 0.12.7).",
-      "ja": "- 廃止済みの古いプッシュ入口を完全に退役させました。読み込み時に旧設定・鍵・滞留キューを削除し、実行時も無効なホストへ通知を送らなくなりました。\n- プッシュの送信キューは、通信エラー・タイムアウト・レート制限・サーバーエラー時にキュー全体で１つのバックオフ間隔を共有し、項目ごとに再試行を増やさなくなりました。プッシュ未設定時の起動で古い項目を再送することもなくなりました。\n- プラグイン更新のバックグラウンド自動確認は３０分間隔に間引いて結果を再利用し、手動の「更新を確認」は即座に参照元へ問い合わせ、導入後はキャッシュを即時クリアします。\n- CaiLeMe 拡張ディレクトリの項目を更新しました（0.12.6 / 0.12.7）。",
-      "ko": "- 폐지된 기존 푸시 엔드포인트를 완전히 정리했습니다. 로드 시 이전 설정, 키, 대기 중인 발신 큐를 지우고 실행 중에도 더 이상 유효하지 않은 호스트로 알림을 보내지 않습니다.\n- 푸시 발신 큐는 네트워크 오류, 시간 초과, 요청 제한, 서버 오류가 발생하면 큐 전체가 하나의 백오프 창을 공유해 항목별로 재시도를 늘리지 않습니다. 푸시가 설정되지 않은 상태에서 시작할 때 오래된 항목을 다시 보내지도 않습니다.\n- 플러그인 업데이트 자동 확인은 30분 간격으로 결과를 재사용하며, 수동 '업데이트 확인'은 즉시 소스를 조회하고 설치 후에는 캐시를 바로 지웁니다.\n- CaiLeMe 확장 디렉터리 항목을 업데이트했습니다 (0.12.6 / 0.12.7).",
-      "de": "- Der stillgelegte alte Push-Endpunkt wird vollständig abgeräumt: Beim Laden werden alte Endpunktkonfiguration, Schlüssel und wartende Nachrichten entfernt, und zur Laufzeit werden keine Benachrichtigungen mehr an den toten Host gesendet.\n- Der Push-Postausgang nutzt bei Netzwerkfehlern, Zeitüberschreitungen, Ratenbegrenzung und Serverfehlern jetzt ein gemeinsames Backoff-Fenster für die gesamte Warteschlange statt pro Eintrag neue Versuche auszulösen; ohne konfigurierten Push werden beim Start keine alten Einträge erneut gesendet.\n- Automatische Hintergrundprüfungen auf Plugin-Updates werden auf 30 Minuten gedrosselt und nutzen das Ergebnis wieder, während eine manuelle Prüfung sofort die Quellen abfragt und nach einer Installation den Cache leert.\n- CaiLeMe-Erweiterungsverzeichniseinträge aktualisiert (0.12.6 / 0.12.7).",
-      "es": "- El antiguo endpoint de notificaciones retirado se elimina por completo: al cargar se borran la configuración, las claves y la cola pendiente, y en ejecución dejan de enviarse avisos al host caído.\n- La cola de salida de notificaciones comparte ahora una única ventana de espera progresiva para todo el lote ante errores de red, tiempos de espera, límites de tasa y fallos del servidor, en lugar de reintentar cada elemento por separado; sin notificaciones configuradas, el inicio no reenvía elementos antiguos.\n- Las comprobaciones automáticas en segundo plano de actualizaciones del plugin se limitan a 30 minutos y reutilizan el resultado; la comprobación manual consulta las fuentes de inmediato y tras instalar se limpia la caché.\n- Se actualizaron las entradas del directorio de extensiones CaiLeMe (0.12.6 / 0.12.7).",
-      "fr": "- L'ancien point de notification retiré est entièrement décommissionné : au chargement, l'ancienne configuration, les clés et la file d'attente sont supprimées, et l'exécution n'envoie plus de notifications vers l'hôte inactif.\n- La file d'envoi des notifications partage désormais une seule fenêtre de repli pour toute la file en cas d'erreur réseau, de délai dépassé, de limitation de débit ou d'erreur serveur, au lieu de multiplier les tentatives par élément ; sans configuration de notification, le démarrage ne rejoue plus les anciens éléments.\n- Les vérifications automatiques en arrière-plan des mises à jour du plugin sont limitées à 30 minutes et réutilisent leur résultat, tandis qu'une vérification manuelle interroge immédiatement les sources et vide le cache après installation.\n- Entrées du répertoire d'extensions CaiLeMe mises à jour (0.12.6 / 0.12.7).",
-      "pt": "- O antigo endpoint de push desativado foi totalmente retirado: ao carregar, a configuração antiga, as chaves e a fila pendente são limpas, e em execução as notificações não são mais enviadas ao host fora de serviço.\n- A fila de envio de push agora compartilha uma única janela de espera progressiva para toda a fila em caso de erro de rede, tempo limite, limitação de taxa ou falha do servidor, em vez de repetir cada item separadamente; sem push configurado, a inicialização não reenvia itens antigos.\n- As verificações automáticas em segundo plano de atualizações do plugin passam a ser limitadas a 30 minutos com reuso do resultado, enquanto a verificação manual consulta as fontes imediatamente e o cache é limpo logo após a instalação.\n- Entradas do diretório de extensões CaiLeMe atualizadas (0.12.6 / 0.12.7).",
-      "ru": "- Выведенный из эксплуатации старый адрес push-уведомлений полностью удалён: при загрузке очищаются старые настройки, ключи и накопленная очередь, а во время работы уведомления больше не отправляются на несуществующий хост.\n- Очередь отправки теперь использует одно общее окно задержки для всей очереди при сетевых ошибках, тайм-аутах, ограничении частоты и ошибках сервера вместо повторных попыток по каждому пункту; без настроенного push при запуске старые элементы не воспроизведятся.\n- Фоновая автоматическая проверка обновлений плагина ограничена интервалом 30 минут с повторным использованием результата; ручная проверка сразу обращается к источникам, а после установки кэш очищается.\n- Обновлены записи каталога расширений CaiLeMe (0.12.6 / 0.12.7).",
-      "tr": "- Kaldırılan eski anlık bildirim uç noktası tamamen devre dışı bırakıldı: yükleme sırasında eski ayarlar, anahtarlar ve bekleyen kuyruk temizleniyor; çalışma anında artık geçersiz sunucuya bildirim gönderilmiyor.\n- Bildirim kuyruğu; ağ hataları, zaman aşımı, hız sınırı ve sunucu hatalarında her öğe için ayrı ayrı denemek yerine tüm kuyruk için tek bir geri çekilme penceresi kullanıyor. Bildirim yapılandırılmamışsa açılışta eski öğeler yeniden gönderilmiyor.\n- Eklenti güncellemesi için arka plandaki otomatik kontroller 30 dakikaya kısılıp sonucu yeniden kullanıyor; elle «Güncellemeyi denetle» kaynaklara hemen soruyor ve kurulum sonrası önbellek anında temizleniyor.\n- CaiLeMe uzantı dizini girdileri güncellendi (0.12.6 / 0.12.7)."
+      "zh-Hans": "- 本版用于发布包含 Windows 适配的桌面端核心，插件功能与上一版相同。",
+      "zh-Hant": "- 本版用於發布包含 Windows 適配的桌面端核心，外掛功能與上一版相同。",
+      "en": "- This release carries the desktop core with the Windows fixes; plugin functionality is unchanged from the previous version.",
+      "ja": "- Windows 対応を含むデスクトップ コアを配布するためのリリースです。プラグインの機能は前のバージョンと同じです。",
+      "ko": "- Windows 대응이 포함된 데스크톱 코어를 배포하기 위한 릴리스입니다. 플러그인 기능은 이전 버전과 동일합니다.",
+      "de": "- Diese Version liefert den Desktop-Core mit den Windows-Anpassungen aus; die Plugin-Funktionen sind gegenüber der vorherigen Version unverändert.",
+      "es": "- Esta versión publica el núcleo de escritorio con los ajustes para Windows; las funciones del complemento no cambian respecto a la versión anterior.",
+      "fr": "- Cette version publie le cœur de bureau avec les correctifs Windows ; les fonctionnalités du plugin sont inchangées par rapport à la version précédente.",
+      "pt": "- Esta versão publica o núcleo do computador com os ajustes para Windows; as funcionalidades do plugin não mudam em relação à versão anterior.",
+      "ru": "- Этот выпуск публикует ядро для компьютера с исправлениями для Windows; функции плагина по сравнению с предыдущей версией не изменились.",
+      "tr": "- Bu sürüm, Windows düzeltmelerini içeren masaüstü çekirdeğini yayımlar; eklenti işlevleri önceki sürümle aynıdır."
     }
   }
 }
