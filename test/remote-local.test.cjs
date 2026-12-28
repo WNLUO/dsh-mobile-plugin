@@ -3,6 +3,7 @@
 // 2026-11-24：本机端口跨打开稳定、静态资源按上游缓存头缓存都由这里钉住。
 // 2026-12-15：上游只连不回时转发首字节超时回 502；首字节到了的慢响应不被误杀。
 // 2026-12-15：远端首页探测只认非空 text/html 并带出标题，非网页 / 卡住都不认。
+// 2026-12-29：用户拍板 5A：窗口仍在使用时自动续期，允许跨睡眠到期后复活；窗口全关/闲置仍按原语义到期。
 'use strict';
 
 const test = require('node:test');
@@ -29,7 +30,7 @@ function request(url, { method = 'GET', headers = {}, body } = {}) {
 }
 
 async function fixture(t, home) {
-  const state = { requests: [], auth: 0, failedPosts: 0, uploadChunks: 0, renewals: [], dials: 0 };
+  const state = { requests: [], auth: 0, failedPosts: 0, uploadChunks: 0, renewals: [], dials: 0, failRenew: false };
   const token = 'remote-launch-secret';
   const cookie = 'dsh_browser=version1-secret';
   const sockets = new Set();
@@ -111,7 +112,11 @@ async function fixture(t, home) {
     socket.on('end', () => stream.push(null));
     socket.on('error', (error) => stream.destroy(error));
     socket.on('close', () => stream.destroy());
-    stream.renew = async (expiresAt) => { state.renewals.push(expiresAt); return expiresAt; };
+    stream.renew = async (expiresAt) => {
+      state.renewals.push(expiresAt);
+      if (state.failRenew) throw Object.assign(new Error('renew failed'), { code: 'REMOTE_CONNECT' });
+      return expiresAt;
+    };
     return { stream, host: { port: server.address().port, token } };
   }
   async function gateway(options = {}) {
@@ -316,6 +321,100 @@ test('临期且窗口还在用才自动续期，闲置时不延长', async (t) =
   assert.equal(await g.local.autoRenew(clock), true);
   assert.ok(g.local.expiresAt() > before);
   ws.terminate();
+});
+
+// 2026-12-29 用户拍板 5A：窗口仍在使用时自动续期，允许跨睡眠到期后复活。
+// 旧断言（无窗口/闲置仍到期、临期才续）保持原样，不放宽。
+test('窗口进程还活着时跨过到期自动续期，网关不关闭且仍可用', async (t) => {
+  const f = await fixture(t);
+  let clock = Date.now();
+  let windowActive = true;
+  const expired = [];
+  const renewed = [];
+  const g = await f.gateway({
+    expiresAt: clock + 1000, now: () => clock, windowActive: () => windowActive,
+    onExpire: () => expired.push(clock), onRenew: (deadline) => renewed.push(deadline),
+  });
+  const req = http.get(`${g.origin}/events`, { headers: headers(g), agent: false });
+  req.on('error', () => {});
+  const [res] = await once(req, 'response');
+  res.on('error', () => {});
+  await once(res, 'data');
+  const before = g.local.expiresAt();
+  // 合盖睡眠跨过 deadline：唤醒后定时器先看到已过期，但桌面窗口进程还在。
+  clock = before + 30 * 60 * 1000;
+  assert.equal(g.local.checkExpiry(), false, '窗口还开着不能直接置为到期');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(g.local.expiresAt(), clock + LEASE_MS, '旧 deadline 被更新为新的租期');
+  assert.ok(g.local.expiresAt() > before);
+  assert.deepEqual(renewed, [g.local.expiresAt()], 'onRenew 同步新期限');
+  assert.deepEqual(expired, [], '网关没有被关闭');
+  assert.ok(f.state.renewals.includes(g.local.expiresAt()), '活跃流也收到续期');
+  assert.equal(res.destroyed, false, '已建立的流没有被关闭');
+  const response = await request(`${g.origin}/`, { headers: headers(g) });
+  assert.equal(response.status, 200);
+  assert.equal(response.body, 'remote webpage');
+  // 窗口关闭后，新租期到期仍按原语义关闭，不能复活。
+  windowActive = false;
+  const closed = new Promise((resolve) => res.once('close', resolve));
+  clock = g.local.expiresAt();
+  assert.equal(g.local.checkExpiry(), true);
+  await closed;
+  assert.equal(expired.length, 1);
+  await assert.rejects(() => g.local.renew(clock + LEASE_MS), { code: 'REMOTE_EXPIRED' });
+});
+
+test('窗口还开着但离到期还远不续期，窗口关闭后到期仍关闭', async (t) => {
+  const f = await fixture(t);
+  let clock = Date.now();
+  let windowActive = true;
+  const g = await f.gateway({ expiresAt: clock + LEASE_MS, now: () => clock, windowActive: () => windowActive });
+  const before = g.local.expiresAt();
+  clock = before - 30 * 60 * 1000;
+  assert.equal(await g.local.autoRenew(clock), false, '窗口开着也不能无条件永久续期');
+  assert.equal(g.local.expiresAt(), before);
+  windowActive = false;
+  clock = before;
+  assert.equal(g.local.checkExpiry(), true, '窗口关闭后到期仍关闭');
+  await assert.rejects(() => g.local.renew(clock + LEASE_MS), { code: 'REMOTE_EXPIRED' });
+});
+
+test('窗口还开着但续期失败时关闭并通知到期，不假称成功也不重试死循环', async (t) => {
+  const f = await fixture(t);
+  let clock = Date.now();
+  const expired = [];
+  const renewed = [];
+  const g = await f.gateway({
+    expiresAt: clock + 1000, now: () => clock, windowActive: () => true,
+    onExpire: () => expired.push(clock), onRenew: (deadline) => renewed.push(deadline),
+  });
+  const req = http.get(`${g.origin}/events`, { headers: headers(g), agent: false });
+  req.on('error', () => {});
+  const [res] = await once(req, 'response');
+  res.on('error', () => {});
+  await once(res, 'data');
+  f.state.failRenew = true;
+  const before = g.local.expiresAt();
+  clock = before + 30 * 60 * 1000;
+  const closed = new Promise((resolve) => res.once('close', resolve));
+  assert.equal(g.local.checkExpiry(), false, '先不直接关闭，交给续期尝试');
+  await closed;
+  assert.equal(g.local.expiresAt(), before, '续期失败不能更新期限');
+  assert.deepEqual(renewed, [], '续期失败不能回调 onRenew 假称成功');
+  assert.equal(expired.length, 1, '失败后只通知一次到期');
+  assert.equal(g.local.checkExpiry(), false, '关闭后不再重复到期');
+  await assert.rejects(() => g.local.renew(clock + LEASE_MS), { code: 'REMOTE_EXPIRED' });
+  assert.equal(f.state.renewals.length, 1, '只尝试一次，不进入重试死循环');
+});
+
+test('窗口进程还活着时临期自动续期，即使当前没有活跃流', async (t) => {
+  const f = await fixture(t);
+  let clock = Date.now();
+  const g = await f.gateway({ expiresAt: clock + LEASE_MS, now: () => clock, windowActive: () => true });
+  clock = g.local.expiresAt() - 60_000;
+  const before = g.local.expiresAt();
+  assert.equal(await g.local.autoRenew(clock), true);
+  assert.ok(g.local.expiresAt() > before);
 });
 
 test('attached 反映桌面窗口是否连着：刚有请求算连着，断开超过宽限即置否', async (t) => {

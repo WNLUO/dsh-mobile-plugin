@@ -1,6 +1,7 @@
 // 控制器终止授权回收对应隧道，环境诊断与有效访问恢复保持原语义。
 // 2026-11-24：同一台电脑重开复用本机端口（缓存命中需要），旧入口靠新票据与新 cookie 失效。
 // 2026-12-26：配对时保存的 connectionInfo.routes 补齐设备列表与逐线路诊断的候选。
+// 2026-12-29：用户拍板 5A：窗口仍在使用时自动续期，允许跨睡眠到期后复活；窗口全关/闲置仍按原语义到期。
 'use strict';
 
 const test = require('node:test');
@@ -28,7 +29,7 @@ function memoryStore() {
 
 async function fixture(t, options = {}) {
   const sockets = new Set();
-  const state = { probes: 0, dials: 0, renewals: [], writes: 0, closes: [], failure: null, connectionInfo: null, dialRoutes: [] };
+  const state = { probes: 0, dials: 0, renewals: [], writes: 0, closes: [], failure: null, connectionInfo: null, dialRoutes: [], failRenew: false };
   const target = http.createServer((req, res) => {
     if (req.url === '/?token=launch-secret') { res.writeHead(303, { 'set-cookie': 'a_browser=version1; Path=/', location: './' }); res.end(); return; }
     if (req.headers.cookie !== 'a_browser=version1') { res.writeHead(401); res.end(); return; }
@@ -50,7 +51,11 @@ async function fixture(t, options = {}) {
       if (state.failure) throw state.failure;
       const stream = net.connect({ host: '127.0.0.1', port: target.address().port });
       await once(stream, 'connect');
-      stream.renew = async (expiresAt) => { state.renewals.push(expiresAt); return expiresAt; };
+      stream.renew = async (expiresAt) => {
+        state.renewals.push(expiresAt);
+        if (state.failRenew) throw Object.assign(new Error('renew failed'), { code: 'REMOTE_CONNECT' });
+        return expiresAt;
+      };
       return { stream, host: { port: target.address().port, token: 'launch-secret' } };
     },
   };
@@ -120,6 +125,64 @@ test('到期不能renew，重新open得到新租期和可用浏览器并保留�
     assert.equal(response.status, 200);
     assert.equal(await response.text(), 'remote-page');
     assert.equal((await f.controller.list())[0].mode, 'relay');
+  } finally { Date.now = realNow; }
+});
+
+// 2026-12-29 用户拍板 5A：窗口仍在使用时自动续期，允许跨睡眠到期后复活。
+test('窗口进程还活着时跨过到期自动续期，窗口关闭后到期仍关闭', { concurrency: false }, async (t) => {
+  const f = await fixture(t);
+  let clock = Date.now();
+  const realNow = Date.now;
+  Date.now = () => clock;
+  try {
+    const page = await browser(f.controller);
+    const child = new EventEmitter();
+    child.exitCode = null;
+    f.controller.watchWindow('A', child);
+    const before = (await f.controller.list())[0].expiresAt;
+    clock = before + 30 * 60 * 1000;
+    const row = (await f.controller.list())[0];
+    assert.notEqual(row.state, 'expired', '窗口还开着不能直接置为到期');
+    assert.equal(row.attached, true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const renewed = (await f.controller.list())[0];
+    assert.ok(renewed.expiresAt > before, '旧 deadline 被更新');
+    assert.notEqual(renewed.state, 'expired');
+    const response = await get(page.base, { cookie: page.cookie });
+    assert.equal(response.status, 200, '续期后网关仍可用');
+    child.emit('exit', 0, null);
+    clock = renewed.expiresAt + 1;
+    const expired = (await f.controller.list())[0];
+    assert.equal(expired.state, 'expired');
+    await assert.rejects(() => f.controller.renew('A'), { code: 'REMOTE_EXPIRED' });
+  } finally { Date.now = realNow; }
+});
+
+test('窗口还开着但续期失败时网关关闭并置为到期，不假称成功', { concurrency: false }, async (t) => {
+  const f = await fixture(t);
+  let clock = Date.now();
+  const realNow = Date.now;
+  Date.now = () => clock;
+  try {
+    const page = await browser(f.controller);
+    const initial = await get(page.base, { cookie: page.cookie });
+    assert.equal(initial.status, 200);
+    const child = new EventEmitter();
+    child.exitCode = null;
+    f.controller.watchWindow('A', child);
+    const before = (await f.controller.list())[0].expiresAt;
+    f.state.failRenew = true;
+    clock = before + 30 * 60 * 1000;
+    const row = (await f.controller.list())[0];
+    assert.notEqual(row.state, 'expired', '先尝试续期，不抢先到期');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const failed = (await f.controller.list())[0];
+    assert.equal(failed.state, 'expired');
+    assert.equal(failed.expiresAt, before, '续期失败不能更新期限');
+    await assert.rejects(() => f.controller.renew('A'), { code: 'REMOTE_EXPIRED' });
+    const response = await get(page.base, { cookie: page.cookie }).catch(() => null);
+    assert.ok(!response || response.status >= 400, '网关已关闭');
+    assert.equal(f.state.renewals.length, 1, '只尝试一次，不进入重试死循环');
   } finally { Date.now = realNow; }
 });
 
