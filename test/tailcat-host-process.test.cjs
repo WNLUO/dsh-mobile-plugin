@@ -1,3 +1,4 @@
+// 2026-12-29：persistence-timeout 后自动退避重拉助手、结束旧 child，ready 成功后退避归零。
 // 2026-12-27：启动配置随行下发契约 §3 反向五项，严校验且私钥绝不进日志/错误/诊断。
 // 2026-12-12：换代实例 ID 随启动配置下发并进入状态；关闭收净在途等待。
 // 2026-11-30：需求变为不接外部组件老形状，助手事件缺 peerKey 丢弃、密钥不齐抛错。
@@ -385,6 +386,46 @@ test('反向失败不把正向 ready 打掉，反向恢复后正向 ready 仍在
   // 真正的正向失败仍要落 ready=false，别为了迁就反向把这条闸放松。
   proc.reply({ event: 'error', code: 'node-failed' });
   assert.equal(host.status().ready, false, '正向自己的失败仍必须落 ready=false');
+  await host.close();
+});
+
+test('persistence-timeout 后自动退避重拉并结束旧 child，ready 成功后下一次退避归零', async t => {
+  // 2026-12-29：助手等持久化回执超时会报 persistence-timeout，早先这里只置 ready=false，
+  // 不重拉也不结束旧 child，隧道一直停在无地址的假活，只能手动关→开。
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const children = [];
+  const events = [];
+  const host = createTailcatHost({
+    localPort: 12345, resolve: () => 'helper', onEvent: event => events.push(event),
+    spawn: () => { const proc = processFixture(); proc.pid = 4500; children.push(proc); return proc; },
+  });
+  host.start();
+  assert.equal(children.length, 1);
+  children[0].reply({ event: 'ready', address: `tc${'a'.repeat(64)}` });
+  assert.equal(host.status().ready, true, '前提：先就绪一次');
+  assert.equal(host.status().restarts, 0);
+
+  children[0].reply({ event: 'error', code: 'persistence-timeout' });
+  assert.equal(host.status().ready, false, 'persistence-timeout 后不能继续冒充就绪');
+  assert.equal(host.status().restarts, 1, '要像手动关→开一样安排一次重拉');
+  assert.notEqual(children[0].exitCode, null, '当前 child 必须真的结束，别让旧助手留在那里当假活');
+  assert.ok(events.some(event => event.event === 'error' && event.code === 'persistence-timeout'), '错误仍要如实交给会话层');
+
+  t.mock.timers.tick(999);
+  assert.equal(children.length, 1, '退避没到不能立刻拉起新助手');
+  t.mock.timers.tick(1);
+  assert.equal(children.length, 2, '退避到点后要真的重新拉起');
+  assert.equal(host.status().restarts, 1, '旧 child 的退出不能再重复安排一次重拉');
+  assert.equal(host.status().running, true, '新 child 要在跑');
+
+  // ready 成功要把 backoffIndex 归零：下一次 persistence-timeout 仍从 1s 起退避，而不是 2s。
+  children[1].reply({ event: 'ready', address: `tc${'a'.repeat(64)}` });
+  assert.equal(host.status().ready, true, '新 child 就绪');
+  children[1].reply({ event: 'error', code: 'persistence-timeout' });
+  assert.equal(host.status().restarts, 2, '就绪后再超时要再安排一次重拉');
+  t.mock.timers.tick(1000);
+  assert.equal(children.length, 3, 'ready 成功后下一次退避回到 1s');
+  children[2].exitCode = 1; // 假进程不必走 close 的 3 秒强杀定时器
   await host.close();
 });
 
