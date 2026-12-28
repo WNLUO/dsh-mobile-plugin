@@ -3,6 +3,7 @@
 // 本次改动：硬上限触发时报硬上限时长；把文案改回空闲时长必须转红。
 // FRP 镜像坏响应逐源隔离，首源与响应体超时不能吃掉后源预算。
 // 2026-12-21：反馈 6012 —— 下载链路优先 IPv4；去掉这个偏好，新断言必须转红。
+// 2026-12-28：反馈 8614:24871 —— 416 续传被拒时校验暂存：完整直接用，不完整清掉后同源无 Range 重下一次。
 'use strict';
 
 /**
@@ -37,6 +38,7 @@ const {
   ensureFrpc,
   inspectFrpc,
 } = require('../lib/frpc/provision.cjs');
+const { partialDirOf, preparePartial, downloadAssetToFile } = require('../lib/shared/binary-download.cjs');
 
 /** 造一个 ustar 头。 */
 function tarHeader(name, size, mode = 0o755, type = '0') {
@@ -523,6 +525,133 @@ test('首源按完整时限被掐断，不再被均分成四份', async () => {
   });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.ok(firstEnded >= 160, `首源应拿到接近 220ms 的完整时限，实际 ${firstEnded}ms`);
+});
+
+// ── 反馈 8614:24871：续传被 416 拒绝时先校验已有 .download ─────────────────
+async function completePartial416({ ensure = ensureFrpc, expectSuccess = true } = {}) {
+  const root = tempDir();
+  const archive = makeTarGz([{ name: 'frp/frpc', content: 'ALREADY-COMPLETE-FRPC' }]);
+  const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: sha256(archive) };
+  const staging = partialDirOf(root, FRP_VERSION, 'linux-x64');
+  preparePartial(staging, `${asset.file}:${asset.sha256}`);
+  fs.writeFileSync(path.join(staging, '.download'), archive);
+  let calls = 0;
+  const ranges = [];
+  const r = await ensure({
+    platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, registry: false,
+    fetchImpl: async (_url, init) => {
+      calls += 1;
+      ranges.push(init.headers && init.headers.Range ? init.headers.Range : '');
+      return {
+        ok: false, status: 416,
+        headers: { 'content-range': `bytes */${archive.length}` },
+        body: { async *[Symbol.asyncIterator]() { yield Buffer.from('range not satisfiable'); } },
+      };
+    },
+  });
+  if (!expectSuccess) return { r, calls, ranges };
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.source, 'downloaded');
+  assert.equal(calls, 1, '完整暂存应当直接用掉，不能再请求其它源');
+  assert.deepEqual(ranges, [`bytes=${archive.length}-`], '第一次仍按暂存末尾发 Range');
+  assert.equal(fs.readFileSync(r.path, 'utf8'), 'ALREADY-COMPLETE-FRPC');
+  return { r, calls, ranges };
+}
+
+test('416 且已有 .download 完整：直接当下载成功装好，不再请求四源', async () => {
+  await completePartial416();
+});
+
+test('变异：去掉 416 分支后，完整暂存又会四源全报 HTTP 416', async () => {
+  const mutatedDownloader = loadDownloader((source) => source.replace(
+    '} else if (status === 416) {', '} else if (status === 4160) {'));
+  const mutated = loadFrpcProvision(undefined, { '../shared/binary-download.cjs': mutatedDownloader });
+  const { r, calls } = await completePartial416({ ensure: mutated.ensureFrpc, expectSuccess: false });
+  assert.equal(r.ok, false, '去掉 416 分支就该回到旧行为');
+  assert.equal(calls, baseUrlsOf().length, '四个源每个都白白挨一次 416');
+  assert.match(r.message, /HTTP 416/);
+});
+
+test('416 且已有 .download 校验不对：清掉后同源无 Range 重下一次成功', async () => {
+  const root = tempDir();
+  const archive = makeTarGz([{ name: 'frp/frpc', content: 'RECOVERED-AFTER-416' }]);
+  const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: sha256(archive) };
+  const staging = partialDirOf(root, FRP_VERSION, 'linux-x64');
+  preparePartial(staging, `${asset.file}:${asset.sha256}`);
+  const broken = Buffer.from('not-the-archive');
+  fs.writeFileSync(path.join(staging, '.download'), broken);
+  const seen = [];
+  const r = await ensureFrpc({
+    platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, registry: false,
+    fetchImpl: async (url, init) => {
+      const range = init.headers && init.headers.Range ? init.headers.Range : '';
+      seen.push({ url, range });
+      if (seen.length === 1) {
+        return {
+          ok: false, status: 416,
+          headers: { 'content-range': `bytes */${archive.length}` },
+          body: { async *[Symbol.asyncIterator]() { yield Buffer.from('range not satisfiable'); } },
+        };
+      }
+      return {
+        ok: true, status: 200, headers: { 'content-length': String(archive.length) },
+        arrayBuffer: async () => archive,
+      };
+    },
+  });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(seen.length, 2, '只对同一源补一次无 Range 请求，不换源');
+  assert.equal(seen[0].url, seen[1].url, '重试仍打同一源');
+  assert.equal(seen[0].range, `bytes=${broken.length}-`);
+  assert.equal(seen[1].range, '', '重试必须去掉 Range 从头下');
+  assert.equal(fs.readFileSync(r.path, 'utf8'), 'RECOVERED-AFTER-416');
+});
+
+test('416 完整暂存 + returnBuffer：按需读盘，字节与校验都对', async () => {
+  const full = Buffer.from('COMPLETE-PARTIAL-BYTES');
+  const target = path.join(tempDir(), '.download');
+  fs.writeFileSync(target, full);
+  let calls = 0;
+  const result = await downloadAssetToFile({
+    url: 'https://example.invalid/x', targetPath: target,
+    partialBytes: full.length, expectedSha256: sha256(full), returnBuffer: true,
+    idleMs: 1000, hardMs: 60_000,
+    fetchImpl: async () => {
+      calls += 1;
+      return {
+        ok: false, status: 416,
+        headers: { 'content-range': `bytes */${full.length}` }, body: null,
+      };
+    },
+  });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(calls, 1, '完整包不该再发第二个请求');
+  assert.equal(result.bytes, full.length);
+  assert.equal(result.sha256, sha256(full));
+  assert.deepEqual(result.buffer, full, 'returnBuffer 要带回盘上那份完整字节');
+  assert.equal(fs.existsSync(target), true, '完整暂存保留给调用方换入缓存');
+});
+
+test('非 416 的续传拒绝保持原行为：不重试、不清暂存', async () => {
+  const full = Buffer.from('FULL-ASSET-BYTES');
+  const partial = full.subarray(0, 4);
+  const target = path.join(tempDir(), '.download');
+  fs.writeFileSync(target, partial);
+  let calls = 0;
+  const result = await downloadAssetToFile({
+    url: 'https://example.invalid/x', targetPath: target,
+    partialBytes: partial.length, expectedSha256: sha256(full),
+    idleMs: 1000, hardMs: 60_000,
+    fetchImpl: async () => {
+      calls += 1;
+      return { ok: false, status: 403, headers: {}, body: null };
+    },
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.message, /HTTP 403/);
+  assert.equal(calls, 1, '只有 416 才走校验/重试分支');
+  assert.deepEqual(fs.readFileSync(target), partial, '其它状态仍把暂存留给下一次续传');
+  assert.equal(result.partialBytes, partial.length);
 });
 
 // 变异证明：把新行为改坏，下面两条守卫必须转红。
