@@ -4,6 +4,7 @@
 // 2026-11-25：宽限之后崩的壳留一次性标记给清单轮询，正常关窗不留，前端据此补开浏览器。
 // 2026-12-15：壳路由假控制器补远端首页探测，网关假体补 probe，覆盖启动前校验与启动后取标题。
 // 2026-12-27：TUN 的 fe80 链路本地地址不参与网卡集合比较，轮换不触发换网。
+// 2026-12-28：纯唤醒（网卡集合未变）保留 LAN/custom 等非隧道线路的 live 流，隧道与 lost 仍断开。
 'use strict';
 
 const test = require('node:test');
@@ -527,6 +528,116 @@ test('换网非 lost 让所有绑定（含没打开过的）都重选线路', as
   const changed = state.routerCalls.filter((call) => call.method === 'networkChanged');
   assert.equal(changed.length, 2, '打开过和没打开过的绑定都走 networkChanged');
   assert.equal(state.gateways[0].disconnectCount, 1, '已打开设备先断开旧连接');
+});
+
+test('纯唤醒（网卡未变）保留非隧道线路的 live 流，仍刷新全部绑定候选', async (t) => {
+  const { createRemoteController, state } = injectControllerDeps(t);
+  const channels = ['lan', 'ipv6', 'relay', 'tcp', 'custom'];
+  const ids = ['A', 'B', 'C', 'D', 'E', 'F'];
+  let n = 0;
+  const transport = {
+    pairComputer: async () => {
+      const index = n;
+      n += 1;
+      const channel = channels[index] || 'lan';
+      return { id: ids[index], instanceId: ids[index], name: `电脑${ids[index]}`, routes: [{ url: `http://${channel}.invalid`, channel }] };
+    },
+  };
+  const controller = createRemoteController({ store: memoryStore(), transport, name: '本机' });
+  t.after(() => controller.close());
+  for (const id of ids) await controller.add('invite');
+  const live = [];
+  for (let index = 0; index < channels.length; index += 1) {
+    const channel = channels[index];
+    const stream = new PassThrough();
+    live.push(stream);
+    state.routerOpen = async () => ({ stream, host: { port: 1, token: 'x' }, route: { url: `http://${channel}.invalid`, channel } });
+    await controller.open(ids[index]);
+    await state.gateways[index].options.connect();
+  }
+  const before = (await controller.list()).map((row) => ({ id: row.id, state: row.state, channel: row.channel }));
+  const callsBefore = state.routerCalls.length;
+  await state.network.onChange({ reason: 'wake', lost: false });
+  for (const gateway of state.gateways) assert.equal(gateway.disconnectCount, 0, '非隧道活跃线路不主动断开');
+  assert.ok(live.every((stream) => !stream.destroyed), '正在用的 live 流没有被销毁');
+  const changed = state.routerCalls.slice(callsBefore).filter((call) => call.method === 'networkChanged');
+  assert.equal(changed.length, ids.length, '打开过和没打开过的绑定都仍走 networkChanged');
+  assert.deepEqual((await controller.list()).map((row) => ({ id: row.id, state: row.state, channel: row.channel })), before, '唤醒不把已连接状态误改 offline');
+});
+
+test('纯唤醒仍按原逻辑断开活跃隧道线路（tunnel/p2p/cloudflare）', async (t) => {
+  const { createRemoteController, state } = injectControllerDeps(t);
+  const channels = ['tunnel', 'p2p', 'cloudflare'];
+  const ids = ['A', 'B', 'C'];
+  let n = 0;
+  const transport = {
+    pairComputer: async () => {
+      const index = n;
+      n += 1;
+      const channel = channels[index];
+      return { id: ids[index], instanceId: ids[index], name: `电脑${ids[index]}`, routes: [{ url: `http://${channel}.invalid`, channel }] };
+    },
+  };
+  const controller = createRemoteController({ store: memoryStore(), transport, name: '本机' });
+  t.after(() => controller.close());
+  for (const id of ids) await controller.add('invite');
+  for (let index = 0; index < channels.length; index += 1) {
+    const channel = channels[index];
+    state.routerOpen = async () => ({ stream: new PassThrough(), host: { port: 1, token: 'x' }, route: { url: `http://${channel}.invalid`, channel } });
+    await controller.open(ids[index]);
+    await state.gateways[index].options.connect();
+  }
+  const callsBefore = state.routerCalls.length;
+  await state.network.onChange({ reason: 'wake', lost: false });
+  for (let index = 0; index < channels.length; index += 1) {
+    assert.equal(state.gateways[index].disconnectCount, 1, `${channels[index]} 活跃线路仍断开重拨`);
+  }
+  const changed = state.routerCalls.slice(callsBefore).filter((call) => call.method === 'networkChanged');
+  assert.equal(changed.length, ids.length, '隧道线路也仍刷新候选');
+});
+
+test('纯唤醒带 lost:true 仍断开 LAN/custom 且不重选', async (t) => {
+  const { createRemoteController, state } = injectControllerDeps(t);
+  const channels = ['lan', 'custom'];
+  const ids = ['A', 'B'];
+  let n = 0;
+  const transport = {
+    pairComputer: async () => {
+      const index = n;
+      n += 1;
+      const channel = channels[index];
+      return { id: ids[index], instanceId: ids[index], name: `电脑${ids[index]}`, routes: [{ url: `http://${channel}.invalid`, channel }] };
+    },
+  };
+  const controller = createRemoteController({ store: memoryStore(), transport, name: '本机' });
+  t.after(() => controller.close());
+  for (const id of ids) await controller.add('invite');
+  for (let index = 0; index < channels.length; index += 1) {
+    const channel = channels[index];
+    state.routerOpen = async () => ({ stream: new PassThrough(), host: { port: 1, token: 'x' }, route: { url: `http://${channel}.invalid`, channel } });
+    await controller.open(ids[index]);
+    await state.gateways[index].options.connect();
+  }
+  const before = (await controller.list()).map((row) => row.state);
+  const callsBefore = state.routerCalls.length;
+  await state.network.onChange({ reason: 'wake', lost: true });
+  for (const gateway of state.gateways) assert.equal(gateway.disconnectCount, 1, 'lost:true 仍按丢网逻辑断开');
+  assert.equal(state.routerCalls.length, callsBefore, 'lost:true 不重选线路也不探活');
+  assert.deepEqual((await controller.list()).map((row) => row.state), before, 'lost:true 不改状态');
+});
+
+test('换网非 lost 活跃 LAN 仍断开旧连接（唤醒保留只限纯唤醒）', async (t) => {
+  const { createRemoteController, state } = injectControllerDeps(t);
+  const transport = { pairComputer: async () => ({ id: 'A', instanceId: 'A', name: '电脑A', routes: [{ url: 'http://lan.invalid', channel: 'lan' }] }) };
+  const controller = createRemoteController({ store: memoryStore(), transport, name: '本机' });
+  t.after(() => controller.close());
+  await controller.add('invite');
+  state.routerOpen = async () => ({ stream: new PassThrough(), host: { port: 1, token: 'x' }, route: { url: 'http://lan.invalid', channel: 'lan' } });
+  await controller.open('A');
+  await state.gateways[0].options.connect();
+  await state.network.onChange({ reason: 'network', lost: false });
+  assert.equal(state.gateways[0].disconnectCount, 1, '真正换网仍断开 LAN 旧连接');
+  assert.equal(state.routerCalls.filter((call) => call.method === 'networkChanged').length, 1, '换网仍刷新候选');
 });
 
 test('connect 回调把实际在用线路记下来，行展示优先用它', async (t) => {
