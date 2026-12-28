@@ -1,3 +1,4 @@
+// 2026-12-29：反馈 8345:24550 —— 抢占式回收即释放的页面/教程警告守卫，同时钉住 spotArgs 不带中断行为参数。
 // 2026-12-25：按量档改为抢占式实例后的回归守卫：库存、小时价与建机都要按 SpotAsPriceGo 查/开，包年包月不受影响。
 'use strict';
 
@@ -140,4 +141,25 @@ test('包年包月预检不查余额、不带抢占参数', async () => {
   } finally {
     env.restore();
   }
+});
+
+test('抢占式回收即释放的警告写进页面与教程，spotArgs 仍保持默认中断模式', () => {
+  const root = path.join(__dirname, '..');
+  const pluginPage = fs.readFileSync(path.join(root, 'React', 'src', 'components', 'AISetupPage.tsx'), 'utf8');
+  const guide = fs.readFileSync(path.join(root, 'config', 'agent-presets', 'standard', 'skills', 'dsh-mobile-kb', 'references', 'aliyun-cn-1g-frp-guide.md'), 'utf8');
+  const deploy = fs.readFileSync(path.join(root, 'lib', 'agent', 'setup-deploy.js'), 'utf8');
+  const regions = fs.readFileSync(path.join(root, 'lib', 'agent', 'setup-regions.js'), 'utf8');
+  const pages = [['插件页面', pluginPage], ['教程', guide]];
+  // 桌面页与插件不在同一个仓库：公开仓单独检出时跳过，根仓里必须一起受守卫。
+  const desktopPage = path.join(root, '..', 'dsh-desktop', 'src', 'panel', 'components', 'AISetupPage.tsx');
+  if (fs.existsSync(desktopPage)) pages.push(['桌面页面', fs.readFileSync(desktopPage, 'utf8')]);
+  for (const [label, text] of pages) {
+    assert.ok(text.includes('回收后实例和系统盘数据会被释放、无法找回'), `${label}要写清回收即释放实例和系统盘数据`);
+    assert.match(text, /抢占式[\s\S]{0,120}?(?:可能|被|随时)[^\n]{0,30}回收/, `${label}要提醒抢占式可能被回收`);
+    assert.match(text, /包年包月/, `${label}要给出避免丢失风险的包年包月选项`);
+  }
+  assert.match(deploy, /function spotArgs\(\) \{ return chargeType\(\) === 'PostPaid' \? \['--SpotStrategy', 'SpotAsPriceGo', '--SpotDuration', '1'\] : \[\]; \}/,
+    '拍板保持默认回收即释放，spotArgs 必须原样保留');
+  assert.doesNotMatch(deploy, /SpotInterruptionBehavior/, '不新增中断行为参数');
+  assert.doesNotMatch(regions, /SpotInterruptionBehavior/, '库存与建机口径都不改成停机保号');
 });

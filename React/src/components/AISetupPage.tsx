@@ -1,3 +1,5 @@
+// 2026-12-29：反馈 8396:24606 —— 实名错误码优先映射为实名指引，主账号授权后/实名确认时做只读实名预检，未知不拦人。
+// 2026-12-29：反馈 8345:24550（拍板保持默认 Terminate）—— 抢占式回收即释放实例和系统盘，页面在开始部署前写清数据丢失风险。
 // 本次改动：反馈 7267:21847 —— 权限检查通知点名 RAM/账号侧服务未开通并合并展示所有未开通服务；RAM 指引补「先到控制台开通服务」，OSS 文案如实说明检查会建临时空桶再删。
 // 本次改动：反馈 7265:21840 —— 通用状态回写不再带 region，只在用户明确选地域时单独提交，避免外部改过的新地域被页面旧值反复盖回。
 // 本次改动：反馈 6127 —— 本机 OAuth 回调端口被排除/占用时自动切 --no-browser 重试，并在当前页露出贴回回调地址入口。
@@ -138,6 +140,12 @@ const CONSOLE_ACTIONS: Record<string, { href: string; label: string }> = {
   ram: { href: 'https://ram.console.aliyun.com/', label: '去 RAM 控制台' },
   bss: { href: 'https://billing-cost.console.aliyun.com/', label: '去费用中心' },
 }
+const REALNAME_ERROR_RE = /no[_]?real[_]?name[_]?authentication/i
+const REALNAME_LINK = 'https://myaccount.console.aliyun.com/overview'
+const REALNAME_ACTION = { href: REALNAME_LINK, label: '去阿里云账号中心实名认证' }
+const REALNAME_GUIDE: { text: string; shot?: string } = {
+  text: '这个主账号还没完成阿里云实名认证，所以 CDT/OSS/RAM 等云产品会连带报未开通或不可用；先完成实名，不用去开通具体云产品。实名后回本页点「我已实名，重新检查」。',
+}
 
 /** 权限没通过时，除了控制台入口再给一句「进去以后点哪里」，不让用户对着控制台猜。 */
 const PERMISSION_GUIDES: Record<string, { text: string; shot?: string }> = {
@@ -189,6 +197,7 @@ function workspaceLabel(title: string, fallback = '') {
 /** 部署报错里能认出的一次性开通/授权，给页面一个可点的控制台入口；认不出就交给 AI。 */
 function deployAction(text: string, stepLabel = '') {
   const value = String(text || '')
+  if (REALNAME_ERROR_RE.test(value)) return REALNAME_ACTION
   if (/OSS|对象存储/i.test(value) && /开通|UserDisable/i.test(value)) return CONSOLE_ACTIONS.oss
   if (/云资源访问授权|AliyunECSImageImportDefaultRole|NoSetRoletoECSServiceAccount|CloudBoxImageImportRoleRequired/i.test(value)) {
     return { href: 'https://ram.console.aliyun.com/', label: '去 RAM 控制台授权' }
@@ -224,7 +233,7 @@ const LAUNCH_PROMPT = [
   '页面 step 7（第 8 步，付款页）用 POST /api/relay/agent/setup-deploy {action:"order"} 生成未支付订单，{action:"check-payment"} 复核付款；重来是 {action:"reset"}。',
   '部署/重试用带 Content-Type: application/json、body {} 的 POST；只在页面进入自动配置后才真正开跑。手工补完用 {action:"complete",step}，步骤 id 只能是 precheck / image / instance / network / frps / writeback。',
   '失败通知：页面发 {action:"notify",notice}；用户点「叫 AI 看看」会带 manual:true，同一错误也能再提醒。修好后用带 Content-Type: application/json、body {} 的 POST 继续。',
-  '设备接入：GET/POST /api/relay/agent/setup-frpc 生成其他设备的 frpc 配置，GET /api/relay/agent/setup-frpc-check?port= 检测隧道；预取看 GET/POST /api/relay/agent/setup-prepare，权限看 GET /api/relay/agent/setup-permissions。',
+  '设备接入：GET/POST /api/relay/agent/setup-frpc 生成其他设备的 frpc 配置，GET /api/relay/agent/setup-frpc-check?port= 检测隧道；预取看 GET/POST /api/relay/agent/setup-prepare，权限看 GET /api/relay/agent/setup-permissions，实名预检看 GET /api/relay/agent/setup-realname（只读，unknown 不代表未实名）。',
   '付款由页面检测，最多等 30 分钟；超时会通知你，此时提示用户点付款页的「我已付款，重新检查」（不是自动配置页那个「重试这一步」）。',
   '网页是唯一交互入口：每步只回一句短提示，不在对话里提问。凭证由主账号在浏览器授权后交给本机 CLI 自动管理，不要索要账号密码、回显或记录任何凭证；地域与带宽以页面为准。',
   '本机端口从 GET /api/relay/status 的 localPort 取。流程结束（跑通、修好、没修好、卡住都一样）都要用 dsh_feedback 工具提交一条脱敏反馈，成功也发、失败也发；只写问题和修法，不写 IP、订单号、AccessKey、token、私钥、验证码。',
@@ -298,6 +307,9 @@ export function AISetupPage() {
   const [launchError, setLaunchError] = useState('')
   const [introExpanded, setIntroExpanded] = useState(false)
   const [realNameDialog, setRealNameDialog] = useState(false)
+  const [realnameChecking, setRealnameChecking] = useState(false)
+  const [realnameBlock, setRealnameBlock] = useState('')
+  const [realnameNotice, setRealnameNotice] = useState('')
   const [accountMode, setAccountMode] = useState<'existing' | 'new' | ''>('')
   const [prepareHint, setPrepareHint] = useState({ text: '', failed: false })
   const [prepareLogs, setPrepareLogs] = useState<string[]>([])
@@ -602,6 +614,7 @@ export function AISetupPage() {
   // CDT 未开通 / 未升级只影响流量计费，不再作为进下一步的门槛；其余项仍要全绿。
   const permissionsOk = permissionChecksPass(permChecks)
   const cdtStillPending = cdtPending(permChecks)
+  const realnamePending = permChecks.some((check) => !check.ok && check.code === 'realname-required')
   const authLogs = [...prepareLogs, ...(oauth?.logs || [])].sort((a, b) => a.localeCompare(b))
   // 预取没完成或失败时先别让「开始授权」白点：失败会顺带通知 AI，提示音会变成噪音。
   const prepareBlocked = Boolean(prepareHint.text)
@@ -1161,6 +1174,39 @@ export function AISetupPage() {
     })
     if (chosenRegion) submitRegion(chosenRegion)
   }
+  /** 只读实名预检：只有明确 certified=false 才拦；接口不可用/权限不足/网络失败都按未知放行。 */
+  const checkRealName = async (): Promise<'ok' | 'required' | 'unknown'> => {
+    setRealnameChecking(true)
+    try {
+      const reply = await apiGet<{ certified?: boolean | null }>('/api/relay/agent/setup-realname', { timeoutMs: 9000 })
+      if (reply.certified === false) {
+        setRealnameBlock('阿里云返回这个主账号还没完成实名认证，请先到阿里云账号中心完成实名，再点「我已实名，继续」。')
+        return 'required'
+      }
+      if (reply.certified === true) {
+        setRealnameBlock('')
+        setRealnameNotice('')
+        return 'ok'
+      }
+      setRealnameBlock('')
+      setRealnameNotice('实名状态没能自动预检（接口不可用或网络问题），已先放行；请以阿里云账号中心「我的主体」显示为准。')
+      return 'unknown'
+    } catch {
+      setRealnameBlock('')
+      setRealnameNotice('实名状态没能自动预检（连不上本机检查口），已先放行；请以阿里云账号中心「我的主体」显示为准。')
+      return 'unknown'
+    } finally {
+      setRealnameChecking(false)
+    }
+  }
+  const confirmRealName = async () => {
+    if (realnameChecking) return
+    const result = await checkRealName()
+    if (result === 'required') return
+    setRealNameDialog(false)
+    setRealnameBlock('')
+    patch({ step: 3 })
+  }
   const next = () => {
     if (state.step === 4) {
       // 授权这一步的「下一步」只放行到权限检查页，授权本身由本页按钮驱动。
@@ -1169,7 +1215,12 @@ export function AISetupPage() {
         setCredTone('error')
         return
       }
-      advance()
+      if (realnameChecking) return
+      void (async () => {
+        const result = await checkRealName()
+        if (result === 'required') return
+        advance()
+      })()
       return
     }
     if (state.step === 2) {
@@ -1389,10 +1440,13 @@ export function AISetupPage() {
         !check.ok && (check.code === 'oss-disabled' || check.code === 'account-inactive' || check.code === 'cdt-disabled'))
       const cliMissing = blocking.filter((check) => check.code === 'cli-missing')
       const network = blocking.filter((check) => check.code === 'network')
-      // 网络类优先：本机七条 CLI 并发时很容易超时 / DNS 失败，先让人重试，别误报成 CDT 没开通。
-      const reason = network.length
-        ? '网络不通，先重试一次'
-        : disabled.length
+      const realname = blocking.filter((check) => check.code === 'realname-required')
+      // 明确未实名优先：不能把人引去开通具体云产品；网络类失败仍先让人重试，别误报成服务未开通。
+      const reason = realname.length
+        ? '账号还没完成实名认证：先去阿里云账号中心完成实名，再回来点「我已实名，重新检查」'
+        : network.length
+          ? '网络不通，先重试一次'
+          : disabled.length
           ? `${disabled.map((check) => check.label).join('、')}还没开通：先到对应控制台开通服务，回来点「我已开通，重新检查」`
           : cliMissing.length
             ? '本机 CLI 还没装好，正在后台准备，稍等再点下一步'
@@ -1481,7 +1535,7 @@ export function AISetupPage() {
                     关于费用<span className="font-semibold text-error">（钱都交给阿里云，我们一分不收）</span>
                   </p>
                   <div className="mt-3 overflow-hidden rounded-lg border border-border">
-                    <img src={billingPlans} alt="包年包月：1 个月 9 元、1 年 71.4 元、2 年 120.6 元、3 年 140.58 元、5 年 168 元；按量档采用抢占式实例，按秒计费、需预充值 100 元，可能被阿里云回收，余额可提现、不用可退款；不满意可在阿里云「费用与成本 - 资源退订」申请退款" className="block w-full" />
+                    <img src={billingPlans} alt="包年包月：1 个月 9 元、1 年 71.4 元、2 年 120.6 元、3 年 140.58 元、5 年 168 元；按量档采用抢占式实例，按秒计费、需预充值 100 元，可能被阿里云回收，回收后实例和系统盘数据会被释放、无法找回，余额可提现、不用可退款；不满意可在阿里云「费用与成本 - 资源退订」申请退款" className="block w-full" />
                   </div>
                 </div>
                 <div className="rounded-xl border border-border p-4 text-left">
@@ -1611,6 +1665,12 @@ export function AISetupPage() {
                       ) : null}
                     </div>
                     {credStatus ? <p className={`mt-3 text-sm ${credToneClass}`}>{credStatus}</p> : null}
+                    {realnameBlock ? (
+                      <div className="mt-2 text-sm">
+                        <p className="text-error">{realnameBlock}</p>
+                        <a className="mt-2 inline-flex items-center justify-center rounded-lg border border-border px-4 py-2 text-sm" href={REALNAME_LINK} target="_blank" rel="noreferrer">去阿里云账号中心实名认证</a>
+                      </div>
+                    ) : null}
                     {oauth?.status === 'done' ? <p className="mt-2 text-sm font-medium text-success">已完成授权，可以点下一步。</p> : null}
                     {oauth?.status === 'error' ? (
                       <div className="mt-2 flex flex-wrap gap-2">
@@ -1670,6 +1730,7 @@ export function AISetupPage() {
                   <img className="h-40 w-40 object-contain" src={referralPenguin} alt="戴着礼帽和墨镜、比心感谢的企鹅" />
                 </div>
                 <p className="pt-3 leading-7 text-foreground-muted">如果方便的话，想麻烦你再帮我点一下下面这个链接。点不点都完全可以，由你自己决定。如果你点了，阿里云那边会把你和我算作推广关系，你之后在阿里云的消费，我能拿到一点点分成；对你这边不会有任何影响，价格、功能都一样，也不会多花钱。</p>
+                {realnameNotice ? <p className="text-xs leading-6 text-foreground-muted">{realnameNotice}</p> : null}
                 <div className="flex justify-center py-2">
                   <a className="inline-flex items-center justify-center rounded-lg bg-primary px-10 py-4 text-base font-medium text-primary-foreground" href={LINK} target="_blank" rel="noreferrer">点一下我然后再回来</a>
                 </div>
@@ -1679,6 +1740,8 @@ export function AISetupPage() {
             {state.step === 5 && (
               <>
                 <p className="leading-7 text-foreground-muted">部署会用到下面这些云产品权限。页面会自动检查；除 CDT 外的项目没通过时按提示去开通或授权，回来点「我已开通，重新检查」。CDT 没开通或没升级不影响进下一步，可以之后再去开通。</p>
+                <p className="text-xs leading-6 text-foreground-muted">如果提示账号还没实名，先到阿里云账号中心完成实名认证，不用去开通云产品。</p>
+                {realnameNotice ? <p className="text-xs leading-6 text-foreground-muted">{realnameNotice}</p> : null}
                 <div className="rounded-lg border border-border p-4">
                   {permChecks.length === 0 ? (
                     <p className="text-sm text-foreground-muted">{permChecking ? '正在检查权限…' : '还没拿到检查结果，点下面重新检查。'}</p>
@@ -1686,10 +1749,15 @@ export function AISetupPage() {
                     <div className="space-y-3 text-sm">
                       {permChecks.map((check) => {
                         // 网络类失败只是没查成，先让人重试，别把人引去产品控制台开通。
-                        const action = !check.ok && check.code !== 'network' ? CONSOLE_ACTIONS[check.id] : undefined
-                        const guide = !check.ok && check.code !== 'network' && check.code !== 'cli-missing'
-                          ? PERMISSION_GUIDES[check.id]
-                          : undefined
+                        const realnameRequired = !check.ok && check.code === 'realname-required'
+                        const action = realnameRequired
+                          ? REALNAME_ACTION
+                          : (!check.ok && check.code !== 'network' ? CONSOLE_ACTIONS[check.id] : undefined)
+                        const guide = realnameRequired
+                          ? REALNAME_GUIDE
+                          : (!check.ok && check.code !== 'network' && check.code !== 'cli-missing'
+                            ? PERMISSION_GUIDES[check.id]
+                            : undefined)
                         return (
                           <div key={check.id} className={check.ok ? '' : 'rounded-lg border border-border p-3'}>
                             <div className="flex flex-wrap items-center gap-2">
@@ -1728,7 +1796,7 @@ export function AISetupPage() {
                     ) : (
                       <>
                         {permChecks.length > 0 ? (
-                          <p className="text-xs text-foreground-muted">没通过的按上面的按钮去开通或授权；处理完点重新检查。</p>
+                          <p className="text-xs text-foreground-muted">没通过的按上面的提示完成实名、开通或授权；处理完点重新检查。</p>
                         ) : null}
                         <button
                           type="button"
@@ -1736,7 +1804,7 @@ export function AISetupPage() {
                           onClick={() => void runPermissionCheck()}
                           disabled={permChecking}
                         >
-                          {permChecking ? '正在检查…' : '我已开通，重新检查'}
+                          {permChecking ? '正在检查…' : realnamePending ? '我已实名，重新检查' : '我已开通，重新检查'}
                         </button>
                       </>
                     )}
@@ -1885,7 +1953,7 @@ export function AISetupPage() {
                 <p className="text-foreground-muted">
                   {state.billing === 'five-years'
                     ? '这一页会按刚才选的地区和套餐真实生成一笔未支付订单；付完款再进下一步开始配置。'
-                    : '抢占式不生成订单，开机器时按市场价从账户余额按秒扣钱；可能被阿里云回收，先确认余额够用，再进下一步开始配置。'}
+                    : '抢占式不生成订单，开机器时按市场价从账户余额按秒扣钱；阿里云可能随时回收，回收后实例和系统盘数据会被释放、无法找回。先确认余额够用；想避免数据丢失，请回上一步改选包年包月。'}
                 </p>
                 <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
                   <div className="space-y-4">
@@ -2027,7 +2095,7 @@ export function AISetupPage() {
                     ) : (
                       <>
                         <p className="font-medium text-foreground-strong">余额充足（{balance} 元），可以继续了。</p>
-                        <p className="mt-1 text-foreground-muted">抢占式不用先付款，下一步会按市场价开机器、按秒扣费；阿里云可能提前 5 分钟通知后回收实例，回收后隧道会断，想长期稳定可选包年包月。</p>
+                        <p className="mt-1 text-foreground-muted">抢占式不用先付款，下一步会按市场价开机器、按秒扣费；阿里云可能随时回收实例，回收后实例和系统盘数据会被释放、无法找回，想避免就回上一步改选包年包月。</p>
                       </>
                     )}
                   </div>
@@ -2038,6 +2106,9 @@ export function AISetupPage() {
             {state.step === 8 && (
               <>
                 <p className="text-foreground-muted">接下来是自动化流程：脚本会把服务器、公网 IP、frps 和插件配置一次做完；出问题会通知 AI 处理。这一步会真实创建云资源、产生费用。</p>
+                {state.billing === 'payg' ? (
+                  <p className="text-sm leading-6 text-error">当前按量档是抢占式实例：阿里云可能随时回收，回收后实例和系统盘数据会被释放、无法找回；需要长期保留请改选包年包月。</p>
+                ) : null}
                 <p className="text-foreground-muted">脚本会在这台电脑上下载 frps、frpc 和阿里云命令行工具，再装到你自己的服务器上。Windows 的杀毒软件可能把它们误报成风险、甚至直接删掉，这是误报；真遇到不用自己删文件、也不要去关防护，回盯流程的对话说一声，AI 会接手处理。</p>
                 {lanPort && lanPort !== 51887 ? (
                   <div className="rounded-lg border border-error p-4 text-sm">
@@ -2165,11 +2236,12 @@ export function AISetupPage() {
             <h2 className="text-xl font-semibold text-foreground-strong">请确认您已在阿里云实名。</h2>
             <p className="mt-2 text-sm leading-6 text-foreground-muted">实名后，阿里云账号中心的「我的主体」会显示你的主体信息，就像下面这样：</p>
             <img className="mt-4 w-full rounded-lg border border-border" src={shotRealName} alt="阿里云实名后的账号中心概览" />
+            {realnameBlock ? <p className="mt-3 text-sm leading-6 text-error">{realnameBlock}</p> : null}
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
               <a className="rounded-lg border border-border px-4 py-2.5 text-sm text-foreground-strong" href="https://myaccount.console.aliyun.com/overview" target="_blank" rel="noreferrer">我还没有实名 点我去实名认证</a>
               <div className="flex items-center gap-2">
                 <button type="button" className="rounded-lg border border-border px-4 py-2.5 text-sm" onClick={() => setRealNameDialog(false)}>返回</button>
-                <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" onClick={() => { setRealNameDialog(false); patch({ step: 3 }) }}>我已实名，继续</button>
+                <button type="button" className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" disabled={realnameChecking} onClick={() => { void confirmRealName() }}>{realnameChecking ? '正在检查实名状态…' : '我已实名，继续'}</button>
               </div>
             </div>
           </div>
@@ -2188,6 +2260,9 @@ export function AISetupPage() {
               <p>带宽：{state.bandwidth} Mbps</p>
               <p>价格：{state.billing === 'payg' ? (hourlyPrice ? `${hourlyPrice.toFixed(4)} 元/小时（抢占式市场价，按秒计费）` : '抢占式价格查询中') : (termPrice ? `${termPrice} 元` : '价格查询中')}</p>
             </div>
+            {state.billing === 'payg' ? (
+              <p className="mt-4 text-sm leading-6 text-error">按量档是抢占式实例，阿里云可能随时回收；回收后实例和系统盘数据会被释放、无法找回。想避免请改选包年包月。</p>
+            ) : null}
             {!selectedRegion ? (
               <p className="mt-4 text-sm text-error">地区还没选好，先回去选一个再继续。</p>
             ) : null}
