@@ -4,8 +4,12 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const { createPushOutbox } = require('../lib/mobile/push-outbox.js');
+const { createPushNotifier } = require('../lib/mobile/push-notify.js');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -84,4 +88,35 @@ test('载荷自身的 400：只退避这一条，不暂停入口，后面的通�
   assert.equal(attempts.filter((id) => id === 'bad').length, 1, '坏条目按自己的 5s 退避，不在同一轮反复重试');
   assert.equal(box.size(), 1, '只留下坏的那一条');
   assert.equal(box.snapshot()[0].eventId, 'bad');
+});
+
+test('没配推送：启动时不加载旧发件箱、不排重试、不发请求，盘上条目原样保留', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-push-off-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'outbox.json');
+  const at = Date.now();
+  const raw = {
+    version: 1,
+    entries: [{
+      eventId: 'old:turn:1:completed', instanceId: 'inst', payload: { eventId: 'old:turn:1:completed' },
+      attempts: 292, nextAt: at - 1_000, createdAt: at - 3_600_000, expiresAt: at + 3_600_000,
+    }],
+  };
+  fs.writeFileSync(file, JSON.stringify(raw));
+  let fetchCalls = 0;
+  t.mock.method(globalThis, 'fetch', async () => { fetchCalls += 1; return { ok: true }; });
+  const notifier = createPushNotifier({
+    controlTarget: () => { throw new Error('没配推送不该去取发送目标'); },
+    enabled: () => false,
+    outboxFile: file,
+    retryDelaysMs: [0],
+    instanceId: () => 'inst',
+  });
+  t.after(() => notifier.stopOutbox());
+  notifier.startOutbox();
+  await sleep(80);
+
+  assert.equal(fetchCalls, 0, '不向任何目标发请求，也不做本地重试');
+  assert.equal(notifier.outbox.size(), 0, '旧条目没有装进内存的重试队列');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), raw, '盘上条目原样保留；以后真配了推送重启仍可补发');
 });
