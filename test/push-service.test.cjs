@@ -1,3 +1,4 @@
+// 2026-12-28：补已下线推送入口的主机名识别、清理与运行期拒绝用例。
 // 2026-12-27：补 pushConfiguredOf —— 「配没配推送」的判据（通知出口据此在没配时整条链路不碰）。
 // 2026-12-26：新增——推送服务目标解析（push-service.js）的守卫。
 // 需求变更：离线推送从总控拆成独立服务（dsh-push），所以这里同时守住「配了就打它」与
@@ -12,6 +13,7 @@ const {
   pushSendTargetOf, pushSnapshotOf, ensurePushCredentials, startPushBootstrap,
 } = require('../lib/mobile/push-service.js');
 const { controlPushTargetOf } = require('../lib/relay/control-token.js');
+const { isRetiredPushUrl, clearRetiredPushConfig } = require('../lib/mobile/push-retired.cjs');
 
 const PUSH = 'https://push.test';
 const CONTROL = 'https://control.test/findme';
@@ -298,5 +300,61 @@ test('默认关闭：不配就一个请求都不发、也不取凭据', async ()
     assert.equal(outcome, 'disabled');
     assert.equal(called, 0, '不取凭据 —— 一个请求都不发');
     assert.equal(state.pushSendKey, undefined);
+  });
+});
+
+test('已下线的推送入口：按主机名识别，大小写、末尾点、路径都不影响，别的域名不误伤', () => {
+  assert.equal(isRetiredPushUrl('https://aihub-app-push.uxu.me'), true);
+  assert.equal(isRetiredPushUrl('https://AIHUB-APP-PUSH.uxu.me./p/old'), true);
+  assert.equal(isRetiredPushUrl('https://aihub-app-push.uxu.me.evil.test'), false);
+  assert.equal(isRetiredPushUrl('https://push.test'), false);
+  assert.equal(isRetiredPushUrl('not a url'), false);
+  assert.equal(isRetiredPushUrl(''), false);
+});
+
+test('清理已下线入口：入口、两把 key 与自举秘密一并清空，别的配置不动', () => {
+  const state = {
+    instanceId: 'inst-1', relayUrl: 'wss://relay.test', controlUrl: 'https://control.test',
+    pushUrl: 'https://aihub-app-push.uxu.me', pushSendKey: 'send-old', pushRegisterKey: 'reg-old', pushSecret: 'secret-old',
+  };
+  assert.equal(clearRetiredPushConfig(state), true);
+  assert.deepEqual(
+    { pushUrl: state.pushUrl, pushSendKey: state.pushSendKey, pushRegisterKey: state.pushRegisterKey, pushSecret: state.pushSecret },
+    { pushUrl: '', pushSendKey: '', pushRegisterKey: '', pushSecret: '' },
+  );
+  assert.equal(state.instanceId, 'inst-1');
+  assert.equal(state.relayUrl, 'wss://relay.test');
+  assert.equal(state.controlUrl, 'https://control.test');
+
+  const healthy = { pushUrl: 'https://push.test', pushSendKey: 'send-live', pushRegisterKey: 'reg-live', pushSecret: 'secret-live' };
+  const snapshot = JSON.stringify(healthy);
+  assert.equal(clearRetiredPushConfig(healthy), false, '自建 / 新服务的配置不许碰');
+  assert.equal(JSON.stringify(healthy), snapshot);
+});
+
+test('已下线的推送入口不再算配置：不设发送目标、不下发凭据、不复用旧 key，哪怕状态还没迁移', async () => {
+  const clean = { DSH_PUSH_URL: undefined, DSH_PUSH_SEND_KEY: undefined, DSH_PUSH_REGISTER_KEY: undefined, DSH_CONTROL_URL: undefined, DSH_PUSH_DEFAULT_URL: undefined };
+  let outcome;
+  withEnv(clean, () => {
+    const stale = {
+      instanceId: 'inst-1', pushUrl: 'https://aihub-app-push.uxu.me',
+      pushSendKey: 'send-old', pushRegisterKey: 'reg-old', pushSecret: 'secret-old',
+    };
+    assert.equal(pushBaseUrlOf(stale), '');
+    assert.deepEqual(pushKeysOf(stale), { sendKey: '', registerKey: '', secret: '' }, '旧凭据一并作废');
+    assert.equal(effectivePushUrlOf(stale), '');
+    assert.equal(pushConfiguredOf(stale), false, '不能把退役入口当成已配置，否则每轮收尾都会再发通知');
+    assert.equal(pushSendTargetOf(stale), null);
+    assert.equal(pushSnapshotOf(stale), null);
+    outcome = ensurePushCredentials({ state: stale, fetchImpl: async () => { throw new Error('不该发请求'); } });
+    assert.equal(stale.pushUrl, 'https://aihub-app-push.uxu.me', '读函数不改调用方的状态，落盘清理交给读盘迁移');
+  });
+  assert.equal(await outcome, 'disabled', '自举也不该去取凭据');
+  withEnv({ ...clean, DSH_PUSH_URL: 'https://aihub-app-push.uxu.me/' }, () => {
+    assert.equal(pushBaseUrlOf({}), '', '环境变量指到已下线入口也不打');
+    assert.equal(effectivePushUrlOf({}), '');
+  });
+  withEnv({ ...clean, DSH_PUSH_DEFAULT_URL: 'https://aihub-app-push.uxu.me' }, () => {
+    assert.equal(effectivePushUrlOf({}), '', '内置默认入口的覆盖值同样不接受已下线主机');
   });
 });
