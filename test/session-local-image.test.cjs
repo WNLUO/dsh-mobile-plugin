@@ -49,21 +49,46 @@ async function withTempDir(fn) {
   }
 }
 
-/** 假响应：把 handler 吐出来的东西收下来（够用就行，别引整套 http 夹具）。 */
+/** 假响应：把 handler 吐出来的东西收下来（含流式分块，够用就行，别引整套 http 夹具）。 */
 function fakeRes() {
+  const listeners = new Map();
   return {
     statusCode: 200,
+    headers: {},
     body: null,
+    chunks: [],
+    ended: false,
     headersSent: false,
     setHeader() {},
-    end(text) { this.body = JSON.parse(text); },
-    writeHead(code) { this.statusCode = code; },
+    end(text) {
+      if (text) this.chunks.push(Buffer.from(text));
+      this.ended = true;
+      if (this.chunks.length && !this.body) {
+        try { this.body = JSON.parse(Buffer.concat(this.chunks).toString('utf8')); } catch { /* 流式字节不是 JSON */ }
+      }
+    },
+    write(chunk) { this.chunks.push(Buffer.from(chunk)); return true; },
+    writeHead(code, headers) { this.statusCode = code; this.headers = headers || {}; },
+    on(event, cb) { listeners.set(event, cb); return this; },
+    once(event, cb) { listeners.set(event, cb); return this; },
+    destroy() { this.destroyed = true; },
   };
 }
 
 /** 假请求：`readJsonBody` 认 `req.body` 已经解析好的那种形状（项目里现成做法）。 */
-function fakeReq(body) {
-  return { method: 'POST', headers: {}, body };
+function fakeReq(body, sealed = false) {
+  return {
+    method: 'POST',
+    url: '/api/mobile/v1/session/local-image',
+    headers: {},
+    body,
+    ...(sealed ? {
+      __dshE2ee: {
+        keys: { down: Buffer.alloc(32, 7), up: Buffer.alloc(32, 9) },
+        req: { nonce: Buffer.alloc(12, 3) },
+      },
+    } : {}),
+  };
 }
 
 test('登记：同一张图重复登记是同一个编号，宽高从文件头读出来', () => withTempDir(async (dir) => {
@@ -79,25 +104,40 @@ test('登记：同一张图重复登记是同一个编号，宽高从文件头�
   assert.ok(localImageOf(first.id), '登记完要能按编号查回来');
 }));
 
-test('登记：不是位图 / 不存在不登记；超过单张上限的照登，但标成太大', () => withTempDir(async (dir) => {
+test('登记：不是位图 / 不存在不登记；大图照常登记并落副本（需求变更：撤掉 2.5MB 上限）', () => withTempDir(async (dir) => {
   clearLocalImages();
   const notImage = path.join(dir, 'x.png');
   fs.writeFileSync(notImage, Buffer.from('#!/bin/sh\n'));
   assert.equal(await registerLocalImage(notImage), null, '字节不是位图就不能登记');
   assert.equal(await registerLocalImage(path.join(dir, 'missing.png')), null);
-  // 超过 2.5MB 的那张**仍然登记**：不登记就退回字面 markdown，用户看到的是一串源码。
-  // 登记之后取图口回 413，App 画成「图片太大」的占位块。
   const huge = path.join(dir, 'huge.png');
   fs.writeFileSync(huge, Buffer.concat([fakePng(), Buffer.alloc(3 * 1024 * 1024)]));
   const over = await registerLocalImage(huge);
-  assert.ok(over && over.id, '太大的图也要有编号');
-  assert.equal(over.tooLarge, true);
-  assert.equal(over.width, undefined, '不往回搬字节，宽高也不必读');
+  assert.ok(over && over.id, '大图也要有编号');
+  assert.equal(over.tooLarge, undefined, '不再标 tooLarge');
+  assert.equal(over.width, 3, '宽高照常从文件头读出来');
+  assert.equal(fs.readFileSync(over.filePath).length, 3 * 1024 * 1024 + 32);
 
   const res = fakeRes();
-  await handleSessionLocalImage({}, fakeReq({ id: over.id }), res);
-  assert.equal(res.statusCode, 413, '取图口如实回 413');
-  assert.equal(res.body.error.code, 'too-large');
+  await handleSessionLocalImage({}, fakeReq({ id: over.id, raw: true }), res);
+  assert.equal(res.statusCode, 200, '大图走流式照常取回，不再回 413');
+  assert.equal(res.headers['x-dsh-file-size'], String(3 * 1024 * 1024 + 32));
+  assert.equal(Buffer.concat(res.chunks).length, 3 * 1024 * 1024 + 32, '明文流式原样给字节');
+}));
+
+test('取图口：raw 信封请求回分块流，大图也不形成单帧大包', () => withTempDir(async (dir) => {
+  clearLocalImages();
+  const bytes = Buffer.concat([fakePng(), Buffer.alloc(3 * 1024 * 1024, 0x5a)]);
+  const file = path.join(dir, 'big.png');
+  fs.writeFileSync(file, bytes);
+  const entry = await registerLocalImage(file);
+  const res = fakeRes();
+  await handleSessionLocalImage({}, fakeReq({ id: entry.id, raw: true }, true), res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers['content-type'], 'application/x-dsh-e2ee-chunks');
+  assert.equal(res.headers['x-dsh-content-type'], 'image/png');
+  assert.equal(res.headers['x-dsh-file-size'], String(bytes.length));
+  assert.ok(res.chunks.length > 0 && res.ended, '加密分块字节已写出');
 }));
 
 test('文件头里的宽高不合理时不写进正文（垃圾数据不许撑坏行高）', () => withTempDir(async (dir) => {

@@ -265,7 +265,7 @@ test('预算用尽后剩下的图片保持字面 markdown', async () => withTemp
   assert.equal((first.match(/dsh-local-image:/g) || []).length, 2, first);
 }));
 
-test('单张超过上限的图仍登记编号并标 tooLarge（App 画「图片太大」占位，不给 literal 源码）', async () => withTempDir(async (dir) => {
+test('单张很大的图也照常登记编号并落持久副本（不再标 tooLarge，取图口走流式）', async () => withTempDir(async (dir) => {
   const huge = path.join(dir, 'huge.png');
   fs.writeFileSync(huge, Buffer.concat([TINY_PNG, Buffer.alloc(3 * 1024 * 1024)]));
   const out = await inlineTextImages(`![big](${huge})`);
@@ -273,7 +273,9 @@ test('单张超过上限的图仍登记编号并标 tooLarge（App 画「图片�
   assert.ok(m, '超过上限的图也要换成编号，不能退回字面 markdown');
   const entry = localImageOf(m[1]);
   assert.ok(entry, '编号要能在登记表里查到');
-  assert.equal(entry.tooLarge, true, '登记项要标 tooLarge，取图口据此回 413');
+  assert.equal(entry.tooLarge, undefined, '需求变更：不再有「太大」这一档');
+  assert.ok(entry.filePath && fs.existsSync(entry.filePath), '大图也要落持久副本，取图口按编号流式读它');
+  assert.equal(fs.readFileSync(entry.filePath).length, 3 * 1024 * 1024 + TINY_PNG.length);
 }));
 
 /** 起一只只听回环的小服务跑一条用例；返回它自己关掉，不把端口漏出去。 */

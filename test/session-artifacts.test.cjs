@@ -8,7 +8,7 @@
  * 并顺带确认它调的是 `/session/file` 那份判定（同一个作用域对象，不是抄的一份）。
  *
  * 第二件事是打包的几个容易写错的形状：条目名只取 basename（zip 里不该出现 `../`）、同名
- * 按 `a.txt` / `a (2).txt` 去重、缺失那条只跳过、一条不剩才 404、超 512MB 是 413、临时 zip
+ * 按 `a.txt` / `a (2).txt` 去重、缺失那条只跳过、一条不剩才 404、临时 zip
  * 在成功与失败两条路上都删掉。zip 本身用本文件里那个极小的解包器读回来，不信「字节数看着对」。
  */
 
@@ -406,26 +406,7 @@ test('paths 为空 / 类型不对 → 400 bad-request', async (t) => {
   });
 });
 
-test('明文总量超过 512MB → 413 too-large（用假 stat 尺寸，不真写大文件）', async (t) => {
-  const dir = await workspace(t);
-  const fake = path.join(dir, 'huge.bin');
-  const real = fs.stat;
-  try {
-    artifacts.__setStatForTests(async (target) => {
-      if (target === fake) {
-        return { isFile: () => true, size: artifacts.ARCHIVE_MAX_BYTES + 1, mtimeMs: 1763000000000 };
-      }
-      return real(target);
-    });
-    await withHost({ cwd: dir, events: [] }, async (host) => {
-      const res = await host.archive({ sessionId: 's1', paths: ['huge.bin'] });
-      assert.equal(res.status, 413);
-      assert.equal(res.body.error.code, 'too-large');
-    });
-  } finally {
-    artifacts.__setStatForTests(null);
-  }
-});
+// 需求变更（2026-12-28）：撤掉 512MB 打包上限，上面「明文总量超过 512MB → 413」用例已移除。
 
 test('打包中途读不到文件：500 archive-failed，成功与失败两条路都不留临时 zip', async (t) => {
   const dir = await workspace(t);

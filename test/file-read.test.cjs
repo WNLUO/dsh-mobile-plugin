@@ -12,7 +12,7 @@
  *     resolve 之后的落点：`..` 爬出去、以及名字只是**前缀相同**的隔壁目录都不认，回 403
  *     `outside-allowed`，且一次盘都不碰 —— 这是「移动 API 不暴露任意读」的执行点。
  *  2. `path` 必须绝对：相对路径没有可信基准，回 400 而不是去猜。
- *  3. 认了之后的失败分开报：盘上没有 404 `missing`、目录 400 `not-a-file`、超 512MB 413。
+ *  3. 认了之后的失败分开报：盘上没有 404 `missing`、目录 400 `not-a-file`（512MB 413 已撤回）。
  *  4. 回的是原始字节 + 与扩展名对得上的 `content-type` + 准确的 `content-length`，不是 JSON。
  *  5. 协议 v2 下与 `/session/file` **同一个分块信封**：定长、`x-dsh-proto: 2`、
  *     `x-dsh-content-type` 带明文类型；这里按 §8.3(6) 把块切回来，用宿主自己的 `e2ee.open`
@@ -269,13 +269,9 @@ test('缺 path 或相对路径：400，且不去问宿主', async () => {
   });
 });
 
-test('允许区内、盘上没有 → 404；目录 → 400；超 512MB → 413', async (t) => {
+test('允许区内、盘上没有 → 404；目录 → 400（需求变更：撤掉 512MB 413）', async (t) => {
   const ws = await tempDir(t, 'dsh-file-read-ws-');
   await fs.mkdir(path.join(ws, 'docs'));
-  const huge = path.join(ws, 'huge.bin');
-  await fs.writeFile(huge, 'x');
-  // 稀疏文件：几百 MB 不真占盘，只是为了撞上限那一条分支。
-  await fs.truncate(huge, 512 * 1024 * 1024 + 1);
 
   await withHost({ workspaces: [ws] }, async (host) => {
     const gone = await host.post({ path: path.join(ws, 'docs', 'gone.png') });
@@ -285,10 +281,6 @@ test('允许区内、盘上没有 → 404；目录 → 400；超 512MB → 413',
     const dir = await host.post({ path: path.join(ws, 'docs') });
     assert.equal(dir.status, 400);
     assert.equal(dir.body.error.code, 'not-a-file');
-
-    const tooBig = await host.post({ path: huge });
-    assert.equal(tooBig.status, 413);
-    assert.equal(tooBig.body.error.code, 'too-large');
   });
 });
 
