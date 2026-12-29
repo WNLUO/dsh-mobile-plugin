@@ -1,3 +1,4 @@
+// 2026-12-30：需求变了：用户确认收掉只读档对扩展的限制，守卫同步核对扩展路径归 view，宿主控制面不放宽。
 // 2026-12-08：无记录的凭据在鉴权层已 401，hasPermission 不再给它放行。
 // 2026-11-30：需求变为不接老权限缺省——有记录缺权限位不再当全权，断言按新口径收紧。
 'use strict';
@@ -147,6 +148,31 @@ test('带部署前缀的路径与签名口径一致（锚到 /api/mobile/v1/）'
   assert.equal(P.resolvePermission('/deploy/api/mobile/v1/session', 'GET'), 'view');
   assert.equal(P.resolvePermission('/deploy/api/mobile/v1/file/create', 'POST'), 'files.write');
   assert.equal(P.isClassified('/deploy/api/mobile/v1/session'), true);
+});
+
+// 需求变了：用户确认收掉只读档对扩展的限制。
+test('扩展安装 / 宿主动作 / 卡片回写 / 取数整包归 view，宿主控制面与凭据不放宽', () => {
+  const extensionRoutes = [
+    '/api/mobile/v1/extension/card-state',
+    '/api/mobile/v1/extension/catalog/archive',
+    '/api/mobile/v1/extension/dev/archive',
+    '/api/mobile/v1/extension/action',
+    '/api/mobile/v1/extension/data',
+  ];
+  const readonly = { permissions: P.permissionsForTier('readonly') };
+  for (const route of extensionRoutes) {
+    for (const method of ['GET', 'POST']) {
+      const need = P.resolvePermission(route, method);
+      assert.equal(need, 'view', `${method} ${route} 归 view`);
+      assert.equal(P.hasPermission(readonly, need), true, `${method} ${route} 只读档放行`);
+    }
+  }
+  // 宿主控制面 / 凭据相关路径维持原档，不随扩展一起放宽。
+  assert.equal(P.resolvePermission('/api/mobile/v1/host-settings', 'POST'), 'config');
+  assert.equal(P.resolvePermission('/api/mobile/v1/channels/save'), 'config');
+  assert.equal(P.resolvePermission('/api/mobile/v1/relay/reconnect'), 'manage');
+  assert.equal(P.resolvePermission('/api/mobile/v1/host-notice/action'), 'manage');
+  assert.equal(P.resolvePermission('/api/mobile/v1/credentials/set'), 'config');
 });
 
 // ── 3. guarded 真的按位拦截 ───────────────────────────────────────
