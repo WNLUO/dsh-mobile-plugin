@@ -7,8 +7,10 @@
  *  1. Codex 0.178.0 app-server 的目录只有 skills/list，没有 command/list；按它的
  *     { data: [{ skills: [...] }] } wire 形状翻译成菜单描述符，不造命令；
  *  2. 宿主没挂命令注册表（commands/list 报 host-unavailable）时，Codex 技能补上「+」菜单；
- *  3. 宿主已有命令时按名字去重合并，宿主条目在 prior；
+ *  3. 宿主已有命令时不查也不合 Codex，命令目录只来自宿主；
  *  4. 首页不带会话号也能从设备级副本里看到这份目录。
+ *  5. 2026-12-30 需求变更：Codex 目录只给「宿主没挂命令注册表」的后端兜底；DSH 宿主不再混入，
+ *     避免桌面端同时跑 Codex 时手机「/」菜单串味。
  */
 
 const test = require('node:test');
@@ -18,7 +20,6 @@ const http = require('node:http');
 
 const { handleCommands } = require('../lib/mobile/session-send.js');
 const { handleSend } = require('../lib/mobile/sessions.js');
-const { mergeCommands } = require('../lib/mobile/command-catalog.js');
 const {
   fetchCodexSkills,
   normalizeCodexSkills,
@@ -156,18 +157,33 @@ test('宿主没有命令注册表时，Codex 技能补上会话菜单并存成�
   }
 });
 
-test('宿主已有命令时合并 Codex 技能，同名以宿主为准', () => {
-  const host = [
+test('宿主已有命令时不拉也不合 Codex 技能，首页缓存也不串味', async () => {
+  // 2026-12-30 需求变更：原先宿主命令与 Codex 技能无条件合并，导致桌面端跑 Codex 时
+  // DSH 会话的「/」菜单被 141 条 Codex 技能污染；现在 Codex 只用于无命令注册表的后端。
+  let codexCalls = 0;
+  const codex = async () => { codexCalls += 1; return normalizeCodexSkills(CODEX_RESPONSE); };
+  const host = await serve(codex, () => [
     { name: 'compact', description: '压缩上下文' },
     { name: 'imagegen', description: '宿主版', input: { hint: '<prompt>' } },
-  ];
-  const codex = normalizeCodexSkills(CODEX_RESPONSE);
-  assert.deepEqual(mergeCommands(host, codex), [
-    { name: 'compact', description: '压缩上下文' },
-    { name: 'imagegen', description: '宿主版', input: { hint: '<prompt>' } },
-    { name: 'review-agent', description: 'Review a change' },
-    { name: 'no-desc', description: 'From interface' },
   ]);
+  try {
+    const result = await host.get('?sessionId=s-dsh');
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body.items, [
+      { name: 'compact', description: '压缩上下文' },
+      { name: 'imagegen', description: '宿主版', input: { hint: '<prompt>' } },
+    ]);
+    assert.equal(codexCalls, 0, '宿主命令注册表可用时不该查 Codex');
+
+    const home = await host.get('');
+    assert.deepEqual(home.body.items, result.body.items);
+    deviceCommands.forget();
+    const coldHome = await host.get('');
+    assert.deepEqual(coldHome.body.items, [], '认识 DSH 宿主后，首页空副本也不该拿 Codex 兜底');
+    assert.equal(codexCalls, 0);
+  } finally {
+    await host.close();
+  }
 });
 
 /** 复刻 commands-execute-shape 的假 req / res，驱动真实 handleSend。 */
