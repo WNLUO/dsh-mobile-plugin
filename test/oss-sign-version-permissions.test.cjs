@@ -1,3 +1,4 @@
+// 2026-12-29：反馈 9015:26504 —— 钉死 OSS 建桶/删桶单独放宽超时（>=30 秒），其余六条 check 仍为 10 秒。
 // 2026-12-26：AccessKey 失效与签名错归 denied 且不按网络类重试，普通 ENOENT / 网络抖动不误伤。
 // 2026-12-23：OAuth 凭证失效信号归 denied 不按网络类重试，网络抖动仍归 network。
 // 2026-12-23：ECS DescribeRegions 显式带资源地域；profile 缺地域的 endpoint 错归重新授权类而非网络类。
@@ -46,11 +47,14 @@ function loadWithExec(execFile) {
 /** 假 CLI：记下每次调用的参数，回调交给用例决定。 */
 function fakeExec(handler) {
   const calls = [];
+  const timeouts = [];
   const exec = (_bin, args, _opts, cb) => {
     calls.push(args);
+    timeouts.push(_opts.timeout);
     handler(args, cb);
   };
   exec.calls = calls;
+  exec.timeouts = timeouts;
   return exec;
 }
 
@@ -267,4 +271,23 @@ test('AccessKey 失效与签名错归 denied 且不按网络类重试，普通 E
   assert.equal(classify('未安装阿里云 CLI'), 'cli-missing', '中文未安装仍判没装 CLI');
   assert.equal(classify('getaddrinfo ENOTFOUND cdt.aliyuncs.com'), 'network', 'DNS 抖动不误伤');
   assert.equal(classify('timed out'), 'network', '超时不误伤');
+});
+
+test('OSS 建桶与删桶放宽到 >=30 秒超时，其余六条 check 仍用 10 秒', async () => {
+  const exec = fakeExec((_args, cb) => cb(null, '', ''));
+  const { runAllChecks } = loadWithExec(exec);
+  await runAllChecks('cn-chengdu');
+  const mbIdx = exec.calls.findIndex((args) => args[0] === 'oss' && args[1] === 'mb');
+  const rmIdx = exec.calls.findIndex((args) => args[0] === 'oss' && args[1] === 'rm');
+  assert.ok(mbIdx >= 0 && rmIdx > mbIdx, 'OSS 先建桶再删桶');
+  const ossTimeouts = [exec.timeouts[mbIdx], exec.timeouts[rmIdx]];
+  for (const timeout of ossTimeouts) {
+    assert.ok(timeout >= 30_000, `OSS 建桶/删桶超时需 >=30 秒，实际 ${timeout}`);
+  }
+  const otherTimeouts = exec.timeouts.filter((_, idx) => idx !== mbIdx && idx !== rmIdx);
+  assert.equal(otherTimeouts.length, 6, '其余六条 check 各一次');
+  for (const timeout of otherTimeouts) {
+    assert.equal(timeout, 10_000, '其余六条 check 仍用 10 秒超时');
+  }
+  assert.ok(ossTimeouts.every((timeout) => timeout > 10_000), 'OSS 超时大于其余 check');
 });
