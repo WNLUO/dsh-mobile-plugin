@@ -618,6 +618,30 @@ test('摘要帧最多撑 30 秒可信窗口，过期回源重建；5 分钟老�
   } finally { Date.now = realNow; }
 });
 
+// 2026-12-30：整份 items 摘要帧按帧内集合替换投影，缺席行不许赖着；空整份帧作废投影。
+test('整份 items 摘要帧替换投影，缺席的旧会话不再残留；空整帧强制回源', async () => {
+  const ctx = makeCtx([mkSession('old-1', '旧会话', '/ws/a', 1000), mkSession('old-2', '另一条', '/ws/a', 900)]);
+  const first = await readSessions(ctx);
+  assert.equal(first.items.length, 2);
+  const projection = sessionListProjectionOf(ctx);
+  assert.equal(projection.valid, true);
+
+  applySessionListEvent(ctx, {
+    type: 'session/summary',
+    items: [mkSession('new-1', '新会话', '/ws/a', 3000)],
+  });
+  assert.deepEqual(projection.rawSummaries.map((row) => row.sessionId), ['new-1'], '整份帧里缺席的旧行必须清掉');
+  assert.equal(projection.rows.length, 1);
+  assert.equal(projection.valid, true);
+  const second = await readSessions(ctx);
+  assert.equal(ctx.state.listCalls, 1, '整份帧仍然命中投影，不必每次回源');
+  assert.deepEqual(second.items.map((row) => row.sessionId), ['new-1']);
+
+  // 变异：把 fullList 起手改回 projection.rawSummaries，上面那条缺席行断言立刻红。
+  applySessionListEvent(ctx, { type: 'session/summary', items: [] });
+  assert.equal(projection.valid, false, '空整份帧必须让投影失效，不能留着上一份旧清单');
+});
+
 // 2026-12-15：等待最多 20 条消息预览期间，投影已经有效、宿主清单也已取完（building 归零），
 // 只有 buildPromise 还在。此间到达的摘要帧必须能并进投影，不能被当成「重建中」丢掉并置
 // rebuildNeeded，否则下一次读又全量回源、预览永远补不上。

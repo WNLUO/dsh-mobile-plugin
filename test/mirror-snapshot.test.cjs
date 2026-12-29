@@ -92,3 +92,10 @@ test('§4 快照原样回主线：不许重写内容字段', () => {
   assert.match(workerSrc, /^  return body$/m, '快照 body 必须原样返回')
   assert.doesNotMatch(workerSrc, /generatedAt/, 'worker 不许自己造/改写 generatedAt')
 })
+
+test('§5 强刷 / 条件刷新 / 归档页 / 实例号不符的读不走 15 秒镜像捷径', () => {
+  assert.match(workerSrc, /url\.searchParams\.has\('fresh'\) \|\| url\.searchParams\.has\('rev'\) \|\| url\.searchParams\.get\('archived'\) === '1'\) return null/,
+    'fresh/rev/archived 必须回源主进程，否则旧快照会冒充权威清单被 App 写盘')
+  assert.match(workerSrc, /instanceHeader && config\.instanceId && instanceHeader !== config\.instanceId\) return null/,
+    '请求带着的实例号与 worker 不一致时不能读这份快照')
+})
