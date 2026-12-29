@@ -27,9 +27,11 @@ const path = require('node:path');
 const MANIFEST = path.join(__dirname, '..', 'package.json');
 const pkg = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
 
-/** 这两档必须同时被每份闭合声明覆盖；抬到下一代时只改这一个常量数组。
- *  `^0.4.0-alpha.1` 接住仍跑在 0.4 alpha 上的宿主，`^0.4.0-0` 接住 0.4.0 的其余预发布与 0.4.x 正式版。 */
-const REQUIRED_TRACKS = ['^0.4.0-alpha.1', '^0.4.0-0'];
+/** 这几档必须同时被每份闭合声明覆盖；抬到下一代时只改这一个常量数组。
+ *  `^0.4.0-alpha.1` 接住仍跑在 0.4 alpha 上的宿主，`^0.4.0-0` 接住 0.4.0 的其余预发布，
+ *  `^0.4.1-0` 接住 0.4.1 起的预发布（含 alpha.1）与正式版；末尾 `-0` 不能省，
+ *  否则 `^0.4.1` 按 semver 预发布规则接不住 0.4.1-alpha.1。 */
+const REQUIRED_TRACKS = ['^0.4.0-alpha.1', '^0.4.0-0', '^0.4.1-0'];
 
 /** 声明里的 `||` 分支；构建元数据不参与比较，切掉。 */
 const alternativesOf = (range) => range.split('||').map((piece) => piece.trim().replace(/^([\^~]?[^+]+)\+.*$/, '$1'));
@@ -49,7 +51,7 @@ const covers = (range) => {
 /** 精确版本（`0.2.1-rc.3`）只在那一代有效，官方抬代就失效。 */
 const isExactVersion = (range) => /^\d/.test(range.trim());
 
-test('peerDependencies 里每个 @deepseek-ai/dsh-* 都覆盖当前这两档', () => {
+test('peerDependencies 里每个 @deepseek-ai/dsh-* 都覆盖当前这几档', () => {
   const peers = pkg.peerDependencies || {};
   const dshPeers = Object.keys(peers).filter((name) => name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-'));
   assert.ok(dshPeers.length > 0, 'peerDependencies 里一个 @deepseek-ai/dsh-* 都没有？本包是要跑在 dsh 上的');
@@ -61,7 +63,7 @@ test('peerDependencies 里每个 @deepseek-ai/dsh-* 都覆盖当前这两档', (
   }
 });
 
-test('devDependencies 里那几个官方工具包同样覆盖当前这两档', () => {
+test('devDependencies 里那几个官方工具包同样覆盖当前这几档', () => {
   // 一起钉：它们互相精确咬版本，漏一个就等于那一行永远只认运行时那棵树。
   const tools = [
     '@deepseek-ai/dsh-host-directory-picker-browse',
