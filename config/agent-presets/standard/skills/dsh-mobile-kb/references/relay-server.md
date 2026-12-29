@@ -15,7 +15,7 @@
 
 - 常规用**一键装**：在一台有 systemd 的 Linux 上用 root 跑官方安装脚本。它下载编好的静态包（x86_64 / aarch64 都有），先核 sha256、再 `--version` 确认这台机器起得来，然后装到 `/opt/dsh-relay/`、写 systemd 单元、启动并打开自动更新。不用装 Rust、不用编译。
 - 脚本**刻意不碰**三样：不改你的 nginx、不配 TLS、不开控制台——证书方式太多，猜一种会把机器配歪。它跑完会打印一段 nginx 反代片段，把域名指到本机监听端口（默认 `127.0.0.1:18788`）就行。
-- 生产必须给一个带 TLS 证书的域名，前面挂 nginx/Caddy 终结 TLS；App 走公网只接受 HTTPS/WSS，裸 http 的中转地址用不了。
+- 生产推荐给一个带 TLS 证书的域名，前面挂 nginx/Caddy 终结 TLS；App 和插件都能收裸 http/ws 的自建中转地址（明文边界由用户自己选，见 `app/src/services/viewmodels/pairing.ts` 的 `validRelayUrl` 与安卓 `network_security_config.xml`），但公网明文会暴露配对凭据、容易被中间网络干扰，自己用仍建议套域名和 TLS。
 - 只有要改代码才走源码编译那条（cargo build --release），普通部署不要走——编一次要装两百多兆依赖。
 - 纯转发默认一个环境变量都不用配。可选能力按需开：控制台用 `PLATFORM_ENABLED=1`，注册密钥 `TUNNEL_REGISTER_SECRET`（设了则每台宿主插件要配同一个值，防止别人顶掉隧道），这些按部署文档来，别默认全开。
 
