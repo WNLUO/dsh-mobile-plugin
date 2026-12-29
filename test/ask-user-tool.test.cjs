@@ -56,6 +56,17 @@ test('preset 的 standard 工具目录里挂上了 ask_user_question 工具', ()
   assert.equal(row.disabled, false, '该行不得被 disabled，否则工具不会出现在工具目录里')
 })
 
+test('preset 的 standard 工具目录里挂上了 0.4.1 的 cua_run_code 工具', () => {
+  const source = fs.readFileSync(PRESET, 'utf8')
+  const rows = readPresetRows(source)
+  const row = rows.find((entry) => entry.id === 'tool-cua')
+  assert.ok(row, 'agent.cordis.yml 缺少 tool-cua 行，0.4.1 起自定义预设不会注册原生电脑操作')
+  assert.equal(row.name, '@deepseek-ai/dsh-tool-cua')
+  assert.equal(row.disabled, false, '该行不得被 disabled，否则工具不会出现在工具目录里')
+  assert.match(source, /-\s+id:\s+tool-cua\s*\n\s+name:\s+'@deepseek-ai\/dsh-tool-cua'\s*\n\s+config:\s*\n\s+exposedTool:\s+cua_run_code/,
+    '0.4.1 的 tool-cua 行需要 exposedTool: cua_run_code')
+})
+
 test('package.json 不再把该工具包钉进 dependencies', () => {
   const manifest = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'))
   const deps = manifest.dependencies || {}

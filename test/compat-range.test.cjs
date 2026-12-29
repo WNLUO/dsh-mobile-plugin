@@ -33,6 +33,12 @@ const pkg = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
  *  否则 `^0.4.1` 按 semver 预发布规则接不住 0.4.1-alpha.1。 */
 const REQUIRED_TRACKS = ['^0.4.0-alpha.1', '^0.4.0-0', '^0.4.1-0'];
 
+/** 官方 cordis / schemastery 也按一代一段写；0.4.1-alpha.1 的官方包 peer 钉在这两段上。 */
+const REQUIRED_BASE_TRACKS = {
+  '@deepseek-ai/cordis': '>=4.3.1-alpha.1 <4.3.2-0',
+  '@deepseek-ai/schemastery': '>=3.21.1-alpha.1 <3.21.2-0',
+};
+
 /** 声明里的 `||` 分支；构建元数据不参与比较，切掉。 */
 const alternativesOf = (range) => range.split('||').map((piece) => piece.trim().replace(/^([\^~]?[^+]+)\+.*$/, '$1'));
 
@@ -114,5 +120,15 @@ test('这批声明都是范围，不是精确版本', () => {
   for (const [name, range] of Object.entries(ranges)) {
     if (!name.startsWith('@deepseek-ai/dsh')) continue;
     assert.equal(isExactVersion(range), false, `${name} 的声明 ${range} 是精确版本，抬代即失效`);
+  }
+});
+
+test('cordis 与 schemastery 的 peer 覆盖当前 0.4.1 这一段', () => {
+  const peers = pkg.peerDependencies || {};
+  for (const [name, track] of Object.entries(REQUIRED_BASE_TRACKS)) {
+    assert.ok(
+      alternativesOf(peers[name]).includes(track),
+      `${name} 的 peer 声明 ${peers[name]} 缺 ${track} —— 0.4.1-alpha.1 的官方包接不住`,
+    );
   }
 });

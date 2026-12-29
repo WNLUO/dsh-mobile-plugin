@@ -20,6 +20,7 @@ import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import { installProcessGuard } from './lib/host-guard.cjs'
 import {
   AUTO_RESUME_ROW,
+  CUA_ROW,
   DIRECTORY_PICKER_ROW,
   TOOL_ROWS,
   dropInsertRows,
@@ -201,6 +202,13 @@ try {
     process.stderr.write(`${BIN_NAME}: 这一代运行时没有 ${listAgentsEntry}（该工具已并在主包里），预设副本里那一行不再挂\n`)
   }
   const dropPresetIds = listAgentsRowGone ? ['tool-subagent-list-agents'] : []
+  // 0.4.1 起原生电脑操作由预设里的 `tool-cua` 行显式启用；更早的运行时没有这个包，
+  // 留着裸名会让整棵预设加载失败。按同代探测结果决定留还是从副本里摘掉。
+  const cua = resolveGeneration('运行时', runtimeRequire, CUA_ROW.name)
+  if (!cua) {
+    dropPresetIds.push(CUA_ROW.id)
+    process.stderr.write(`${BIN_NAME}: 这一代运行时没有与 dsh ${runtimeVersion} 同代的 ${CUA_ROW.name}，预设副本里那一行不再挂\n`)
+  }
 
   // 对齐结论在这里落账，早于 boot()：装载期一旦抛错（那一行真把宿主带走了），
   // 也已经记下了「本来是哪一行的问题」，否则日志里只剩一个与版本无关的栈。

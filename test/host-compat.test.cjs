@@ -16,7 +16,7 @@ const os = require('node:os')
 const path = require('node:path')
 const test = require('node:test')
 
-const { rewriteToolNames, dropRows, syncPresetDir, pinInsertedRows, mobileApiRootEntry } = require('../lib/host-compat.cjs')
+const { CUA_ROW, rewriteToolNames, dropRows, syncPresetDir, pinInsertedRows, mobileApiRootEntry } = require('../lib/host-compat.cjs')
 
 const ENTRY = '/opt/dsh/node_modules/@deepseek-ai/dsh-tool-ask-user/lib/index.js'
 
@@ -129,6 +129,17 @@ test('dropRows 保留紧跟其后的同级行，只吃掉更深的那一段', ()
     '',
   ].join('\n')
   assert.equal(dropRows(source, ['gone']), ['      - id: kept', "        name: 'y'", ''].join('\n'))
+})
+
+test('旧宿主摘掉 tool-cua 行时，连配置与上方说明一起清干净', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'config', 'agent-presets', 'standard', 'agent.cordis.yml'), 'utf8')
+  const out = dropRows(source, [CUA_ROW.id])
+  assert.equal(out.includes(CUA_ROW.id), false, '旧宿主副本里不能留 tool-cua 行')
+  assert.equal(out.includes(CUA_ROW.name), false, '旧宿主副本里不能留裸名，Loader 会因解析失败带崩整棵树')
+  assert.equal(out.includes('cua_run_code'), false, '配套配置与注释也要一并摘掉')
+  assert.ok(out.includes('  - id: tool-present'), '相邻工具行不能被连带删掉')
+  const host = fs.readFileSync(path.join(__dirname, '..', 'host.js'), 'utf8')
+  assert.ok(host.includes('dropPresetIds.push(CUA_ROW.id)'), 'host.js 必须在运行时没有同代 tool-cua 时摘掉这一行')
 })
 
 test('mobileApiRootEntry 把移动服务写成根配置里的 base 行，reconcile 不会摘掉', () => {
