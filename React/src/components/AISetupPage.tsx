@@ -1,3 +1,4 @@
+// 本次改动：反馈 8795:25798 —— 放弃购买后切到按量付费仍显示「已放弃购买」与「重新下单」，两种计费共用同一入口。
 // 2026-12-29：反馈 8396:24606 —— 实名错误码优先映射为实名指引，主账号授权后/实名确认时做只读实名预检，未知不拦人。
 // 2026-12-29：反馈 8345:24550（拍板保持默认 Terminate）—— 抢占式回收即释放实例和系统盘，页面在开始部署前写清数据丢失风险。
 // 本次改动：反馈 7267:21847 —— 权限检查通知点名 RAM/账号侧服务未开通并合并展示所有未开通服务；RAM 指引补「先到控制台开通服务」，OSS 文案如实说明检查会建临时空桶再删。
@@ -944,6 +945,7 @@ export function AISetupPage() {
   const retryOrder = () => {
     abandonedRef.current = false
     setAbandoned(false)
+    setDeployState((prev) => prev && prev.abandoned ? { ...prev, abandoned: false, notice: '' } : prev)
     orderStarted.current = true
     void startOrder()
   }
@@ -1999,17 +2001,17 @@ export function AISetupPage() {
                   <DeployLog lines={deployLogs} />
                 </div>
 
-                {state.billing === 'five-years' ? (
+                {abandoned ? (
                   <div className="rounded-lg border border-border p-4 text-sm">
-                    {abandoned ? (
-                      <>
-                        <p className="font-medium text-foreground-strong">已放弃购买</p>
-                        <p className="mt-1 text-foreground-muted">{deployState?.notice || '自动下单已停止，本轮云侧临时资源已清理。'}</p>
-                        <div className="mt-3">
-                          <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={retryOrder} disabled={orderRunning}>重新下单</button>
-                        </div>
-                      </>
-                    ) : deployState?.status === 'error' ? (
+                    <p className="font-medium text-foreground-strong">已放弃购买</p>
+                    <p className="mt-1 text-foreground-muted">{deployState?.notice || '自动下单已停止，本轮云侧临时资源已清理。'}</p>
+                    <div className="mt-3">
+                      <button type="button" className="rounded-lg border border-border px-5 py-2.5 text-sm" onClick={retryOrder} disabled={orderRunning}>重新下单</button>
+                    </div>
+                  </div>
+                ) : state.billing === 'five-years' ? (
+                  <div className="rounded-lg border border-border p-4 text-sm">
+                    {deployState?.status === 'error' ? (
                       <>
                         <p className="font-semibold text-error">订单流程报错：{deployState.error || deployState.notice || '未知原因'}</p>
                         <p className="mt-1 text-foreground-muted">
