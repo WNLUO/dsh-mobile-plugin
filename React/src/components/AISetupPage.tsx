@@ -1,3 +1,4 @@
+// 本次改动：反馈 8960:26284 —— 主账号授权停在 error 而后端已被 AI 重启完成时继续轮询恢复，不再必须手动刷新页面。
 // 本次改动：反馈 8795:25798 —— 放弃购买后切到按量付费仍显示「已放弃购买」与「重新下单」，两种计费共用同一入口。
 // 2026-12-29：反馈 8396:24606 —— 实名错误码优先映射为实名指引，主账号授权后/实名确认时做只读实名预检，未知不拦人。
 // 2026-12-29：反馈 8345:24550（拍板保持默认 Terminate）—— 抢占式回收即释放实例和系统盘，页面在开始部署前写清数据丢失风险。
@@ -1392,14 +1393,16 @@ export function AISetupPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.step, oauth])
 
-  /** 授权页开着时每 3 秒读一次本机状态：完成 / 失败都要停，别让轮询一直转。 */
+  /** 授权页开着时每 3 秒读一次本机状态：完成要停；失败态也继续看后端（AI 可能已重启授权），
+   *  但后端仍是同一个 error 时不覆盖本地提示、也不反复叫 AI，只在状态变了时才处理。 */
   useEffect(() => {
-    if (state.step !== 4 || !oauth || !['starting', 'awaiting-auth'].includes(oauth.status)) return
+    if (state.step !== 4 || !oauth || !['starting', 'awaiting-auth', 'error'].includes(oauth.status)) return
     let alive = true
     const poll = async () => {
       try {
         const reply = await apiGet<{ ok: boolean; state?: OAuthReply }>('/api/relay/agent/aliyun-oauth', { timeoutMs: 5000 })
         if (!alive || !reply.ok || !reply.state) return
+        if (oauth.status === 'error' && reply.state.status === 'error') return
         applyOAuthState(reply.state)
         if (reply.state.status === 'error') {
           if (CALLBACK_PORT_ERROR_RE.test(reply.state.detail || '') && !callbackPortRetried.current) {
