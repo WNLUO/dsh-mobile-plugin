@@ -5,6 +5,7 @@
 // 2026-12-10（反馈 3197）：host 网络容器能看到宿主真实网卡，私网候选保留（bridge0 进清单）；桥接容器（仅 lo+eth0）仍为空。
 // 2026-12-06（反馈 2832）：热点私网 + 真公网时两份候选都在、LAN 在前，公网兜底不误标 lan。
 // 2026-12-06（反馈 2820）：ZodAccess-TUN 这类带厂商前缀的 TUN 网卡不进候选，物理网卡名不误伤。
+// 2026-12-29：反馈 8947 —— Hyper-V 外部交换机仅挂路由器 192.168/10 私网地址时也应放行，NAT 交换机仍挡。
 // 2026-12-06（反馈 2822）：Hyper-V 外部交换机按地址放行，Default Switch / WSL 纯 NAT 仍挡。
 // 2026-12-05：补手填 IPv6 去重回归——同址不同端口两条都留、同址同端口不同写法不重复。
 // 反馈 1569：容器里 eth0 是容器内网、手机拨不进来，按「进程在容器里」整条私网清单不产出。
@@ -414,6 +415,29 @@ test('反馈 2822：Hyper-V 外部交换机按地址放行，Default Switch / WS
   assert.deepEqual(publicUrls(18787, bridged), ['http://210.16.177.228:18787'])
   // 只挂 NAT 私网、两样外联信号都没有的交换机仍整块挡掉。
   assert.deepEqual(lanUrls(18787, ifaces({ 'vEthernet (Isolated)': '172.19.0.1' })), [])
+})
+
+test('反馈 8947：Hyper-V 外部交换机只挂路由器私网 192.168/10 时也放行，NAT 交换机仍挡', () => {
+  // Wi-Fi 断开后电脑只剩桥到路由器的 vEthernet (v-b-lan)：192.168.1.227/24、默认网关在路由器上，
+  // 公网出口由路由器 NAT，同网卡没有公网 IPv4 / 全球单播 IPv6。旧判据要求 hasExternal，
+  // 于是 /api/relay/addresses 的 lan 全空、手机离线；接回 Wi-Fi 立刻恢复。
+  const host = ifaces({
+    'vEthernet (v-b-lan)': '192.168.1.227',
+    'vEthernet (Default Switch)': '172.29.15.1',
+    'vEthernet (WSL)': '172.29.31.1',
+  })
+  assert.deepEqual(lanUrls(18787, host), ['http://192.168.1.227:18787'])
+  assert.deepEqual(lanCandidates(18787, host), [
+    { url: 'http://192.168.1.227:18787', interface: 'vEthernet (v-b-lan)', family: 'IPv4', address: '192.168.1.227' },
+  ])
+  // 10/8 路由器 LAN 同样放行。
+  assert.deepEqual(lanUrls(18787, ifaces({ 'vEthernet (Corp LAN)': '10.20.1.50' })), ['http://10.20.1.50:18787'])
+  // 172.16/12 仍属 Hyper-V NAT 池，缺外联信号继续挡（不推翻 2822 守卫）；
+  // Default Switch / WSL / 内部 / 专用交换机按名字挡在门外，哪怕挂 192.168 段也不进候选。
+  assert.deepEqual(lanUrls(18787, ifaces({ 'vEthernet (Isolated)': '172.19.0.1' })), [])
+  for (const name of ['vEthernet (Default Switch)', 'vEthernet (WSL)', 'vEthernet (Internal Switch)', 'vEthernet (Private Switch)']) {
+    assert.deepEqual(lanUrls(18787, ifaces({ [name]: '192.168.1.10' })), [], name)
+  }
 })
 
 test('物理网卡（含 macOS 互联网共享、OpenWrt br-lan）不能被误杀', () => {
