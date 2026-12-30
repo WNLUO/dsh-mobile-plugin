@@ -1,3 +1,4 @@
+// 2026-12-30：钉住 2026.11.0 长 CONNECTIVITY PRE-CHECKS 输出下 banner 地址不被 4000 字符 tail 裁掉（反馈 9519:28042）。
 // 2026-12-18：钉住秒退/段错误作废缓存重下一次，以及网络类失败仍走退避、不触发重装。
 // 2026-12-11：钉住 QUIC 注册失败只回落一次 http2，以及退出原因按 429 / QUIC 分两句文案。
 // 2026-12-10：本代没发布过地址时，进程退出 / 连不上放弃也要撤掉从 relay.json 继承的旧地址（反馈 3304:10144）。
@@ -198,6 +199,23 @@ test('start 起进程、从 stderr banner 解析地址、spawn 参数正确', as
   assert.equal(runner.status().running, true, '连上边缘才算运行中');
   assert.equal(runner.status().starting, false);
   assert.deepEqual(published, ['https://brave-lamp-trycloudflare.trycloudflare.com'], '连上之后才上报地址');
+});
+
+test('2026.11.0 长预检输出把地址与 Registered 行拉开超 4000 字节：地址仍解析并上报', async (t) => {
+  const published = [];
+  const { runner, children } = harness({ onAddress: async (value, isCurrent) => { if (isCurrent()) published.push(value); } });
+  t.after(() => runner.dispose());
+  await runner.start();
+  const precheck = Array.from({ length: 60 }, (_, i) =>
+    `2026-12-30T23:24:${String(i % 60).padStart(2, '0')}Z INF CHECK tcp connection to edge ${String(i).padStart(4, '0')} ok, latency=${12 + i}ms, region=hkg12, addr=198.41.200.13:7844, protocol=quic, attempt=1/3, detail="CONNECTIVITY PRE-CHECKS passed"`,
+  ).join('\n');
+  const chunk = `${BANNER}\n${precheck}\n${REGISTERED}\n`;
+  assert.ok(chunk.length - BANNER.length - REGISTERED.length > 4000, '前提：地址与 Registered 行间隔超过 4000 字符');
+  assert.equal(extractTunnelUrl(chunk.slice(-4000)), '', '前提：旧 tail 窗口已经裁掉地址');
+  children[0].stderr.emit('data', chunk);
+  assert.equal(runner.status().url, 'https://brave-lamp-trycloudflare.trycloudflare.com', '单块长输出也必须拿到 banner 地址');
+  assert.equal(runner.status().running, true, 'Registered 行照常置运行中');
+  assert.deepEqual(published, ['https://brave-lamp-trycloudflare.trycloudflare.com'], '地址照常发布');
 });
 
 test('协议族策略 ipv4-only 时 spawn 带 --edge-ip-version 4；auto 不带', async () => {
