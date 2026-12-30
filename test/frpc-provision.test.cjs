@@ -1,3 +1,4 @@
+// 本次改动：反馈 9337:27084 —— 0 字节缓存视作缺失重下（下载路径与 inspect 均不认空文件）。
 // 本次改动：钉住备用名只在同目录落一个固定名字、只复制已落盘字节。
 // 本次改动：换入缓存被安全软件/索引占着（EACCES 等）时短重试、不换源重下，仍失败报「缓存装不进去」。
 // 本次改动：硬上限触发时报硬上限时长；把文案改回空闲时长必须转红。
@@ -210,6 +211,34 @@ test('缓存命中：不联网，直接给路径', async () => {
   assert.equal(r.source, 'cache');
   assert.equal(r.path, cached);
   assert.equal(called, 0);
+});
+
+test('缓存被清成 0 字节：视作缺失重下，不给空文件', async () => {
+  const root = tempDir();
+  const cachedDir = path.join(root, FRP_VERSION, 'linux-x64');
+  fs.mkdirSync(cachedDir, { recursive: true });
+  const cached = path.join(cachedDir, 'frpc');
+  fs.writeFileSync(cached, '');
+  const archive = makeTarGz([{ name: `frp_${FRP_VERSION}_linux_amd64/frpc`, content: 'FRESH-BIN' }]);
+  const asset = { file: 'x.tar.gz', archive: 'tar.gz', bin: 'frpc', sha256: sha256(archive) };
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return { ok: true, status: 200, arrayBuffer: async () => archive };
+  };
+  const r = await ensureFrpc({ platformId: 'linux-x64', env: noPath, cacheRoot: root, asset, baseUrl: 'https://example.invalid/v', fetchImpl });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.source, 'downloaded');
+  assert.equal(r.path, cached);
+  assert.equal(fs.readFileSync(cached, 'utf8'), 'FRESH-BIN');
+  assert.equal(calls, 1);
+  const after = inspectFrpc({ platformId: 'linux-x64', env: noPath, cacheRoot: root });
+  assert.equal(after.available, true);
+  assert.equal(after.source, 'cache');
+  fs.writeFileSync(cached, '');
+  const empty = inspectFrpc({ platformId: 'linux-x64', env: noPath, cacheRoot: root });
+  assert.equal(empty.available, false);
+  assert.equal(empty.source, null);
 });
 
 test('备用名固定在同目录且只复制已落盘字节：不新增文件、不重新下载', () => {
