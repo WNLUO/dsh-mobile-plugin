@@ -10,6 +10,7 @@
 // 2026-12-20：反馈 5647 —— 钉住 close 收到被杀特征码时 status.error 带安全软件加信任/排除项提示，普通退出码不带。
 // 2026-12-20：反馈 5794/5795 —— 钉住启动前接管残留 frpc：有 pid 记录先结束再启动，占着端口又无可结束进程时拒绝启动且不落重试。
 // 2026-12-25：钉住管理接口自有代理的代理级 status/error（start error / port unavailable）透传到页面写回报错。
+// 2026-12-31：UNKNOWN 分支追加智能应用控制（SAC）人话说明，并做删分支变异证明。
 'use strict';
 
 // 2026-11-19：补一条断言——启动同步抛 UNKNOWN 时要翻译成能照着排查的提示，而不是原始 errno。
@@ -594,6 +595,29 @@ test('spawn 同步抛 UNKNOWN：换成能照着排查的话，不把原始 errno
   assert.match(st.error, /安全软件/, '要点明多半是安全软件拦截');
   assert.match(st.error, /信任名单|放行|匹配/, '要给出接下来能做的动作');
   assert.doesNotMatch(st.error, /^启动 frpc 失败：spawn UNKNOWN$/, '不该只剩原始报错');
+  assert.match(st.error, /智能应用控制/, 'UNKNOWN 要补 Windows 智能应用控制说明');
+  assert.match(st.error, /Windows 安全中心/, '要点明安全中心里的设置路径');
+  assert.match(st.error, /Defender\/杀软排除无效/, '要说清 Defender/杀软排除对 SAC 无效');
+});
+
+test('变异：UNKNOWN 分支退回旧「信任名单」文案时，SAC 断言必须红', async () => {
+  const broken = runnerFactory((source) => {
+    const needle = '或换成与本机匹配的 frpc 版本。${smartAppControlHint}';
+    assert.ok(source.includes(needle), '变异点必须命中当前实现');
+    return source.replace(needle, '或换成与本机匹配的 frpc 版本。');
+  });
+  const err = new Error('spawn UNKNOWN');
+  err.code = 'UNKNOWN';
+  const runner = broken({
+    root: tempDir(),
+    portOf: () => 49906,
+    ensure: async () => ({ ok: true, path: 'C:\\Users\\x\\.dsh\\frpc\\frpc.exe' }),
+    spawnImpl: () => { throw err; },
+  });
+  runner.saveConfig(CONFIG);
+  const st = await runner.start();
+  assert.equal(st.running, false);
+  assert.doesNotMatch(st.error, /智能应用控制/, '删掉 SAC 分支后必须丢掉这段说明，守卫转红');
 });
 
 test('spawn EFTYPE：旧系统不支持二进制格式要说成人话，不给原始 errno', async () => {

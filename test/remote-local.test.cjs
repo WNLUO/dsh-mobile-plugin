@@ -4,17 +4,36 @@
 // 2026-12-15：上游只连不回时转发首字节超时回 502；首字节到了的慢响应不被误杀。
 // 2026-12-15：远端首页探测只认非空 text/html 并带出标题，非网页 / 卡住都不认。
 // 2026-12-29：用户拍板 5A：窗口仍在使用时自动续期，允许跨睡眠到期后复活；窗口全关/闲置仍按原语义到期。
+// 2026-12-31：钉住首字节超时有界分档（选项/env/relay.json、下限 3s / 硬顶 90s、probe 短档 ≤10s）与 502/probe ok:false 收尾。
 'use strict';
 
+const fs = require('node:fs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const net = require('node:net');
+const vm = require('node:vm');
 const { once } = require('node:events');
 const { Duplex } = require('node:stream');
+const { createRequire } = require('node:module');
 const { WebSocket, WebSocketServer } = require('ws');
 const { createLocalGateway, LEASE_MS, OPEN_MS } = require('../lib/remote/local.cjs');
 const { preferredPortOf } = require('../lib/remote/local-port.cjs');
+const {
+  resolveTimeouts, clampTimeout, isLargeResource,
+  FORWARD_TIMEOUT_MIN_MS, FORWARD_TIMEOUT_MAX_MS, FORWARD_TIMEOUT_DEFAULT_MS,
+  LARGE_TIMEOUT_DEFAULT_MS, PROBE_TIMEOUT_DEFAULT_MS, PROBE_TIMEOUT_MAX_MS,
+} = require('../lib/remote/local-upstream.cjs');
+
+/** 变异用：按口径加载替换过源码的 local-upstream.cjs。 */
+function upstreamFactory(mutate = (source) => source) {
+  const file = require.resolve('../lib/remote/local-upstream.cjs');
+  const module = { exports: {} };
+  vm.runInNewContext(mutate(fs.readFileSync(file, 'utf8')), {
+    module, exports: module.exports, require: createRequire(file), process, Buffer, setTimeout, clearTimeout,
+  });
+  return module.exports;
+}
 
 function request(url, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
@@ -82,7 +101,7 @@ async function fixture(t, home) {
     if (url.pathname === '/redirect') {
       res.writeHead(303, { location: `http://127.0.0.1:${server.address().port}/?token=${token}` }); res.end(); return;
     }
-    if (url.pathname === '/' && home && home.silent) { req.resume(); return; }
+    if (url.pathname === '/' && home && (home.silent || (home.probeSilent && state.auth > 1))) { req.resume(); return; }
     res.writeHead(url.pathname.startsWith('/__remote') ? 404 : 200, {
       'set-cookie': `${cookie}; Path=/`, 'x-dsh-device-credential': 'hidden',
       ...(url.pathname === '/' && home ? home.headers || {} : {}),
@@ -226,6 +245,71 @@ test('首字节已到的慢响应不被转发超时误杀', async (t) => {
   const res = await request(`${g.origin}/slow`, { headers: headers(g) });
   assert.equal(res.status, 200);
   assert.equal(res.body, 'slow body');
+});
+
+/** 首字节超时配置/分档的契约，供正常实现与变异实现共用。 */
+function timeoutContract(mod) {
+  // 变异实现由 vm 加载，跨 realm 的对象原型不同；摊平到当前 realm 再深比。
+  const plain = (value) => ({ ...value });
+  assert.equal(mod.FORWARD_TIMEOUT_MIN_MS, 3000, '绝对下限 3s');
+  assert.equal(mod.FORWARD_TIMEOUT_MAX_MS, 90000, '绝对硬顶 90s');
+  assert.deepEqual(plain(mod.resolveTimeouts({ env: {}, relayConfig: {} })), {
+    forward: mod.FORWARD_TIMEOUT_DEFAULT_MS,
+    large: mod.LARGE_TIMEOUT_DEFAULT_MS,
+    probe: mod.PROBE_TIMEOUT_DEFAULT_MS,
+  }, '无配置走三档默认');
+  assert.equal(mod.PROBE_TIMEOUT_MAX_MS, 10000, 'probe 短档不越过 routes.cjs 的 TITLE_WAIT_MS=10s');
+  assert.deepEqual(plain(mod.resolveTimeouts({
+    env: { DSH_REMOTE_FORWARD_TIMEOUT_MS: '45000', DSH_REMOTE_LARGE_TIMEOUT_MS: '120000', DSH_REMOTE_PROBE_TIMEOUT_MS: '99999' },
+    relayConfig: { remoteForwardTimeoutMs: 20000 },
+  })), { forward: 45000, large: mod.FORWARD_TIMEOUT_MAX_MS, probe: mod.PROBE_TIMEOUT_MAX_MS }, 'env 生效且超硬顶被夹住');
+  assert.deepEqual(plain(mod.resolveTimeouts({
+    timeouts: { forwardMs: 12345, largeMs: 1, probeMs: 'abc' },
+    env: { DSH_REMOTE_FORWARD_TIMEOUT_MS: '50000' },
+    relayConfig: { remoteForwardTimeoutMs: 60000, remoteLargeTimeoutMs: 50000 },
+  })), { forward: 12345, large: mod.FORWARD_TIMEOUT_MIN_MS, probe: mod.PROBE_TIMEOUT_DEFAULT_MS }, '选项优先、低于下限夹住、非法值回落默认');
+  assert.deepEqual(plain(mod.resolveTimeouts({
+    env: {},
+    relayConfig: { remoteForwardTimeoutMs: 0, remoteLargeTimeoutMs: -10, remoteProbeTimeoutMs: 'not-a-number' },
+  })), { forward: mod.FORWARD_TIMEOUT_DEFAULT_MS, large: mod.LARGE_TIMEOUT_DEFAULT_MS, probe: mod.PROBE_TIMEOUT_DEFAULT_MS }, 'relay.json 非法值回落默认');
+  assert.equal(mod.clampTimeout(Infinity, mod.FORWARD_TIMEOUT_DEFAULT_MS), mod.FORWARD_TIMEOUT_DEFAULT_MS);
+  assert.equal(mod.clampTimeout(true, mod.FORWARD_TIMEOUT_DEFAULT_MS), mod.FORWARD_TIMEOUT_DEFAULT_MS);
+  assert.equal(mod.isLargeResource({ headers: {}, url: '/download/agent.zip' }), true, '压缩包走大资源档');
+  assert.equal(mod.isLargeResource({ headers: { accept: 'application/octet-stream' }, url: '/api/blob' }), true, '二进制下载走大资源档');
+  assert.equal(mod.isLargeResource({ headers: {}, url: '/index.html' }), false, '普通页面走默认档');
+}
+
+test('首字节超时有界可配置分档：配置生效、超硬顶夹住、非法值回落默认', () => {
+  timeoutContract({
+    resolveTimeouts, clampTimeout, isLargeResource,
+    FORWARD_TIMEOUT_MIN_MS, FORWARD_TIMEOUT_MAX_MS, FORWARD_TIMEOUT_DEFAULT_MS,
+    LARGE_TIMEOUT_DEFAULT_MS, PROBE_TIMEOUT_DEFAULT_MS, PROBE_TIMEOUT_MAX_MS,
+  });
+});
+
+test('生产配置被夹到 3s 下限后，超时仍回 502、探测仍回 ok:false', async (t) => {
+  const f = await fixture(t, { probeSilent: true });
+  const g = await f.gateway({ timeouts: { forwardMs: 1, probeMs: 1 } });
+  const started = Date.now();
+  const res = await request(`${g.origin}/silent`, { headers: headers(g) });
+  assert.equal(res.status, 502);
+  assert.match(res.body, /远程连接暂时不可用/);
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= 2500 && elapsed < 6000, `生产配置应夹到 3s 下限，实际 ${elapsed}ms`);
+  assert.deepEqual(await g.local.probe(), { ok: false, title: '' });
+});
+
+test('变异：去掉硬顶夹取或大资源分档时，超时配置守卫必须红', async () => {
+  await assert.rejects(async () => timeoutContract(upstreamFactory((source) => {
+    const needle = 'return Math.min(Math.max(num, FORWARD_TIMEOUT_MIN_MS), max);';
+    assert.ok(source.includes(needle), '变异点必须命中当前实现');
+    return source.replace(needle, 'return Math.max(num, FORWARD_TIMEOUT_MIN_MS);');
+  })), assert.AssertionError);
+  await assert.rejects(async () => timeoutContract(upstreamFactory((source) => {
+    const needle = 'const PROBE_TIMEOUT_MAX_MS = 10 * 1000;';
+    assert.ok(source.includes(needle), '变异点必须命中当前实现');
+    return source.replace(needle, 'const PROBE_TIMEOUT_MAX_MS = 90 * 1000;');
+  })), assert.AssertionError);
 });
 
 test('远端首页探测只认非空 HTML，带出页面标题且不消耗一次性入口票', async (t) => {
