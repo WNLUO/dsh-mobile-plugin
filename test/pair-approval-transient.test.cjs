@@ -55,7 +55,7 @@ function extractFunction(source, name) {
  * 载入 parentRequest / parentJson 的真源码，只把 http.request 的超时换成可控短值。
  * 生产里的 10s 不动；这里短到能让「超时后永久 pending」在一个用例周期内现形。
  */
-function loadParentRpc(parentPort, timeoutMs, mutate = (source) => source) {
+function loadParentRpc(parentPort, timeoutMs, { config = {}, mutate = (source) => source } = {}) {
   const source = mutate(fs.readFileSync(WORKER, 'utf8'));
   const body = [
     extractFunction(source, 'parentRequest'),
@@ -68,6 +68,7 @@ function loadParentRpc(parentPort, timeoutMs, mutate = (source) => source) {
     module: loaded,
     exports: loaded.exports,
     parentPort,
+    config,
     token: 'test-token',
     http: { request: (options, cb) => realHttp.request({ ...options, timeout: timeoutMs }, cb) },
   });
@@ -81,6 +82,26 @@ async function settleWithin(promise, ms) {
     new Promise((resolve) => setTimeout(() => resolve('pending'), ms)),
   ]);
 }
+
+test('主进程只监听 ::1 时，配对 RPC 连接宿主下发的地址', async (t) => {
+  const parent = http.createServer((req, res) => {
+    res.end(JSON.stringify({ data: { path: req.url, auth: req.headers.authorization } }));
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      parent.once('error', reject);
+      parent.listen(0, '::1', resolve);
+    });
+  } catch (error) {
+    if (['EADDRNOTAVAIL', 'EAFNOSUPPORT'].includes(error.code)) return t.skip('本机不支持 IPv6 回环');
+    throw error;
+  }
+  t.after(() => parent.close());
+  const { parentJson } = loadParentRpc(parent.address().port, 1000, { config: { upstreamHost: '::1' } });
+  const result = await parentJson('/api/relay/internal/pairing', {});
+  assert.equal(result.path, '/api/relay/internal/pairing');
+  assert.equal(result.auth, 'Bearer test-token');
+});
 
 const TIMEOUT_LISTENER = "req.on('timeout', () => req.destroy(new Error('parent RPC timeout')))";
 /** 变异：抹掉新增的 timeout 监听，用来证明下面那条断言真的钉住这个缺陷。 */
@@ -126,7 +147,7 @@ test('变异证明：抹掉 timeout 监听后 parentRequest 会挂住，守卫�
   hang.on('connection', (socket) => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
   await new Promise((resolve) => hang.listen(0, '127.0.0.1', resolve));
   try {
-    const { parentRequest } = loadParentRpc(hang.address().port, 120, withoutTimeoutListener);
+    const { parentRequest } = loadParentRpc(hang.address().port, 120, { mutate: withoutTimeoutListener });
     assert.equal(
       await settleWithin(parentRequest('/api/relay/internal/approval', { device: {} }), 800),
       'pending',
