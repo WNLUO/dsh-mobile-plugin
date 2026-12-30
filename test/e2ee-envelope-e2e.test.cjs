@@ -1,4 +1,5 @@
 // 入口恢复和能力更新必须在信封验签通过之后记账。
+// 2026-12-30：重放 nonce 必须在解封与参数校验全部通过后才落表，400 不能消耗 nonce。
 'use strict';
 
 /**
@@ -190,6 +191,24 @@ test('同一 nonce 的写请求第二次：409 e2ee-replay', async () => {
   await handler(fakeReq({ headers: second.headers, body: second.wire }), res);
   assert.equal(res.statusCode, 409);
   assert.equal(JSON.parse(res.written).error.code, 'e2ee-replay');
+});
+
+test('400 解封失败不扣 nonce：同一 nonce 补发合法请求不该被误判 e2ee-replay', async () => {
+  const nonce = Buffer.alloc(12, 0x68);
+  const ts = Date.now();
+  const built = buildRequest({ plain: { a: 1 }, nonce, ts });
+  const badWire = JSON.stringify({ v: 2, c: Buffer.from('not-a-valid-ciphertext').toString('base64') });
+  const canonical = e2ee.canonicalString({ method: 'POST', path: '/api/mobile/v1/status', query: '', ts,
+    nonce: built.headers['x-dsh-nonce'], bodyBytes: Buffer.from(badWire, 'utf8') });
+  const badHeaders = { ...built.headers, 'x-dsh-sig': e2ee.sign(keys.sig, canonical) };
+  const handler = guarded(async (_ctx, _req, res) => routing.sendJson(res, 200, { ok: true }));
+  const first = fakeRes();
+  await handler(fakeReq({ headers: badHeaders, body: badWire }), first);
+  assert.equal(first.statusCode, 400);
+  assert.equal(JSON.parse(first.written).error.code, 'e2ee-decrypt-failed');
+  const second = fakeRes();
+  await handler(fakeReq({ headers: built.headers, body: built.wire }), second);
+  assert.equal(second.statusCode, 200, '解封失败不能消耗 nonce，否则明确 400 会被伪装成已执行');
 });
 
 test('GET 复用同一 nonce 不算重放（换通道重投就是这个形状）', async () => {

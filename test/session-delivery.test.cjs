@@ -1,5 +1,6 @@
 // 回查分批推进、重读新尾页并校验原目标，旧协议缺证明和子代理重编号均保持未知。
 // 子会话回查须带父地址，不能把未覆盖发送水位的窗口当成未投递。
+// 2026-12-30：桌面未报 Agent 身份时，有权威日志覆盖仍可证明未投递，不再一律回 409。
 'use strict';
 
 /**
@@ -379,4 +380,37 @@ test('客户端断开后，正在回查的history收到取消信号', async () =
     await stopped;
     await response;
   } finally { await host.close(); }
+});
+
+test('桌面尚未报当前 Agent 身份时，权威日志仍可证明未投递 / 已投递', async () => {
+  const base = { get: name => name === 'currentAgentInfo' ? () => null : name === 'desktopHistory' ? {} : null };
+  const signal = new AbortController().signal;
+  const target = { sessionId: 's1', parentSessionId: '', clientMessageId: 'c1', afterSeq: 0 };
+  const plain = { ...base, apiProxy: { sessions: { history: async request => page(request, [], 2, false) } } };
+  assert.deepEqual(await lookupDelivery(plain, target, signal), {
+    delivered: false,
+    coverage: { kind: 'session-log-v1', sessionId: 's1', parentSessionId: '', clientMessageId: 'c1', fromExclusive: 0, throughSeq: 2 },
+  });
+  const hit = { ...base, apiProxy: { sessions: { history: async request => page(request, [userEvent({ seq: 1, rpcId: 'mobile:c1' })], 2, false) } } };
+  assert.deepEqual(await lookupDelivery(hit, target, signal), { delivered: true, seq: 1 });
+  // 没有日志来源证明时仍保持未知，绝不凭空签发覆盖。
+  const blind = { ...base, apiProxy: { sessions: { history: async () => okValue({ events: [], cursor: 2, hasMore: false }) } } };
+  assert.equal((await lookupDelivery(blind, target, signal)).error.code, 'delivery-unknown');
+});
+
+test('空来源写下的收据在 Agent 身份到位后仍认得出，杜绝同号重投', async t => {
+  const previous = process.env.DSH_HOME;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-delivery-source-'));
+  process.env.DSH_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previous;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const { rememberHostAccepted, deliveryKeyOf } = require('../lib/mobile/delivery-receipts.js');
+  const blank = { currentAgentInfo: () => null, desktopHistory: {}, apiProxy: {} };
+  rememberHostAccepted(deliveryKeyOf(blank, 's1', 'c1', '', ''));
+  const known = { apiProxy: { sessions: { history: async request => page(request, [], 2, false) } } };
+  const signal = new AbortController().signal;
+  assert.deepEqual(await lookupDelivery(known, { sessionId: 's1', parentSessionId: '', clientMessageId: 'c1', afterSeq: 0 }, signal),
+    { delivered: true }, '身份从空到位时不能给已收下的同号签发未投递覆盖');
 });
