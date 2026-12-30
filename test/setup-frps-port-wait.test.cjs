@@ -1,3 +1,4 @@
+// 本次改动：反馈 9405:27168 —— 补一键写回新生成配置落专属回环入口（127.0.0.2 + 实绑入口端口）与变异证明，既有已有配置地址一概不动。
 // 本次改动：反馈 8705:25509 —— 补上传失败归因回归：本机 ssh 发送侧 Permission denied（ssh_packet_write_poll/wsasend/send:）报本机出站被拦，No space left 仍报服务器写不进，Connection refused 仍报连不上。
 // 2026-12-27：补「私钥 ACL 过宽只探 1 次就报、文案带 icacls」「收紧参数独立钉 /inheritance:r」「收紧失败落 notice 且不缓存成功」三条回归。
 // 本次改动：反馈 7326:22033 —— 补预取与部署并发进 resolveFrpsBytes 的在飞合并回归：只下一次、不校验/删半截包。
@@ -1024,16 +1025,190 @@ test('frps 换版本后旧半截不作数：meta 身份不符就删包，首源�
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function seedWriteback() {
+function seedWriteback(config = '') {
   const dir = path.join(HOME, 'mobile-deploy-frp');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'frp-token'), `${'a'.repeat(48)}\n`);
   fs.writeFileSync(path.join(HOME, 'mobile-setup-state.json'), JSON.stringify({ serverIp: '192.0.2.10' }));
+  // 同一 HOME 里每次写回前清掉上一轮生成的 frpc.toml；已有用户的手工配置要原样带进写回。
+  fs.rmSync(path.join(dir, 'frpc.toml'), { force: true });
+  if (config) fs.writeFileSync(path.join(dir, 'frpc.toml'), config);
 }
 
 function timeoutError() {
   return Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
 }
+
+test('写回新生成配置落专属回环入口：127.0.0.2 + 控制面实绑入口端口，remotePort 不动', async () => {
+  seedWriteback();
+  const { stepWriteback } = await serverPromise;
+  const posted = [];
+  const fetchImpl = async (url, init) => {
+    if (String(url).endsWith('/api/relay/status')) {
+      return { ok: true, status: 200, json: async () => ({ enabled: true, lan: { ingressPort: 58015 } }) };
+    }
+    if (init?.method === 'POST') {
+      posted.push(JSON.parse(init.body).config);
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    throw new Error(`不该请求 ${url}`);
+  };
+  await stepWriteback({
+    fetchImpl,
+    endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
+    waitLinked: async () => ({ remote: '192.0.2.10:51887', health: { apiVersion: '1.2.3' } }),
+    waitHealthFn: async () => { throw new Error('状态口已给出 health'); },
+  });
+  assert.equal(posted.length, 1);
+  assert.match(posted[0], /localIP = "127\.0\.0\.2"/, '绕开 127.0.0.1 上更具体的回环抢占');
+  assert.match(posted[0], /localPort = 58015/, '落点取专属回环入口的实绑端口');
+  assert.match(posted[0], /remotePort = 51887/, '公网侧端口口径不变');
+  const saved = fs.readFileSync(path.join(HOME, 'mobile-deploy-frp', 'frpc.toml'), 'utf8');
+  assert.equal(saved, posted[0], '落盘配置与提交给运行侧的一致');
+});
+
+test('写回拿不到专属入口端口时退回 127.0.0.2:51887，老宿主照常写回', async () => {
+  seedWriteback();
+  const { stepWriteback } = await serverPromise;
+  let posted = '';
+  const fetchImpl = async (url, init) => {
+    if (String(url).endsWith('/api/relay/status')) {
+      // 老宿主状态口没有 lan.ingressPort，但不算探测失败。
+      return { ok: true, status: 200, json: async () => ({ enabled: true }) };
+    }
+    if (init?.method === 'POST') {
+      posted = JSON.parse(init.body).config;
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    throw new Error(`不该请求 ${url}`);
+  };
+  await stepWriteback({
+    fetchImpl,
+    endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
+    waitLinked: async () => ({ remote: '192.0.2.10:51887', health: { apiVersion: '1.2.3' } }),
+    waitHealthFn: async () => { throw new Error('状态口已给出 health'); },
+  });
+  assert.match(posted, /localIP = "127\.0\.0\.2"/);
+  assert.match(posted, /localPort = 51887/);
+});
+
+test('写回已有手工配置：地址、端口与额外代理全不动', async () => {
+  const custom = [
+    'serverAddr = "192.0.2.10"',
+    '[[proxies]]',
+    'name = "dsh-mobile"',
+    'type = "tcp"',
+    'localIP = "127.0.0.3"',
+    'localPort = 51888',
+    'remotePort = 51889',
+    '',
+    '[[proxies]]',
+    'name = "other"',
+    'type = "tcp"',
+    'localIP = "127.0.0.1"',
+    'localPort = 9000',
+    '',
+  ].join('\n');
+  seedWriteback(custom);
+  const { stepWriteback } = await serverPromise;
+  let posted = '';
+  const fetchImpl = async (url, init) => {
+    if (String(url).endsWith('/api/relay/status')) {
+      return { ok: true, status: 200, json: async () => ({ enabled: true, lan: { ingressPort: 58015 } }) };
+    }
+    if (init?.method === 'POST') {
+      posted = JSON.parse(init.body).config;
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    throw new Error(`不该请求 ${url}`);
+  };
+  await stepWriteback({
+    fetchImpl,
+    endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
+    waitLinked: async () => ({ remote: '192.0.2.10:51887', health: { apiVersion: '1.2.3' } }),
+    waitHealthFn: async () => { throw new Error('状态口已给出 health'); },
+  });
+  assert.equal(posted, custom, '已有用户配置原样提交，不自动改地址或端口');
+  assert.equal(fs.readFileSync(path.join(HOME, 'mobile-deploy-frp', 'frpc.toml'), 'utf8'), custom);
+});
+
+/** 用真实源码副本把落点改回旧判据，独立进程跑新配置回归；必须转红。 */
+function mutationProbe(copy) {
+  const script = `
+    const test = require('node:test');
+    const dshHome = process.env.DSH_HOME;
+    const target = require(process.env.DSH_MUTANT_PATH);
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const dir = path.join(dshHome, 'mobile-deploy-frp');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'frp-token'), 'a'.repeat(48));
+    fs.writeFileSync(path.join(dshHome, 'mobile-setup-state.json'), JSON.stringify({ serverIp: '192.0.2.10' }));
+    const fetchImpl = async (url, init) => {
+      if (String(url).endsWith('/api/relay/status')) {
+        return { ok: true, status: 200, json: async () => ({ enabled: true, lan: { ingressPort: 58015 } }) };
+      }
+      if (init?.method === 'POST') return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      throw new Error('unexpected ' + url);
+    };
+    const deps = {
+      fetchImpl,
+      endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
+      waitLinked: async () => ({ remote: '192.0.2.10:51887', health: { apiVersion: '1.2.3' } }),
+      waitHealthFn: async () => { throw new Error('status should supply health'); },
+    };
+    test('新生成配置落专属回环入口', async () => {
+      await target.stepWriteback(deps);
+      const saved = fs.readFileSync(path.join(dir, 'frpc.toml'), 'utf8');
+      if (!/localIP = "127\\.0\\.0\\.2"/.test(saved) || !/localPort = 58015/.test(saved)) {
+        throw new Error('旧判据没被识破：' + saved);
+      }
+    });
+  `;
+  const mutantHome = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-setup-mutant-'));
+  const runner = path.join(mutantHome, 'probe.cjs');
+  fs.writeFileSync(runner, script);
+  const { NODE_TEST_CONTEXT: _ignored, ...childEnv } = process.env;
+  try {
+    return { status: 0, output: childProcess.execFileSync(process.execPath, ['--test', runner], {
+      encoding: 'utf8',
+      env: { ...childEnv, DSH_HOME: mutantHome, DSH_MUTANT_PATH: path.resolve(copy) },
+      cwd: path.join(__dirname, '..'),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      timeout: 20000,
+    }) };
+  } catch (error) {
+    return { status: error.status ?? -1, output: `${error.stdout || ''}\n${error.stderr || ''}` };
+  } finally {
+    fs.rmSync(mutantHome, { recursive: true, force: true });
+  }
+}
+
+test('变异：把落点改回写死 127.0.0.1:51887，新回归必须转红', () => {
+  const file = path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy-server.js');
+  const source = fs.readFileSync(file, 'utf8');
+  const copy = path.join(path.dirname(file), `__setup-deploy-ingress-mutant-${process.pid}.cjs`);
+  const mutable = (src) => src
+    .replace('const DEDICATED_LOOPBACK_HOST = \'127.0.0.2\';', 'const DEDICATED_LOOPBACK_HOST = \'127.0.0.1\';')
+    .replace('frpcConfigFn = frpcConfig,', 'frpcConfigFn = (ip, secret) => frpcConfig(ip, secret, 51887),');
+  const mutant = mutable(source);
+  assert.notEqual(mutant, source, '变异点必须存在，否则这条守卫是摆设');
+  fs.writeFileSync(copy, mutant);
+  try {
+    const base = mutationProbe(file);
+    assert.equal(base.status, 0, `未变异时探针应正常退出：${base.output}`);
+    assert.ok(base.output && base.output.length > 0, '基线探针应有输出');
+    assert.match(base.output, /^✔ /m, '未变异时新回归基线为绿');
+    assert.match(base.output, /fail 0/, '基线没有失败用例');
+    const result = mutationProbe(copy);
+    assert.notEqual(result.status, 0, '改回旧判据后探针必须失败');
+    assert.match(result.output, /fail 1/, '改回旧判据后新回归必须转红');
+    assert.match(result.output, /^✖ 新生成配置落专属回环入口/m, '新回归转红');
+    assert.match(result.output, /旧判据没被识破/, '红在落点断言上，不是加载失败');
+  } finally {
+    fs.rmSync(copy, { force: true });
+  }
+});
 
 test('写回等重启超时（首次下载 frpc）不算失败：改用 waitFrpLinked 续等，连通后照常结算', async () => {
   seedWriteback();
