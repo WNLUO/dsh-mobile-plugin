@@ -1,4 +1,5 @@
 // 2026-12-31：CLI 预取在 Windows UNKNOWN / 智能应用控制拦截下必须把 SAC 人话提示写进状态与 AI 通知，并做变异证明。
+// 2026-12-31：变异 needle 对齐真实实现的 prefetchPlatform || process.platform，并显式断言命中，杜绝 AssertionError 假转红。
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -117,11 +118,20 @@ test('平台判定：Windows + UNKNOWN 命中，macOS 仅文本特征命中', ()
 test('变异：删掉 SAC 分支或退回不提 SAC 的旧文案时，CLI 预取守卫必须红', async () => {
   await assert.rejects(async () => cliUnknownContract(await runCliUnknown({
     mutate: (source) => {
-      const needle = `const fullDetail = isSmartAppControlFailure(error?.cause || error, options.platform)
+      const needle = `    const fullDetail = isSmartAppControlFailure(error?.cause || error, prefetchPlatform || process.platform)
       ? \`\${detail}；\${smartAppControlHint}\`
       : detail;`;
-      assert.ok(source.includes(needle), '变异点必须命中当前实现');
+      const found = source.includes(needle);
+      assert.equal(found, true, '变异点必须命中当前实现（found:true）');
       return source.replace(needle, 'const fullDetail = detail;');
+    },
+  })), assert.AssertionError);
+  await assert.rejects(async () => cliUnknownContract(await runCliUnknown({
+    mutate: (source) => {
+      const needle = '? `${detail}；${smartAppControlHint}`';
+      const found = source.includes(needle);
+      assert.equal(found, true, 'SAC 文案变异点必须命中当前实现（found:true）');
+      return source.replace(needle, '? detail');
     },
   })), assert.AssertionError);
 });

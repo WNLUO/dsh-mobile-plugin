@@ -11,6 +11,7 @@
 // 2026-12-20：反馈 5794/5795 —— 钉住启动前接管残留 frpc：有 pid 记录先结束再启动，占着端口又无可结束进程时拒绝启动且不落重试。
 // 2026-12-25：钉住管理接口自有代理的代理级 status/error（start error / port unavailable）透传到页面写回报错。
 // 2026-12-31：UNKNOWN 分支追加智能应用控制（SAC）人话说明，并做删分支变异证明。
+// 2026-12-31：SAC 说明限定 win32 或明确 SAC 文本，去掉「加杀软信任名单」自相矛盾；补平台门槛变异证明。
 'use strict';
 
 // 2026-11-19：补一条断言——启动同步抛 UNKNOWN 时要翻译成能照着排查的提示，而不是原始 errno。
@@ -92,11 +93,14 @@ const TWO_PROXY_JSON = JSON.stringify({
   ],
 }, null, 2);
 
-function runnerFactory(mutate = (source) => source) {
+function runnerFactory(mutate = (source) => source, platform = process.platform) {
   const file = require.resolve('../lib/frpc/runner.cjs');
   const module = { exports: {} };
   vm.runInNewContext(mutate(fs.readFileSync(file, 'utf8')), {
-    module, exports: module.exports, require: createRequire(file), process, Buffer, performance,
+    module, exports: module.exports, require: createRequire(file),
+    process: platform === process.platform ? process
+      : Object.defineProperty(Object.create(process), 'platform', { value: platform }),
+    Buffer, performance,
     setTimeout, clearTimeout, AbortController,
   });
   return module.exports.createFrpcRunner;
@@ -579,36 +583,11 @@ test('没有配置就启动：报「还没有导入」', async () => {
   assert.match(st.error, /配置/);
 });
 
-test('spawn 同步抛 UNKNOWN：换成能照着排查的话，不把原始 errno 甩给用户', async () => {
-  const root = tempDir();
+/** UNKNOWN 的报错文案契约，供真实入口与变异入口共用。 */
+async function unknownSpawnContract(create, { sac = true } = {}) {
   const err = new Error('spawn UNKNOWN');
   err.code = 'UNKNOWN';
-  const runner = createFrpcRunner({
-    root,
-    portOf: () => 49906,
-    ensure: async () => ({ ok: true, path: 'C:\\Users\\x\\.dsh\\frpc\\frpc.exe' }),
-    spawnImpl: () => { throw err; },
-  });
-  runner.saveConfig(CONFIG);
-  const st = await runner.start();
-  assert.equal(st.running, false);
-  assert.match(st.error, /安全软件/, '要点明多半是安全软件拦截');
-  assert.match(st.error, /信任名单|放行|匹配/, '要给出接下来能做的动作');
-  assert.doesNotMatch(st.error, /^启动 frpc 失败：spawn UNKNOWN$/, '不该只剩原始报错');
-  assert.match(st.error, /智能应用控制/, 'UNKNOWN 要补 Windows 智能应用控制说明');
-  assert.match(st.error, /Windows 安全中心/, '要点明安全中心里的设置路径');
-  assert.match(st.error, /Defender\/杀软排除无效/, '要说清 Defender/杀软排除对 SAC 无效');
-});
-
-test('变异：UNKNOWN 分支退回旧「信任名单」文案时，SAC 断言必须红', async () => {
-  const broken = runnerFactory((source) => {
-    const needle = '或换成与本机匹配的 frpc 版本。${smartAppControlHint}';
-    assert.ok(source.includes(needle), '变异点必须命中当前实现');
-    return source.replace(needle, '或换成与本机匹配的 frpc 版本。');
-  });
-  const err = new Error('spawn UNKNOWN');
-  err.code = 'UNKNOWN';
-  const runner = broken({
+  const runner = create({
     root: tempDir(),
     portOf: () => 49906,
     ensure: async () => ({ ok: true, path: 'C:\\Users\\x\\.dsh\\frpc\\frpc.exe' }),
@@ -617,7 +596,55 @@ test('变异：UNKNOWN 分支退回旧「信任名单」文案时，SAC 断言�
   runner.saveConfig(CONFIG);
   const st = await runner.start();
   assert.equal(st.running, false);
-  assert.doesNotMatch(st.error, /智能应用控制/, '删掉 SAC 分支后必须丢掉这段说明，守卫转红');
+  assert.match(st.error, /安全软件/, '要点明可能是安全软件拦截');
+  assert.match(st.error, /信任名单|放行|匹配/, '要给出接下来能做的动作');
+  assert.doesNotMatch(st.error, /^启动 frpc 失败：spawn UNKNOWN$/, '不该只剩原始报错');
+  assert.doesNotMatch(st.error, /请把它加入杀毒\/安全软件的信任名单/, '不再一边叫加信任名单、一边说排除无效');
+  if (sac) {
+    assert.match(st.error, /智能应用控制/, 'Windows / 明确 SAC 文本要补 Windows 智能应用控制说明');
+    assert.match(st.error, /Windows 安全中心/, '要点明安全中心里的设置路径');
+    assert.match(st.error, /Defender\/杀软排除无效/, '要说清 Defender/杀软排除对 SAC 无效');
+  } else {
+    assert.doesNotMatch(st.error, /智能应用控制|Windows 安全中心/, '非 Windows 普通 UNKNOWN 不补 Windows SAC 说明');
+    assert.doesNotMatch(st.error, /信任名单/, '非 Windows 普通 UNKNOWN 不再叫加杀软信任名单');
+  }
+}
+
+test('spawn 同步抛 UNKNOWN（win32）：换成能照着排查的话，并补 SAC 说明且不矛盾', async () => {
+  await unknownSpawnContract(runnerFactory((source) => source, 'win32'));
+});
+
+test('非 Windows 普通 UNKNOWN 不补 SAC，命中明确 SAC 文本仍提示', async () => {
+  await unknownSpawnContract(runnerFactory(), { sac: false });
+  await unknownSpawnContract(runnerFactory((source) => source, 'linux'), { sac: false });
+  const err = Object.assign(new Error('spawn UNKNOWN: Smart App Control blocked this file'), { code: 'UNKNOWN' });
+  const runner = createFrpcRunner({
+    root: tempDir(), portOf: () => 49906,
+    ensure: async () => ({ ok: true, path: '/usr/local/bin/frpc' }),
+    spawnImpl: () => { throw err; },
+  });
+  runner.saveConfig(CONFIG);
+  const st = await runner.start();
+  assert.equal(st.running, false);
+  assert.match(st.error, /智能应用控制|Windows 安全中心/, '明确 SAC 文本跨平台都提示');
+});
+
+test('变异：去掉 UNKNOWN 的 SAC 分支或去掉平台门槛时，SAC 断言必须红', async () => {
+  const needle = `    const sac = process.platform === 'win32' || SMART_APP_CONTROL_TEXT_RE.test(raw)
+      ? \` \${smartAppControlHint}\`
+      : '';`;
+  const dropped = runnerFactory((source) => {
+    const found = source.includes(needle);
+    assert.equal(found, true, 'SAC 分支变异点必须命中当前实现（found:true）');
+    return source.replace(needle, "    const sac = '';");
+  }, 'win32');
+  await assert.rejects(unknownSpawnContract(dropped), assert.AssertionError);
+  const always = runnerFactory((source) => {
+    const found = source.includes(needle);
+    assert.equal(found, true, '平台门槛变异点必须命中当前实现（found:true）');
+    return source.replace(needle, `    const sac = \` \${smartAppControlHint}\`;`);
+  });
+  await assert.rejects(unknownSpawnContract(always, { sac: false }), assert.AssertionError);
 });
 
 test('spawn EFTYPE：旧系统不支持二进制格式要说成人话，不给原始 errno', async () => {

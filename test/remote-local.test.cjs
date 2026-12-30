@@ -5,6 +5,7 @@
 // 2026-12-15：远端首页探测只认非空 text/html 并带出标题，非网页 / 卡住都不认。
 // 2026-12-29：用户拍板 5A：窗口仍在使用时自动续期，允许跨睡眠到期后复活；窗口全关/闲置仍按原语义到期。
 // 2026-12-31：钉住首字节超时有界分档（选项/env/relay.json、下限 3s / 硬顶 90s、probe 短档 ≤10s）与 502/probe ok:false 收尾。
+// 2026-12-31：变异 vm 上下文补 URL 等全局，先证未变异基线真绿，再证两条变异真转红。
 'use strict';
 
 const fs = require('node:fs');
@@ -30,7 +31,8 @@ function upstreamFactory(mutate = (source) => source) {
   const file = require.resolve('../lib/remote/local-upstream.cjs');
   const module = { exports: {} };
   vm.runInNewContext(mutate(fs.readFileSync(file, 'utf8')), {
-    module, exports: module.exports, require: createRequire(file), process, Buffer, setTimeout, clearTimeout,
+    module, exports: module.exports, require: createRequire(file),
+    process, Buffer, URL, URLSearchParams, setTimeout, clearTimeout,
   });
   return module.exports;
 }
@@ -285,6 +287,8 @@ test('首字节超时有界可配置分档：配置生效、超硬顶夹住、�
     FORWARD_TIMEOUT_MIN_MS, FORWARD_TIMEOUT_MAX_MS, FORWARD_TIMEOUT_DEFAULT_MS,
     LARGE_TIMEOUT_DEFAULT_MS, PROBE_TIMEOUT_DEFAULT_MS, PROBE_TIMEOUT_MAX_MS,
   });
+  // vm 加载的未变异基线也必须真绿（URL 全局已注入，isLargeResource 不再吞错）。
+  timeoutContract(upstreamFactory());
 });
 
 test('生产配置被夹到 3s 下限后，超时仍回 502、探测仍回 ok:false', async (t) => {
@@ -299,15 +303,19 @@ test('生产配置被夹到 3s 下限后，超时仍回 502、探测仍回 ok:fa
   assert.deepEqual(await g.local.probe(), { ok: false, title: '' });
 });
 
-test('变异：去掉硬顶夹取或大资源分档时，超时配置守卫必须红', async () => {
-  await assert.rejects(async () => timeoutContract(upstreamFactory((source) => {
+test('变异：去掉硬顶夹取或抬 probe 上限时，超时配置守卫必须红', () => {
+  // 先证未变异基线真绿，再证两条变异真的由契约失败转红。
+  timeoutContract(upstreamFactory());
+  assert.throws(() => timeoutContract(upstreamFactory((source) => {
     const needle = 'return Math.min(Math.max(num, FORWARD_TIMEOUT_MIN_MS), max);';
-    assert.ok(source.includes(needle), '变异点必须命中当前实现');
+    const found = source.includes(needle);
+    assert.equal(found, true, '硬顶夹取变异点必须命中当前实现（found:true）');
     return source.replace(needle, 'return Math.max(num, FORWARD_TIMEOUT_MIN_MS);');
   })), assert.AssertionError);
-  await assert.rejects(async () => timeoutContract(upstreamFactory((source) => {
+  assert.throws(() => timeoutContract(upstreamFactory((source) => {
     const needle = 'const PROBE_TIMEOUT_MAX_MS = 10 * 1000;';
-    assert.ok(source.includes(needle), '变异点必须命中当前实现');
+    const found = source.includes(needle);
+    assert.equal(found, true, 'probe 上限变异点必须命中当前实现（found:true）');
     return source.replace(needle, 'const PROBE_TIMEOUT_MAX_MS = 90 * 1000;');
   })), assert.AssertionError);
 });
