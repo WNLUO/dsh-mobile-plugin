@@ -1,3 +1,4 @@
+// 2026-12-31：写回守卫兼容 endpoint() 先接结果再解构的写法，仍钉死「沿用探到的地址、不退回回环」。
 // 2026-12-25：反馈 7652 —— 所选 5 Mbps 必须先尝试 5，降档日志只在所选带宽真的失败后出现。
 // 2026-12-21：反馈 5953 —— 按流量计费上限夹到 200、账号开不出时逐档降、实际带宽写回状态；
 // 页面回写只在没分配机器时带带宽，第 8→9 步读回云端实际值。
@@ -193,7 +194,8 @@ test('宿主只听局域网时，探测能找到端口并记下该本机地址',
 
 test('写回沿用探到的本机地址，不退回回环重打一次', () => {
   const source = fs.readFileSync(SERVER, 'utf8');
-  assert.match(source, /const \{ host, port \} = await endpoint\(\)/);
+  assert.match(source, /await endpoint\(\)/);
+  assert.match(source, /const \{ host, port \} = (?:await endpoint\(\)|endpointResult)/);
   assert.match(source, /http:\/\/\$\{host\}:\$\{port\}\/api\/relay\/agent\/frp/);
   assert.match(source, /http:\/\/\$\{host\}:\$\{port\}\/api\/relay\/status/);
   assert.doesNotMatch(source, /http:\/\/127\.0\.0\.1:\$\{port\}\/api\/relay\/agent\/frp/);
