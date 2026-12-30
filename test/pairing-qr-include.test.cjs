@@ -1,3 +1,5 @@
+// 2026-12-31 需求变更（用户拍板默认精简）：无 ?include= 时宿主默认只出 relay,lan，无地址回退全量；
+// 面板弹窗默认勾选与宿主对齐；相册扫码失败 11 语补可操作下一步。原「默认全选逐字一致」断言按新拍板改。
 // 2026-12-21：刷新后把新出现的可用项并回勾选（手动取消的不动），并钉住面板这条接线。
 // 2026-12-18：勾选扩到服务商 / Cloudflare；隧道 / P2P 都不再算配对入口。
 // 2026-11-30：放大二维码的勾选回归：默认全选逐字不变、只留手填、全不选不出空码。
@@ -15,7 +17,9 @@ const {
   parsePairingInclude,
   filterPairingInclude,
   PAIRING_INCLUDE_KEYS,
+  DEFAULT_PAIRING_INCLUDE,
 } = require('../lib/relay/pairing-payload.cjs');
+const { registerControlPlaneRoutes } = require('../lib/routes/control-plane.js');
 
 const PORT = 18787;
 const stateOf = (extra = {}) => ({
@@ -35,14 +39,83 @@ const stateOf = (extra = {}) => ({
 });
 const fresh = () => pairingPayload(stateOf(), PORT);
 
-test('默认全选：参数缺失与五类全选生成的码逐字一致', () => {
-  const plain = fresh();
-  const all = fresh();
-  filterPairingInclude(all.payload, PAIRING_INCLUDE_KEYS.join(','), stateOf());
-  assert.equal(parsePairingInclude(null), null, '参数缺失就是全选');
-  assert.equal(parsePairingInclude(PAIRING_INCLUDE_KEYS.join(',')), null, '五类全选等价于不过滤');
-  assert.deepEqual(all.payload, plain.payload);
-  assert.equal(all.text, plain.text);
+/** 只挂出码路由的轻量夹具：验证宿主默认出码口径，不碰真实网络与落盘。 */
+function pairingRoutes(state) {
+  const table = new Map();
+  registerControlPlaneRoutes({
+    registerRoute: (route) => table.set(route.path, route.handler),
+    localOnly: (_method, handler) => handler,
+    sendJson: (res, status, body) => { res.status = status; res.body = body; },
+    readJson: async (req) => req.body || {},
+    settings: { update: async () => state },
+    state,
+    credentials: { listDevices: () => [], listHistory: () => [], listDevicesWithHistory: () => ({ devices: [], history: [] }) },
+    status: () => ({}),
+    pairingPayload: Object.assign((state, port) => pairingPayload(state, port), {
+      filterInclude: pairingPayload.filterInclude,
+      parseInclude: pairingPayload.parseInclude,
+      pairingHasAddress,
+      DEFAULT_PAIRING_INCLUDE,
+    }),
+    lanPortInUse: () => PORT,
+    getLanPortAdjusted: () => false,
+    resolveLanPort: async () => PORT,
+    syncSidecar: async () => {},
+    sidecarToken: 'test',
+  });
+  return table;
+}
+
+const getPairing = async (state, query = '') => {
+  const res = {};
+  await pairingRoutes(state).get('/api/relay/pairing')(
+    { method: 'GET', url: `/api/relay/pairing${query}` }, res);
+  return res;
+};
+const decodedInvite = (res) => JSON.parse(new URL(res.body.text).searchParams.get('data'));
+
+test('默认精简（用户拍板推翻默认全选）：无 ?include= 只带 relay,lan；显式全选仍取全量', async () => {
+  const state = stateOf();
+  const plain = await getPairing(state);
+  const explicitAll = await getPairing(state, `?include=${PAIRING_INCLUDE_KEYS.join(',')}`);
+  assert.equal(plain.status, 200, JSON.stringify(plain.body));
+  assert.equal(explicitAll.status, 200, JSON.stringify(explicitAll.body));
+  assert.equal(DEFAULT_PAIRING_INCLUDE, 'relay,lan', '默认精简集合与面板勾选同源');
+  // 低层 parsePairingInclude 的语义没变：缺参数/七档全选都等价于不过滤；
+  // 默认精简是在出码路由层加的一层过滤，不污染 ?include= 的显式语义。
+  assert.equal(parsePairingInclude(null), null);
+  assert.equal(parsePairingInclude(PAIRING_INCLUDE_KEYS.join(',')), null);
+  const minimal = decodedInvite(plain);
+  const all = decodedInvite(explicitAll);
+  assert.ok(minimal.relayUrl, '默认仍带中转');
+  assert.equal(minimal.ipv6Candidates, undefined, '默认不带 IPv6');
+  assert.equal(minimal.directUrl, undefined, '默认不带手填直连');
+  assert.equal(minimal.tcpUrl, undefined, '默认不带 TCP');
+  assert.notDeepEqual(minimal, all, '默认精简与显式全选不再逐字一致');
+  assert.ok(plain.body.text.length < explicitAll.body.text.length, '精简默认字符数更少');
+  const QRCode = require('qrcode');
+  assert.ok(QRCode.create(plain.body.text, { errorCorrectionLevel: 'M' }).modules.size
+    < QRCode.create(explicitAll.body.text, { errorCorrectionLevel: 'M' }).modules.size,
+  '精简默认的 QR 模块数更低，相册/翻拍更容易认出');
+});
+
+test('默认精简无地址时回退全量：只配服务商或 IPv6 的机器照样能出码', async () => {
+  const onlyProvider = {
+    ...stateOf({ lanEnabled: false, manualLanUrl: '', manualIpv4Url: '', relayUrl: 'https://relay.example.com' }),
+    relayUrl: '', relayUrls: [], zeroNewsUrl: 'https://zero.example.com',
+  };
+  const providerRes = await getPairing(onlyProvider);
+  assert.equal(providerRes.status, 200, JSON.stringify(providerRes.body));
+  assert.equal(decodedInvite(providerRes).routes?.[0]?.url, 'https://zero.example.com',
+    '默认精简里没地址时回退全量，服务商线路仍进码');
+
+  const onlyIpv6 = {
+    ...stateOf({ lanEnabled: false, manualLanUrl: '', manualIpv4Url: '' }),
+    relayUrl: '', relayUrls: [],
+  };
+  const ipv6Res = await getPairing(onlyIpv6);
+  assert.equal(ipv6Res.status, 200, JSON.stringify(ipv6Res.body));
+  assert.ok(decodedInvite(ipv6Res).ipv6Candidates?.length > 0, '只有公网 IPv6 时也回退全量出码');
 });
 
 test('只留手填：手填直连与手填 IPv4 保留，中转 / 自动发现 / IPv6 / TCP 全剔', () => {
@@ -82,9 +155,17 @@ test('全不选：削完没有任何地址，宿主不出空码；面板只提�
   const src = path.join(__dirname, '..', 'React', 'src');
   const card = fs.readFileSync(path.join(src, 'components', 'PairingCard.tsx'), 'utf8');
   assert.match(card, /if \(next\.length === 0\) return/, '空集合当场返回，不发取码请求');
-  assert.match(card, /const keys = availableKeys\.length \? availableKeys : \[\.\.\.PAIRING_QR_KEYS\]/, '每次打开弹窗回到当前可用的全部');
+  // 2026-12-31 需求变更（用户拍板默认精简）：弹窗默认勾选从「当前可用全部」改为 relay,lan，
+  // 与宿主默认 include 一致（两档都没地址时按宿主回退口径用全部可用档）。
+  assert.match(card, /const keys = availableKeys\.length \? availableKeys : \[\.\.\.PAIRING_QR_KEYS\]/, 'offer 仍记当前可用的全部');
+  assert.match(card, /DEFAULT_PAIRING_QR_KEYS\.filter\(\(key\) => keys\.includes\(key\) && available\[key\]\)/, '默认勾选精简到 relay,lan');
+  assert.match(card, /const checked = preferred\.length \? preferred : keys/, '精简档没地址时按宿主口径回退');
   assert.match(card, /setQrPreviewError\(errorText\(err\)\)/, '取码失败保留勾选并把原因摆出来，不静默退回全选');
   assert.match(card, /panel\.pairing\.qrIncludeNone/, '空集合给提示');
+  const api = fs.readFileSync(path.join(src, 'lib', 'api.ts'), 'utf8');
+  assert.match(api, /DEFAULT_PAIRING_QR_KEYS[^=]*= \['relay', 'lan'\]/, '默认勾选集合与宿主 DEFAULT_PAIRING_INCLUDE 同源');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'lib', 'panel', 'index.html'), 'utf8');
+  assert.match(html, /\[`relay`,`lan`\]/, '面板产物未同步：默认勾选还是旧的当前可用全部');
 });
 
 test('服务商归 provider、Cloudflare 归 cloudflare：勾选能分别裁，兼容副本一起走', () => {
@@ -123,12 +204,16 @@ test('只勾局域网但机器没有局域网地址：不出码，不再靠隧�
   assert.equal(pairingHasAddress(payload), false);
 });
 
-test('出码路由按 query 只过滤这一份 payload，取码那两行保持原样', () => {
+test('出码路由按 query 只过滤这一份 payload，取码那两行保持原样，默认精简分支跟在其后', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'routes', 'control-plane.js'), 'utf8');
   assert.match(src, /query\.get\('include'\)/);
   assert.match(src, /if \(include !== null\) pairingPayload\.filterInclude\(payload, include, source\)/);
   const snapshot = '    const source = previewUrl ? { ...state, relayUrl: previewUrl, relayUrls: [previewUrl] } : state\n    const { payload } = pairingPayload(source, lanPortInUse())\n';
   assert.ok(src.includes(snapshot), '票据复核的变异用例钉着这两行，不能改');
+  assert.match(src, /pairingPayload\.filterInclude\(payload, pairingPayload\.DEFAULT_PAIRING_INCLUDE, source\)/,
+    '无 ?include= 时按默认精简集合过滤');
+  assert.match(src, /if \(!pairingPayload\.pairingHasAddress\(payload\)\) \{\s*const full = pairingPayload\(source, lanPortInUse\(\)\)\.payload\s*Object\.assign\(payload, full\)/,
+    '精简集合一条地址都没有时回退全量');
 });
 
 test('勾选与空态提示在十一门语言里都齐', () => {

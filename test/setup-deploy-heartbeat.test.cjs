@@ -1,3 +1,4 @@
+// 2026-12-31：写回新增最终公网 health 复核注入点 finalHealthFn，写回桩补这一项。
 // 2026-12-15：一键搭建第八步换代存活心跳：旧代还在跑时新代不误判卡死重跑，真中断仍按 15 分钟恢复。
 // 2026-12-15：重置把订单/实例等云侧状态一并清掉；镜像 sha512 校验不再依赖 Windows 没有的 shasum。
 // 2026-12-15：写回不再调用发布包里没有的 scripts/agent-network.mjs，改在 lib 内联走本机匿名口。
@@ -212,6 +213,7 @@ function writebackDeps(postImpl, waitLinkedImpl) {
       remote: `${ip}:51887`, health: { apiVersion: '1.0.0' },
     })),
     waitHealthFn: async () => ({ apiVersion: '1.0.0' }),
+    finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
   };
 }
 

@@ -1,3 +1,4 @@
+// 2026-12-31：用户拍板默认精简配对码，导出 relay,lan 默认勾选集合与宿主默认 include 对齐。
 // 2026-12-26：状态契约补 panelRevision，面板页据此发现热重载换过产物并自行刷新。
 // 本次改动：ZeroNews 状态补 errorReason / publicReachable，面板据此显示「已连接但外网不通」。
 // 2026-12-21：自检契约补 portRulesUnreadable（端口规则读不到，程序级结论仍有效；老宿主可缺）。
@@ -546,6 +547,9 @@ export type PairingRoute = {
  */
 export const PAIRING_QR_KEYS = ['relay', 'lan', 'direct', 'ipv6', 'tcp', 'provider', 'cloudflare'] as const
 export type PairingQrKey = (typeof PAIRING_QR_KEYS)[number]
+
+/** 默认只勾这两档：码点少、相册/翻拍认得出；宿主在这两档一条地址都没有时自动回退全量。 */
+export const DEFAULT_PAIRING_QR_KEYS: readonly PairingQrKey[] = ['relay', 'lan']
 
 /** 勾选集合 → 取码 URL。空集合由调用方挡住，不发请求；全选不带参数。 */
 export function pairingQrUrl(keys: readonly PairingQrKey[]): string {

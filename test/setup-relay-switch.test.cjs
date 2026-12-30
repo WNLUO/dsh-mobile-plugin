@@ -1,3 +1,4 @@
+// 2026-12-31：写回新增最终公网 health 复核注入点 finalHealthFn，桩补这一项。
 // 2026-12-19：写回前先读插件总开关——关着时给人话并落到 setup 状态，读不到照旧写回，绝不替用户开开关。
 'use strict';
 
@@ -42,10 +43,11 @@ test('总开关关着：写回前就报人话，不自动开开关、不动写�
       if (String(url).includes('/api/relay/toggle')) toggleCalls.push([String(url), init?.body]);
       return fetchImpl(url, init);
     },
-    endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
-    waitLinked: async () => { throw new Error('开关关着不该走到等链路'); },
-    waitHealthFn: async () => ({}),
-  }), (error) => {
+      endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
+      waitLinked: async () => { throw new Error('开关关着不该走到等链路'); },
+      waitHealthFn: async () => ({}),
+      finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
+    }), (error) => {
     assert.match(error.message, /「远程访问」总开关/, '要点名是总开关关着');
     assert.match(error.message, /没有可转发的上游/, '要说清缺的是本地上游');
     assert.match(error.message, /不会替你自动打开总开关/, '要明确不替用户开');
@@ -68,6 +70,7 @@ test('总开关关着时抛的消息与 setup notice 是同一句，不两处漂
     fetchImpl,
     endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
     waitLinked: async () => { throw new Error('不该等链路'); },
+    finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
   }).catch((error) => { thrown = error.message; });
   const state = JSON.parse(fs.readFileSync(SETUP_FILE, 'utf8'));
   assert.equal(state.notice, thrown);
@@ -100,6 +103,7 @@ test('读不到状态（请求抛错 / 非 2xx / 没有 enabled 字段）照旧�
       endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
       waitLinked: async (_host, _port, ip) => ({ remote: `${ip}:51887`, health: { apiVersion: '1.2.3' } }),
       waitHealthFn: async () => { throw new Error('状态口已给出 health 时不该再探外网'); },
+      finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
     });
     assert.equal(posted, 1, `${item.label}：状态读不到时仍要写回一次`);
     assert.equal(result.remote, '192.0.2.10:51887');
@@ -121,6 +125,7 @@ test('上一次「总开关关着」的告警在写回成功后被清掉，别�
     fetchImpl,
     endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
     waitLinked: async (_host, _port, ip) => ({ remote: `${ip}:51887`, health: { apiVersion: '1.0.0' } }),
+    finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
   })
   assert.equal(result.remote, '192.0.2.10:51887')
   const cleared = JSON.parse(fs.readFileSync(SETUP_FILE, 'utf8'))
@@ -134,6 +139,7 @@ test('上一次「总开关关着」的告警在写回成功后被清掉，别�
     fetchImpl: fetchWithEnabled(true).fetchImpl,
     endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
     waitLinked: async (_host, _port, ip) => ({ remote: `${ip}:51887`, health: { apiVersion: '1.0.0' } }),
+    finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
   })
   assert.equal(second.remote, '192.0.2.10:51887')
   const kept = JSON.parse(fs.readFileSync(SETUP_FILE, 'utf8'))
@@ -147,8 +153,9 @@ test('总开关开着时照常写回，不误拦', async () => {
   const result = await stepWriteback({
     fetchImpl,
     endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
-    waitLinked: async (_host, _port, ip) => ({ remote: `${ip}:51887`, health: { apiVersion: '9.9.9' } }),
-  });
+      waitLinked: async (_host, _port, ip) => ({ remote: `${ip}:51887`, health: { apiVersion: '9.9.9' } }),
+      finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
+    });
   assert.equal(posted.length, 1);
   assert.equal(result.health.apiVersion, '9.9.9');
 });

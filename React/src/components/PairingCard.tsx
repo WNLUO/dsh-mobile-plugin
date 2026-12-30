@@ -1,3 +1,4 @@
+// 2026-12-31：用户拍板默认精简配对码（relay,lan，无地址回退全量）；放大码受弹窗剩余高度约束且保持正方形。
 // 2026-12-24：放大二维码弹窗正文可纵向滚动，窄屏内容超高时底部按钮不再压住二维码。
 // 2026-12-21：刷新二维码时把打开弹窗之后新出现的可用项并回勾选并重取预览，手动取消的项不补回。
 // 2026-12-18：勾选按「这台机器真有哪些入口」生成并禁用空项；服务商与 Cloudflare 各一档；
@@ -34,6 +35,7 @@ import { Switch } from '@appica/ui-react/switch'
 import * as React from 'react'
 
 import {
+  DEFAULT_PAIRING_QR_KEYS,
   apiGet,
   PAIRING_QR_KEYS,
   pairingQrUrl,
@@ -186,16 +188,20 @@ export function PairingCard({
   const [zoomBaseline, setZoomBaseline] = React.useState<number | undefined>(status.lastPairingAt)
   const openQrZoom = () => {
     setZoomBaseline(status.lastPairingAt)
-    // 勾选不记住：每次打开都回到当前可用的全部；全可用时图就用上层那张（逐字一致）。
+    // 勾选不记住：每次打开都回到精简默认（relay,lan），与宿主无 ?include= 的默认一致；
+    // 这两档一条地址都没有时按宿主的回退口径用全部可用档。offered 仍记全部可用，
+    // 免得刷新合并把用户没勾的档当成「新出现的项」又补回来。
     const keys = availableKeys.length ? availableKeys : [...PAIRING_QR_KEYS]
+    const preferred = DEFAULT_PAIRING_QR_KEYS.filter((key) => keys.includes(key) && available[key])
+    const checked = preferred.length ? preferred : keys
     qrOfferedRef.current = keys
-    qrIncludeRef.current = keys
-    setQrInclude(keys)
+    qrIncludeRef.current = checked
+    setQrInclude(checked)
     setZoomPairing(null)
     setQrPreviewError('')
     setQrZoom(true)
     // 有不可用项时不拿父码凑数：父码可能包含这类地址，图和勾选会对不上。
-    if (keys.length < PAIRING_QR_KEYS.length) loadPreview(keys)
+    if (checked.length < PAIRING_QR_KEYS.length) loadPreview(checked)
   }
   const loadPreview = (keys: PairingQrKey[]) => {
     // 全选与父码逐字一致，不必再发一发；空集合由调用方挡住，不发请求。
@@ -351,11 +357,11 @@ export function PairingCard({
         屏幕缩放、显示器离得远、手机举着不方便时，这块比把卡片撑大管用。
       */}
       <Dialog open={qrZoom && !pairingDone} onOpenChange={setQrZoom}>
-        <DialogContent className="w-[min(1040px,94vw)] max-h-[90vh] max-w-none" closeLabel={t('panel.common.close')}>
+        <DialogContent className="w-[min(1040px,94vw)] max-h-[90vh] max-w-none min-h-0 flex-col overflow-hidden" closeLabel={t('panel.common.close')}>
           <DialogHeader>
             <DialogTitle>{t('panel.pairing.qr')}</DialogTitle>
           </DialogHeader>
-          <DialogBody className="overflow-y-auto">
+          <DialogBody className="min-h-0 flex-1 overflow-y-auto">
             {status.pairingPolicy !== 'code' ? (
               <p role="status" className="mb-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs leading-5 text-error">
                 {t('panel.pairing.policyOffHint')}
@@ -364,9 +370,10 @@ export function PairingCard({
             {/* 扫码这一刻顺手能看「这台电脑上还连着哪些手机」：码放左边，设备列表放右边；
                 窄屏收成上下两段。列表复用设备卡本身（同一份数据、同一套解绑 / 清空历史），
                 没有设备时它自己不渲染，这里就只剩居中的码。 */}
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-stretch">
+            {/* 行与二维码列都接住弹窗剩余高度：矮窗口里先缩码，不再裁掉整块。 */}
+            <div className="flex h-full min-h-0 flex-col gap-4 sm:flex-row sm:items-stretch">
               {/* 左边一列勾选只管当前这张预览码；窄屏收在码上方，宽屏并排，右边设备列表照旧。 */}
-              <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-stretch">
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-stretch">
                 <fieldset className="flex shrink-0 flex-col gap-2 rounded-md border border-border-muted p-3 sm:w-[13rem]">
                   <legend className="flex items-center gap-1 px-1 text-xs text-foreground-muted">
                     {t('panel.pairing.qrIncludeTitle')}
@@ -394,7 +401,7 @@ export function PairingCard({
                     <p className="text-xs text-error">{t('panel.pairing.qrIncludeNone')}</p>
                   ) : null}
                 </fieldset>
-                <div className="flex flex-1 flex-col items-center justify-center gap-2 overflow-auto rounded-md bg-white p-2 sm:p-4">
+                <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-auto rounded-md bg-white p-2 sm:p-4">
                   {qrInclude.length === 0 ? (
                     <p className="text-center text-sm text-foreground-muted">{t('panel.pairing.qrIncludeNone')}</p>
                   ) : qrLoading ? (
@@ -416,7 +423,7 @@ export function PairingCard({
                         {t('panel.pairing.qrIncludeSummary', { lines: qrInclude.map((key) => t(QR_INCLUDE_LABELS[key])).join(' · ') })}
                       </p>
                       <div
-                        className="aspect-square h-[min(64vh,560px)] w-auto max-w-full [&_svg]:h-full [&_svg]:w-full"
+                        className="aspect-square h-full max-h-[560px] w-auto max-w-full [&_svg]:h-full [&_svg]:w-full"
                         dangerouslySetInnerHTML={{ __html: pairing.svg }}
                       />
                     </>

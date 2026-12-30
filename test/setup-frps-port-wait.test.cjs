@@ -1,3 +1,4 @@
+// 2026-12-31：写回结算前新增最终公网 health 复核注入点 finalHealthFn；桩补这一项，并回归最终复核失败/降级提示。
 // 本次改动：反馈 9405:27168 —— 补一键写回新生成配置落专属回环入口（127.0.0.2 + 实绑入口端口）与变异证明，既有已有配置地址一概不动。
 // 本次改动：反馈 8705:25509 —— 补上传失败归因回归：本机 ssh 发送侧 Permission denied（ssh_packet_write_poll/wsasend/send:）报本机出站被拦，No space left 仍报服务器写不进，Connection refused 仍报连不上。
 // 2026-12-27：补「私钥 ACL 过宽只探 1 次就报、文案带 icacls」「收紧参数独立钉 /inheritance:r」「收紧失败落 notice 且不缓存成功」三条回归。
@@ -1058,6 +1059,7 @@ test('写回新生成配置落专属回环入口：127.0.0.2 + 控制面实绑�
     endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
     waitLinked: async () => ({ remote: '192.0.2.10:51887', health: { apiVersion: '1.2.3' } }),
     waitHealthFn: async () => { throw new Error('状态口已给出 health'); },
+    finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
   });
   assert.equal(posted.length, 1);
   assert.match(posted[0], /localIP = "127\.0\.0\.2"/, '绕开 127.0.0.1 上更具体的回环抢占');
@@ -1087,6 +1089,7 @@ test('写回拿不到专属入口端口时退回 127.0.0.2:51887，老宿主照�
     endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
     waitLinked: async () => ({ remote: '192.0.2.10:51887', health: { apiVersion: '1.2.3' } }),
     waitHealthFn: async () => { throw new Error('状态口已给出 health'); },
+    finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
   });
   assert.match(posted, /localIP = "127\.0\.0\.2"/);
   assert.match(posted, /localPort = 51887/);
@@ -1127,6 +1130,7 @@ test('写回已有手工配置：地址、端口与额外代理全不动', async
     endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
     waitLinked: async () => ({ remote: '192.0.2.10:51887', health: { apiVersion: '1.2.3' } }),
     waitHealthFn: async () => { throw new Error('状态口已给出 health'); },
+    finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
   });
   assert.equal(posted, custom, '已有用户配置原样提交，不自动改地址或端口');
   assert.equal(fs.readFileSync(path.join(HOME, 'mobile-deploy-frp', 'frpc.toml'), 'utf8'), custom);
@@ -1156,6 +1160,7 @@ function mutationProbe(copy) {
       endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
       waitLinked: async () => ({ remote: '192.0.2.10:51887', health: { apiVersion: '1.2.3' } }),
       waitHealthFn: async () => { throw new Error('status should supply health'); },
+      finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
     };
     test('新生成配置落专属回环入口', async () => {
       await target.stepWriteback(deps);
@@ -1226,6 +1231,7 @@ test('写回等重启超时（首次下载 frpc）不算失败：改用 waitFrpL
     endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
     waitLinked,
     waitHealthFn: async () => { throw new Error('状态口已给出 health 时不该再探外网'); },
+    finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
   });
 
   assert.ok(postSignal instanceof AbortSignal, '写回仍走带超时的 fetch');
@@ -1253,6 +1259,7 @@ test('写回真失败（HTTP 非 2xx）仍当场报错，不拿等待掩盖', as
     endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
     waitLinked: async () => { waited += 1; return { remote: 'x' }; },
     waitHealthFn: async () => ({}),
+    finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
   }), /写回插件失败（HTTP 500）/);
   assert.equal(waited, 0, '真失败不该再等链路');
 });
@@ -1265,6 +1272,7 @@ test('超时后链路到上限仍不通，才报 frpc 没接上', async () => {
     endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
     waitLinked: async () => { throw new Error('frpc 没接上 192.0.2.10:51887'); },
     waitHealthFn: async () => ({}),
+    finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
   }), /frpc 没接上 192\.0\.2\.10:51887/);
 });
 
@@ -1433,4 +1441,109 @@ test('收紧私钥 ACL 失败：失败落进 notice、不当成已收紧，下�
   // keyFileLocked 没被置成「已收紧」：下一次连接前还会再跑一次，不会被缓存短路。
   await lockDownKeyFile(file, { platform: 'win32', run });
   assert.equal(calls, 2, '失败不该被缓存成已收紧');
+});
+
+// 2026-12-31：反馈 9156:26864 —— EDR 杀 frpc 后 waitLinked 早退仍让六步全 done、51887 却不通。
+test('最终 health 复核不通：带最终 frp.status() 原因报人话，写回步落 error 不进 done', async () => {
+  seedWriteback();
+  const { stepWriteback } = await serverPromise;
+  const fetchImpl = async (url, init) => {
+    if (init?.method === 'POST') return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    if (String(url).endsWith('/api/relay/status')) {
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          enabled: true,
+          frp: {
+            running: false, starting: false, retrying: false,
+            error: 'frpc.exe was killed by EDR', downloadedBytes: 8192, totalBytes: 8192,
+          },
+        }),
+      };
+    }
+    throw new Error('最终 health 不该再从这里通过');
+  };
+  await assert.rejects(stepWriteback({
+    fetchImpl,
+    endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
+    // 模拟 waitLinked 两条早退之一已经通过，随后 frpc 被杀。
+    waitLinked: async (_host, _port, ip) => ({ remote: `${ip}:51887`, health: { ok: true, service: 'dsh-mobile-plugin' } }),
+    waitHealthFn: async () => { throw new Error('状态口已给出 health'); },
+    finalHealthFn: async () => null,
+  }), (error) => {
+    assert.match(error.message, /配置已经写好并保存在这台机器上/, '先说配置没丢');
+    assert.match(error.message, /frpc 当前没有在跑/, '带上最终 frpc 运行态');
+    assert.match(error.message, /frpc\.exe was killed by EDR/, '带最终 frp.status() 的原因');
+    assert.match(error.message, /重试「写回」这一步/, '给出下一步');
+    return true;
+  });
+  const state = JSON.parse(fs.readFileSync(path.join(HOME, 'mobile-setup-state.json'), 'utf8'));
+  assert.equal(state.frpRunning, undefined, '不通就不能写 frpRunning:true 的假完成态');
+  assert.equal(state.done, undefined, '写回失败不进 done');
+  assert.equal(state.notice, undefined, '最终复核失败由写回步 error 承载，不冒充成功态的 notice');
+});
+
+test('最终 health 正常但 frpc.running=false（OpenSSH / 手工隧道）：仍成功，只单独记降级字段', async () => {
+  seedWriteback();
+  const { stepWriteback } = await serverPromise;
+  const fetchImpl = async (url, init) => {
+    if (init?.method === 'POST') return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    if (String(url).endsWith('/api/relay/status')) {
+      return { ok: true, status: 200, json: async () => ({ enabled: true, frp: { running: false, error: '' } }) };
+    }
+    throw new Error(`不该请求 ${url}`);
+  };
+  const result = await stepWriteback({
+    fetchImpl,
+    endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
+    waitLinked: async (_host, _port, ip) => ({ remote: `${ip}:51887`, health: { apiVersion: '1.0.0' } }),
+    waitHealthFn: async () => { throw new Error('状态口已给出 health'); },
+    finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
+  });
+  assert.equal(result.remote, '192.0.2.10:51887');
+  const state = JSON.parse(fs.readFileSync(path.join(HOME, 'mobile-setup-state.json'), 'utf8'));
+  assert.equal(state.frpRunning, true, '公网入口通就算写回成功，不把 frpc.running 设为前置');
+  assert.equal(state.frpFinalRunning, false, '最终 frpc 运行态单独记');
+  assert.match(state.frpDegraded, /手工隧道 \/ OpenSSH/, '降级提示说清可能的成因');
+  assert.match(state.frpDegraded, /重试写回/, '降级提示指向重试入口');
+  assert.equal(state.notice, undefined, '降级提示绝不写 notice（失败通道）');
+  assert.equal(state.done, undefined, 'done 的语义仍由六步收尾决定，不在这里动');
+});
+
+test('最终 health 正常且 frpc.running=true：记最终运行态，不写降级字段', async () => {
+  seedWriteback();
+  const { stepWriteback } = await serverPromise;
+  const fetchImpl = async (url, init) => {
+    if (init?.method === 'POST') return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    if (String(url).endsWith('/api/relay/status')) {
+      return { ok: true, status: 200, json: async () => ({ enabled: true, frp: { running: true, remoteAddress: '192.0.2.10:51887' } }) };
+    }
+    throw new Error(`不该请求 ${url}`);
+  };
+  await stepWriteback({
+    fetchImpl,
+    endpoint: async () => ({ host: '127.0.0.1', port: 58782 }),
+    waitLinked: async (_host, _port, ip) => ({ remote: `${ip}:51887`, health: { apiVersion: '1.0.0' } }),
+    waitHealthFn: async () => { throw new Error('状态口已给出 health'); },
+    finalHealthFn: async () => ({ ok: true, service: 'dsh-mobile-plugin' }),
+  });
+  const state = JSON.parse(fs.readFileSync(path.join(HOME, 'mobile-setup-state.json'), 'utf8'));
+  assert.equal(state.frpFinalRunning, true);
+  assert.equal(state.frpDegraded, undefined, 'frpc 正常时不该出现降级提示');
+});
+
+test('页面与部署口接住降级字段：完成态旁给提示与「重试写回」入口', () => {
+  const page = fs.readFileSync(path.join(__dirname, '..', 'React', 'src', 'components', 'AISetupPage.tsx'), 'utf8');
+  const doneAt = page.indexOf('全部配置完成，点下面的「下一步」看结果');
+  assert.ok(doneAt >= 0);
+  const doneSection = page.slice(doneAt, doneAt + 900);
+  assert.match(doneSection, /state\.frpDegraded/, '降级提示只在有该字段时显示');
+  assert.match(doneSection, /action: 'retry-writeback'/, '重试入口真打到写回重跑动作');
+  assert.match(doneSection, /重试写回/);
+  const deploy = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js'), 'utf8');
+  assert.match(deploy, /body\.action === 'retry-writeback'/, '后端要有对应的重试动作');
+  assert.match(deploy, /'frpFinalRunning', 'frpDegraded'/, '换地域时两个字段一起清掉');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'lib', 'panel', 'index.html'), 'utf8');
+  assert.match(html, /frpDegraded/, '面板产物要同步降级字段');
+  assert.match(html, /retry-writeback/, '面板产物要同步重试入口');
 });
