@@ -1,3 +1,4 @@
+// 本次改动：新序号 9（弃购清理）—— 补 DescribeSnapshots 补清失败落盘的行为回归、前缀误伤/TotalCount 分页边界与旧行为变异证明。
 // 本次改动：反馈 7349 —— 付款页「放弃购买」停掉自愈下单并清云侧临时资源；自愈下单断言按需求变更加放弃例外并留理由。
 // 本次改动：反馈 7267:21847 —— 钉住权限检查通知点名 RAM 未开通并合并展示所有未开通服务，以及 OSS 文案与建临时空桶再删的真实行为一致。
 // 本次改动：反馈 5820 —— 付款超时文案改为指向账单页并明说重试会重新下单，旧断言随之换成新文案。
@@ -1173,4 +1174,104 @@ test('弃购行为回归：单数 DeleteImage + 关联快照 + 仅自建网络�
   }
   assert.equal(JSON.parse(fs.readFileSync(setupFile, 'utf8')).cleanupPending, undefined, '补清成功后清空待办');
   assert.equal(retried.abandoned, true);
+});
+
+test('弃购补清回归：DescribeSnapshots 失败一次真落 cleanupPending，再次 action:"abandon" 补清成功（含前缀边界、TotalCount 与变异证明）', async (t) => {
+  const prevPath = process.env.PATH;
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-abandon-list-cli-'));
+  const calls = path.join(HOME, 'abandon-list-calls.log');
+  const failDescribe = path.join(HOME, 'abandon-fail-describe');
+  const bigDescribe = path.join(HOME, 'abandon-big-describe');
+  for (const file of [calls, failDescribe, bigDescribe]) fs.rmSync(file, { force: true });
+  const fakeCli = [
+    '#!/bin/sh',
+    `printf '%s\\n' "$*" >> "${calls}"`,
+    'case "$1 $2" in',
+    '  "ecs DescribeSnapshots")',
+    `    if [ -f "${failDescribe}" ]; then rm -f "${failDescribe}"; printf 'InternalError: snapshot query busy' >&2; exit 1; fi`,
+    `    if [ -f "${bigDescribe}" ]; then printf '{"TotalCount":1001,"Snapshots":{"Snapshot":[]}}'; exit 0; fi`,
+    "    printf '{\"TotalCount\":2,\"Snapshots\":{\"Snapshot\":[{\"SnapshotId\":\"s-own-1\",\"SnapshotName\":\"SnapshotForImage-m-1\"},{\"SnapshotId\":\"s-prefix-trap\",\"SnapshotName\":\"SnapshotForImage-m-10\"}]}}'",
+    '    ;;',
+    '  "ecs DeleteSnapshot")',
+    "    printf '{}'",
+    '    ;;',
+    '  *)',
+    "    printf '{}'",
+    '    ;;',
+    'esac',
+    '',
+  ].join('\n');
+  const cli = path.join(bin, 'aliyun');
+  fs.writeFileSync(cli, fakeCli);
+  fs.chmodSync(cli, 0o755);
+  process.env.PATH = `${bin}${path.delimiter}${prevPath || ''}`;
+  t.after(() => {
+    if (prevPath === undefined) delete process.env.PATH;
+    else process.env.PATH = prevPath;
+    fs.rmSync(bin, { recursive: true, force: true });
+  });
+  const setupFile = path.join(HOME, 'mobile-setup-state.json');
+  const seedPending = () => fs.writeFileSync(setupFile, JSON.stringify({
+    step: 7, region: 'cn-chengdu', deployRegion: 'cn-chengdu', abandoned: true,
+    cleanupPending: [{
+      label: '查询导入镜像关联快照', api: 'ecs DescribeSnapshots',
+      region: 'cn-chengdu', id: 'm-1', error: 'InternalError: snapshot query busy', at: 1,
+    }],
+  }));
+  const callLines = () => fs.readFileSync(calls, 'utf8').trim().split('\n').map((line) => line.split(' --profile')[0]);
+  const mod = await import('../lib/agent/setup-deploy.js');
+  const { handler } = mountDeployForRoute(mod);
+  const abandon = async () => {
+    await handler({ method: 'POST', body: { action: 'abandon' } }, routeResponse());
+  };
+
+  // 场景一：补清时 DescribeSnapshots 失败一次，内层 clean 写入的 pending 不能被外层 pending.delete 抹掉。
+  fs.writeFileSync(failDescribe, '1');
+  seedPending();
+  writeDeploy({ status: 'idle', generation: 7 });
+  await abandon();
+  const failed = JSON.parse(fs.readFileSync(setupFile, 'utf8'));
+  assert.equal(failed.abandoned, true);
+  assert.equal(failed.cleanupPending.length, 1, '查询失败必须真落盘，不许被外层抹成已清理');
+  assert.deepEqual(
+    { api: failed.cleanupPending[0].api, region: failed.cleanupPending[0].region, id: failed.cleanupPending[0].id },
+    { api: 'ecs DescribeSnapshots', region: 'cn-chengdu', id: 'm-1' },
+    '失败项保留同一 key 与资源 ID',
+  );
+  assert.match(failed.cleanupPending[0].error, /snapshot query busy/, '真实 CLI 错误留在 pending');
+  assert.ok(failed.cleanupPending[0].at > 1, '失败时间被刷新');
+
+  // 场景二：再次 action:'abandon' 补清成功；只删本轮精确匹配的快照，不误伤 m-10 前缀同族。
+  fs.rmSync(calls, { force: true });
+  await abandon();
+  const lines = callLines();
+  assert.ok(lines.some((line) => line === 'ecs DeleteSnapshot --RegionId cn-chengdu --SnapshotId s-own-1'), '补清删掉本轮关联快照');
+  assert.ok(!lines.some((line) => line.includes('s-prefix-trap')), 'SnapshotForImage-m-10 不能被 m-1 前缀误删');
+  assert.equal(JSON.parse(fs.readFileSync(setupFile, 'utf8')).cleanupPending, undefined, '补清成功后清空待办');
+
+  // 场景三：TotalCount 超过 10 页可查上限时不能静默漏查，落 pending 待补清。
+  fs.writeFileSync(bigDescribe, '1');
+  seedPending();
+  await abandon();
+  const overflow = JSON.parse(fs.readFileSync(setupFile, 'utf8'));
+  assert.equal(overflow.cleanupPending.length, 1, '分页超限必须留待办');
+  assert.match(overflow.cleanupPending[0].error, /TotalCount|超过 10 页/, '写清分页超限原因');
+  fs.rmSync(bigDescribe, { force: true });
+
+  // 变异证明：把「查询失败抛给外层 clean」改回旧行为（吞错直接 return），
+  // 同一条重试会重新抹掉刚写回 pending 的 DescribeSnapshots 失败。
+  const filename = path.join(__dirname, '..', 'lib', 'agent', 'setup-deploy.js');
+  const source = fs.readFileSync(filename, 'utf8');
+  const needle = '        if (listError) throw listError;\n';
+  assert.ok(source.includes(needle), '变异点必须存在');
+  const mutated = new Module(filename, module);
+  mutated.filename = filename;
+  mutated.paths = Module._nodeModulePaths(path.dirname(filename));
+  mutated._compile(source.replace(needle, '        void listError;\n'), filename);
+  seedPending();
+  fs.writeFileSync(failDescribe, '1');
+  writeDeploy({ status: 'idle', generation: 7 });
+  await mutated.exports.abandonSetup();
+  assert.equal(JSON.parse(fs.readFileSync(setupFile, 'utf8')).cleanupPending, undefined,
+    '退回旧吞错行为后失败被抹掉，新回归必然转红');
 });
