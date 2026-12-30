@@ -1,3 +1,4 @@
+// 2026-12-31：客户端声明 gzip 的 v2 加密配对回包走异步压缩，换码必须等响应 finish 后再做。
 // 2026-12-16：补钉配对完成时间/换码在回包写出之后，回包没送出去则二维码仍有效。
 // 2026-11-30：需求变为不接老配对——无 proto 的六位码入口不再受理，断言按新口径收紧。
 // 验证真实配对成功时间、配对凭据与独立 IPv6 候选契约。
@@ -16,6 +17,7 @@
 
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
+const http = require('node:http')
 const path = require('node:path')
 const { test } = require('node:test')
 const { EventEmitter } = require('node:events')
@@ -305,6 +307,47 @@ test('回包写出后才记配对完成并换码', async () => {
 
   assert.deepEqual(events, ['write', 'rotate'], '先写回包、再换码')
   assert.ok(state.lastPairingAt >= started, '回包写出后才记完成时间')
+})
+
+test('客户端声明 gzip 的 v2 配对回包在异步压缩 finish 后仍换码', async () => {
+  resetPairLocks()
+  const events = []
+  const state = { instanceId: INSTANCE, pairingCode: CODE, pairingTicket: TICKET, lanSecret: SECRET, pairingPolicy: 'code', lanEnabled: false }
+  const credentials = { issue: () => ({ deviceId: 'dev-1', credential: 'cred', expiresAt: 1 }) }
+  const handler = createPairHandler({
+    state, core, credentials, pairingApproval,
+    lanCandidates: () => [], ipv6Candidates: () => [], lanPort: () => 18787,
+    rotatePairing: () => events.push('rotate'),
+    log: () => {},
+  })
+  const server = http.createServer((req, res) => { void handler(req, res) })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const body = JSON.stringify({ instanceId: INSTANCE, ...sealedBody({ deviceId: 'dev-1' }) })
+    const sealed = await new Promise((resolve, reject) => {
+      const req = http.request({
+        host: '127.0.0.1', port: server.address().port,
+        path: '/api/mobile/v1/pair', method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(body),
+          'accept-encoding': 'gzip, deflate',
+        },
+      }, (res) => {
+        const chunks = []
+        res.on('data', (chunk) => chunks.push(chunk))
+        res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks) }))
+      })
+      req.on('error', reject)
+      req.end(body)
+    })
+    assert.equal(sealed.status, 200, '加密配对回包 200')
+    assert.ok(openedBody({ body: JSON.parse(sealed.body.toString('utf8')) }), '回包仍可解密')
+    assert.ok(state.lastPairingAt > 0, '响应真正送出后才记完成时间')
+    assert.deepEqual(events, ['rotate'], '客户端声明 gzip 时也必须换码换票据')
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
 })
 
 // 需求变更（2026-12-17）：离线推送恢复，配对回包要重新下发总控 `control` 三格。
