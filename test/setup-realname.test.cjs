@@ -1,4 +1,5 @@
 // 2026-12-29：反馈 8396:24606 —— 未实名错误码优先映射、只读实名预检按未知放行、页面不给产品开通按钮。
+// 本次改动：反馈 9229 —— 钉住未实名分类仍优先于新增的 param-incompatible 分支。
 'use strict';
 
 const test = require('node:test');
@@ -51,6 +52,7 @@ test('未实名错误码优先归 realname-required，不落进旧分支', () =>
   assert.equal(classify('UserDisable'), 'oss-disabled', '普通 OSS 未开通仍走旧分支');
   assert.equal(classify('Account is inactive to this service'), 'account-inactive', '普通服务未开通仍走旧分支');
   assert.equal(classify('Forbidden: NoPermission'), 'denied', '缺权限仍走旧分支');
+  assert.equal(classify('Bad flag: --profile ORDER.NO_REAL_NAME_AUTHENTICATION'), 'realname-required', '未实名优先于参数不兼容');
 });
 
 test('实名响应只认 Success=true 且 IsCertified 为布尔值', () => {

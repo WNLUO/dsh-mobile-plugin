@@ -1,4 +1,6 @@
+// 2026-12-31：最终 health 复核通过但 frpc 未运行时，于「全部配置完成」旁显示降级提示与「重试写回」入口。
 // 本次改动：反馈 8960:26284 —— 主账号授权停在 error 而后端已被 AI 重启完成时继续轮询恢复，不再必须手动刷新页面。
+// 本次改动：反馈 9229 —— 权限检查识别 param-incompatible，给「重试准备」升级 CLI，不再落控制台开通入口或网络重试文案。
 // 本次改动：反馈 8795:25798 —— 放弃购买后切到按量付费仍显示「已放弃购买」与「重新下单」，两种计费共用同一入口。
 // 2026-12-29：反馈 8396:24606 —— 实名错误码优先映射为实名指引，主账号授权后/实名确认时做只读实名预检，未知不拦人。
 // 2026-12-29：反馈 8345:24550（拍板保持默认 Terminate）—— 抢占式回收即释放实例和系统盘，页面在开始部署前写清数据丢失风险。
@@ -59,6 +61,8 @@ type State = {
   done: boolean
   keyFile?: string
   keyPairName?: string
+  /** 最终复核时 frpc 未运行但公网入口仍通的降级提示；不占用失败通道 notice。 */
+  frpDegraded?: string
 }
 
 type StateReply = { ok: boolean; state?: Partial<State>; error?: { message?: string } }
@@ -1444,11 +1448,14 @@ export function AISetupPage() {
       const disabled = checks.filter((check) =>
         !check.ok && (check.code === 'oss-disabled' || check.code === 'account-inactive' || check.code === 'cdt-disabled'))
       const cliMissing = blocking.filter((check) => check.code === 'cli-missing')
+      const paramIncompatible = blocking.filter((check) => check.code === 'param-incompatible')
       const network = blocking.filter((check) => check.code === 'network')
       const realname = blocking.filter((check) => check.code === 'realname-required')
       // 明确未实名优先：不能把人引去开通具体云产品；网络类失败仍先让人重试，别误报成服务未开通。
       const reason = realname.length
         ? '账号还没完成实名认证：先去阿里云账号中心完成实名，再回来点「我已实名，重新检查」'
+        : paramIncompatible.length
+          ? '本机 CLI 版本太低，点重试准备升级后再检查'
         : network.length
           ? '网络不通，先重试一次'
           : disabled.length
@@ -1755,12 +1762,13 @@ export function AISetupPage() {
                       {permChecks.map((check) => {
                         // 网络类失败只是没查成，先让人重试，别把人引去产品控制台开通。
                         const realnameRequired = !check.ok && check.code === 'realname-required'
+                        const paramIncompatible = !check.ok && check.code === 'param-incompatible'
                         const action = realnameRequired
                           ? REALNAME_ACTION
-                          : (!check.ok && check.code !== 'network' ? CONSOLE_ACTIONS[check.id] : undefined)
+                          : (!check.ok && check.code !== 'network' && !paramIncompatible ? CONSOLE_ACTIONS[check.id] : undefined)
                         const guide = realnameRequired
                           ? REALNAME_GUIDE
-                          : (!check.ok && check.code !== 'network' && check.code !== 'cli-missing'
+                          : (!check.ok && check.code !== 'network' && check.code !== 'cli-missing' && !paramIncompatible
                             ? PERMISSION_GUIDES[check.id]
                             : undefined)
                         return (
@@ -1772,7 +1780,7 @@ export function AISetupPage() {
                               {!check.ok && action ? (
                                 <a className="inline-flex items-center justify-center rounded-lg border border-border px-3 py-1.5 text-xs text-foreground-strong" href={action.href} target="_blank" rel="noreferrer">{action.label}</a>
                               ) : null}
-                              {!check.ok && check.code === 'cli-missing' ? (
+                              {!check.ok && (check.code === 'cli-missing' || paramIncompatible) ? (
                                 <button type="button" className="rounded-lg border border-border px-3 py-1.5 text-xs" onClick={retryPrepare}>重试准备</button>
                               ) : null}
                             </div>
@@ -2169,7 +2177,20 @@ export function AISetupPage() {
                   </div>
                 ) : null}
                 {deployState?.status === 'done' ? (
-                  <p className="rounded-lg border border-border p-4 text-sm text-foreground-strong">全部配置完成，点下面的「下一步」看结果。</p>
+                  <div>
+                    <p className="rounded-lg border border-border p-4 text-sm text-foreground-strong">全部配置完成，点下面的「下一步」看结果。</p>
+                    {state.frpDegraded ? (
+                      <div className="rounded-lg border border-border p-4 text-sm">
+                        <p className="text-foreground-muted">{state.frpDegraded}</p>
+                        <button type="button" className="mt-2 rounded-lg border border-border px-4 py-2 text-sm" onClick={() => {
+                          setDeploying(true)
+                          void apiPost<{ ok: boolean; state?: typeof deployState }>('/api/relay/agent/setup-deploy', { action: 'retry-writeback' })
+                            .then((reply) => { if (reply.ok && reply.state) setDeployState(reply.state) })
+                            .finally(() => setDeploying(false))
+                        }} disabled={deploying}>重试写回</button>
+                      </div>
+                    ) : null}
+                  </div>
                 ) : deployState?.status === 'awaiting-payment' ? (
                   <div className="rounded-lg border border-border p-4 text-sm">
                     <p className="font-medium text-foreground-strong">等待付款</p>

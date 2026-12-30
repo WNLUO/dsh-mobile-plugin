@@ -5,6 +5,7 @@
 // 2026-12-18：错误串超长时保尾、脱敏不松，末尾真正报错不被开头日志截掉。
 // 2026-12-19：版本探测超时 kill 与真没装分开，冷启动慢不再误判成未安装。
 // 2026-12-19：请求体语法错直接 400，不把 PowerShell 掉引号的空 action 误当 start。
+// 本次改动：需求变更（用户拍板抬高门槛，反馈 9229） —— 门槛改 3.7.0，拒绝文案由 MIN_VERSION 派生。
 'use strict';
 
 const test = require('node:test');
@@ -74,13 +75,21 @@ test('错误串超长时保留尾部真正报错，长度不超 300，脱敏仍�
   assert.ok(!clean.includes('PRIVATE KEY'), '私钥不能落地');
 });
 
-test('版本门槛 3.3.0，低于就拒、高于就过', async () => {
+test('版本门槛 3.7.0，低于就拒、高于就过；拒绝文案由 MIN_VERSION 派生（需求变更：用户拍板抬高门槛，反馈 9229）', async () => {
   const m = await load();
-  assert.equal(m.versionAtLeast('3.2.9'), false);
-  assert.equal(m.versionAtLeast('3.3.0'), true);
-  assert.equal(m.versionAtLeast('3.6.4'), true);
+  assert.equal(m.versionAtLeast('3.6.9'), false);
+  assert.equal(m.versionAtLeast('3.7.0'), true);
+  assert.equal(m.versionAtLeast('3.9.1'), true);
   assert.equal(m.versionAtLeast('garbage'), false);
-  assert.deepEqual(m.MIN_VERSION, [3, 3, 0]);
+  assert.deepEqual(m.MIN_VERSION, [3, 7, 0]);
+  const rejected = await m.start({
+    execFn: (_bin, _args, _opts, cb) => cb(null, 'Alibaba Cloud CLI 3.3.23\n', ''),
+    spawnFn: () => { throw new Error('低版本不该拉起授权进程'); },
+  });
+  assert.equal(rejected.status, 'error');
+  assert.match(rejected.detail, /3\.3\.23/);
+  assert.match(rejected.detail, new RegExp(m.MIN_VERSION.join('\\.')));
+  m.cancel();
 });
 
 test('版本探测超时被 kill 会重试，后续拿到版本就正常授权', async () => {
@@ -153,7 +162,7 @@ test('CLI 一次返回版本号就识别，不额外重试', async () => {
 test('start 抓到链接后进入 awaiting-auth，CLI 成功退出转 done', async () => {
   const m = await load();
   const child = fakeChild();
-  const exec = (bin, args, opts, cb) => cb(null, 'Alibaba Cloud CLI 3.5.2\n', '');
+  const exec = (bin, args, opts, cb) => cb(null, 'Alibaba Cloud CLI 3.7.0\n', '');
   const spawn = () => child;
   const first = await m.start({ spawnFn: spawn, execFn: exec, openFn: () => {} });
   assert.equal(first.status, 'starting', '刚拉起 CLI 还没输出链接');
@@ -171,7 +180,7 @@ test('awaiting 时重复 start 不重启（幂等），不重复弹浏览器', a
   m.cancel();
   const child = fakeChild();
   let spawns = 0;
-  const exec = (bin, args, opts, cb) => cb(null, '3.5.2', '');
+  const exec = (bin, args, opts, cb) => cb(null, '3.7.0', '');
   const spawn = () => { spawns += 1; return child; };
   await m.start({ spawnFn: spawn, execFn: exec, openFn: () => {} });
   assert.equal(spawns, 1, '第一次要起一个进程');
@@ -191,7 +200,7 @@ test('默认浏览器模式 + 按提示分阶段喂 stdin（不一次性塞三�
   let written = '';
   const child = fakeChild();
   child.stdin = { write(text) { written += text; } };
-  const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
+  const exec = (bin, args, opts, cb) => cb(null, '3.7.0', '');
   await m.start({
     spawnFn: (bin, args) => { spawnArgs = args; return child; },
     execFn: exec, openFn: () => {},
@@ -232,7 +241,7 @@ test('默认模式不喂回调链接；无浏览器宿主的贴回接口单独�
   const child = fakeChild();
   let written = '';
   child.stdin = { write(text) { written += text; } };
-  const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
+  const exec = (bin, args, opts, cb) => cb(null, '3.7.0', '');
   await m.start({ spawnFn: () => child, execFn: exec, openFn: () => {} });
   child.stdout.emit('data', `Please open: ${SIGNIN}\n`);
   await new Promise((r) => setImmediate(r));
@@ -249,7 +258,7 @@ test('陈旧 awaiting 状态（进程已没、心跳过期）能重启，不死�
   fs.writeFileSync(path.join(HOME, 'mobile-oauth-heartbeat'), String(Date.now() - 5 * 60_000));
   const child = fakeChild();
   let spawns = 0;
-  const exec = (bin, args, opts, cb) => cb(null, '3.5.2', '');
+  const exec = (bin, args, opts, cb) => cb(null, '3.7.0', '');
   const started = await m.start({ spawnFn: () => { spawns += 1; return child; }, execFn: exec, openFn: () => {} });
   assert.equal(spawns, 1, '陈旧 awaiting 必须重新拉起进程');
   assert.equal(started.status, 'starting');
@@ -281,7 +290,7 @@ test('旧代迟到的 close 回调不覆盖新一代授权状态（代次保护�
   const m = await load();
   m.cancel();
   const old = fakeChild();
-  const exec = (bin, args, opts, cb) => cb(null, '3.5.2', '');
+  const exec = (bin, args, opts, cb) => cb(null, '3.7.0', '');
   await m.start({ spawnFn: () => old, execFn: exec, openFn: () => {} });
   const gen1 = m.oauthState().generation;
   // 重新授权：reset 起新一代
@@ -303,7 +312,7 @@ test('授权超时后 CLI 才 close，最终 detail 仍是超时人话，不被�
   let killed = 0;
   // 真实进程被 kill 后 close 是稍后才到；这里手动控制时序，复现超时人话先落地、close 后到。
   child.kill = () => { killed += 1; };
-  const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
+  const exec = (bin, args, opts, cb) => cb(null, '3.7.0', '');
   await m.start({ spawnFn: () => child, execFn: exec, timeoutMs: 20 });
 
   // 超时前 CLI 已吐了大段日志，尾部正是反馈里被截断的那种英文原文。
@@ -501,7 +510,7 @@ test('没在等授权时拒绝回调，已收回调后会交给本机并等状�
   assert.match(idle.message, /没有在等授权/);
 
   const child = fakeChild();
-  const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
+  const exec = (bin, args, opts, cb) => cb(null, '3.7.0', '');
   await m.start({ spawnFn: () => child, execFn: exec, openFn: () => {} });
   child.stdout.emit('data', `Open: ${SIGNIN}\n`);
   await new Promise((r) => setImmediate(r));
@@ -526,7 +535,7 @@ test('手机授权用 --no-browser：电脑不弹浏览器，回调直接喂给 
   let written = '';
   const child = fakeChild();
   child.stdin = { write(text) { written += text; } };
-  const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
+  const exec = (bin, args, opts, cb) => cb(null, '3.7.0', '');
   await m.start({
     spawnFn: (bin, args) => { spawnArgs = args; return child; },
     execFn: exec,
@@ -552,7 +561,7 @@ test('本机授权服务报错时如实回给页面，不假装成功', async ()
   const m = await load();
   m.cancel();
   const child = fakeChild();
-  const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
+  const exec = (bin, args, opts, cb) => cb(null, '3.7.0', '');
   await m.start({ spawnFn: () => child, execFn: exec, openFn: () => {} });
   child.stdout.emit('data', `Open: ${SIGNIN}\n`);
   await new Promise((r) => setImmediate(r));
@@ -655,7 +664,7 @@ test('未选地域不把 undefined 喂给 CLI 默认地域，已选地域照旧�
   const setupFile = path.join(HOME, 'mobile-setup-state.json');
   const hadSetup = fs.existsSync(setupFile);
   const before = hadSetup ? fs.readFileSync(setupFile, 'utf8') : '';
-  const exec = (bin, args, opts, cb) => cb(null, '3.6.4', '');
+  const exec = (bin, args, opts, cb) => cb(null, '3.7.0', '');
   try {
     for (const [setup, expected] of [
       [{ step: 4 }, 'cn-chengdu\n'],

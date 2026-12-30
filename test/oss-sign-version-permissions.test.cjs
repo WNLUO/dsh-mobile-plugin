@@ -7,6 +7,7 @@
 // 2026-12-20：RAM ListUsers 回 Inactive 单独分类且不重试，OSS UserDisable 也钉一条。
 // 2026-12-19：权限自检的网络类失败不再产出 cdt-disabled，三条一批跑，网络失败重试一次。
 // 2026-12-17：权限自检的 OSS ls 必须显式 V4 签名，新账号禁 V1 时不再 403「V1 signature is forbidden」。
+// 本次改动：反馈 9229 —— stdout-only 的 Bad flag 归 param-incompatible 且不按 network 重试，补变异证明。
 // 守卫钉死 OSS check 的参数、V4 在末尾、原参数不变，且其余六条 check 不多加签名版本。
 'use strict';
 
@@ -29,7 +30,7 @@ async function checks() {
  * 带假 CLI 的独立模块：模块在加载时解构 `execFile`，所以要在编译前替换掉它，
  * 替换完立刻还原，别影响同进程里别的用例。
  */
-function loadWithExec(execFile) {
+function loadWithExec(execFile, source) {
   const original = childProcess.execFile;
   childProcess.execFile = execFile;
   try {
@@ -37,7 +38,7 @@ function loadWithExec(execFile) {
     const mod = new Module(filename, module);
     mod.filename = filename;
     mod.paths = Module._nodeModulePaths(path.dirname(filename));
-    mod._compile(fs.readFileSync(filename, 'utf8'), filename);
+    mod._compile(source || fs.readFileSync(filename, 'utf8'), filename);
     return mod.exports;
   } finally {
     childProcess.execFile = original;
@@ -290,4 +291,40 @@ test('OSS 建桶与删桶放宽到 >=30 秒超时，其余六条 check 仍用 10
     assert.equal(timeout, 10_000, '其余六条 check 仍用 10 秒超时');
   }
   assert.ok(ossTimeouts.every((timeout) => timeout > 10_000), 'OSS 超时大于其余 check');
+});
+
+test('stdout-only 的 Bad flag 归 param-incompatible、带出 stdout 且不重试；ENOENT / DNS / 超时分支不变', async () => {
+  const USAGE = 'Bad flag: --profile\nUsage: aliyun <product> <operation> [options]';
+  const exec = fakeExec((args, cb) => {
+    if (checkId(args) === 'ecs') {
+      cb(Object.assign(new Error('exit status 1'), { code: 1 }), USAGE, '');
+      return;
+    }
+    cb(null, '', '');
+  });
+  const { classify, runAllChecks } = loadWithExec(exec);
+  assert.equal(classify(USAGE), 'param-incompatible', 'Bad flag 不能落 network');
+  const ecs = (await runAllChecks('cn-chengdu', ['ecs'])).find((check) => check.id === 'ecs');
+  assert.equal(ecs.code, 'param-incompatible');
+  assert.match(ecs.detail, /Bad flag: --profile/, 'stderr 为空时 detail 回退 stdout');
+  assert.ok(ecs.detail.length <= 300, 'detail 仍不超 300 字');
+  assert.equal(callsOf(exec, 'ecs'), 1, '参数不兼容不按 network 重试');
+  // 反向用例：没装 CLI 仍是 cli-missing，DNS / 超时仍是 network。
+  assert.equal(classify('spawn ENOENT'), 'cli-missing');
+  assert.equal(classify('getaddrinfo ENOTFOUND cdt.aliyuncs.com'), 'network');
+  assert.equal(classify('timed out'), 'network');
+
+  // 变异证明 1：删掉 param-incompatible 分支即转红（回落 network 并触发重试）。
+  const permPath = path.join(__dirname, '..', 'lib', 'agent', 'setup-permissions.js');
+  const source = fs.readFileSync(permPath, 'utf8');
+  const noBranch = source.replace("if (PARAM_INCOMPATIBLE_RE.test(detail)) return 'param-incompatible';", '');
+  assert.doesNotMatch(noBranch, /return 'param-incompatible'/, '变异确实删掉了分支');
+  assert.equal(loadWithExec(fakeExec((_args, cb) => cb(null, '', '')), noBranch).classify(USAGE), 'network');
+
+  // 变异证明 2：detail 改回只看 stderr 即转红（拿不到 stdout 用法错）。
+  const stderrOnly = source.replace('String(stderr || stdout || error?.message || error || \'\')', 'String(stderr || error?.message || error || \'\')');
+  assert.notEqual(stderrOnly, source, '变异确实改回了只看 stderr');
+  const { runAllChecks: stderrOnlyChecks } = loadWithExec(exec, stderrOnly);
+  const mutated = (await stderrOnlyChecks('cn-chengdu', ['ecs'])).find((check) => check.id === 'ecs');
+  assert.equal(mutated.code, 'network', '改回只看 stderr 后 Bad flag 误落 network');
 });

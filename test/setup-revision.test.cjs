@@ -13,6 +13,8 @@
 // 2026-12-21：暂存清理不再上抛（Windows EPERM 占用），并断言旧暂存会被回收；对应旧断言改成 helper。
 // 2026-12-21：CDT 未开通只提醒、不再锁下一步；补纯函数边界与变异证明。
 // 本次改动：反馈 8312:24462 —— frps 预取未结束时重试仍会重新检查 CLI，补行为回归防止单一在途状态把它挡回。
+// 本次改动：需求变更（用户拍板）：弃购改单数 DeleteImage 并补关联快照与范围回收；旧断言随之更新并留变异证明。
+// 本次改动：反馈 9229 —— 权限自检补 param-incompatible 专属文案与「重试准备」按钮，不落控制台开通入口。
 'use strict';
 
 const test = require('node:test');
@@ -419,9 +421,16 @@ test('设备接入失败通知脱敏、frpc 端口不越界、Linux CLI 指引�
   assert.match(regions, /process\.platform === 'linux'/, 'Linux 给 Linux 指引');
   const perm = read('lib', 'agent', 'setup-permissions.js');
   assert.match(perm, /return 'cli-missing'/, '权限自检认出没装 CLI');
+  assert.match(perm, /return 'param-incompatible'/, '权限自检认出旧 CLI 参数不兼容');
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
   assert.ok(page.includes("check.code === 'cli-missing'"), '页面识别权限自检的 cli-missing');
   assert.ok(page.includes('本机 CLI 还没装好，正在后台准备'), '页面给 cli-missing 专门文案');
+  assert.ok(page.includes("check.code === 'param-incompatible'"), '页面识别 param-incompatible');
+  assert.ok(page.includes('本机 CLI 版本太低，点重试准备升级后再检查'), '页面给 CLI 版本低专属文案');
+  assert.match(page, /check\.code === 'cli-missing' \|\| paramIncompatible/, '参数不兼容也给「重试准备」按钮');
+  const renderBlock = page.slice(page.indexOf('const realnameRequired'), page.indexOf('<div key={check.id}'));
+  assert.match(renderBlock, /&& !paramIncompatible \? CONSOLE_ACTIONS\[check\.id\]/, '参数不兼容不落控制台开通入口');
+  assert.match(renderBlock, /&& !paramIncompatible\s*\? PERMISSION_GUIDES\[check\.id\]/, '参数不兼容不落开通指引');
 });
 
 test('CLI 与镜像并行预取、状态写入串行不互相覆盖', () => {
@@ -823,6 +832,7 @@ test('付款页部署停在 idle 但实例没建时自动续推下单，不让�
 });
 
 test('付款页放弃购买：入口停自动下单、后端取消未付订单并清本轮临时资源，页面给重新下单', () => {
+  // 需求变更（用户拍板）：弃购改单数 DeleteImage 并补关联快照与范围回收，旧的多数接口断言随之更新，非放宽实现。
   const page = read('React', 'src', 'components', 'AISetupPage.tsx');
   assert.match(page, /action: 'abandon'/, '放弃购买要打后端专用口');
   assert.match(page, /abandonedRef\.current = true\s*\n\s*setAbandoned\(true\)/, '点了先本地停手，别等请求回来再自动下单');
@@ -833,16 +843,34 @@ test('付款页放弃购买：入口停自动下单、后端取消未付订单�
   const abandon = source.slice(source.indexOf('async function abandonSetup'), source.indexOf('async function runNext'));
   assert.match(abandon, /stopPaymentWatch\(\)/, '先停付款检测');
   assert.match(abandon, /bssopenapi', 'CancelOrder'/, '取消未支付订单');
-  assert.match(abandon, /ecs', 'DeleteImages'/, '删除本轮导入镜像');
+  assert.match(abandon, /ecs', 'DeleteImage'/, '删除本轮导入镜像（单数接口）');
+  assert.match(abandon, /ecs', 'DescribeSnapshots'/, '按本轮 imageId 查关联快照');
+  assert.match(abandon, /ecs', 'DeleteSnapshot'/, '逐条删关联快照');
   assert.match(abandon, /cleanupImageBucket\(\)/, '清理临时 OSS 桶与分片');
   assert.match(abandon, /ecs', 'DeleteKeyPairs'/, '删除本轮密钥对');
   assert.match(abandon, /ecs', 'DeleteSecurityGroup'/, '删除本轮安全组');
+  const vpcOrder = /if \(setup\.createdVSwitchId\) \{[\s\S]*?await run\(\['vpc', 'DeleteVSwitch'[\s\S]*?if \(setup\.createdVpcId\) \{[\s\S]*?await deleteCreatedVpc\(resourceRegion, setup\.createdVpcId\)/;
+  assert.match(abandon, vpcOrder, '先删自建交换机再删自建 VPC');
+  assert.match(abandon, /vpc', 'DeleteVpc'/, 'VPC 删除走对应接口');
+  assert.match(abandon, /if \(setup\.createdVSwitchId\)/, '只删本流程新建的交换机');
+  assert.match(abandon, /if \(setup\.createdVpcId\)/, '只删本流程新建的 VPC');
+  assert.match(abandon, /DependencyViolation\\\.VSwitch/, '删 VPC 时对交换机依赖有界重试');
+  assert.match(abandon, /cleanupPending = pendingList/, '失败项（含资源 ID）落盘待补清');
   assert.match(abandon, /patch\(reset, \{ abandoned: true, notice \}\)/, '清本机状态并打放弃标记');
   const drive = source.slice(source.indexOf('async function driveToOrder'), source.indexOf('async function resumeAfterPayment'));
   assert.match(drive, /if \(!explicit\) return \{ \.\.\.start, notice: '已放弃购买/, '自动下单被放弃标记挡住');
   assert.match(drive, /delete setup\.abandoned/, '用户点重新下单才解除标记');
-  const mutated = abandon.replace("'CancelOrder'", "'NoSuchOrder'");
+  const mutated = abandon.replaceAll("'CancelOrder'", "'NoSuchOrder'");
   assert.doesNotMatch(mutated, /bssopenapi', 'CancelOrder'/, '变异证明：取消订单被换掉时守卫转红');
+  // 变异证明：DeleteImage 退回复数、删掉快照路径、删掉自建网络顺序/标志、删掉失败重试记录均转红。
+  assert.doesNotMatch(abandon.replaceAll("'DeleteImage'", "'DeleteImages'"), /ecs', 'DeleteImage'/, '变异证明：复数旧接口转红');
+  assert.doesNotMatch(abandon.replace(/ecs', 'DeleteSnapshot'/g, "ecs', 'NoSuchSnapshot'"), /ecs', 'DeleteSnapshot'/, '变异证明：删快照路径转红');
+  assert.doesNotMatch(abandon.replace(/if \(setup\.createdVSwitchId\) \{[\s\S]*?\n  \}/, ''),
+    vpcOrder, '变异证明：删 vSwitch→Vpc 顺序转红');
+  assert.doesNotMatch(abandon.replace('if (setup.createdVSwitchId)', 'if (false)').replace('if (setup.createdVpcId)', 'if (false)'),
+    /if \(setup\.createdVSwitchId\)/, '变异证明：仅自建标志被删转红');
+  assert.doesNotMatch(abandon.replace('abandonedSetup.cleanupPending = pendingList', 'void pendingList'),
+    /cleanupPending = pendingList/, '变异证明：失败重试记录被删转红');
 });
 
 test('主账号授权的版本门槛与 RAM 应用前置：准备口与授权口同一门槛，文档无旧截图残留', () => {
@@ -1054,4 +1082,95 @@ test('CDT 未开通只提醒、不挡下一步；其他权限项未通过仍拦�
 
 test.after(() => {
   fs.rmSync(HOME, { recursive: true, force: true });
+});
+
+test('弃购行为回归：单数 DeleteImage + 关联快照 + 仅自建网络按序回收，失败项落 cleanupPending 且再次放弃只重试失败项', async (t) => {
+  // 假 aliyun 顶掉真 CLI（同 setup-abandoned-resume.test.cjs）：只回本轮 imageId 的 SnapshotForImage-* 快照。
+  const prevPath = process.env.PATH;
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-abandon-cli-'));
+  const calls = path.join(HOME, 'abandon-calls.log');
+  const failSnapshot = path.join(HOME, 'abandon-fail-snapshot');
+  const vpcRetryMarker = path.join(HOME, 'abandon-vpc-retry');
+  for (const file of [failSnapshot, vpcRetryMarker, calls]) fs.rmSync(file, { force: true });
+  const fakeCli = [
+    '#!/bin/sh',
+    `printf '%s\\n' "$*" >> "${calls}"`,
+    'case "$1 $2" in',
+    '  "ecs DescribeSnapshots")',
+    "    printf '{\"Snapshots\":{\"Snapshot\":[{\"SnapshotId\":\"s-own-1\",\"SnapshotName\":\"SnapshotForImage-m-1\"},{\"SnapshotId\":\"s-other\",\"SnapshotName\":\"SnapshotForImage-m-other\"}]}}'",
+    '    ;;',
+    '  "ecs DeleteSnapshot")',
+    `    if [ -f "${failSnapshot}" ]; then printf 'InternalError: snapshot busy' >&2; exit 1; fi`,
+    "    printf '{}'",
+    '    ;;',
+    '  "vpc DeleteVpc")',
+    `    if [ ! -f "${vpcRetryMarker}" ]; then touch "${vpcRetryMarker}"; printf 'DependencyViolation.VSwitch: vsw-own-1' >&2; exit 1; fi`,
+    "    printf '{}'",
+    '    ;;',
+    '  *)',
+    "    printf '{}'",
+    '    ;;',
+    'esac',
+    '',
+  ].join('\n');
+  const cli = path.join(bin, 'aliyun');
+  fs.writeFileSync(cli, fakeCli);
+  fs.chmodSync(cli, 0o755);
+  process.env.PATH = `${bin}${path.delimiter}${prevPath || ''}`;
+  t.after(() => {
+    if (prevPath === undefined) delete process.env.PATH;
+    else process.env.PATH = prevPath;
+    fs.rmSync(bin, { recursive: true, force: true });
+  });
+  const setupFile = path.join(HOME, 'mobile-setup-state.json');
+  const seedSetup = () => fs.writeFileSync(setupFile, JSON.stringify({
+    step: 7, region: 'cn-chengdu', deployRegion: 'cn-chengdu',
+    imageId: 'm-1', createdVpcId: 'vpc-own-1', createdVSwitchId: 'vsw-own-1',
+    vpcId: 'vpc-own-1', vSwitchId: 'vsw-own-1',
+    securityGroupId: 'sg-1', keyPairName: 'kp-1',
+  }));
+  const callLines = () => fs.readFileSync(calls, 'utf8').trim().split('\n').map((line) => line.split(' --profile')[0]);
+  const mod = await import('../lib/agent/setup-deploy.js');
+
+  // 场景一：全成功，断言调用序与 DependencyViolation.VSwitch 有界重试。
+  seedSetup();
+  writeDeploy({ status: 'idle', generation: 7 });
+  await mod.abandonSetup();
+  const lines = callLines();
+  const at = (prefix) => lines.findIndex((line) => line.startsWith(prefix));
+  assert.ok(at('ecs DeleteImage') >= 0, '调用单数 DeleteImage');
+  assert.ok(!lines.some((line) => line.startsWith('ecs DeleteImages')), '不再调复数接口');
+  assert.ok(at('ecs DescribeSnapshots') > at('ecs DeleteImage'), '删镜像后查关联快照');
+  assert.ok(at('ecs DeleteSnapshot --RegionId cn-chengdu --SnapshotId s-own-1') > at('ecs DescribeSnapshots'), '逐条删本轮快照');
+  assert.ok(!lines.some((line) => line.includes('s-other')), '别轮镜像的快照不删');
+  assert.ok(at('vpc DeleteVSwitch') > at('ecs DeleteSecurityGroup'), '最后回收本轮新建网络');
+  assert.ok(at('vpc DeleteVSwitch') < at('vpc DeleteVpc'), '先删交换机再删 VPC');
+  assert.equal(lines.filter((line) => line.startsWith('vpc DeleteVpc')).length, 2, 'DependencyViolation.VSwitch 有界重试一次');
+  assert.equal(JSON.parse(fs.readFileSync(setupFile, 'utf8')).cleanupPending, undefined, '全清干净不留待办');
+
+  // 场景二：单项快照删除失败，落 cleanupPending 与 abandoned:true；再次放弃只重试失败项。
+  for (const file of [vpcRetryMarker, calls]) fs.rmSync(file, { force: true });
+  fs.writeFileSync(failSnapshot, '1');
+  seedSetup();
+  writeDeploy({ status: 'idle', generation: 7 });
+  const failed = await mod.abandonSetup();
+  const saved = JSON.parse(fs.readFileSync(setupFile, 'utf8'));
+  assert.equal(saved.abandoned, true);
+  assert.equal(saved.cleanupPending.length, 1);
+  assert.deepEqual(
+    { api: saved.cleanupPending[0].api, region: saved.cleanupPending[0].region, id: saved.cleanupPending[0].id },
+    { api: 'ecs DeleteSnapshot', region: 'cn-chengdu', id: 's-own-1' },
+    '失败项带资源 ID 持久化，不清空',
+  );
+  assert.ok(saved.cleanupPending[0].error && saved.cleanupPending[0].label && saved.cleanupPending[0].at);
+  assert.match(failed.notice, /s-own-1/, 'notice 列待补清条目');
+  for (const file of [failSnapshot, calls]) fs.rmSync(file, { force: true });
+  const retried = await mod.abandonSetup();
+  const retryLines = callLines();
+  assert.ok(retryLines.some((line) => line === 'ecs DeleteSnapshot --RegionId cn-chengdu --SnapshotId s-own-1'), '再次放弃重试失败项');
+  for (const prefix of ['ecs DeleteImage', 'ecs DescribeSnapshots', 'vpc DeleteVSwitch', 'vpc DeleteVpc', 'ecs DeleteSecurityGroup']) {
+    assert.ok(!retryLines.some((line) => line.startsWith(prefix)), `已成功项 ${prefix} 不再重跑`);
+  }
+  assert.equal(JSON.parse(fs.readFileSync(setupFile, 'utf8')).cleanupPending, undefined, '补清成功后清空待办');
+  assert.equal(retried.abandoned, true);
 });
