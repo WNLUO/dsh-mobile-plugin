@@ -1,3 +1,4 @@
+// 2026-12-31：修生产装配断链——用 impl.js 原句构造宿主 pairingPayloadForHost 跑真实取码路径，去掉夹具手工补静态方法。
 // 2026-12-31 需求变更（用户拍板默认精简）：无 ?include= 时宿主默认只出 relay,lan，无地址回退全量；
 // 面板弹窗默认勾选与宿主对齐；相册扫码失败 11 语补可操作下一步。原「默认全选逐字一致」断言按新拍板改。
 // 2026-12-21：刷新后把新出现的可用项并回勾选（手动取消的不动），并钉住面板这条接线。
@@ -8,7 +9,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 
 const {
@@ -20,6 +23,24 @@ const {
   DEFAULT_PAIRING_INCLUDE,
 } = require('../lib/relay/pairing-payload.cjs');
 const { registerControlPlaneRoutes } = require('../lib/routes/control-plane.js');
+
+const IMPL = path.join(__dirname, '..', 'lib', 'impl.js');
+const CLI = path.join(__dirname, '..', 'lib', 'cli', 'pair.cjs');
+
+/**
+ * 按 impl.js 里生产装配的原句构造 `pairingPayloadForHost`，不另写一份、也不手工补静态方法。
+ * impl.js 少挂一个静态方法，这里拿到的宿主包装就少一个，下面跑 /api/relay/pairing 当场转红。
+ */
+function hostPairingPayload(source = fs.readFileSync(IMPL, 'utf8')) {
+  const at = source.indexOf('  const pairingPayloadForHost = Object.assign(');
+  assert.ok(at >= 0, 'impl.js 找不到生产装配的 pairingPayloadForHost');
+  const end = source.indexOf('\n  )', at);
+  assert.ok(end > at, 'pairingPayloadForHost 构造结尾找不到');
+  const snippet = source.slice(at, end + '\n  )'.length);
+  const cloudflare = { status: () => ({}) };
+  return new Function('pairingPayload', 'cloudflare', `${snippet}\nreturn pairingPayloadForHost;`)(pairingPayload, cloudflare);
+}
+const HOST_PAIRING_PAYLOAD = hostPairingPayload();
 
 const PORT = 18787;
 const stateOf = (extra = {}) => ({
@@ -40,7 +61,7 @@ const stateOf = (extra = {}) => ({
 const fresh = () => pairingPayload(stateOf(), PORT);
 
 /** 只挂出码路由的轻量夹具：验证宿主默认出码口径，不碰真实网络与落盘。 */
-function pairingRoutes(state) {
+function pairingRoutes(state, payloadForHost = HOST_PAIRING_PAYLOAD) {
   const table = new Map();
   registerControlPlaneRoutes({
     registerRoute: (route) => table.set(route.path, route.handler),
@@ -51,12 +72,7 @@ function pairingRoutes(state) {
     state,
     credentials: { listDevices: () => [], listHistory: () => [], listDevicesWithHistory: () => ({ devices: [], history: [] }) },
     status: () => ({}),
-    pairingPayload: Object.assign((state, port) => pairingPayload(state, port), {
-      filterInclude: pairingPayload.filterInclude,
-      parseInclude: pairingPayload.parseInclude,
-      pairingHasAddress,
-      DEFAULT_PAIRING_INCLUDE,
-    }),
+    pairingPayload: payloadForHost,
     lanPortInUse: () => PORT,
     getLanPortAdjusted: () => false,
     resolveLanPort: async () => PORT,
@@ -73,6 +89,41 @@ const getPairing = async (state, query = '') => {
   return res;
 };
 const decodedInvite = (res) => JSON.parse(new URL(res.body.text).searchParams.get('data'));
+
+test('真实宿主包装跑通 /api/relay/pairing：默认精简、无地址回退与显式 include 全量真生效', async () => {
+  const plain = await getPairing(stateOf());
+  assert.equal(plain.status, 200, JSON.stringify(plain.body));
+  assert.equal(decodedInvite(plain).ipv6Candidates, undefined, '生产包装默认不带 IPv6');
+  assert.equal(decodedInvite(plain).directUrl, undefined, '生产包装默认不带手填直连');
+  assert.ok(decodedInvite(plain).relayUrl, '生产包装默认带中转');
+
+  const onlyProvider = {
+    ...stateOf({ lanEnabled: false, manualLanUrl: '', manualIpv4Url: '' }),
+    relayUrl: '', relayUrls: [], zeroNewsUrl: 'https://zero.example.com',
+  };
+  const fallback = await getPairing(onlyProvider);
+  assert.equal(fallback.status, 200, JSON.stringify(fallback.body));
+  assert.equal(decodedInvite(fallback).routes?.[0]?.url, 'https://zero.example.com',
+    '默认精简无地址时，生产包装也要回退全量出码');
+
+  const explicitAll = await getPairing(stateOf(), `?include=${PAIRING_INCLUDE_KEYS.join(',')}`);
+  assert.equal(explicitAll.status, 200, JSON.stringify(explicitAll.body));
+  assert.ok(decodedInvite(explicitAll).ipv6Candidates?.length > 0, '显式全选语义不变');
+});
+
+test('变异证明：拆掉 impl.js 的静态方法继承，真实宿主取码当场 TypeError', async () => {
+  const impl = fs.readFileSync(IMPL, 'utf8');
+  const broken = impl.replace('    pairingPayload,\n  )\n',
+    "    { filterInclude: pairingPayload.filterInclude, parseInclude: pairingPayload.parseInclude },\n  )\n");
+  assert.notEqual(broken, impl, '变异要真的命中 impl.js 的静态方法挂载');
+  const brokenHandler = pairingRoutes(stateOf(), hostPairingPayload(broken)).get('/api/relay/pairing');
+  await assert.rejects(
+    () => brokenHandler({ method: 'GET', url: '/api/relay/pairing' }, {}),
+    /pairingHasAddress is not a function/,
+  );
+  const restored = await getPairing(stateOf());
+  assert.equal(restored.status, 200, '恢复原装配后真实宿主路径转绿');
+});
 
 test('默认精简（用户拍板推翻默认全选）：无 ?include= 只带 relay,lan；显式全选仍取全量', async () => {
   const state = stateOf();
@@ -253,4 +304,43 @@ test('刷新 / 可用项变化：新出现的项并进勾选，手动取消的�
   const consoleSrc = fs.readFileSync(path.join(src, 'Console.tsx'), 'utf8');
   assert.match(consoleSrc, /apiGet<PairingInfo>\('\/api\/relay\/pairing'\),\s*loadAddresses\(\)/,
     '刷新二维码要与重取配对信息同拍重取地址库');
+});
+
+test('终端打码同步默认精简、无地址回退全量，显式 --include 保留覆盖能力', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-pair-include-'));
+  const state = stateOf();
+  fs.writeFileSync(path.join(home, 'relay.json'), JSON.stringify(state, null, 2));
+  const run = (args = []) => spawnSync(process.execPath, [CLI, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, DSH_HOME: home },
+  });
+  const minimalSvg = path.join(home, 'minimal.svg');
+  const allSvg = path.join(home, 'all.svg');
+  const minimal = run(['--svg', minimalSvg]);
+  const all = run(['--svg', allSvg, '--include', PAIRING_INCLUDE_KEYS.join(',')]);
+  assert.equal(minimal.status, 0, minimal.stderr);
+  assert.equal(all.status, 0, all.stderr);
+  const svgModules = (file) => Number(fs.readFileSync(file, 'utf8').match(/viewBox="0 0 (\d+) \d+"/)[1]);
+  assert.ok(svgModules(minimalSvg) < svgModules(allSvg),
+    '终端默认精简码模块数比显式全选更少（画的是过滤后的 payload）');
+
+  const onlyLan = run(['--include=lan']);
+  assert.equal(onlyLan.status, 0, onlyLan.stderr);
+  assert.match(onlyLan.stdout, /中转地址：（没配）/, '显式 --include=lan 裁掉中转，覆盖默认口径');
+  const none = run(['--include=none']);
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, /没有可用的中转、直连或服务商线路地址/, '显式参数不触发无地址回退');
+
+  const providerHome = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-pair-include-provider-'));
+  fs.writeFileSync(path.join(providerHome, 'relay.json'), JSON.stringify({
+    ...state, relayUrl: '', relayUrls: [], lanEnabled: false,
+    manualLanUrl: '', manualIpv4Url: '', manualIpv6Url: '',
+    zeroNewsUrl: 'https://zero.example.com',
+  }, null, 2));
+  const fallback = spawnSync(process.execPath, [CLI], {
+    encoding: 'utf8',
+    env: { ...process.env, DSH_HOME: providerHome },
+  });
+  assert.equal(fallback.status, 0, fallback.stderr);
+  assert.match(fallback.stdout, /https:\/\/zero\.example\.com/, '只配服务商时终端默认码也回退全量出码');
 });
