@@ -26,6 +26,11 @@ function inboxMessage(id, text) {
   return { id, source: { kind: 'user', rpcId: `rpc-${id}` }, content: [{ type: 'text', text }] };
 }
 
+/** 队列帧里对应的 message（必须保留 source，App 才能拿回执认领自己的乐观行）。 */
+function queueMessage(id, text) {
+  return { id, content: [{ type: 'text', text }], source: { kind: 'user', rpcId: `rpc-${id}` } };
+}
+
 /** 假网关：状态帧读完才结束正文订阅，保持生产环境的会话生命周期。 */
 function makeCtx(controlFrames, seen = [], warns = []) {
   let releaseFollow;
@@ -85,10 +90,10 @@ test('键控 inbox 摊平成 queued / steering 行', async () => {
     type: 'session/queue',
     sessionId: 's-1',
     items: [
-      { id: 'msg-q1', placement: 'queued', message: { id: 'msg-q1', content: [{ type: 'text', text: '排队的消息' }] } },
+      { id: 'msg-q1', placement: 'queued', message: queueMessage('msg-q1', '排队的消息') },
       // next-step 是「宿主已经收下、等本步末尾插进去」的插话：它不进排队条，但手机要靠它
       // 把气泡从「发送中」翻面（App 侧 QueueDock / 正文列表都只认 queued）。
-      { id: 'msg-s1', placement: 'steering', message: { id: 'msg-s1', content: [{ type: 'text', text: '插话的消息' }] } },
+      { id: 'msg-s1', placement: 'steering', message: queueMessage('msg-s1', '插话的消息') },
     ],
   });
 
@@ -113,9 +118,33 @@ test('单键更新帧（inbox 变化）同样摊平，空队列发空数组', as
 
   assert.equal(queue.length, 2);
   assert.deepEqual(queue[0].payload.items, [
-    { id: 'm2', placement: 'queued', message: { id: 'm2', content: [{ type: 'text', text: '第二条' }] } },
+    { id: 'm2', placement: 'queued', message: queueMessage('m2', '第二条') },
   ]);
   assert.deepEqual(queue[1].payload.items, [], '队列被认领后必须推空数组，否则排队条留在原地');
+});
+
+// 2026-12-30 用户报：进行中的对话点「排队」发消息，排队条变成两条一模一样的，切走再回来只剩一条。
+// 根因是摊平 inbox 时把 source.rpcId（`mobile:<clientMessageId>`）丢了，App 认不出宿主队列行
+// 就是自己那条乐观排队行，于是本机占位与宿主行同时画出来。这里钉住回执必须一路透传。
+test('移动端排队消息透传投递回执，App 才能把宿主行认给自己的乐观行', async () => {
+  const mobileMessage = {
+    id: 'inbox-q1',
+    source: { kind: 'user', rpcId: 'mobile:client-uuid-1' },
+    content: [{ type: 'text', text: '本次任务是对弱网环境进行采集' }],
+  };
+  const explicit = {
+    id: 'inbox-q2',
+    clientMessageId: 'client-uuid-2',
+    content: [{ type: 'text', text: '显式编号的那条' }],
+  };
+  const { ctx } = makeCtx([
+    baselineFor('s-1', { inbox: { 'next-turn': [mobileMessage, explicit], 'next-step': [] } }),
+  ]);
+
+  const items = queueFrames(await collect(muxFrames(ctx, { payload: { sessionId: 's-1' } })))[0].payload.items;
+  assert.equal(items.length, 2);
+  assert.equal(items[0].message.source.rpcId, 'mobile:client-uuid-1', 'source.rpcId 丢了 App 会双画排队消息');
+  assert.equal(items[1].message.clientMessageId, 'client-uuid-2', '显式 clientMessageId 也要原样透传');
 });
 
 test('一事件一帧的 changes 形状：多个键同帧应用，队列只发一次', async () => {
@@ -144,7 +173,7 @@ test('一事件一帧的 changes 形状：多个键同帧应用，队列只发�
   assert.equal(queue.length, 2, '一帧多键只该发一条队列帧，加上基线的空队列共两条');
   assert.deepEqual(queue[0].payload.items, [], '基线里是空队列');
   assert.deepEqual(queue[1].payload.items, [
-    { id: 'c1', placement: 'queued', message: { id: 'c1', content: [{ type: 'text', text: '同帧队列' }] } },
+    { id: 'c1', placement: 'queued', message: queueMessage('c1', '同帧队列') },
   ]);
 
   const last = frames.filter((frame) => frame.payload.type === 'session/projection').pop();
@@ -200,8 +229,8 @@ test('系统注入不进队列帧（它们不是用户说的话）', async () =>
   ]);
   const frames = await collect(muxFrames(ctx, { payload: { sessionId: 's-1' } }));
   assert.deepEqual(queueFrames(frames)[0].payload.items, [
-    { id: 'u1', placement: 'queued', message: { id: 'u1', content: [{ type: 'text', text: '用户排队的' }] } },
-    { id: 'u2', placement: 'steering', message: { id: 'u2', content: [{ type: 'text', text: '用户插话的' }] } },
+    { id: 'u1', placement: 'queued', message: queueMessage('u1', '用户排队的') },
+    { id: 'u2', placement: 'steering', message: queueMessage('u2', '用户插话的') },
     { id: 'legacy', placement: 'steering', message: { id: 'legacy', content: [{ type: 'text', text: '没有 source 的旧行' }] } },
   ]);
 });
