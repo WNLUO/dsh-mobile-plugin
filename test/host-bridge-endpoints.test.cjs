@@ -669,6 +669,32 @@ test('宿主只注册 session/events 时读历史回退到它，返回结构与 
   assert.equal(ctx.calls[1].args.request.beforeSeq, 9);
 });
 
+// 需求变更（#191）：DSH 0.4.0-rc.1 的 gateway SRC 回退对已移除的 session/page
+// 抛 host-call-failed: cannot get property "typertRemote" without inject，与
+// gateway/method-unavailable 同源，需同样回退到 session/events。
+test('宿主 0.4.x 网关枚举 session/page 抛 typertRemote 时仍回退到 events', async () => {
+  const event = { type: 'assistant/message', seq: 2, data: { message: { id: 'r1', role: 'assistant', content: [] } } };
+  const ctx = historyCtx({
+    page: () => { throw Object.assign(new Error('cannot get property "typertRemote" without inject'), { code: 'host-call-failed' }); },
+    events: () => ({ records: [{ type: 'event', event }], hasMore: false }),
+  });
+  const { result } = await createApiProxy(ctx).sessions.history({ payload: { sessionId: 's' } });
+  assert.equal(result.ok, true, result.error && result.error.message);
+  assert.deepEqual(result.value, { events: [event], hasMore: false, cursor: 7 });
+  assert.deepEqual(ctx.calls.map(call => call.method), ['page', 'events']);
+});
+
+test('page 业务失败即使消息里出现 typertRemote 也不冒充缺方法回退', async () => {
+  const ctx = historyCtx({
+    page: () => { throw Object.assign(new Error('cannot get property "typertRemote" without inject: 业务读盘失败'), { code: 'host-call-failed' }); },
+    events: () => assert.fail('业务失败不能回退'),
+  });
+  const { result } = await createApiProxy(ctx).sessions.history({ payload: { sessionId: 's' } });
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'host-call-failed');
+  assert.deepEqual(ctx.calls.map(call => call.method), ['page']);
+});
+
 test('投递探针固定首帧与原子地址，旧宿主缺页证据时不替它签发覆盖', async () => {
   const record = seq => ({ type: 'event', event: { type: 'turn/start', seq } });
   const payload = { sessionId: 'child', parentSessionId: 'parent', mode: 'continuable', maxMessages: 1, deliveryProbe: true };
@@ -763,5 +789,16 @@ test('变异证明：去掉事件回退会让只有 events 的宿主读历史失
   const ctx = historyCtx({ events: () => ({ records: [{ type: 'event', event }], hasMore: true }) });
   const { result } = await broken.historyViaPage(ctx, { sessionId: 's' });
   assert.throws(() => assert.deepEqual(result.result, { ok: true, value: { events: [event], hasMore: true, cursor: 7 } }));
+  assert.deepEqual(ctx.calls.map(call => call.method), ['page']);
+});
+
+test('变异证明：去掉 typertRemote 缺方法判定会让 0.4.x 宿主读历史失败', async () => {
+  const broken = mutatedBridge('shims.js', '&& !gatewayMissingPageMethod(page.error)', '&& true');
+  const ctx = historyCtx({
+    page: () => { throw Object.assign(new Error('cannot get property "typertRemote" without inject'), { code: 'host-call-failed' }); },
+    events: () => ({ records: [], hasMore: false }),
+  });
+  const { result } = await broken.historyViaPage(ctx, { sessionId: 's' });
+  assert.throws(() => assert.equal(result.result.ok, true));
   assert.deepEqual(ctx.calls.map(call => call.method), ['page']);
 });
