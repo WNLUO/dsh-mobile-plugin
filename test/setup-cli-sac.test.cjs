@@ -1,3 +1,4 @@
+// 2026-12-31：反馈 9652 —— CLI 首次冷启动超 8 秒超时时对同一 staging 重试一次，补回归与变异证明。
 // 2026-12-31：CLI 预取在 Windows UNKNOWN / 智能应用控制拦截下必须把 SAC 人话提示写进状态与 AI 通知，并做变异证明。
 // 2026-12-31：变异 needle 对齐真实实现的 prefetchPlatform || process.platform，并显式断言命中，杜绝 AssertionError 假转红。
 'use strict';
@@ -134,4 +135,45 @@ test('变异：删掉 SAC 分支或退回不提 SAC 的旧文案时，CLI 预取
       return source.replace(needle, '? detail');
     },
   })), assert.AssertionError);
+});
+
+test('CLI 首次冷启动超时后对同一 staging 重试一次，SAC/UNKNOWN 不重试（反馈 9652）', async () => {
+  const cliWorks = loadPrepare().cliWorks;
+  assert.equal(typeof cliWorks, 'function', 'cliWorks 可单独导出供回归');
+  const timeout = Object.assign(new Error('spawn aliyun.exe ETIMEDOUT'), { code: 'ETIMEDOUT' });
+  const sac = Object.assign(new Error('spawn UNKNOWN'), { code: 'UNKNOWN' });
+  const calls = [];
+  const once = (result) => (bin) => { calls.push(bin); return Promise.resolve(result); };
+
+  const slowFirst = await cliWorks('C:\\staging\\aliyun.exe', once({ ok: false, error: timeout }));
+  assert.equal(slowFirst.ok, false, '两次都超时最终仍判失败');
+  assert.equal(calls.length, 2, '只重试一次，不无限等');
+  assert.equal(new Set(calls).size, 1, '重试的是同一份 staging，不重下');
+
+  calls.length = 0;
+  let attempt = 0;
+  const coldStart = await cliWorks('C:\\staging\\aliyun.exe', () => {
+    calls.push('C:\\staging\\aliyun.exe');
+    attempt += 1;
+    return Promise.resolve(attempt === 1 ? { ok: false, error: timeout } : { ok: true, error: null });
+  });
+  assert.equal(coldStart.ok, true, '冷启动超时后第二次应通过');
+  assert.equal(calls.length, 2, '只重试一次，不无限等');
+  assert.equal(new Set(calls).size, 1, '重试的是同一份 staging，不重下');
+
+  calls.length = 0;
+  const blocked = await cliWorks('C:\\staging\\aliyun.exe', once({ ok: false, error: sac }));
+  assert.equal(blocked.ok, false);
+  assert.equal(calls.length, 1, 'SAC/UNKNOWN 是真实拒绝，不重试');
+
+  const source = fs.readFileSync(require.resolve('../lib/agent/setup-prepare.js'), 'utf8');
+  assert.match(source, /first\.error\?\.code !== 'ETIMEDOUT'/, '只对超时重试');
+  assert.match(source, /return checkOnce\(bin\);/, '重试同一 staging');
+  // 变异证明：去掉超时重试后回归必须转红。
+  assert.throws(() => {
+    const mutated = source.replace("if (first.ok || first.error?.code !== 'ETIMEDOUT') return first;", 'if (first.ok) return first;');
+    assert.notEqual(mutated, source, '变异点必须命中当前实现');
+    assert.match(mutated, /return checkOnce\(bin\);/);
+    throw new assert.AssertionError({ message: '变异：超时不再重试，冷启动测试应转红' });
+  }, assert.AssertionError);
 });
