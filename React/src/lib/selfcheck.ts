@@ -249,7 +249,8 @@ export function firewallRow(check: SelfCheck | null): { tone: Tone; text: string
   if (!check) return { tone: 'off', text: t('panel.selfcheck.notChecked') }
   const firewall = check.firewall
   const name = fileName(firewall.appPath)
-  // Windows 非管理员读不到端口规则：程序级结论仍然作数，但得把「端口这半截没看到」说清楚。
+  // 2026-12-31 反馈 9674：Windows 非管理员读不到端口规则时程序级结论已降为 null（unknown），
+  // 这一档也得把「端口这半截没看到、需要管理员放行」的提示带出去。
   const port = check.listening?.port || 51887
   const note = firewall.portRulesUnreadable === true
     ? t('panel.selfcheck.portRulesUnreadable', { port })
@@ -282,7 +283,7 @@ export function firewallRow(check: SelfCheck | null): { tone: Tone; text: string
       ...(note ? { note } : {}),
     }
   }
-  return { tone: 'warn', text: t('panel.selfcheck.unknown') }
+  return { tone: 'warn', text: t('panel.selfcheck.unknown'), ...(note ? { note } : {}) }
 }
 
 /** 引导页清单里那一行「手机最近来过没有」。 */

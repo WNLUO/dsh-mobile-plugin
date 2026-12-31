@@ -1,3 +1,4 @@
+// 2026-12-31：反馈 9674 —— 端口规则读不到时程序级结论降为 null，自检落 unknown 不冒充放行。
 // 2026-12-31：反馈 9621 —— 同程序 UDP 入站 Block 不参与 TCP 51887 自检，补回归与变异证明。
 // 2026-12-21：端口级查询被拒时保留程序级结论并标 portRulesUnreadable，不许整段 parse-failed。
 // 2026-12-18：反馈 4951 —— 钉住按程序查过滤器的 NotFound 兜底，真查询失败仍终止整段脚本。
@@ -189,7 +190,7 @@ test('Windows：按程序查过滤器的 NotFound 单独兜住，其它查询失
   assert.doesNotMatch(WINDOWS_SCRIPT, /SilentlyContinue/, '不许用 SilentlyContinue 吞掉真异常');
 });
 
-test('Windows：端口级查询被拒时保留程序级结论，只标端口规则不可读', async () => {
+test('Windows：端口级查询被拒时不下程序级放行结论，只标端口规则不可读（反馈 9674）', async () => {
   // 反馈现场：非管理员跑 `Get-NetFirewallPortFilter -PolicyStore ActiveStore` 得到
   // `Access is denied`，旧脚本在 Stop 下整段断掉、回 parse-failed，连按程序查到的结论也丢了。
   const payload = {
@@ -205,25 +206,67 @@ test('Windows：端口级查询被拒时保留程序级结论，只标端口规�
   const allowed = await probeFirewall({ platform: 'win32', execPath: APP, port: 51887, exec });
   assert.equal(allowed.supported, true, '端口级被拒不许拖成 parse-failed');
   assert.equal(allowed.enabled, true);
-  assert.equal(allowed.allowsApp, true, '程序级规则照旧给结论');
+  assert.equal(allowed.allowsApp, null, '端口规则没读到就不许拿程序级结论冒充放行');
   assert.equal(allowed.portRulesUnreadable, true, '端口规则读不到要如实标出来');
   assert.equal(allowed.reason, null);
 
-  // 程序级也没有放行规则：结论仍是「挡住」，但端口那半截照样标不可读。
+  // 程序级也没有放行规则：同样不许凭「没读到」断定「挡住」，端口那半截照样标不可读。
   const { exec: noneExec } = fakeExec({
     'powershell.exe': JSON.stringify({ ...payload, apps: [], filters: 0, rules: 0 }),
   });
   const blocked = await probeFirewall({ platform: 'win32', execPath: APP, port: 51887, exec: noneExec });
   assert.equal(blocked.supported, true);
-  assert.equal(blocked.allowsApp, false, '程序级给得出结论就照旧说，不因端口不可读退回 unknown');
+  assert.equal(blocked.allowsApp, null, '端口不可读时「没有程序规则」也不能坐实被挡');
   assert.equal(blocked.portRulesUnreadable, true);
 
-  // 端口规则读得到时是 false，不是 true —— 别把「读到了」写成「读不到」。
+  // 端口规则读得到时是 false，程序级放行结论照旧生效 —— 别把本次降级变成一律 unknown。
   const { exec: readableExec } = fakeExec({
     'powershell.exe': JSON.stringify({ ...payload, portRulesUnreadable: false }),
   });
   const readable = await probeFirewall({ platform: 'win32', execPath: APP, port: 51887, exec: readableExec });
   assert.equal(readable.portRulesUnreadable, false);
+  assert.equal(readable.allowsApp, true);
+});
+
+test('自检结论：端口规则读不到时落 unknown，不报 network（反馈 9674）', async () => {
+  const payload = {
+    profiles: [{ name: 'Public', enabled: true }],
+    apps: [{ program: APP, action: 'Allow', enabled: true, profile: 'Any' }],
+    portRules: [],
+    portRulesUnreadable: true,
+    filters: 1,
+    rules: 1,
+    activeProfiles: ['Public'],
+  };
+  const { exec } = fakeExec({ 'powershell.exe': JSON.stringify(payload) });
+  const check = createConnectionCheck({
+    platform: 'win32',
+    now: () => 1_000_000,
+    status: () => ({ lan: { state: 'listening', port: 51887 }, tunnel: { state: 'off' } }),
+    lanCandidates: () => [],
+    mobileActivity: () => ({ lastMobileAt: 0 }),
+    probeFirewall: (options) => probeFirewall({ ...options, execPath: APP, exec }),
+  });
+  const view = await check.run();
+  assert.equal(view.firewall.portRulesUnreadable, true);
+  assert.equal(view.firewall.allowsApp, null);
+  assert.equal(view.verdict, 'unknown', '「不知道」不许写成「这侧没毛病」，免得把人引去折腾路由器');
+  assert.notEqual(view.verdict, 'network');
+
+  // 反向钉住：同一份报告端口规则读得到时仍按程序级放行落 network。
+  const { exec: readableExec } = fakeExec({
+    'powershell.exe': JSON.stringify({ ...payload, portRulesUnreadable: false }),
+  });
+  const readable = await createConnectionCheck({
+    platform: 'win32',
+    now: () => 1_000_000,
+    status: () => ({ lan: { state: 'listening', port: 51887 }, tunnel: { state: 'off' } }),
+    lanCandidates: () => [],
+    mobileActivity: () => ({ lastMobileAt: 0 }),
+    probeFirewall: (options) => probeFirewall({ ...options, execPath: APP, exec: readableExec }),
+  }).run();
+  assert.equal(readable.firewall.allowsApp, true);
+  assert.equal(readable.verdict, 'network');
 });
 
 test('Windows：程序级读不到才整段污，端口级那段单独兜住', async () => {

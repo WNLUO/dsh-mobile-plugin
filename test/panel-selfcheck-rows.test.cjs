@@ -1,3 +1,4 @@
+// 2026-12-31：反馈 9674 —— 端口规则读不到落到 unknown 那一档时也要带出管理员放行提示。
 // 2026-12-21：端口规则读不到时补一句管理员权限提示，十一门语言齐全且带 {port}。
 // 2026-12-07：回环多一档 browser-disabled：面板走自己的文案键，不并进端口被抢。
 // 2026-11-25：回环被抢复用直连那一行的错误档与现成文案键。
@@ -63,7 +64,7 @@ test('「没开」那句文案说清它不拦，不只是干巴巴一句「防�
   assert.equal(rows, 11, `firewallOff 只落在 ${rows} 门语言里，十一门都要有`);
 });
 
-test('端口规则读不到：在防火墙行之外补一句提示，程序级结论照旧显示', () => {
+test('端口规则读不到：在防火墙行之外补一句提示，降为 unknown 时同理', () => {
   const source = read('lib', 'selfcheck.ts');
   assert.match(
     source,
@@ -74,6 +75,12 @@ test('端口规则读不到：在防火墙行之外补一句提示，程序级�
   assert.match(blocked, /\.\.\.\(note \? \{ note \} : \{\}\)/, '挡住了那一档也要把提示带出去');
   const allowed = branch(source, 'firewall.allowsApp === true');
   assert.match(allowed, /\.\.\.\(note \? \{ note \} : \{\}\)/, '放行那一档同样要说端口没读到');
+  const unknown = source.slice(source.indexOf("if (firewall.allowsApp === true)"));
+  assert.match(
+    unknown,
+    /return \{ tone: 'warn', text: t\('panel\.selfcheck\.unknown'\), \.\.\.\(note \? \{ note \} : \{\}\) \}/,
+    '降为 unknown 时也要把管理员提示带出去',
+  );
 
   const page = read('Onboarding.tsx');
   assert.match(page, /\{firewallInfo\.note \? \(/, '提示要真渲染出来，不能只算不显示');
