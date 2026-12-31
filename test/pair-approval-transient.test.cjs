@@ -1,3 +1,4 @@
+// 2026-12-31：补父进程 RPC 本机 Origin 守卫——桌面核心写闸按 Origin 白名单放行，缺它会把配对审批挡成 cross-origin-write-denied。
 // 2026-12-20：补父进程 RPC 超时回归——http 超时只 emit 'timeout'，漏监听会让 sealed 配对永久挂住。
 // 2026-12-17：中转旧配对帧（pairRequest / pairConfirm）已删，移除钉住该死路径的断言；局域网那条不变。
 // 2026-12-08：补「中转代签已收口」与 pairConfirm 帧不含 token 的契约。
@@ -135,6 +136,29 @@ test('变异证明：抹掉 timeout 监听后 parentRequest 会挂住，守卫�
   } finally {
     for (const socket of sockets) socket.destroy();
     await new Promise((resolve) => hang.close(resolve));
+  }
+});
+
+const ORIGIN_LINE = "origin: `http://127.0.0.1:${parentPort}`";
+
+test('父进程 RPC 带本机 Origin：桌面核心写闸按 Origin 放行（含变异证明）', async () => {
+  const source = fs.readFileSync(WORKER, 'utf8');
+  assert.ok(source.includes(ORIGIN_LINE), 'parentRequest 必须带本机 Origin');
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    seen.push(req.headers.origin);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  try {
+    await loadParentRpc(port, 1000).parentRequest('/api/relay/internal/approval', { device: {} });
+    assert.equal(seen.pop(), `http://127.0.0.1:${port}`, 'Origin 要与父进程端口自洽');
+    await loadParentRpc(port, 1000, (s) => s.replace(ORIGIN_LINE, '')).parentRequest('/api/relay/internal/approval', { device: {} });
+    assert.equal(seen.pop(), undefined, '抹掉 Origin 后必须现形，证明这条断言钉住了该字段');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
   }
 });
 
