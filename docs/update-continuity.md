@@ -78,9 +78,12 @@
   调 `reload-implementation`，而本机有两个端口——真正控制面（答 `/api/relay/update/status`）与局域网半壳
   （只答 `/api/relay/status`，给配对探活/搭建向导用，没有重载路由）。脚本以前用「谁先答 status 就选谁」，
   常选中端口小的半壳，在半壳上调重载得 404，误判成「旧外壳、要重启」——其实当前进程完全能热更。现在
-  `findHostPort` 用 status 里的 `localPort` 校正顺序、再以 `update/status` 验证只认完整控制面，半壳不会再
-  被选中；`--port` 显式指定仍直返。所以脚本没报重启就别重启，报了先确认是不是真命中外壳（见 §「改外壳」），
-  别被这个历史症状带着反复重启。
+   `findHostPort` 用 status 里的 `localPort` 校正顺序、再以 `update/status` 验证只认完整控制面，半壳不会再
+   被选中。2026-12-31 又补一层：本机可能同时跑 DSH 与桌面端开发版/release 实例，两边都答完整控制面，
+   这时优先当前会话的 `DSH_WEB_URL`，再按 `update/status` 的 `profileNodeModules` 与本次安装根匹配来认宿主；
+   若控制面回 `cross-origin-write-denied`，那是选错宿主而不是外壳旧，脚本会提示 `--port` 而非要求重启。
+   `--port` 显式指定仍直返。所以脚本没报重启就别重启，报了先确认是不是真命中外壳（见 §「改外壳」），
+   别被这个历史症状带着反复重启。
 - **仍会让用户重启一次 DSH 的情况**（要么物理上做不到，要么尚未自动化，动手前先认账）：
   ① 改稳定外壳本身——装载 / 换代分发表 / 传输总管 / 更新编排 / 控制面来源守卫；
   ② **新增一条可选网络线路**——已改由通用登记表 `dshMobileTransportExtraLines` 承接（`lib/shell/optional-lines.js`），

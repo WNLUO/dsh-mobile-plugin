@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 2026-12-26：运行时 pnpm 位置随新版 DSH 迁到 Resources/runtime，重载脚本按 DSH_INSTALL_DIR 兜底找。
 // 端口发现必须认完整控制面：半壳只答 status，选错会把重载的 404 误判成「要重启 DSH」。
+// 2026-12-31：本机可能同时跑 DSH 与桌面端实例，按 DSH_WEB_URL / 安装根认当前宿主，网关拒写不再误报重启。
 // 开发安装包携带本机已编译的桌面隧道助手，重载与重启使用同一份产物。
 /**
  * 开发机：把仓库里的插件改动**装进 profile**，再让它**就地重新装载**（不重启 DSH）。
@@ -17,7 +18,8 @@
  * 26 下 require(esm) 进的是 ESM 映射，清 require.cache 清不到，同 realpath 覆盖后仍跑旧代。
  * 所以改了 agent 口必须重启一次 DSH（正式 OTA 换新目录 realpath 不受影响，只坑开发态）。
  * `--only` 只拷指定文件、不落安装声明，重启会退回声明里那一份。端口默认扫本机监听端口，
- * 挑同时答得出 `/api/relay/status` 与 `/api/relay/update/status` 的完整控制面（半壳只答前者）。
+ * 挑同时答得出 `/api/relay/status` 与 `/api/relay/update/status` 的完整控制面（半壳只答前者），
+ * 多个完整控制面并存时优先当前会话的 `DSH_WEB_URL`、再按安装根匹配，别打进另一个桌面端实例。
  *
  * 用法：`--dry-run` 只看会做什么、`--only <文件…>` 只推几个文件、`--port <端口>` 指定宿主、
  * `--allow-stale-native` 明确承认本机助手产物是旧的（默认会拦住）。
@@ -225,14 +227,47 @@ const SHELL_FILES = new Set(shellFiles(PLUGIN_ROOT))
 
 const isShellFile = rel => SHELL_FILES.has(rel)
 
+/** 从当前会话宿主注入的 `DSH_WEB_URL` 取本机端口：只认 loopback，避免把远程地址当控制面。 */
+function portFromWebUrl(url) {
+  if (!url || typeof url !== 'string') return null
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    const host = parsed.hostname.replace(/^\[|\]$/g, '')
+    if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1') return null
+    const port = Number(parsed.port)
+    return Number.isInteger(port) && port > 0 && port < 65536 ? port : null
+  } catch {
+    return null
+  }
+}
+
+/** 这次安装的目标是不是由这个 profile 的 node_modules 加载的（多实例时认出当前宿主）。 */
+function matchesInstallRoot(profileNodeModules, installDir) {
+  if (!profileNodeModules || !installDir) return false
+  const normalize = value => path.resolve(String(value)).replace(/\/+$/, '')
+  const root = normalize(profileNodeModules)
+  const target = normalize(installDir)
+  return target === root || target.startsWith(`${root}${path.sep}`)
+}
+
+/** 网关拒写（跨源写被拦）≠ 旧外壳缺路由：前者说明选错了宿主，后者才需要重启 DSH。 */
+function isGatewayWriteRejection(body) {
+  const error = body?.error
+  const code = error && typeof error === 'object' ? error.code : error
+  return code === 'cross-origin-write-denied'
+}
+
 /**
- * 从答得出 status 的端口里挑完整控制面。
+ * 从答得出 status 的端口里挑当前宿主对应的完整控制面。
  *
  * `localPort` 是插件自己记下的控制面端口，先拿它校正顺序（局域网半壳会把它指向真正的
  * 控制面）；但它只是线索，真正算数的是 `update/status` —— 半壳没有这条路由，会被挡在这里。
+ * 本机同时跑多个完整控制面时，`DSH_WEB_URL` 的端口最优先，其次是与本次安装目标同一个
+ * profile 的宿主，避免把重载打进另一个桌面端实例。
  * 纯函数：守卫直接喂数据就能验选择，不必起真实宿主。
  */
-async function pickControlPort(answers, isFullControlPlane) {
+async function pickControlPort(answers, isFullControlPlane, { envPort = null, installDir = null } = {}) {
   const answering = new Set(answers.map(answer => answer.port))
   const ordered = []
   const seen = new Set()
@@ -240,6 +275,10 @@ async function pickControlPort(answers, isFullControlPlane) {
     if (!Number.isInteger(port) || port <= 0 || port >= 65536 || !answering.has(port) || seen.has(port)) return
     seen.add(port)
     ordered.push(port)
+  }
+  add(envPort)
+  for (const answer of answers) {
+    if (matchesInstallRoot(answer.profileNodeModules, installDir)) add(answer.port)
   }
   for (const answer of answers) add(answer.localPort)
   for (const answer of answers) add(answer.port)
@@ -249,7 +288,7 @@ async function pickControlPort(answers, isFullControlPlane) {
   return null
 }
 
-/** 找出宿主控制面监听的端口：先扫答 status 的，再用 update/status 认出完整控制面。 */
+/** 找出当前宿主控制面监听的端口：先扫答 status 的，再用 update/status 认出完整控制面。 */
 async function findHostPort() {
   const explicit = Number(flagValue('port'))
   if (Number.isInteger(explicit) && explicit > 0) return explicit
@@ -270,27 +309,35 @@ async function findHostPort() {
   for (const port of [3080, 52772]) candidates.add(port)
 
   const answers = []
+  const fullPlanes = new Set()
   for (const port of candidates) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/api/relay/status`, { signal: AbortSignal.timeout(1200) })
       if (!res.ok) continue
-      const body = await res.json()
+      const statusBody = await res.json()
       // 只认本插件自己答的那一份：别的本地服务也可能在 200 回一段 JSON。
-      if (!body || !body.localPort) continue
-      answers.push({ port, localPort: Number(body.localPort) })
+      if (!statusBody || !statusBody.localPort) continue
+      let profileNodeModules = null
+      try {
+        const update = await fetch(`http://127.0.0.1:${port}/api/relay/update/status`, { signal: AbortSignal.timeout(1200) })
+        if (update.ok) {
+          const body = await update.json()
+          if (body?.ok === true && body?.data) {
+            fullPlanes.add(port)
+            profileNodeModules = body.data.profileNodeModules ?? null
+          }
+        }
+      } catch {
+        // 半壳没有这条路由，继续按 status 线索排到后面。
+      }
+      answers.push({ port, localPort: Number(statusBody.localPort), profileNodeModules })
     } catch {
       // 连不上就换下一个
     }
   }
-  return pickControlPort(answers, async port => {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/api/relay/update/status`, { signal: AbortSignal.timeout(1200) })
-      if (!res.ok) return false
-      const body = await res.json()
-      return body?.ok === true && Boolean(body?.data)
-    } catch {
-      return false
-    }
+  return pickControlPort(answers, async port => fullPlanes.has(port), {
+    envPort: portFromWebUrl(process.env.DSH_WEB_URL),
+    installDir: installedDir(),
   })
 }
 
@@ -619,6 +666,11 @@ async function main() {
   const body = await res.json().catch(() => null)
 
   if (!res.ok || !body || body.ok !== true) {
+    if (isGatewayWriteRejection(body)) {
+      warn(`✖ 控制面 ${port} 拒绝了本机重载写（cross-origin-write-denied）：这条路由在，但选中的不是当前 DSH 宿主。`)
+      warn('  这不是外壳旧、不用重启 DSH。请用 --port <当前宿主端口> 指定（当前会话可看 DSH_WEB_URL）。')
+      process.exit(3)
+    }
     // 401 / 404 在这套宿主上是「这条路由不存在」的统一说法（控制面对未知路径也回 401）。
     // 它只说明一件事：跑着的那个进程里**还没有这条路由** —— 也就是外壳还是旧的那一份。
     // 这是唯一需要重启一次的情形，必须和「装载失败」分开说。
