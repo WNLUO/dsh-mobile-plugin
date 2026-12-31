@@ -1,3 +1,4 @@
+// 2026-12-31：反馈 9621 —— 同程序 UDP 入站 Block 不参与 TCP 51887 自检，补回归与变异证明。
 // 2026-12-21：端口级查询被拒时保留程序级结论并标 portRulesUnreadable，不许整段 parse-failed。
 // 2026-12-18：反馈 4951 —— 钉住按程序查过滤器的 NotFound 兜底，真查询失败仍终止整段脚本。
 // 2026-12-15：反馈 3930 —— 按端口放行的入站规则也要算自检放行，补回归与变异验证。
@@ -103,14 +104,15 @@ test('Windows：报告里带得回纯端口规则，单条退化成对象也认'
     portRules: [{ action: 'Allow', enabled: true, profile: 'Any', localPort: '51887' }],
   }));
   assert.equal(report.portRules.length, 1);
-  assert.deepEqual(report.portRules[0], { action: 'Allow', enabled: true, profile: 'Any', localPort: '51887' });
+  assert.deepEqual(report.portRules[0], { action: 'Allow', enabled: true, profile: 'Any', localPort: '51887', protocol: '' });
 
   const single = parseWindowsReport(JSON.stringify({
     profiles: { name: 'Public', enabled: true },
-    portRules: { action: 'Allow', enabled: true, profile: 'Any', localPort: 51887 },
+    portRules: { action: 'Allow', enabled: true, profile: 'Any', localPort: 51887, protocol: 'TCP' },
   }));
   assert.equal(single.portRules.length, 1);
   assert.equal(single.portRules[0].localPort, '51887');
+  assert.equal(single.portRules[0].protocol, 'TCP');
   assert.deepEqual(parseWindowsReport('{}').portRules, [], '报里没这格就是空数组，不是 undefined');
 });
 
@@ -248,9 +250,10 @@ test('Windows：程序级读不到才整段污，端口级那段单独兜住', a
   // 程序级规则自己的端口过滤也要兜住：读不到就按「不限端口」的旧口径，并标不可读。
   assert.match(
     WINDOWS_SCRIPT,
-    /try \{ \$pf = \$r \| Get-NetFirewallPortFilter -PolicyStore ActiveStore; \$lp = "\$\(\$pf\.LocalPort\)" \} catch \{ \$portRulesUnreadable = \$true; \}/,
-    '按程序规则取端口失败时不能抛断整段脚本',
+    /try \{ \$pf = \$r \| Get-NetFirewallPortFilter -PolicyStore ActiveStore; \$lp = "\$\(\$pf\.LocalPort\)"; \$proto = "\$\(\$pf\.Protocol\)" \} catch \{ \$portRulesUnreadable = \$true; \}/,
+    '按程序规则取端口与协议失败时不能抛断整段脚本',
   );
+  assert.match(WINDOWS_SCRIPT, /protocol = \$proto/, '协议字段要随 JSON 回去');
   assert.match(WINDOWS_SCRIPT, /portRulesUnreadable = \$portRulesUnreadable/, '不可读标记要随 JSON 回去');
 });
 
@@ -278,4 +281,45 @@ test('自检结论：照引导加了端口规则后不再报 firewall-blocked', 
   assert.notEqual(view.verdict, 'firewall-blocked');
   // 反向钉住结论判据：allowsApp=false 仍是 firewall-blocked，别把这一档放宽。
   assert.equal(verdictOf({ listeningState: 'listening', firewall: { supported: true, allowsApp: false }, lastMobileAt: 0, now: 1_000_000 }), 'firewall-blocked');
+});
+
+test('Windows：同程序 UDP Block 不算挡住 TCP 51887，TCP Block 仍报挡（反馈 9621）', async () => {
+  // 手机连进来走 TCP 51887：同程序弹窗留下的 UDP Query User Block 与这条连接无关。
+  const udpBlock = { program: APP, action: 'Block', enabled: true, profile: 'Public', localPort: 'Any', protocol: 'UDP' };
+  const tcpAllow = { program: APP, action: 'Allow', enabled: true, profile: 'Public', localPort: '51887', protocol: 'TCP' };
+  assert.equal(decideWindowsAllows({ ...base(), apps: [udpBlock, tcpAllow] }), true,
+    'UDP 专属 Block 不得盖过 TCP 放行');
+  assert.equal(decideWindowsAllows({ ...base(), apps: [udpBlock] }), false,
+    '没有 TCP 放行时仍是默认拒绝，不把 UDP Block 当放行');
+
+  const payload = {
+    profiles: [{ name: 'Public', enabled: true }],
+    apps: [udpBlock, tcpAllow],
+    portRules: [],
+    filters: 2,
+    rules: 2,
+    activeProfiles: ['Public'],
+  };
+  const { exec } = fakeExec({ 'powershell.exe': JSON.stringify(payload) });
+  const check = createConnectionCheck({
+    platform: 'win32',
+    now: () => 1_000_000,
+    status: () => ({ lan: { state: 'listening', port: 51887 }, tunnel: { state: 'off' } }),
+    lanCandidates: () => [],
+    mobileActivity: () => ({ lastMobileAt: 0 }),
+    probeFirewall: (options) => probeFirewall({ ...options, execPath: APP, exec }),
+  });
+  const view = await check.run();
+  assert.equal(view.firewall.allowsApp, true);
+  assert.equal(view.verdict, 'network', '只有 UDP Block 时不该报 firewall-blocked');
+
+  const { exec: tcpExec } = fakeExec({
+    'powershell.exe': JSON.stringify({
+      ...payload,
+      apps: [tcpAllow, { ...udpBlock, protocol: 'TCP', localPort: '51887' }],
+    }),
+  });
+  const blocked = await probeFirewall({ platform: 'win32', execPath: APP, port: 51887, exec: tcpExec });
+  assert.equal(blocked.allowsApp, false, 'TCP Block 仍必须报挡');
+  assert.match(WINDOWS_SCRIPT, /\$pf\.Protocol/, 'PowerShell 必须把协议带回报告');
 });
