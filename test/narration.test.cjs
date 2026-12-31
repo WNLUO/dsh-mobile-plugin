@@ -181,7 +181,7 @@ test('钩子：开关打开、跑够久就追加一条非 user 来源的提醒',
   const hint = decision.messages[1];
   assert.notEqual(hint.source.kind, 'user', '来源不能是 user，否则手机上会冒充成用户气泡');
   assert.equal(hint.role, 'user', '宿主契约里这一条替换的必须是 user 消息');
-  assert.ok(String(hint.content?.[0]?.text ?? '').includes('进度'), '提醒正文要说清这是进度提醒');
+  assert.match(hint.content[0].text, /progress reminder/i, '提醒正文要说清这是进度提醒');
 
   // 同一轮再说一句 → 超过上限后闭嘴。上限是 3。
   await new Promise((resolve) => setTimeout(resolve, 15));
