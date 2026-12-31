@@ -160,6 +160,37 @@ test('单文件 diff：不仅能取到 hunk，行号也在插件这侧算好', a
   assert.equal(added.oldLine, null);
 });
 
+test('改名过的文件 diff：只给真正改的行，不把整个文件当成新增', async (t) => {
+  const project = makeProject(t);
+  const body = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join('\n') + '\n';
+  fs.writeFileSync(path.join(project, 'old.txt'), body);
+  fs.writeFileSync(path.join(project, 'same.txt'), 'kept as is\n');
+  sh(project, 'add', '-A');
+  sh(project, 'commit', '-q', '-m', 'add files');
+  sh(project, 'mv', 'old.txt', 'new.txt');
+  sh(project, 'mv', 'same.txt', 'moved.txt');
+  fs.writeFileSync(path.join(project, 'new.txt'), body.replace('line 10', 'line ten'));
+  fs.writeFileSync(path.join(project, 'added.txt'), 'brand new\n');
+  sh(project, 'add', '-A');
+
+  const diffOf = async (params) => {
+    const result = await call(gitApi.handleGitDiff, ctxFor(project), `/api/mobile/v1/git/diff${q({ workspaceId: 'w1', ...params })}`);
+    assert.equal(result.status, 200);
+    return result.body.hunks.flatMap((hunk) => hunk.lines).filter((line) => line.kind !== 'context').map((line) => `${line.kind} ${line.text}`);
+  };
+  const check = async (params) => {
+    assert.deepEqual(await diffOf({ ...params, path: 'new.txt' }), ['del line 10', 'add line ten']);
+    // 只改名、内容没动：一行增删都没有
+    assert.deepEqual(await diffOf({ ...params, path: 'moved.txt' }), []);
+    // 真正新增的文件照旧整篇算新增
+    assert.deepEqual(await diffOf({ ...params, path: 'added.txt' }), ['add brand new']);
+  };
+
+  await check({ staged: '1' });
+  sh(project, 'commit', '-q', '-m', 'rename');
+  await check({ commit: sh(project, 'rev-parse', 'HEAD').trim() });
+});
+
 test('未跟踪文件的 diff：把整个文件当新增读出来', async (t) => {
   const project = makeProject(t);
   fs.writeFileSync(path.join(project, 'new.txt'), 'alpha\nbeta\n');
