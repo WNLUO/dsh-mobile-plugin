@@ -1,5 +1,6 @@
 // 桌面切 Agent 后，普通监控须回源并保留新 Agent 的同号审批。
 // 2026-12-26：补 0.3.x 兼容桥直接订 session/event 的 turn/end 用例（推送 + 收尾信号）。
+// 2026-12-31：补提问卡建卡/结算唤醒长轮询与 scope 隔离的回归用例。
 // 2026-12-25：补 turn/end 唤醒长轮询的用例，收尾信号按 turn + seq 幂等。
 'use strict';
 
@@ -40,6 +41,7 @@ const { applySessionListEvent } = require('../lib/mobile/session-list-snapshot.j
 const { rememberSessionPreview } = require('../lib/mobile/session-preview.js');
 const { listSignal, createListSignal } = require('../lib/shared/list-signal.js');
 const { sessionSignal, createSessionSignal } = require('../lib/shared/session-signal.js');
+const { interactionSignal } = require('../lib/shared/interaction-signal.js');
 const questions = require('../lib/mobile/questions.js');
 
 const FUTURE = Date.now() + 100_000;
@@ -602,6 +604,106 @@ test('待处理的那条把卡片本身也带上（回前台不必等流重连�
     assert.equal(again.unchanged, true);
   } finally {
     cleanup();
+  }
+});
+
+/**
+ * 提问卡建卡 / 结算（`questions.js`）既不改清单也不涨正文水位，原有三条总线都不会响，
+ * 安卓后台的 20 秒长轮询只能干等。这里沿用 503-510 挂起姿势，真装提问桥、真走
+ * handleQuestionRespond，钉住建卡与结算都立刻唤醒；另有两条会话的 scope 隔离。
+ */
+function waitingMonitor(ctx, rev, scopeSessionId = null) {
+  const res = makeRes();
+  let markReady = () => {};
+  const ready = new Promise((resolve) => { markReady = resolve; });
+  res.writeHead = (status) => { res.status = status; markReady(); };
+  const scope = scopeSessionId ? '&sessionId=' + scopeSessionId : '';
+  const req = makeReq(`${URL_}?rev=${encodeURIComponent(rev)}&wait=20${scope}`);
+  return { ready, promise: handleMonitor(ctx, req, res).then(() => res.body) };
+}
+
+test('提问卡建卡立刻唤醒 monitor 长轮询', async () => {
+  const ctx = makeCtx([session('ask-create', { updatedAt: 2_200 })]);
+  const base = await get(ctx, URL_);
+  const w = waitingMonitor(ctx, base.revision);
+  let done = false;
+  const pending = w.promise.then((body) => { done = true; return body; });
+  let cleanup = () => {};
+  try {
+    await w.ready;
+    assert.equal(done, false, '建卡前没变化，这一发应挂住');
+    const started = Date.now();
+    cleanup = installPendingQuestion('ask-create');
+    const body = await pending;
+    assert.equal(done, true, '建卡应立刻唤醒长轮询，不必等满 20 秒');
+    assert.ok(Date.now() - started < 2_000, '建卡唤醒必须及时，不能靠 20 秒超时蒙混');
+    const item = body.items.find((entry) => entry.sessionId === 'ask-create');
+    assert.equal(item.pendingInteraction, 'question', '醒来带回刚建好的卡');
+    assert.match(item.pendingCard.rpcId, /^m-/);
+  } finally {
+    cleanup();
+    interactionSignal.reset();
+  }
+});
+
+test('真 handleQuestionRespond 结算立刻唤醒 monitor 长轮询', async () => {
+  const ctx = makeCtx([session('ask-settle', { updatedAt: 2_200 })]);
+  const cleanup = installPendingQuestion('ask-settle');
+  try {
+    const withCard = await get(ctx, URL_);
+    const card = withCard.items.find((entry) => entry.sessionId === 'ask-settle').pendingCard;
+    assert.ok(card, '先有挂起的卡才能谈结算唤醒');
+    const w = waitingMonitor(ctx, withCard.revision);
+    let done = false;
+    const pending = w.promise.then((body) => { done = true; return body; });
+    await w.ready;
+    assert.equal(done, false, '结算前没变化，这一发应挂住');
+
+    const req = makeReq('');
+    req.body = {
+      rpcId: card.rpcId,
+      sessionId: 'ask-settle',
+      answer: { answers: [{ id: 'q1', selected: ['8787'] }] },
+    };
+    const respondRes = makeRes();
+    const started = Date.now();
+    await questions.handleQuestionRespond({ apiProxy: { respond: async () => ({ accepted: false }) } }, req, respondRes);
+    assert.equal(respondRes.body.accepted, true, '真回答已被结算');
+
+    const body = await pending;
+    assert.equal(done, true, '结算应立刻唤醒长轮询，不必等满 20 秒');
+    assert.ok(Date.now() - started < 2_000, '结算唤醒必须及时，不能靠 20 秒超时蒙混');
+    const item = body.items.find((entry) => entry.sessionId === 'ask-settle');
+    assert.equal(item.pendingCard, null, '醒来带回卡已收掉');
+  } finally {
+    cleanup();
+    interactionSignal.reset();
+  }
+});
+
+test('交互信号唤醒按 sessionId 隔离两条会话', async () => {
+  const ctx = makeCtx([session('scope-a', { running: true, updatedAt: 2_000 }), session('scope-b', { running: true, updatedAt: 2_100 })]);
+  const baseA = await get(ctx, `${URL_}?sessionId=scope-a`);
+  const baseB = await get(ctx, `${URL_}?sessionId=scope-b`);
+  const a = waitingMonitor(ctx, baseA.revision, 'scope-a');
+  const b = waitingMonitor(ctx, baseB.revision, 'scope-b');
+  let aDone = false;
+  let bDone = false;
+  const pendingA = a.promise.then((body) => { aDone = true; return body; });
+  const pendingB = b.promise.then((body) => { bDone = true; return body; });
+  try {
+    await Promise.all([a.ready, b.ready]);
+    interactionSignal.bump('scope-a');
+    await pendingA;
+    assert.equal(aDone, true, 'A 的交互应唤醒 A');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(bDone, false, 'A 的交互不许唤醒 scope B');
+
+    interactionSignal.bump('scope-b');
+    await pendingB;
+    assert.equal(bDone, true, 'B 的交互应唤醒 B');
+  } finally {
+    interactionSignal.reset();
   }
 });
 
