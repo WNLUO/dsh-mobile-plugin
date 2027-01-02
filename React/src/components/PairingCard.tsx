@@ -1,3 +1,4 @@
+// 2027-01-02：修放大弹窗二维码被底部裁切/扫不上——弹窗给确定高度、二维码取剩余高度并保持方形，不再溢出白底或按钮。
 // 2026-12-31：用户拍板默认精简配对码（relay,lan，无地址回退全量）；放大码受弹窗剩余高度约束且保持正方形。
 // 2026-12-24：放大二维码弹窗正文可纵向滚动，窄屏内容超高时底部按钮不再压住二维码。
 // 2026-12-21：刷新二维码时把打开弹窗之后新出现的可用项并回勾选并重取预览，手动取消的项不补回。
@@ -357,7 +358,7 @@ export function PairingCard({
         屏幕缩放、显示器离得远、手机举着不方便时，这块比把卡片撑大管用。
       */}
       <Dialog open={qrZoom && !pairingDone} onOpenChange={setQrZoom}>
-        <DialogContent className="w-[min(1040px,94vw)] max-h-[90vh] max-w-none min-h-0 flex-col overflow-hidden" closeLabel={t('panel.common.close')}>
+        <DialogContent className="w-[min(1040px,94vw)] h-[90vh] max-h-[90vh] max-w-none min-h-0 flex-col overflow-hidden" closeLabel={t('panel.common.close')}>
           <DialogHeader>
             <DialogTitle>{t('panel.pairing.qr')}</DialogTitle>
           </DialogHeader>
@@ -401,7 +402,7 @@ export function PairingCard({
                     <p className="text-xs text-error">{t('panel.pairing.qrIncludeNone')}</p>
                   ) : null}
                 </fieldset>
-                <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-auto rounded-md bg-white p-2 sm:p-4">
+                <div className="flex min-h-[220px] flex-1 flex-col items-center justify-center gap-2 overflow-hidden rounded-md bg-white p-2 sm:p-4">
                   {qrInclude.length === 0 ? (
                     <p className="text-center text-sm text-foreground-muted">{t('panel.pairing.qrIncludeNone')}</p>
                   ) : qrLoading ? (
@@ -423,7 +424,7 @@ export function PairingCard({
                         {t('panel.pairing.qrIncludeSummary', { lines: qrInclude.map((key) => t(QR_INCLUDE_LABELS[key])).join(' · ') })}
                       </p>
                       <div
-                        className="aspect-square h-full max-h-[560px] w-auto max-w-full [&_svg]:h-full [&_svg]:w-full"
+                        className="aspect-square flex-1 min-h-0 h-auto w-auto max-h-[min(100%,560px)] max-w-full [&_svg]:h-full [&_svg]:w-full"
                         dangerouslySetInnerHTML={{ __html: pairing.svg }}
                       />
                     </>

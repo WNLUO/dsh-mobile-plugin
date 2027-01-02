@@ -1,3 +1,5 @@
+// 2027-01-02：修放大弹窗二维码被底部裁切/扫不上——弹窗给确定高度、二维码取剩余高度并保持方形，
+// 不再用 h-full 顶掉摘要行与内边距；双钉断言与面板产物同步按新尺寸类更新。
 // 2026-12-31 需求变更（用户已拍板推翻 7021 不缩码与样式不动）：二维码改为受弹窗剩余高度约束且保持正方形，
 // max-h-[90vh] 与正文滚动不变；双钉断言按新尺寸同步，并补源码/面板产物同步断言。
 // 2026-11-24 用户要求：自动更新已够用，手动「立即更新 / 强制更新」也撤掉。
@@ -155,7 +157,7 @@ test('两处都能点开「看大图」弹窗，放大版仍是同一份 SVG 且
   // 2026-11-22 起点码走 openQrZoom（先记当前配对时间基线再开），弹窗 open 多一个“配对已完成就关”的
   // 判断（避免关窗瞬间闪旧码/空白）。断言对齐到这个新行为，原意（点码开同一份 SVG 的放大弹窗）不变。
   assert.match(card, /<Dialog open=\{qrZoom && !pairingDone\} onOpenChange=\{setQrZoom\}>/);
-  assert.match(card, /aspect-square h-full max-h-\[560px\][^\n]*\[&_svg\]:h-full/);
+  assert.match(card, /aspect-square flex-1 min-h-0 h-auto w-auto max-h-\[min\(100%,560px\)\] max-w-full \[&_svg\]:h-full/);
   // 那颗按钮撤了：码本身就够点，遮着的时候也不该有一处点了只看见空白的地方。
   // 现在 `panel.pairing.qrZoom` 只剩码自己那个 `aria-label` 一处。
   assert.equal(
@@ -172,7 +174,7 @@ test('两处都能点开「看大图」弹窗，放大版仍是同一份 SVG 且
   assert.match(page, /onClick=\{\(\) => setQrZoomOpen\(true\)\}[\s\S]{0,400}dangerouslySetInnerHTML=\{\{ __html: qrSvg \}\}/);
 });
 
-test('放大二维码弹窗正文可滚，二维码受弹窗剩余高度约束且保持正方形', () => {
+test('放大二维码弹窗正文可滚，二维码取剩余高度且不被裁切、保持正方形', () => {
   const card = read('components/PairingCard.tsx');
   // 反馈 7021:21066：手机竖屏约 390px 宽在 App 内打开「移动端」控制台，点「显示」弹出
   // 放大弹窗时内容高过弹窗的 max-h-[90vh]；DialogContent 自带 overflow-hidden，
@@ -180,27 +182,29 @@ test('放大二维码弹窗正文可滚，二维码受弹窗剩余高度约束�
   // 7021 只修了滚动，矮窗口裁切仍在。2026-12-31 用户拍板需求变更：推翻「不缩码与样式不动」，
   // 改为整条高度链可收缩、二维码按父容器剩余高度缩并保持正方形；90vh、正文滚动、颜色圆角间距动效不动。
   assert.match(card, /max-h-\[90vh\]/, '弹窗最大高度不变');
-  assert.match(card, /<DialogContent className="[^"]*min-h-0 flex-col overflow-hidden"/, '弹窗本体把剩余高度交给正文');
+  // 2027-01-02：只给 DialogContent max-h-[90vh] 时它是内容高，flex-1 min-h-0 不会收缩，
+  // 矮窗口里正文会把底部二维码和按钮一起顶出弹窗被裁掉；必须给确定高度 h-[90vh]。
+  assert.match(card, /<DialogContent className="[^"]*h-\[90vh\] max-h-\[90vh\][^"]*min-h-0 flex-col overflow-hidden"/, '弹窗本体有确定高度并把剩余高度交给正文');
   assert.match(card, /<DialogBody className="min-h-0 flex-1 overflow-y-auto">/, '正文可收缩且可纵向滚动，超高时按钮不压住二维码');
   assert.match(card, /<div className="flex h-full min-h-0 flex-col gap-4 sm:flex-row sm:items-stretch">/, '行接住正文剩余高度');
   assert.match(card, /<fieldset className="flex shrink-0 flex-col/, '左侧勾选列不参与压缩');
-  assert.match(card, /<div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-auto rounded-md bg-white/, '二维码列可收缩并保留自身滚动');
+  assert.match(card, /<div className="flex min-h-\[220px\] flex-1 flex-col items-center justify-center gap-2 overflow-hidden rounded-md bg-white/, '二维码列可收缩、保证最小可扫高度，不靠自身滚动裁掉码');
   assert.match(
     card,
-    /aspect-square h-full max-h-\[560px\] w-auto max-w-full \[&_svg\]:h-full \[&_svg\]:w-full/,
-    '二维码按父级剩余高度缩放且保持正方形',
+    /aspect-square flex-1 min-h-0 h-auto w-auto max-h-\[min\(100%,560px\)\] max-w-full \[&_svg\]:h-full \[&_svg\]:w-full/,
+    '二维码取摘要行与内边距之外的剩余高度，保持正方形且上限 560px',
   );
   const html = fs.readFileSync(path.join(__dirname, '..', 'lib', 'panel', 'index.html'), 'utf8');
   const zoomAt = html.indexOf('Q(`panel.pairing.qr`)');
-  const qrAt = html.indexOf('aspect-square h-full max-h-[560px] w-auto max-w-full');
+  const qrAt = html.indexOf('aspect-square flex-1 min-h-0 h-auto w-auto max-h-[min(100%,560px)] max-w-full');
   assert.ok(zoomAt >= 0 && qrAt > zoomAt, '面板产物里找不到放大弹窗与二维码');
   assert.match(html.slice(zoomAt, qrAt), /className:`min-h-0 flex-1 overflow-y-auto`/,
     '面板产物未同步：放大弹窗正文没有可收缩与滚动类');
-  assert.match(html.slice(zoomAt, qrAt), /className:`w-\[min\(1040px,94vw\)\] max-h-\[90vh\] max-w-none min-h-0 flex-col overflow-hidden`/,
-    '面板产物未同步：弹窗高度链缺 min-h-0 flex-col overflow-hidden');
+  assert.match(html.slice(zoomAt, qrAt), /className:`w-\[min\(1040px,94vw\)\] h-\[90vh\] max-h-\[90vh\] max-w-none min-h-0 flex-col overflow-hidden`/,
+    '面板产物未同步：弹窗高度链缺确定高度 h-[90vh]');
   assert.match(
     html,
-    /aspect-square h-full max-h-\[560px\] w-auto max-w-full \[&_svg\]:h-full \[&_svg\]:w-full/,
+    /aspect-square flex-1 min-h-0 h-auto w-auto max-h-\[min\(100%,560px\)\] max-w-full \[&_svg\]:h-full \[&_svg\]:w-full/,
     '面板产物里的二维码尺寸参数与源码不一致',
   );
   assert.doesNotMatch(html.slice(zoomAt, qrAt), /min\(64vh,560px\)/, '面板产物还在用旧的视口高度裸尺寸');
@@ -229,8 +233,8 @@ test('服务商线路状态变化时同时刷新配对快照，可用档与实�
   assert.match(card, /<DialogBody className="min-h-0 flex-1 overflow-y-auto">/, '弹窗正文可收缩且滚动不变');
   assert.match(
     card,
-    /aspect-square h-full max-h-\[560px\] w-auto max-w-full \[&_svg\]:h-full \[&_svg\]:w-full/,
-    '二维码受弹窗剩余高度约束且保持正方形',
+    /aspect-square flex-1 min-h-0 h-auto w-auto max-h-\[min\(100%,560px\)\] max-w-full \[&_svg\]:h-full \[&_svg\]:w-full/,
+    '二维码取剩余高度且保持正方形，不被裁切',
   );
 });
 
