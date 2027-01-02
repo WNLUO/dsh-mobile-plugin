@@ -35,7 +35,7 @@ importers:
     devDependencies:
       '@deepseek-ai/dsh-host-directory-picker-browse':
         specifier: ^0.2.1-rc.3 || ^0.2.2-rc.1 || ^0.2.3-alpha.1 || ^0.3.0-alpha.1 || ^0.4.0-alpha.1 || ^0.4.0-0 || ^0.4.1-0
-        version: 0.3.0-rc.5(@deepseek-ai/cordis@4.0.4)
+        version: 0.4.0-rc.2(@deepseek-ai/cordis@4.0.4)
       '@deepseek-ai/dsh-tool-ask-user':
         specifier: ^0.2.1-rc.3 || ^0.2.2-rc.1 || ^0.2.3-alpha.1 || ^0.3.0-alpha.1 || ^0.4.0-alpha.1 || ^0.4.0-0 || ^0.4.1-0
         version: 0.3.0-rc.5(@deepseek-ai/cordis@4.0.4)(@deepseek-ai/dsh-agent@0.1.1-rc.2(fcfeba63079f7197b122bbe8bba3814f))(@deepseek-ai/dsh-tools@0.2.1-rc.2(727b69e66ea2f488e112914c5afc6feb))(@deepseek-ai/dsh-user-questions@0.3.0-rc.5(ad0b16a9023f71d9a5d40f5514f60e34))
@@ -236,6 +236,9 @@ packages:
 
   '@deepseek-ai/cosmokit@1.10.1':
     resolution: {integrity: sha512-Bt+qKeTm3T+07KAgycJ4CovtSOBeb3XVxqDGa6tKj/UR7qaw2qFeXvGEzdfziQ2pBNSEO21myoREMI6Yy4XyxA==}
+
+  '@deepseek-ai/cosmokit@1.11.0':
+    resolution: {integrity: sha512-rknJba2sYuNTcLDb3GPAXctgCLjxvvzFRyRzIZBWBCfIcOstcS6qBtoCUdK6/aCueosGb5OLQylggwvvyIwjSg==}
 
   '@deepseek-ai/cosmokit@1.11.0':
     resolution: {integrity: sha512-rknJba2sYuNTcLDb3GPAXctgCLjxvvzFRyRzIZBWBCfIcOstcS6qBtoCUdK6/aCueosGb5OLQylggwvvyIwjSg==}
@@ -492,10 +495,10 @@ packages:
       '@deepseek-ai/dsh-cordis-host-runner': ^0.1.1-rc.2
       '@deepseek-ai/dsh-invariants': ^0.1.1-rc.2
 
-  '@deepseek-ai/dsh-host-directory-picker-browse@0.3.0-rc.5':
-    resolution: {integrity: sha512-MZzzft49Uf89SczBBcLcaOsWqbNvdbt7taE4rE2UM+VspIsoylTUKnY6358tQheMvm/gZJqvc/2A9+VrVAh3rg==}
+  '@deepseek-ai/dsh-host-directory-picker-browse@0.4.0-rc.2':
+    resolution: {integrity: sha512-t0SCd2HLCDlpCR3wnWLa5FfO4kp9Vj4xsc9tc/THgflbi83KaXKZEHdVt8wSqLj7lFVo3WoI3nXBF30r7FZbbA==}
     peerDependencies:
-      '@deepseek-ai/cordis': ~4.2.1
+      '@deepseek-ai/cordis': ~4.3.0
 
   '@deepseek-ai/dsh-host-directory-picker@0.1.1-rc.2':
     resolution: {integrity: sha512-m3puwS+bvJQ1eASdpEEwlQqKa9znhBSgtoSSI0GZN5VMynZVl7E31HMltENz3QC2Nd+C3bh7vNjrJFtumUDsLQ==}
@@ -503,10 +506,10 @@ packages:
       '@deepseek-ai/cordis': ^4.0.1
       '@deepseek-ai/dsh-invariants': ^0.1.1-rc.2
 
-  '@deepseek-ai/dsh-host-directory-picker@0.3.0-rc.5':
-    resolution: {integrity: sha512-HkXKHauBw5fU6wjqplCEmsSx/rA1CSl0uVbqb8Tf9wWUJICtnMilkDjfpOeqVuT5NVcslZAFg+pNH/6JeLXATA==}
+  '@deepseek-ai/dsh-host-directory-picker@0.4.0-rc.2':
+    resolution: {integrity: sha512-0iHmbiE6kdJtstS7MjA3onyCOOxPLybZ4U89wJFInxsGHDK8vZ2UbhnvbdclpfFB0QLDGBxM9z9WyWbXF3CnzQ==}
     peerDependencies:
-      '@deepseek-ai/cordis': ~4.2.1
+      '@deepseek-ai/cordis': ~4.3.0
 
   '@deepseek-ai/dsh-host-plugin-inventory@0.1.1-rc.2':
     resolution: {integrity: sha512-Hud9ezW0bexWfhX7C+c5rdUDX1xzbEGDzj1lGQyj/QxdrxHYHjGrJq3tLRyvN6K4FSmEdG2IBKdQGCOLVrIthA==}
@@ -883,6 +886,9 @@ packages:
 
   '@deepseek-ai/schemastery@3.20.1':
     resolution: {integrity: sha512-VO/7ZNkNYFUgyZu/ncJBvBmSI6K9WIdUbPByaFxHHANPS+89XTOYBNffU3MWJv6V9ZT0LfmaQDHzW8G8zrxZOQ==}
+
+  '@deepseek-ai/schemastery@3.21.0':
+    resolution: {integrity: sha512-m0oiKPmVIQG/m4a7Q3sN4vkTkaznsJXpFivkQP6OISwXJeXwmgM8iKXSytjVkcll3Z0jotawav6ipnoKbzaLog==}
 
   '@deepseek-ai/schemastery@3.21.0':
     resolution: {integrity: sha512-m0oiKPmVIQG/m4a7Q3sN4vkTkaznsJXpFivkQP6OISwXJeXwmgM8iKXSytjVkcll3Z0jotawav6ipnoKbzaLog==}
@@ -1928,6 +1934,8 @@ snapshots:
 
   '@deepseek-ai/cosmokit@1.11.0': {}
 
+  '@deepseek-ai/cosmokit@1.11.0': {}
+
   '@deepseek-ai/cosmokit@1.8.6': {}
 
   '@deepseek-ai/dsh-agent-default-model@0.1.1-rc.2(302bebc3672f81127ca8846e976cce64)':
@@ -2215,18 +2223,18 @@ snapshots:
       - '@deepseek-ai/dsh-typert-protocol'
       - '@deepseek-ai/dsh-typert-registry'
 
-  '@deepseek-ai/dsh-host-directory-picker-browse@0.3.0-rc.5(@deepseek-ai/cordis@4.0.4)':
+  '@deepseek-ai/dsh-host-directory-picker-browse@0.4.0-rc.2(@deepseek-ai/cordis@4.0.4)':
     dependencies:
       '@deepseek-ai/cordis': 4.0.4(@deepseek-ai/cordis-plugin-include@1.0.9)(@deepseek-ai/cordis-plugin-loader@1.0.5)
-      '@deepseek-ai/dsh-host-directory-picker': 0.3.0-rc.5(@deepseek-ai/cordis@4.0.4)
-      '@deepseek-ai/schemastery': 3.20.1
+      '@deepseek-ai/dsh-host-directory-picker': 0.4.0-rc.2(@deepseek-ai/cordis@4.0.4)
+      '@deepseek-ai/schemastery': 3.21.0
 
   '@deepseek-ai/dsh-host-directory-picker@0.1.1-rc.2(@deepseek-ai/cordis@4.0.4)(@deepseek-ai/dsh-invariants@0.1.1-rc.2(@deepseek-ai/cordis@4.0.4))':
     dependencies:
       '@deepseek-ai/cordis': 4.0.4(@deepseek-ai/cordis-plugin-include@1.0.9)(@deepseek-ai/cordis-plugin-loader@1.0.5)
       '@deepseek-ai/dsh-invariants': 0.1.1-rc.2(@deepseek-ai/cordis@4.0.4)
 
-  '@deepseek-ai/dsh-host-directory-picker@0.3.0-rc.5(@deepseek-ai/cordis@4.0.4)':
+  '@deepseek-ai/dsh-host-directory-picker@0.4.0-rc.2(@deepseek-ai/cordis@4.0.4)':
     dependencies:
       '@deepseek-ai/cordis': 4.0.4(@deepseek-ai/cordis-plugin-include@1.0.9)(@deepseek-ai/cordis-plugin-loader@1.0.5)
 
@@ -2587,6 +2595,11 @@ snapshots:
   '@deepseek-ai/schemastery@3.20.1':
     dependencies:
       '@deepseek-ai/cosmokit': 1.10.1
+      '@standard-schema/spec': 1.1.0
+
+  '@deepseek-ai/schemastery@3.21.0':
+    dependencies:
+      '@deepseek-ai/cosmokit': 1.11.0
       '@standard-schema/spec': 1.1.0
 
   '@deepseek-ai/schemastery@3.21.0':
